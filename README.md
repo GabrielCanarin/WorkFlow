@@ -77,4 +77,6 @@ The project is open: anyone can fork it, change it and send improvements through
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). Blender add-ons use the `bpy` API, which is GPL.
+This project is distributed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**. See the [LICENSE](LICENSE) file.
+
+In short: anyone can use, copy, study, modify and redistribute the code, including in forks, as long as the distributed versions remain open under the same license.
