@@ -28,6 +28,7 @@ A collection of Blender add-ons (extensions, Blender 5.2 LTS+) that take an imag
 | `.claude/rules/` | Writing standard per file type (loaded by glob) |
 | `.claude/commands/` | Workflows: `/new-stage`, `/tdd`, `/run-tests`, `/package`, `/review`, `/commit` |
 | `.claude/agents/` | `architecture-guard` (audits layers) and `test-writer` (writes tests) |
+| `docs/superpowers/` | Specs and plans written by the Superpowers skills |
 
 ## Golden rule
 
@@ -59,6 +60,23 @@ ui ──────► operators ──────► services ────�
 9. At the end: `ruff check`, `ruff format --check` and the full suite.
 
 Use `/tdd <feature>` for the guided flow.
+
+## Superpowers plugin
+
+The project enables the [Superpowers](https://github.com/obra/superpowers) plugin (`superpowers@claude-plugins-official`, MIT) in `.claude/settings.json`. When the project is trusted, Claude Code offers to install it. Its skills drive the workflow; the rules in this repository decide the details (ADR 0006).
+
+| Moment | Superpowers skill | How it fits this repository |
+|---|---|---|
+| New stage or feature with open questions | `brainstorming` | Design is saved in `docs/superpowers/specs/`, in English. A new stage also updates `docs/pipeline.md` |
+| Multi-step work | `writing-plans`, `executing-plans`, `subagent-driven-development` | Plans go to `docs/superpowers/plans/`; every task follows the layer and file-type rules |
+| Any production code | `test-driven-development` | Same red → green → refactor as `/tdd`; tests follow `.claude/rules/tests.md` |
+| Bugs and failing tests | `systematic-debugging` | Root cause first; never weaken an assertion |
+| Isolated work | `using-git-worktrees` | Worktrees live in `.worktrees/` (ignored by git) |
+| Before saying "done" | `verification-before-completion` | Run `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest` and show the output |
+| Review | `requesting-code-review`, `receiving-code-review` | Also run `/review` and the `architecture-guard` agent |
+| Closing a branch | `finishing-a-development-branch` | Always the "push and create PR" option, following `/commit`; never merge locally into `main` |
+
+When a Superpowers skill and a rule in this repository disagree, **the repository rule wins** (branch names, commit format, language, layers, merge policy).
 
 ## Commands
 
