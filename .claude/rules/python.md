@@ -3,29 +3,30 @@ paths:
   - "**/*.py"
 ---
 
-# Regra: Python (geral)
+# Rule: Python (general)
 
-Vale para todo `.py`. As regras de camada complementam esta.
+Applies to every `.py`. The layer rules complement this one.
 
-## Padrão obrigatório
+## Required standard
 
-- **Python 3.13** (o que o Blender 5.2 embarca). Use o que a versão oferece: `match`, `dataclass(frozen=True)`, `enum`, `pathlib`, `X | None`, generics nativos (`list[str]`).
-- Formatação e lint são do **ruff** (`pyproject.toml`). Não discuta estilo que o ruff resolve; rode `uv run ruff format .`.
-- Nomenclatura PEP 8: `snake_case` para funções, variáveis e módulos; `PascalCase` para classes; `UPPER_SNAKE` para constantes. Exceção: classes registradas no Blender seguem `WF_<ETAPA>_<TIPO>_<nome>` (ver `operators.md`, `ui.md`, `properties.md`).
-- Nomes inteiros, sem abreviação: `reference`, não `ref`; `collection`, não `col`; `context`, não `ctx`. Exceção aceita: `obj` em loop curto sobre objetos.
-- Type hints em toda assinatura de `core/`, `services/` e `scripts/`. Em operators e painéis, tipar `context: bpy.types.Context` e o retorno.
-- Funções pequenas, uma responsabilidade, retorno antecipado em vez de `if` aninhado.
-- Erro esperado vira exceção específica (`ValueError`, exceção própria do domínio) com mensagem que diz o valor recebido. Nunca `except Exception:` silencioso.
-- Imports: biblioteca padrão → terceiros (`bpy`, `bmesh`, `mathutils`, `numpy`) → relativos do add-on. Dentro de `addons/` **sempre relativos** (`from ..core.framing import place`).
-- Valores imutáveis de domínio são `@dataclass(frozen=True)`; conjuntos fixos de opções são `Enum`.
+- **Python 3.13** (what Blender 5.2 ships). Use what the version offers: `match`, `dataclass(frozen=True)`, `enum`, `pathlib`, `X | None`, built-in generics (`list[str]`).
+- Formatting and linting belong to **ruff** (`pyproject.toml`). Do not argue about style ruff settles; run `uv run ruff format .`.
+- PEP 8 naming: `snake_case` for functions, variables and modules; `PascalCase` for classes; `UPPER_SNAKE` for constants. Exception: classes registered in Blender follow `WF_<STAGE>_<TYPE>_<name>` (see `operators.md`, `ui.md`, `properties.md`).
+- Full names, no abbreviations: `reference`, not `ref`; `collection`, not `col`; `context`, not `ctx`. Accepted exception: `obj` in a short loop over objects.
+- Type hints on every signature in `core/`, `services/` and `scripts/`. In operators and panels, type `context: bpy.types.Context` and the return value.
+- Small functions, one responsibility, early returns instead of nested `if`.
+- Expected errors become specific exceptions (`ValueError`, a domain exception) with a message that shows the received value. Never a silent `except Exception:`.
+- Imports: standard library → third party (`bpy`, `bmesh`, `mathutils`, `numpy`) → add-on relative imports. Inside `addons/` they are **always relative** (`from ..core.framing import place`).
+- Immutable domain values are `@dataclass(frozen=True)`; fixed sets of options are `Enum`.
+- Code, identifiers, comments and user-facing strings in **English**.
 
-## Comentários
+## Comments
 
-- No máximo um cabeçalho de 1 a 3 linhas no topo do arquivo (tabela em `.claude/rules/README.md`).
-- Comentário de **porquê** só quando o motivo não é dedutível. Bug do Blender: link do relatório.
-- Proibido: comentário linha a linha, docstring que repete o nome, `# TODO` sem issue, código comentado.
+- At most a 1 to 3 line header at the top of the file (table in `.claude/rules/README.md`).
+- A **why** comment only when the reason cannot be inferred. Blender bug: link to the report.
+- Prohibited: line-by-line comments, docstrings that repeat the name, `# TODO` without an issue, commented-out code.
 
-## Exemplo canônico
+## Canonical example
 
 ```python
 @dataclass(frozen=True)
@@ -42,16 +43,16 @@ class PixelSize:
         return self.width / self.height
 ```
 
-## Proibições
+## Prohibited
 
-- Estado global mutável (lista, dict ou objeto de módulo que muda em runtime).
-- `import *`, import absoluto do próprio pacote (`from wf_reference.core ...` dentro de `addons/`).
-- `print` como interface com o usuário.
-- `os.path` onde `pathlib` resolve.
-- Dependência fora da biblioteca padrão e do Blender sem ADR.
+- Mutable global state (a module-level list, dict or object that changes at runtime).
+- `import *`, absolute imports of the add-on's own package (`from wf_reference.core ...` inside `addons/`).
+- `print` as the user interface.
+- `os.path` where `pathlib` works.
+- Dependencies beyond the standard library and Blender without an ADR.
 
 ## Checklist
 
-- [ ] `ruff check` e `ruff format --check` limpos
-- [ ] Tipos nas assinaturas exigidas
-- [ ] Nenhum comentário além de cabeçalho e porquê
+- [ ] `ruff check` and `ruff format --check` clean
+- [ ] Types on the required signatures
+- [ ] No comments beyond the header and why comments

@@ -3,24 +3,24 @@ paths:
   - "scripts/**/*.py"
 ---
 
-# Regra: Scripts
+# Rule: Scripts
 
 | | |
 |---|---|
-| **Onde** | `scripts/` |
-| **Nome** | verbo: `build.py` |
-| **Cabeçalho** | obrigatório: o que faz e o que precisa para rodar |
+| **Where** | `scripts/` |
+| **Name** | a verb: `build.py` |
+| **Header** | required: what it does and what it needs to run |
 
-## Padrão obrigatório
+## Required standard
 
-- Rodam com `uv run python scripts/<nome>.py`, a partir da raiz.
-- `argparse` para argumentos, com `help` em cada um.
-- Caminhos a partir de `ROOT = Path(__file__).resolve().parents[1]`, nunca do diretório atual.
-- Falha com `sys.exit("<mensagem que diz o que fazer>")` e código diferente de zero.
-- `subprocess.run(..., check=True)` com lista de argumentos, nunca `shell=True`.
-- Funções pequenas e `main()` protegido por `if __name__ == "__main__":`.
+- Run with `uv run python scripts/<name>.py` from the repository root.
+- `argparse` for arguments, with `help` on each one.
+- Paths from `ROOT = Path(__file__).resolve().parents[1]`, never from the current directory.
+- Fail with `sys.exit("<message saying what to do>")` and a non-zero code.
+- `subprocess.run(..., check=True)` with an argument list, never `shell=True`.
+- Small functions and a `main()` guarded by `if __name__ == "__main__":`.
 
-## Proibições
+## Prohibited
 
-- Instalar pacote, baixar arquivo ou alterar configuração do Blender do usuário.
-- Script que só funciona em um sistema operacional sem dizer isso no cabeçalho.
+- Installing packages, downloading files or changing the user's Blender configuration.
+- A script that only works on one operating system without saying so in its header.

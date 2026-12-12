@@ -1,34 +1,34 @@
-# ADR NNNN: Título curto da decisão
+# ADR NNNN: Short title of the decision
 
-- **Status:** Proposto | Aceito | Substituído por ADR-NNNN
-- **Data:** AAAA-MM-DD
+- **Status:** Proposed | Accepted | Superseded by ADR-NNNN
+- **Date:** YYYY-MM-DD
 
-## Contexto
+## Context
 
-Qual problema exige uma decisão? Forças, restrições e fatos, no presente, para quem não estava lá.
+What problem requires a decision? Forces, constraints and facts, in the present tense, for someone who was not there.
 
-## Decisão
+## Decision
 
-O que foi decidido, em voz ativa e específico o bastante para verificar no código. Ferramenta: versão e como foi verificada.
+What was decided, in the active voice and specific enough to verify in the code. For tools: the version and how it was checked.
 
-## Alternativas consideradas
+## Alternatives considered
 
-### Alternativa A
+### Alternative A
 
-- **O que é:**
-- **Prós:**
-- **Contras:**
-- **Por que não:**
+- **What it is:**
+- **Pros:**
+- **Cons:**
+- **Why not:**
 
-### Não fazer nada
+### Do nothing
 
-O que acontece se mantivermos o estado atual?
+What happens if we keep the current state?
 
-## Consequências
+## Consequences
 
-- **Positivas:**
-- **Negativas:** todo ADR honesto tem itens aqui.
+- **Positive:**
+- **Negative:** every honest ADR has items here.
 
-## Como reverter
+## How to revert
 
-O que é preciso para desfazer a decisão.
+What it takes to undo the decision.

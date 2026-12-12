@@ -3,25 +3,27 @@ paths:
   - "**/*.md"
 ---
 
-# Regra: Documentação Markdown
+# Rule: Markdown documentation
 
-## Padrão obrigatório
+## Required standard
 
-- Idioma: **PT-BR**. Código, identificadores e comandos citados ficam como estão (em inglês).
-- Um único H1 por arquivo. Hierarquia sem pular nível.
-- Parágrafos curtos, frases completas, sem emoji.
-- Bloco de código sempre com linguagem (` ```python `, ` ```bash `, ` ```toml `, ` ```text `).
-- Arquivo do repositório citado com caminho relativo entre crases (`docs/pipeline.md`). Todo caminho citado existe.
-- Tabela para fatos enumeráveis (pastas, propriedades, comandos); prosa para explicar porquê.
+- Language: **English**. The only exception is `README.pt-BR.md`, the Portuguese translation of `README.md` (ADR 0005).
+- `README.md` and `README.pt-BR.md` start with a language switcher right below the title (`**English** | [Português](README.pt-BR.md)` and the reverse) and are updated together in the same commit.
+- One H1 per file. No skipped heading levels.
+- Short paragraphs, full sentences, no emoji.
+- Code blocks always declare a language (` ```python `, ` ```bash `, ` ```toml `, ` ```text `).
+- Repository files are cited by relative path in backticks (`docs/pipeline.md`). Every cited path exists.
+- Tables for enumerable facts (folders, properties, commands); prose to explain why.
 
-## Estruturas fixas
+## Fixed structures
 
-- **Pilar** (`docs/pilares/*.md`): Problema → Regra → Como aplicar → Exemplo no repositório → Erros comuns.
-- **ADR** (`docs/decisions/NNNN-*.md`): modelo em `docs/decisions/0000-template.md`.
-- **Regra** (`.claude/rules/*.md`): frontmatter `paths` → Padrão obrigatório → Exemplo canônico → Proibições → Checklist (seção vazia pode sair).
+- **Pillar** (`docs/pillars/*.md`): Problem → Rule → How to apply → Example in the repository → Common mistakes.
+- **ADR** (`docs/decisions/NNNN-*.md`): template in `docs/decisions/0000-template.md`.
+- **Rule** (`.claude/rules/*.md`): `paths` frontmatter → Required standard → Canonical example → Prohibited → Checklist (empty sections may be dropped).
 
-## Proibições
+## Prohibited
 
-- Documentar como existente o que ainda não existe. Plano é marcado como plano.
-- Duplicar conteúdo entre docs: linke a fonte única.
-- Imagem ou binário na documentação.
+- Documenting something as existing when it does not exist yet. Plans are marked as plans.
+- Duplicating content across docs: link to the single source.
+- Images or binaries in the documentation.
+- Documentation in any language other than English, except `README.pt-BR.md`.

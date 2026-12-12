@@ -4,21 +4,21 @@ paths:
   - "addons/*/core/**/*.py"
 ---
 
-# Regra: Performance
+# Rule: Performance
 
-O asset de entrada pode ter milhões de polígonos. Código limpo **e** rápido desde o início; otimização além disto só com medição.
+The input asset may have millions of polygons. Code is clean **and** fast from the start; optimization beyond this only with measurements.
 
-## Padrão obrigatório
+## Required standard
 
-- Ler e gravar atributos em massa com `foreach_get`/`foreach_set` e buffers `numpy` (o `numpy` já vem no Blender), nunca laço Python sobre `mesh.vertices`.
-- Edição topológica com `bmesh`: `bm = bmesh.new()`, `bm.from_mesh(mesh)`, operar, `bm.to_mesh(mesh)`, `bm.free()` num `try/finally`.
-- Malha avaliada (com modificadores) via `obj.evaluated_get(depsgraph)` e `to_mesh()`, liberando com `to_mesh_clear()`.
-- Busque datablock uma vez e reaproveite a variável; `bpy.data.objects["Nome"]` dentro de laço é busca linear.
-- Operação longa (mais de ~1 s) mostra progresso com `context.window_manager.progress_begin/update/end` no operator.
-- Depois de alterar a malha por dados, `mesh.update()` uma vez no fim, não a cada passo.
-- Meça antes de otimizar: `time.perf_counter` num teste marcado ou `cProfile`; registre o ganho no PR.
+- Read and write attributes in bulk with `foreach_get`/`foreach_set` and `numpy` buffers (`numpy` ships with Blender), never a Python loop over `mesh.vertices`.
+- Topology edits with `bmesh`: `bm = bmesh.new()`, `bm.from_mesh(mesh)`, operate, `bm.to_mesh(mesh)`, `bm.free()` inside a `try/finally`.
+- Evaluated meshes (with modifiers) through `obj.evaluated_get(depsgraph)` and `to_mesh()`, released with `to_mesh_clear()`.
+- Look a datablock up once and reuse the variable; `bpy.data.objects["Name"]` inside a loop is a linear search.
+- Long operations (more than ~1 s) show progress with `context.window_manager.progress_begin/update/end` in the operator.
+- After changing a mesh through data, call `mesh.update()` once at the end, not on every step.
+- Measure before optimizing: `time.perf_counter` in a marked test or `cProfile`; record the gain in the PR.
 
-## Exemplo canônico
+## Canonical example
 
 ```python
 def vertex_positions(mesh: bpy.types.Mesh) -> numpy.ndarray:
@@ -27,15 +27,15 @@ def vertex_positions(mesh: bpy.types.Mesh) -> numpy.ndarray:
     return positions.reshape(-1, 3)
 ```
 
-## Proibições
+## Prohibited
 
-- `bpy.ops` em laço (cada chamada redesenha e grava undo).
-- `for vertex in mesh.vertices: vertex.co = ...` em malha de tamanho desconhecido.
-- `bmesh` sem `free()`.
-- Cache global de malha ou datablock "para ficar rápido".
+- `bpy.ops` in a loop (every call redraws and pushes an undo step).
+- `for vertex in mesh.vertices: vertex.co = ...` on meshes of unknown size.
+- `bmesh` without `free()`.
+- A global mesh or datablock cache "to make it fast".
 
 ## Checklist
 
-- [ ] Nenhum laço Python por vértice/face em caminho que recebe malha do usuário
-- [ ] `bmesh` e `to_mesh` liberados
-- [ ] Teste com malha grande gerada (ex.: grid 500×500) quando a etapa processa geometria
+- [ ] No per-vertex/per-face Python loop on paths that receive user meshes
+- [ ] `bmesh` and `to_mesh` released
+- [ ] Test with a large generated mesh (e.g. a 500×500 grid) when the stage processes geometry

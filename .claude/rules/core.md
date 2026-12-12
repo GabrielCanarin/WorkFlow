@@ -3,28 +3,28 @@ paths:
   - "addons/*/core/**/*.py"
 ---
 
-# Regra: Core (núcleo puro)
+# Rule: Core (pure core)
 
 | | |
 |---|---|
-| **Onde** | `addons/wf_<etapa>/core/` |
-| **Nome** | substantivo do domínio: `framing.py`, `images.py`, `contract.py` |
-| **Teste** | `tests/wf_<etapa>/test_<modulo>.py`, sem cena. **Obrigatório** |
+| **Where** | `addons/wf_<stage>/core/` |
+| **Name** | a domain noun: `framing.py`, `images.py`, `contract.py` |
+| **Test** | `tests/wf_<stage>/test_<module>.py`, no scene. **Required** |
 
-## Responsabilidade
+## Responsibility
 
-A regra da etapa: cálculo, validação, decisão. Tudo que dá para expressar com números, strings, caminhos e dataclasses mora aqui. É a parte que mais muda e a que mais precisa de teste, por isso não pode depender do Blender.
+The stage's rules: calculations, validation, decisions. Anything that can be expressed with numbers, strings, paths and dataclasses lives here. It is the part that changes most and needs the most tests, so it cannot depend on Blender.
 
-## Padrão obrigatório
+## Required standard
 
-- Só biblioteca padrão. **Nunca** `bpy`, `bmesh`, `mathutils`, `gpu`.
-- Entradas e saídas são valores: `int`, `float`, `str`, `Path`, tuplas, `Enum`, `@dataclass(frozen=True)`.
-- Funções puras: mesmo argumento, mesmo resultado; sem I/O, sem relógio, sem aleatório (se precisar, receba por parâmetro).
-- Validação na fronteira do núcleo, com `ValueError` e mensagem que mostra o valor recebido.
-- `core/contract.py` existe em toda etapa e declara as chaves do contrato entre etapas (ver `etapas.md`).
-- Vetores são `tuple[float, float, float]` com alias de tipo (`Vector3`); o service converte para `mathutils` se precisar.
+- Standard library only. **Never** `bpy`, `bmesh`, `mathutils`, `gpu`.
+- Inputs and outputs are values: `int`, `float`, `str`, `Path`, tuples, `Enum`, `@dataclass(frozen=True)`.
+- Pure functions: same arguments, same result; no I/O, no clock, no randomness (if needed, take it as a parameter).
+- Validation at the core boundary, with `ValueError` and a message that shows the received value.
+- `core/contract.py` exists in every stage and declares the keys of the contract between stages (see `stages.md`).
+- Vectors are `tuple[float, float, float]` behind a type alias (`Vector3`); the service converts to `mathutils` if needed.
 
-## Exemplo canônico
+## Canonical example
 
 `addons/wf_reference/core/framing.py`:
 
@@ -42,14 +42,14 @@ def place(pixels: PixelSize, target_height: float, view: View) -> Placement:
     )
 ```
 
-## Proibições
+## Prohibited
 
-- Importar qualquer módulo do Blender ou de `services/`, `operators/`, `ui/`.
-- Classe com estado mutável quando uma função resolve.
-- Mensagem para o usuário final (isso é do operator).
+- Importing any Blender module or anything from `services/`, `operators/`, `ui/`.
+- A class with mutable state when a function would do.
+- Messages for the end user (that belongs to the operator).
 
 ## Checklist
 
-- [ ] Zero import do Blender
-- [ ] Cada função pública com teste do caminho feliz e de cada erro
-- [ ] Dataclasses de valor congeladas
+- [ ] Zero Blender imports
+- [ ] Every public function tested on the happy path and on each error
+- [ ] Value dataclasses are frozen

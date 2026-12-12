@@ -4,40 +4,40 @@ paths:
   - "addons/*/preferences.py"
 ---
 
-# Regra: Properties e Preferences
+# Rule: Properties and Preferences
 
 | | |
 |---|---|
-| **Onde** | `addons/wf_<etapa>/properties.py` (configuração por cena) e `preferences.py` (por usuário, se existir) |
-| **Classe** | `WF_<ETAPA>_PG_<nome>` para `PropertyGroup`; `WF_<ETAPA>_AP_preferences` para `AddonPreferences` |
-| **Registro** | `Scene.wf_<etapa> = PointerProperty(type=...)` |
+| **Where** | `addons/wf_<stage>/properties.py` (per-scene configuration) and `preferences.py` (per user, if it exists) |
+| **Class** | `WF_<STAGE>_PG_<name>` for a `PropertyGroup`; `WF_<STAGE>_AP_preferences` for `AddonPreferences` |
+| **Registration** | `Scene.wf_<stage> = PointerProperty(type=...)` |
 
-## Responsabilidade
+## Responsibility
 
-Declarar tudo que o usuário ajusta. É a "Definition" da etapa: o dado mora aqui, a regra mora no `core/`.
+Declaring everything the user can tweak. It is the stage's data: the data lives here, the rules live in `core/`.
 
-## Padrão obrigatório
+## Required standard
 
-- Uma `PointerProperty` por etapa na `Scene`, chamada `wf_<etapa>`. A configuração viaja com o `.blend`.
-- Toda propriedade tem `name`, `description`, `default` e limites (`min`, `max`, `soft_max`) quando numérica.
-- Use `subtype` e `unit` corretos (`"FACTOR"`, `"DISTANCE"`, `unit="LENGTH"`) para a UI exibir certo.
-- Enum: itens gerados a partir de um `Enum` do `core/` (valor estável em `UPPER_SNAKE`), nunca string solta duplicada.
-- Preferência que vale para todos os arquivos do usuário (caminho de ferramenta externa, por exemplo) vai em `AddonPreferences` com `bl_idname = __package__`. Só crie quando houver uma.
-- Callback `update=` só para refletir mudança visual simples; nunca regra pesada.
-- O `register` deste arquivo registra as classes e depois atribui a `PointerProperty`; o `unregister` faz `del` antes de desregistrar.
+- One `PointerProperty` per stage on `Scene`, named `wf_<stage>`. The configuration travels with the `.blend`.
+- Every property has `name`, `description`, `default` and limits (`min`, `max`, `soft_max`) when numeric.
+- Use the right `subtype` and `unit` (`"FACTOR"`, `"DISTANCE"`, `unit="LENGTH"`) so the UI displays it correctly.
+- Enums: items are generated from an `Enum` in `core/` (stable values in `UPPER_SNAKE`), never loose duplicated strings.
+- A preference that applies to all of the user's files (a path to an external tool, for example) goes in `AddonPreferences` with `bl_idname = __package__`. Only create it when one exists.
+- `update=` callbacks only to reflect simple visual changes; never heavy rules.
+- This file's `register` registers the classes and then assigns the `PointerProperty`; `unregister` runs `del` before unregistering.
 
-## Exemplo canônico
+## Canonical example
 
 `addons/wf_reference/properties.py`.
 
-## Proibições
+## Prohibited
 
-- Número mágico no operator ou no service que o usuário poderia querer ajustar: vira propriedade.
-- Propriedade em `bpy.types.Object` ou `bpy.types.Scene` sem prefixo `wf_<etapa>`.
-- Guardar datablock em `StringProperty` com nome: use `PointerProperty(type=bpy.types.Object)`.
+- Magic numbers in the operator or service that the user might want to tweak: they become properties.
+- Properties on `bpy.types.Object` or `bpy.types.Scene` without the `wf_<stage>` prefix.
+- Storing a datablock as a name in a `StringProperty`: use `PointerProperty(type=bpy.types.Object)`.
 
 ## Checklist
 
-- [ ] `description` e limites em toda propriedade
-- [ ] Enum ligado ao `Enum` do núcleo
-- [ ] `del` da `PointerProperty` no `unregister`
+- [ ] `description` and limits on every property
+- [ ] Enum tied to the core `Enum`
+- [ ] `del` of the `PointerProperty` in `unregister`

@@ -1,21 +1,21 @@
 ---
-description: Desenvolve uma feature pelo fluxo TDD (teste vermelho → verde → refatora)
-argument-hint: "<descrição da feature>"
+description: Builds a feature through the TDD flow (red test → green → refactor)
+argument-hint: "<feature description>"
 ---
 
-Desenvolva pelo fluxo TDD: **$ARGUMENTS**
+Build through the TDD flow: **$ARGUMENTS**
 
-1. **Identifique a etapa alvo** (`addons/wf_<etapa>/`). Etapa nova: `/nova-etapa` antes.
-2. **Separe a regra do Blender.** O que dá para calcular com valores vai para `core/` (teste sem cena). O que mexe em datablock vai para `services/` e é exercitado pelo operator (teste `pytest.mark.blender`). Configuração do usuário vira propriedade em `properties.py`.
-3. **Escreva UM teste que falha** descrevendo o próximo comportamento (`.claude/rules/testes.md`).
-4. **Confirme o vermelho** pelo motivo certo: `uv run pytest tests/wf_<etapa>/test_<arquivo>.py -q`. Erro de import ou de digitação não conta como vermelho.
-5. **Implementação mínima** que faz o teste passar.
-6. **Confirme o verde** com a mesma execução.
-7. **Refatore** no verde: nomes, duplicação, função grande, regra na camada errada.
-8. **Repita** do passo 3 até a feature completa.
-9. Ao final: `uv run ruff check . && uv run ruff format --check . && uv run pytest`.
+1. **Identify the target stage** (`addons/wf_<stage>/`). New stage: run `/new-stage` first.
+2. **Separate the rule from Blender.** Whatever can be computed from values goes to `core/` (test without a scene). Whatever touches datablocks goes to `services/` and is exercised through the operator (`pytest.mark.blender` test). User configuration becomes a property in `properties.py`.
+3. **Write ONE failing test** describing the next behavior (`.claude/rules/tests.md`).
+4. **Confirm red** for the right reason: `uv run pytest tests/wf_<stage>/test_<file>.py -q`. Import errors or typos do not count as red.
+5. **Minimal implementation** that makes the test pass.
+6. **Confirm green** with the same run.
+7. **Refactor** while green: names, duplication, large functions, rules in the wrong layer.
+8. **Repeat** from step 3 until the feature is complete.
+9. At the end: `uv run ruff check . && uv run ruff format --check . && uv run pytest`.
 
-Regras:
-- Um comportamento por ciclo. Não escreva cinco testes de uma vez.
-- Núcleo antes de borda: o teste puro vem antes do teste com cena.
-- Descobriu design ruim no meio: pare, refatore no verde, continue.
+Rules:
+- One behavior per cycle. Do not write five tests at once.
+- Core before edges: the pure test comes before the scene test.
+- Found a bad design midway: stop, refactor while green, continue.

@@ -1,17 +1,17 @@
 ---
-description: Revisa o diff atual contra as regras do repositório
+description: Reviews the current diff against the repository rules
 ---
 
-Revise as mudanças atuais (`git diff main...HEAD` mais o que não foi commitado).
+Review the current changes (`git diff main...HEAD` plus anything uncommitted).
 
-1. Rode `/rodar-testes`.
-2. Chame o subagente `architecture-guard` sobre o diff.
-3. Para cada arquivo tocado, confira o checklist da regra do tipo em `.claude/rules/`.
-4. Confira os itens que o lint não pega:
-   - teste novo para cada comportamento novo, visto vermelho antes;
-   - nenhum comentário que repete o código, nenhuma docstring decorativa;
-   - nomes inteiros e em inglês;
-   - docs (`README.md`, `docs/pipeline.md`, ADR) atualizadas se o comportamento ou o contrato mudou;
-   - `version` do manifest coerente com a mudança.
+1. Run `/run-tests`.
+2. Call the `architecture-guard` subagent on the diff.
+3. For each touched file, go through the checklist of its rule in `.claude/rules/`.
+4. Check what lint does not catch:
+   - a new test for each new behavior, seen red first;
+   - no comments repeating the code, no decorative docstrings;
+   - full names, everything in English;
+   - docs (`README.md` and `README.pt-BR.md` together, `docs/pipeline.md`, ADRs) updated if behavior or the contract changed;
+   - manifest `version` consistent with the change.
 
-Formato: lista de achados com arquivo e linha, severidade (bloqueia / melhorar / observação) e sugestão. Feche com veredito: pronto para PR ou precisa de correção. Não altere código.
+Format: a list of findings with file and line, severity (blocking / improve / note) and a suggestion. Close with a verdict: ready for PR or needs fixes. Do not change code.

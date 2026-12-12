@@ -1,41 +1,41 @@
-# Pipeline e contrato entre etapas
+# Pipeline and contract between stages
 
-O objetivo da coleção é levar uma **imagem** até um **asset pronto para engine**. Cada etapa é uma extensão independente; o usuário instala só as que precisa.
+The goal of the collection is to take an **image** to an **engine-ready asset**. Each stage is an independent extension; users install only the ones they need.
 
-## Etapas
+## Stages
 
-| # | Extensão | Recebe | Entrega | Status |
+| # | Extension | Receives | Delivers | Status |
 |---|---|---|---|---|
-| 1 | `wf_reference` | Arquivo de imagem | Empty de imagem dimensionado, na coleção `WF Reference` | Implementada |
-| 2 | Geração / modelagem | Referência da etapa 1 | Malha base | Plano |
-| 3 | Limpeza e retopologia | Malha base | Malha otimizada | Plano |
-| 4 | UV e texturas | Malha otimizada | Malha com UV e materiais | Plano |
-| 5 | Exportação | Malha final | Arquivo para a engine | Plano (engine a definir) |
+| 1 | `wf_reference` | Image file | Sized image empty in the `WF Reference` collection | Implemented |
+| 2 | Generation / modeling | Reference from stage 1 | Base mesh | Planned |
+| 3 | Cleanup and retopology | Base mesh | Optimized mesh | Planned |
+| 4 | UV and textures | Optimized mesh | Mesh with UVs and materials | Planned |
+| 5 | Export | Final mesh | File for the engine | Planned (engine to be defined) |
 
-Nomes, ordem e entregas das etapas 2 a 5 são o plano inicial e podem mudar. Ao implementar uma etapa, atualize esta tabela com o id `wf_<etapa>` e o status.
+Names, order and deliverables of stages 2 to 5 are the initial plan and may change. When a stage is implemented, update this table with its `wf_<stage>` id and status.
 
-## Contrato
+## Contract
 
-As etapas não importam umas às outras. Elas se encontram dentro do `.blend` por estas regras:
+Stages do not import each other. They meet inside the `.blend` through these rules:
 
-| Regra | Valor | Onde está no código |
+| Rule | Value | Where it lives in the code |
 |---|---|---|
-| Marca de etapa em todo objeto produzido | `obj["wf_stage"] = "<etapa>"` | `core/contract.py` → `STAGE_KEY`, `STAGE` |
-| Imagem de origem, quando existe | `obj["wf_source_image"] = <caminho>` | `core/contract.py` → `SOURCE_IMAGE_KEY` |
-| Coleção de saída | `WF <Etapa>` (ex.: `WF Reference`) | `core/contract.py` → `COLLECTION_NAME` |
+| Stage mark on every object produced | `obj["wf_stage"] = "<stage>"` | `core/contract.py` → `STAGE_KEY`, `STAGE` |
+| Source image, when there is one | `obj["wf_source_image"] = <path>` | `core/contract.py` → `SOURCE_IMAGE_KEY` |
+| Output collection | `WF <Stage>` (e.g. `WF Reference`) | `core/contract.py` → `COLLECTION_NAME` |
 
-Como uma etapa encontra a entrada:
+How a stage finds its input:
 
-1. Procura objetos com `wf_stage` igual ao da etapa anterior.
-2. Se o usuário tem objetos selecionados, usa a seleção filtrada pela marca; senão, todos os marcados.
-3. Nunca depende do nome do objeto, que o usuário pode renomear.
+1. It looks for objects whose `wf_stage` matches the previous stage.
+2. If the user has objects selected, it uses the selection filtered by the mark; otherwise, every marked object.
+3. It never relies on object names, which the user may change.
 
-Uma etapa **pode** aceitar objetos sem marca (modelo feito à mão, por exemplo), desde que trate isso como entrada válida e teste o caso.
+A stage **may** accept unmarked objects (a hand-made model, for example), as long as it treats that as valid input and tests the case.
 
-## Mudando o contrato
+## Changing the contract
 
-Chave nova ou valor diferente quebra quem já usa o arquivo. Exige:
+A new key or a different value breaks anyone already using the file. It requires:
 
-1. ADR em `docs/decisions/`.
-2. Atualização desta página e de `tests/test_contract.py`.
-3. Major no `version` de todas as etapas afetadas.
+1. An ADR in `docs/decisions/`.
+2. Updating this page and `tests/test_contract.py`.
+3. A major `version` bump in every affected stage.

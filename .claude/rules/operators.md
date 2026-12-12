@@ -3,49 +3,49 @@ paths:
   - "addons/*/operators/**/*.py"
 ---
 
-# Regra: Operators
+# Rule: Operators
 
 | | |
 |---|---|
-| **Onde** | `addons/wf_<etapa>/operators/<acao>.py`, um operator por arquivo |
-| **Classe** | `WF_<ETAPA>_OT_<acao>` (ex.: `WF_REFERENCE_OT_import_image`) |
-| **bl_idname** | `wf_<etapa>.<acao>` em `snake_case` (ex.: `wf_reference.import_image`) |
-| **Teste** | integração com `pytest.mark.blender`, chamando `bpy.ops.wf_<etapa>.<acao>(...)`. **Obrigatório** |
+| **Where** | `addons/wf_<stage>/operators/<action>.py`, one operator per file |
+| **Class** | `WF_<STAGE>_OT_<action>` (e.g. `WF_REFERENCE_OT_import_image`) |
+| **bl_idname** | `wf_<stage>.<action>` in `snake_case` (e.g. `wf_reference.import_image`) |
+| **Test** | integration with `pytest.mark.blender`, calling `bpy.ops.wf_<stage>.<action>(...)`. **Required** |
 
-## Responsabilidade
+## Responsibility
 
-O operator é o **Command** do Blender: a ação que o usuário dispara por botão, menu, atalho ou busca. Ele é fino: lê o contexto, valida a entrada, chama o núcleo e os services, ajusta seleção e reporta. Mais de ~30 linhas em `execute` é sinal de regra no lugar errado.
+An operator is Blender's **Command**: the action the user triggers from a button, menu, shortcut or search. It is thin: it reads the context, validates input, calls the core and services, adjusts the selection and reports. More than ~30 lines in `execute` is a sign that rules are in the wrong place.
 
-## Padrão obrigatório
+## Required standard
 
-- `bl_label` curto em Title Case; `bl_description` sempre preenchido (vira tooltip).
-- `bl_options = {"REGISTER", "UNDO"}` para todo operator que altera dados. Sem `UNDO` só se não toca no `.blend`.
-- `poll` declara quando a ação faz sentido (modo, tipo do objeto ativo). Nunca levante exceção no `poll`.
-- `execute` segue sempre a mesma ordem:
-  1. ler entrada (propriedades do operator e do `context.scene.wf_<etapa>`);
-  2. validar com o `core/` e, se inválido, `self.report({"ERROR"}, ...)` e `return {"CANCELLED"}`;
-  3. chamar services, capturando só os erros esperados (`RuntimeError` do Blender) e reportando;
-  4. ajustar seleção e objeto ativo;
-  5. `self.report({"INFO"}, ...)` e `return {"FINISHED"}`.
-- Arquivo do disco: herde `ImportHelper`/`ExportHelper` de `bpy_extras.io_utils` e declare `filter_glob` oculto.
-- Propriedades do operator são para ajustes da execução (aparecem no painel Redo). Configuração persistente da etapa mora em `properties.py`.
-- Mensagens de `report` em inglês, frase curta, com o dado relevante.
-- `operators/__init__.py` expõe a tupla `classes` e `register, unregister = bpy.utils.register_classes_factory(classes)`.
+- Short `bl_label` in Title Case; `bl_description` always filled in (it becomes the tooltip).
+- `bl_options = {"REGISTER", "UNDO"}` for every operator that changes data. Leave out `UNDO` only if it does not touch the `.blend`.
+- `poll` states when the action makes sense (mode, type of the active object). Never raise in `poll`.
+- `execute` always follows the same order:
+  1. read input (operator properties and `context.scene.wf_<stage>`);
+  2. validate with `core/`; if invalid, `self.report({"ERROR"}, ...)` and `return {"CANCELLED"}`;
+  3. call services, catching only the expected errors (Blender's `RuntimeError`) and reporting them;
+  4. adjust selection and the active object;
+  5. `self.report({"INFO"}, ...)` and `return {"FINISHED"}`.
+- Files on disk: inherit `ImportHelper`/`ExportHelper` from `bpy_extras.io_utils` and declare a hidden `filter_glob`.
+- Operator properties are per-execution tweaks (they show in the Redo panel). Persistent stage configuration lives in `properties.py`.
+- `report` messages are short English sentences that include the relevant data.
+- `operators/__init__.py` exposes the `classes` tuple and `register, unregister = bpy.utils.register_classes_factory(classes)`.
 
-## Exemplo canônico
+## Canonical example
 
 `addons/wf_reference/operators/import_image.py`.
 
-## Proibições
+## Prohibited
 
-- Laço sobre vértices, cálculo ou criação de datablock dentro do operator (vai para service/core).
-- `bpy.ops` chamando outro operator da própria etapa para reaproveitar lógica: reaproveite o service.
-- `print`, `traceback` para o usuário, ou exceção vazando de `execute`.
-- `modal` sem forma clara de cancelar (Esc/botão direito) e sem limpar handlers ao sair.
+- Loops over vertices, calculations or datablock creation inside the operator (they go to service/core).
+- Calling another operator of the same stage through `bpy.ops` to reuse logic: reuse the service.
+- `print`, tracebacks shown to the user, or exceptions leaking out of `execute`.
+- A `modal` operator without a clear way to cancel (Esc/right click) and without cleaning up handlers on exit.
 
 ## Checklist
 
-- [ ] `bl_idname`, `bl_label`, `bl_description` e `bl_options` corretos
-- [ ] `poll` coerente e testado quando restritivo
-- [ ] Caminho de erro retorna `CANCELLED` e não deixa lixo no arquivo (testado)
-- [ ] Undo funciona: a ação inteira desfaz com um Ctrl+Z
+- [ ] Correct `bl_idname`, `bl_label`, `bl_description` and `bl_options`
+- [ ] Sensible `poll`, tested when restrictive
+- [ ] Error paths return `CANCELLED` and leave no garbage in the file (tested)
+- [ ] Undo works: the whole action is undone with one Ctrl+Z

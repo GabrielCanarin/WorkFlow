@@ -1,59 +1,59 @@
-# Regras por tipo de arquivo
+# Rules per file type
 
-Uma regra por tipo de arquivo do repositório. Cada uma diz **onde o arquivo vive, como se chama, o que deve conter, o que nunca pode conter** e o checklist antes de considerá-lo pronto. As regras com `paths` no frontmatter carregam sozinhas quando um arquivo daquele tipo é tocado; na dúvida, leia aqui.
+One rule per file type in the repository. Each one states **where the file lives, what it is called, what it must contain, what it must never contain** and the checklist before it is done. Rules with `paths` in their frontmatter load automatically when a file of that type is touched; when in doubt, read them here.
 
-**Leia a regra do tipo antes de criar ou alterar um arquivo daquele tipo.** Não é sugestão: é o padrão de escrita do repositório.
+**Read the rule for a file type before creating or changing a file of that type.** It is not a suggestion: it is the repository's writing standard.
 
-## Add-on (`addons/wf_<etapa>/`)
+## Add-on (`addons/wf_<stage>/`)
 
-| Regra | Arquivo | Camada |
+| Rule | File | Layer |
 |---|---|---|
-| `python.md` | todo `*.py` | estilo, nomes, tipos, comentários, imports |
-| `core.md` | `core/*.py` | regra pura, sem Blender |
-| `services.md` | `services/*.py` | operações sobre datablocks pela API de dados |
-| `operators.md` | `operators/*.py` | ação do usuário: contexto → service → report |
-| `ui.md` | `ui/*.py` | painéis e menus, só desenho |
-| `properties.md` | `properties.py`, `preferences.py` | configuração declarada |
-| `registro.md` | `__init__.py` | register/unregister |
-| `manifest.md` | `blender_manifest.toml` | identidade, versão, permissões |
-| `performance.md` | `services/*.py`, `core/*.py` | malha grande, loops, numpy |
-| `etapas.md` | `addons/**` | anatomia de uma etapa e contrato entre etapas |
+| `python.md` | every `*.py` | style, naming, types, comments, imports |
+| `core.md` | `core/*.py` | pure rules, no Blender |
+| `services.md` | `services/*.py` | datablock operations through the data API |
+| `operators.md` | `operators/*.py` | user action: context → service → report |
+| `ui.md` | `ui/*.py` | panels and menus, drawing only |
+| `properties.md` | `properties.py`, `preferences.py` | declared configuration |
+| `registration.md` | `__init__.py` | register/unregister |
+| `manifest.md` | `blender_manifest.toml` | identity, version, permissions |
+| `performance.md` | `services/*.py`, `core/*.py` | large meshes, loops, numpy |
+| `stages.md` | `addons/**` | anatomy of a stage and the contract between stages |
 
-## Apoio
+## Support
 
-| Regra | Arquivo |
+| Rule | File |
 |---|---|
-| `testes.md` | `tests/**/*.py` |
+| `tests.md` | `tests/**/*.py` |
 | `scripts.md` | `scripts/*.py` |
 | `markdown-docs.md` | `**/*.md` |
 
-## Cabeçalho de arquivo
+## File header
 
-Uma a três linhas de comentário no topo dizendo **o que o arquivo é e para que serve**, quando o nome não conta a história toda. Exemplo vivo: `addons/wf_reference/services/reference.py`.
+One to three comment lines at the top saying **what the file is and what it is for**, when the name does not tell the whole story. Living example: `addons/wf_reference/services/reference.py`.
 
 ```python
 # Creates the reference empty from an image using only the data API, never bpy.context or bpy.ops.
 ```
 
-| | Tipos |
+| | Types |
 |---|---|
-| **Obrigatório** | service, script, módulo de `core/` com cálculo não óbvio |
-| **Dispensável** | operator, panel, property group, `__init__.py` e teste de nome óbvio |
+| **Required** | services, scripts, `core/` modules with non-obvious math |
+| **Optional** | operators, panels, property groups, `__init__.py` and tests with obvious names |
 
-Fora o cabeçalho e o comentário de **porquê** (workaround de bug do Blender com link, decisão contraintuitiva), **não se escreve comentário**. Docstring também não: o nome da função, os tipos e o teste dizem o que ela faz. A descrição que o usuário vê fica em `bl_description` e no `description=` das propriedades.
+Apart from the header and the **why** comment (a Blender bug workaround with a link, a counterintuitive decision), **no comments are written**. No docstrings either: the function name, its types and its test say what it does. The text users see goes in `bl_description` and in the properties' `description=`.
 
-## Checklist universal
+## Universal checklist
 
-Vale para todo arquivo. O checklist de cada regra acrescenta só o específico.
+Applies to every file. Each rule's checklist only adds what is specific to it.
 
-- [ ] Teste escrito antes e visto falhando pela asserção, não por erro de import
-- [ ] Dependências na direção `ui → operators → services → core`; `core/` sem Blender
-- [ ] Imports relativos dentro do add-on; nenhum import de outro `wf_*`
-- [ ] Cabeçalho onde a tabela exige; nenhum comentário repetindo o código; nenhum código comentado
-- [ ] Solução mais simples para o problema de hoje, sem abstração especulativa nem código morto
-- [ ] Nomes em inglês, no padrão de prefixo `wf_<etapa>` / `WF_<ETAPA>_`
-- [ ] `uv run ruff check .`, `uv run ruff format --check .` e `uv run pytest` verdes
+- [ ] Test written first and seen failing on the assertion, not on an import error
+- [ ] Dependencies follow `ui → operators → services → core`; `core/` has no Blender
+- [ ] Relative imports inside the add-on; no import from another `wf_*`
+- [ ] Header where the table requires it; no comment repeating the code; no commented-out code
+- [ ] Simplest solution for today's problem, without speculative abstraction or dead code
+- [ ] Everything in English, following the `wf_<stage>` / `WF_<STAGE>_` prefixes
+- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest` green
 
-## Criar uma regra nova
+## Creating a new rule
 
-Tipo de arquivo novo precisa de regra antes de virar padrão. Copie o formato de qualquer regra desta pasta (frontmatter `paths`, Padrão obrigatório, Exemplo canônico, Proibições, Checklist) e adicione a linha na tabela acima.
+A new file type needs a rule before it becomes a de facto standard. Copy the format of any rule in this folder (`paths` frontmatter, Required standard, Canonical example, Prohibited, Checklist) and add the row to the table above.

@@ -1,15 +1,15 @@
 ---
-description: Cria branch a partir da main, commita e abre o pull request
-argument-hint: "<NomeDaBranch> [mensagem do commit]"
+description: Creates a branch from main, commits and opens the pull request
+argument-hint: "<BranchName> [commit message]"
 ---
 
-Argumentos: **$ARGUMENTS**. O primeiro é o nome da branch em inglês, PascalCase. O resto, se houver, é a mensagem do commit. Sem nome: pergunte, não invente.
+Arguments: **$ARGUMENTS**. The first one is the branch name in English, PascalCase. The rest, if any, is the commit message. No name: ask, do not invent one.
 
-1. **Diagnóstico**: `git status`, `git branch --show-current`, `git diff --stat`. Nada modificado: pare e avise.
-2. **Verificação**: `/rodar-testes`. Falhou: pare e mostre. Confira que nenhum segredo, `.blend` ou binário entrou no diff.
-3. **Branch**: a partir da `main` atualizada (`git checkout main && git pull`), crie `DDMM-NomeEmIngles` com a data do sistema (`date +%d%m`, ou `Get-Date -Format "ddMM"` no PowerShell). Já existe: sufixe `-2`.
-4. **Commit**: Conventional Commits em inglês, imperativo, minúsculo, sem ponto final. Escopo = etapa ou área: `feat(wf_reference): add side view placement`, `docs(rules): clarify service boundaries`.
-5. **PR**: `git push -u origin <branch>` e abra o PR para `main` com resumo do que mudou e como foi testado.
-6. **Merge** só quando o usuário mandar, com squash.
+1. **Diagnose**: `git status`, `git branch --show-current`, `git diff --stat`. Nothing changed: stop and say so.
+2. **Verify**: `/run-tests`. If it fails, stop and show it. Make sure no secret, `.blend` or binary is in the diff.
+3. **Branch**: from an up-to-date `main` (`git checkout main && git pull`), create `DDMM-BranchName` using the system date (`date +%d%m`, or `Get-Date -Format "ddMM"` in PowerShell). If it exists, add a `-2` suffix.
+4. **Commit**: Conventional Commits, imperative, lowercase, no trailing period. Scope = stage or area: `feat(wf_reference): add side view placement`, `docs(rules): clarify service boundaries`.
+5. **PR**: `git push -u origin <branch>` and open the PR against `main` with a summary of what changed and how it was tested.
+6. **Merge** only when the user says so, with squash.
 
-Não faça: commit direto na `main`, `push --force`, `reset --hard`, `branch -D`, resolver conflito sozinho, commitar com a suíte vermelha.
+Do not: commit directly to `main`, `push --force`, `reset --hard`, `branch -D`, resolve conflicts on your own, or commit with a red suite.

@@ -1,10 +1,11 @@
-# Decisões de arquitetura (ADRs)
+# Architecture decision records (ADRs)
 
-Toda decisão que muda a estrutura, uma ferramenta ou o contrato entre etapas vira um ADR aqui. Copie `0000-template.md`, numere em sequência e nunca reescreva um ADR aceito: crie outro que o substitui.
+Every decision that changes the structure, a tool or the contract between stages becomes an ADR here. Copy `0000-template.md`, number it in sequence and never rewrite an accepted ADR: create a new one that supersedes it.
 
-| ADR | Decisão | Status |
+| ADR | Decision | Status |
 |---|---|---|
-| `0001-uma-extensao-por-etapa.md` | Cada etapa é uma extensão independente | Aceito |
-| `0002-camadas-dentro-da-etapa.md` | Camadas core, services, operators, ui | Aceito |
-| `0003-bpy-do-pypi-para-testes.md` | Testes e build com o `bpy` do PyPI, pytest e ruff | Aceito |
-| `0004-blender-5-2-lts-como-minimo.md` | Blender 5.2 LTS como versão mínima | Aceito |
+| `0001-one-extension-per-stage.md` | Each stage is an independent extension | Accepted |
+| `0002-layers-within-a-stage.md` | core, services, operators and ui layers | Accepted |
+| `0003-bpy-from-pypi-for-tests.md` | Tests and builds with `bpy` from PyPI, pytest and ruff | Accepted |
+| `0004-blender-5-2-lts-minimum.md` | Blender 5.2 LTS as the minimum version | Accepted |
+| `0005-english-for-code-and-docs.md` | Code and documentation in English, README also in Portuguese | Accepted |

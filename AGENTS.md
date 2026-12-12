@@ -1,10 +1,10 @@
 # AGENTS.md
 
-As instruções para assistentes de IA deste repositório estão em `CLAUDE.md`. Leia-o primeiro e siga as regras por tipo de arquivo em `.claude/rules/`.
+Instructions for AI assistants in this repository live in `CLAUDE.md`. Read it first and follow the per-file-type rules in `.claude/rules/`.
 
-Resumo para quem não carrega o `CLAUDE.md` automaticamente:
+Summary for tools that do not load `CLAUDE.md` automatically:
 
-- Um add-on do Blender por etapa em `addons/wf_<etapa>/`; etapas não importam umas às outras.
-- Camadas: `ui → operators → services → core`; `core/` sem `bpy`.
+- One Blender add-on per stage in `addons/wf_<stage>/`; stages never import each other.
+- Layers: `ui → operators → services → core`; `core/` has no `bpy`.
 - Test-first: `uv run pytest`; lint: `uv run ruff check . && uv run ruff format --check .`.
-- Código em inglês, documentação em PT-BR, sem comentários que repetem o código.
+- Code and documentation in English (only `README.pt-BR.md` is in Portuguese); no comments that repeat the code.

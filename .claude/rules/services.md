@@ -3,31 +3,31 @@ paths:
   - "addons/*/services/**/*.py"
 ---
 
-# Regra: Services (API de dados do Blender)
+# Rule: Services (Blender data API)
 
 | | |
 |---|---|
-| **Onde** | `addons/wf_<etapa>/services/` |
-| **Nome** | o assunto que manipula: `reference.py`, `mesh_cleanup.py` |
-| **Teste** | `tests/wf_<etapa>/test_<caso>.py` com `pytest.mark.blender`, via operator ou chamando o service. **Obrigatório** |
-| **Cabeçalho** | obrigatório |
+| **Where** | `addons/wf_<stage>/services/` |
+| **Name** | the subject it handles: `reference.py`, `mesh_cleanup.py` |
+| **Test** | `tests/wf_<stage>/test_<case>.py` with `pytest.mark.blender`, through the operator or calling the service. **Required** |
+| **Header** | required |
 
-## Responsabilidade
+## Responsibility
 
-Fazer o trabalho no arquivo `.blend`: criar, ler e alterar datablocks. É o **adapter** entre o núcleo e o Blender: converte datablock em valor para o `core/`, e aplica o resultado do `core/` de volta nos datablocks.
+Doing the work in the `.blend` file: creating, reading and changing datablocks. It is the **adapter** between the core and Blender: it turns datablocks into values for `core/` and applies the result from `core/` back onto datablocks.
 
-## Padrão obrigatório
+## Required standard
 
-- Recebe **tudo por parâmetro**: `scene`, `collection`, `obj`, `mesh`, `image`. Nunca busca em `bpy.context`.
-- Usa a API de dados: `bpy.data.*.new/load/remove`, propriedades do datablock, `bmesh`, `foreach_get/foreach_set`.
-- **Nunca `bpy.ops`**: depende de contexto, de modo e de área, é lento em loop e quebra em background. Se só existir como operador, isole numa função `_with_override` com comentário de porquê e teste.
-- Funções curtas com verbo: `load_image`, `ensure_collection`, `create_reference`.
-- `ensure_*` é idempotente: reaproveita o que existe, cria só o que falta.
-- Devolve o datablock criado ou alterado, para o operator selecionar e reportar.
-- Erro do Blender (`RuntimeError` ao carregar arquivo, por exemplo) sobe para o operator; o service não engole nem reporta.
-- Marca o que produziu com as chaves de `core/contract.py`.
+- Receives **everything as parameters**: `scene`, `collection`, `obj`, `mesh`, `image`. Never looks anything up in `bpy.context`.
+- Uses the data API: `bpy.data.*.new/load/remove`, datablock properties, `bmesh`, `foreach_get/foreach_set`.
+- **Never `bpy.ops`**: it depends on context, mode and area, is slow in loops and breaks in background mode. If something only exists as an operator, isolate it in a `_with_override` function with a why comment and a test.
+- Short functions named with verbs: `load_image`, `ensure_collection`, `create_reference`.
+- `ensure_*` is idempotent: it reuses what exists and only creates what is missing.
+- Returns the created or changed datablock so the operator can select it and report.
+- Blender errors (`RuntimeError` when loading a file, for example) bubble up to the operator; the service neither swallows nor reports them.
+- Marks what it produced with the keys from `core/contract.py`.
 
-## Exemplo canônico
+## Canonical example
 
 `addons/wf_reference/services/reference.py`:
 
@@ -41,18 +41,18 @@ def ensure_collection(scene: bpy.types.Scene, name: str) -> bpy.types.Collection
     return collection
 ```
 
-## Proibições
+## Prohibited
 
 - `bpy.context`, `bpy.ops`, `self.report`, `print`.
-- Importar `operators/` ou `ui/`.
-- Regra de negócio que daria para testar sem Blender (mova para `core/`).
-- Guardar datablock em variável de módulo.
-- Apagar ou renomear datablock que a etapa não criou.
+- Importing `operators/` or `ui/`.
+- Business rules that could be tested without Blender (move them to `core/`).
+- Keeping a datablock in a module variable.
+- Deleting or renaming datablocks the stage did not create.
 
 ## Checklist
 
-- [ ] Cabeçalho dizendo o que o service faz
-- [ ] Nenhum `bpy.context` nem `bpy.ops`
-- [ ] Idempotente onde o nome promete (`ensure_*`)
-- [ ] Saída marcada com o contrato da etapa
-- [ ] Malha grande: ver `performance.md`
+- [ ] Header saying what the service does
+- [ ] No `bpy.context` and no `bpy.ops`
+- [ ] Idempotent wherever the name promises it (`ensure_*`)
+- [ ] Output marked with the stage contract
+- [ ] Large meshes: see `performance.md`
