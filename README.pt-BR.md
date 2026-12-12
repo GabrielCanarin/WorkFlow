@@ -60,7 +60,7 @@ Guia completo (em inglês): `docs/guides/getting-started.md`.
 
 ## Desenvolvendo com IA
 
-O `CLAUDE.md` orienta o assistente; as regras em `.claude/rules/` carregam sozinhas por tipo de arquivo.
+O `CLAUDE.md` orienta o assistente; as regras em `.claude/rules/` carregam sozinhas por tipo de arquivo. O projeto também habilita o plugin [Superpowers](https://github.com/obra/superpowers) (brainstorming, planos, TDD, depuração sistemática e code review); o Claude Code oferece a instalação quando você confia na pasta.
 
 | Comando | Faz |
 |---|---|
