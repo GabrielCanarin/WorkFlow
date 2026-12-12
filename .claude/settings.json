@@ -38,5 +38,8 @@
       "Bash(git branch -D:*)",
       "Bash(rm -rf:*)"
     ]
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true
   }
 }
