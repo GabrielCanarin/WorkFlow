@@ -60,7 +60,7 @@ Full guide: `docs/guides/getting-started.md`.
 
 ## Developing with AI
 
-`CLAUDE.md` guides the assistant; the rules in `.claude/rules/` load automatically per file type.
+`CLAUDE.md` guides the assistant; the rules in `.claude/rules/` load automatically per file type. The project also enables the [Superpowers](https://github.com/obra/superpowers) plugin (brainstorming, plans, TDD, systematic debugging and code review); Claude Code offers to install it when you trust the folder.
 
 | Command | What it does |
 |---|---|
