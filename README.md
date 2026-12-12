@@ -32,4 +32,4 @@ O projeto é aberto: qualquer pessoa pode fazer fork, modificar e enviar melhori
 
 Este projeto é distribuído sob a **GNU General Public License v3.0 ou posterior (GPL-3.0-or-later)**. Veja o arquivo [LICENSE](LICENSE).
 
-Em resumo: qualquer pessoa pode usar, copiar, estudar, modificar e redistribuir o código, inclusive em forks, desde que as versões distribuídas continuem abertas sob a mesma licença. A GPL foi escolhida porque add-ons do Blender usam a API `bpy`, que é GPL, e por isso precisam ser compatíveis com ela.
+Em resumo: qualquer pessoa pode usar, copiar, estudar, modificar e redistribuir o código, inclusive em forks, desde que as versões distribuídas continuem abertas sob a mesma licença.
