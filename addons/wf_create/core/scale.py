@@ -3,24 +3,25 @@
 FLAT_MESH_HEIGHT = 1e-9
 
 
-def reference_height(display_size: float, aspect: float, scale_z: float) -> float:
-    if display_size <= 0 or aspect <= 0 or scale_z <= 0:
+def reference_height(display_size: float, aspect: float, height_axis: float) -> float:
+    # height_axis is the world length of the empty's local Y axis, where the image height lies.
+    if display_size <= 0 or aspect <= 0 or height_axis <= 0:
         raise ValueError(
-            "Reference display size, aspect and scale must be positive, "
-            f"got {display_size}, {aspect} and {scale_z}."
+            "Reference display size, aspect and height axis must be positive, "
+            f"got {display_size}, {aspect} and {height_axis}."
         )
     # Stage 1 widens the display size by the aspect of landscape images.
-    return display_size / max(1.0, aspect) * scale_z
+    return display_size / max(1.0, aspect) * height_axis
 
 
-def subject_fraction(top_row: int, bottom_row: int, image_height: int) -> float:
-    if top_row < 0 or bottom_row < top_row:
-        raise ValueError(f"The subject mask is empty, got rows {top_row} to {bottom_row}.")
-    if bottom_row >= image_height:
+def subject_fraction(subject_rows: int, image_height: int) -> float:
+    if subject_rows <= 0:
+        raise ValueError(f"The subject mask is empty, got {subject_rows} rows.")
+    if subject_rows > image_height:
         raise ValueError(
-            f"Subject rows must lie inside the image height {image_height}, got row {bottom_row}."
+            f"Subject rows must fit inside the image height {image_height}, got {subject_rows}."
         )
-    return (bottom_row - top_row + 1) / image_height
+    return subject_rows / image_height
 
 
 def subject_height(reference: float | None, fraction: float, typed_height: float) -> float:

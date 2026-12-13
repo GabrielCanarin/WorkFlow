@@ -28,7 +28,7 @@ from ..services.importer import (
     discard_imported,
     place_version,
 )
-from ..services.subject import mask_rows
+from ..services.subject import subject_rows
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ def _location(scene: bpy.types.Scene, reference: str | None) -> tuple[float, flo
 def _target_height(source: _Source, mask: Path) -> float:
     if source.reference_height is None:
         return subject_height(None, 1.0, source.typed_height)
-    fraction = subject_fraction(*mask_rows(mask))
+    fraction = subject_fraction(*subject_rows(mask))
     return subject_height(source.reference_height, fraction, source.typed_height)
 
 

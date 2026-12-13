@@ -1,10 +1,11 @@
 # Files and scene objects the wf_create Blender tests generate inside tmp_path.
+from collections.abc import Iterable
 from pathlib import Path
 
 import bpy
 
 
-def save_image(path: Path, width: int, height: int, white_rows: range = range(0)) -> Path:
+def save_image(path: Path, width: int, height: int, white_rows: Iterable[int] = range(0)) -> Path:
     # white_rows count from the top of the picture, as an image viewer shows it.
     image = bpy.data.images.new(path.stem, width, height)
     pixels = [0.0, 0.0, 0.0, 1.0] * (width * height)
