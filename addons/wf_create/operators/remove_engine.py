@@ -25,6 +25,9 @@ class WF_CREATE_OT_remove_engine(bpy.types.Operator):
         paths = state.engine_paths()
         # Nothing may write into the folder or hold a model open while it is deleted.
         state.stop_background()
+        if state.background_alive():
+            self.report({"ERROR"}, "Still stopping downloads, try again in a moment.")
+            return {"CANCELLED"}
         if state.session is not None:
             state.session.stop()
         state.background = None

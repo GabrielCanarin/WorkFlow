@@ -1,5 +1,6 @@
 # The two live objects of the stage: the engine process and the single background job (ADR 0007).
 import atexit
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from .core.updates import (
     stale_steps,
 )
 from .runtime.background import BackgroundDownloads
-from .runtime.engine import EngineSession
+from .runtime.engine import EngineError, EngineSession
 from .runtime.install_state import read_state, update_state
 from .runtime.jobs import Job
 
@@ -97,12 +98,22 @@ def engine_idle() -> bool:
     return session is None or session.idle()
 
 
+def free_engine_memory() -> None:
+    if session is not None and session.running():
+        with contextlib.suppress(EngineError):
+            session.free_memory()
+
+
 def online() -> bool:
     return bpy.app.online_access
 
 
 def background_running() -> bool:
     return background is not None and background.snapshot().running
+
+
+def background_alive() -> bool:
+    return background is not None and background.alive()
 
 
 def stop_background() -> None:
@@ -119,7 +130,7 @@ def _stored_profile(stored: InstallState) -> Profile | None:
 
 def prepare_background() -> bool:
     global background  # noqa: PLW0603 - the live object of ADR 0007
-    if background_running():
+    if background_running() or background_alive():
         return True
 
     background = None
@@ -141,7 +152,9 @@ def prepare_background() -> bool:
     plan = replace(plan, download=tuple(file for file in plan.download if file.id not in queued))
     if not files and not plan.download and not plan.delete_after:
         return False
-    background = BackgroundDownloads(files, paths, updates=plan, idle=engine_idle)
+    background = BackgroundDownloads(
+        files, paths, updates=plan, idle=engine_idle, unload=free_engine_memory
+    )
     return True
 
 

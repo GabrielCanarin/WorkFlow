@@ -1,7 +1,9 @@
 # Background downloads: the models left after the core install, one at a time on their own thread.
+import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 from ..core.download_queue import DownloadQueue
@@ -13,9 +15,13 @@ from .fetch import Cancelled, DownloadCancelled, Progress, download
 from .install_state import read_state, update_state
 
 Fetch = Callable[[RemoteFile, Path, Progress, Cancelled], Path]
+
 Idle = Callable[[], bool]
+Unload = Callable[[], None]
 
 _JOIN_SECONDS = 2.0
+# A stalled socket must not keep a stopped queue alive for the default minute.
+_SOCKET_TIMEOUT_SECONDS = 10.0
 _STAGED_SUFFIX = ".new"
 
 
@@ -33,14 +39,16 @@ class BackgroundDownloads:
         self,
         files: list[RemoteFile],
         paths: EnginePaths,
-        fetch: Fetch = download,
+        fetch: Fetch | None = None,
         updates: UpdatePlan = UpdatePlan(),  # noqa: B008 - frozen dataclass, safe as a default
         idle: Idle = lambda: True,
         idle_poll: float = 1.0,
+        unload: Unload = lambda: None,
     ) -> None:
         self._queue = DownloadQueue(files)
         self._paths = paths
-        self._fetch = fetch
+        self._fetch = fetch or partial(download, timeout=_SOCKET_TIMEOUT_SECONDS)
+        self._unload = unload
         self._updates = list(updates.download)
         self._obsolete = list(updates.delete_after)
         self._idle = idle
@@ -83,6 +91,11 @@ class BackgroundDownloads:
         if thread is not None and thread is not threading.current_thread():
             thread.join(_JOIN_SECONDS)
 
+    def alive(self) -> bool:
+        with self._lock:
+            thread = self._thread
+        return thread is not None and thread.is_alive()
+
     def _has_work(self) -> bool:
         return self._queue.next() is not None or bool(self._updates) or bool(self._obsolete)
 
@@ -105,6 +118,7 @@ class BackgroundDownloads:
                 self._state = replace(self._state, running=False, current=None, error=error)
 
     def _download(self, file: RemoteFile, cancel: threading.Event) -> None:
+        self._guard(cancel)
         if f"model:{file.id}" not in read_state(self._paths).done:
             with self._lock:
                 self._state = replace(self._state, current=file.id)
@@ -127,19 +141,19 @@ class BackgroundDownloads:
         if self._updates or not self._obsolete:
             return
 
-        self._wait_until_idle(cancel)
         for target in self._obsolete:
-            self._delete_owned(target)
+            self._delete_owned(target, cancel)
         self._obsolete.clear()
 
     def _replace(self, file: RemoteFile, cancel: threading.Event) -> None:
         # The new copy is fetched and verified beside the old one; only then does it take its place.
+        self._guard(cancel)
         staged = replace(file, target=file.target + _STAGED_SUFFIX)
         with self._lock:
             self._state = replace(self._state, current=file.id)
         self._fetch(staged, self._paths.root, self._progress(file), cancel.is_set)
-        self._wait_until_idle(cancel)
-        (self._paths.root / staged.target).replace(self._paths.root / file.target)
+        source, target = self._paths.root / staged.target, self._paths.root / file.target
+        self._when_free(lambda: source.replace(target), cancel)
         update_state(
             self._paths,
             lambda current: record_download(
@@ -150,19 +164,37 @@ class BackgroundDownloads:
             self._finished_bytes += file.size
             self._state = replace(self._state, done_bytes=self._finished_bytes)
 
+    def _when_free(self, action: Callable[[], object], cancel: threading.Event) -> None:
+        # The engine maps models in memory: unload them, and try again later if Windows still
+        # reports the file as open.
+        while True:
+            self._wait_until_idle(cancel)
+            self._unload()
+            try:
+                action()
+            except PermissionError:
+                cancel.wait(self._idle_poll)
+                continue
+            return
+
+    def _guard(self, cancel: threading.Event) -> None:
+        if cancel.is_set():
+            raise DownloadCancelled("Downloads stopped.")
+
     def _wait_until_idle(self, cancel: threading.Event) -> None:
         while True:
-            if cancel.is_set():
-                raise DownloadCancelled("Update paused.")
+            self._guard(cancel)
             if self._idle():
                 return
             cancel.wait(self._idle_poll)
 
-    def _delete_owned(self, target: str) -> None:
+    def _delete_owned(self, target: str, cancel: threading.Event) -> None:
         if target not in read_state(self._paths).downloaded:
             return
+        real_root = Path(os.path.realpath(self._paths.root))
         for path in owned_paths({target: ""}, self._paths.root):
-            path.unlink(missing_ok=True)
+            if Path(os.path.realpath(path.parent)).is_relative_to(real_root):
+                self._when_free(lambda path=path: path.unlink(missing_ok=True), cancel)
         update_state(self._paths, lambda current: forget_download(current, target))
 
     def _progress(self, file: RemoteFile) -> Progress:
