@@ -5,7 +5,7 @@ import functools
 import os
 import sys
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import bpy
@@ -13,6 +13,7 @@ import bpy
 from .core.download_queue import core_ready, queued_files
 from .core.engine_cli import EnginePaths, comfy_arguments
 from .core.engine_location import default_engine_root
+from .core.graphs import MeshRequest, image_to_mesh
 from .core.install_plan import (
     EngineStatus,
     InstallState,
@@ -30,8 +31,10 @@ from .core.updates import (
 )
 from .runtime import installer
 from .runtime.background import BackgroundDownloads
+from .runtime.comfy import ComfyClient
 from .runtime.engine import EngineError, EngineSession
 from .runtime.fetch import Cancelled
+from .runtime.generation import MeshResult, run_mesh
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, Report
 
@@ -178,6 +181,7 @@ _NOT_READY = {
     EngineStatus.NOT_INSTALLED: "The engine is not installed yet. Install it first.",
     EngineStatus.PARTIAL: "The engine install is not finished. Resume the install first.",
 }
+_BUSY = "Another engine task is already running."
 
 
 def _write_extra_models(paths: EnginePaths, manifest: EngineManifest) -> Path | None:
@@ -190,7 +194,7 @@ def _write_extra_models(paths: EnginePaths, manifest: EngineManifest) -> Path | 
     return paths.extra_paths_file
 
 
-def launch_engine(profile: Profile) -> str | None:
+def _prepare_engine(profile: Profile) -> str | None:
     # Returns a note for the user when reused model files vanished but the install is still whole.
     paths = engine_paths()
     dropped = installer.validate_reused(paths)
@@ -212,11 +216,17 @@ def launch_engine(profile: Profile) -> str | None:
     if status is not EngineStatus.INSTALLED:
         raise RuntimeError(_NOT_READY[status])
 
+    if session.running():
+        return note
     try:
         session.extra_models = _write_extra_models(paths, manifest)
     except OSError as error:
         raise RuntimeError(f"Could not write the model folder list: {error}") from error
+    return note
 
+
+def launch_engine(profile: Profile) -> str | None:
+    note = _prepare_engine(profile)
     engine = session
 
     def work(report: Report, cancelled: Cancelled) -> None:
@@ -224,8 +234,36 @@ def launch_engine(profile: Profile) -> str | None:
         engine.start(cancelled)
 
     if not job.start(work):
-        raise RuntimeError("Another engine task is already running.")
+        raise RuntimeError(_BUSY)
     return note
+
+
+@dataclass
+class GenerationRun:
+    # Written once by the worker before the job ends, read by the main thread after it ends.
+    result: MeshResult | None = None
+
+
+def start_generation(request: MeshRequest, image: Path, profile: Profile) -> GenerationRun:
+    if job_running():
+        raise RuntimeError(_BUSY)
+    if not image.is_file():
+        raise RuntimeError(f"The image file is missing: {image}.")
+    _prepare_engine(profile)
+    engine = session
+    graph = image_to_mesh(request)
+    output_root = engine_paths().output
+    run = GenerationRun()
+
+    def work(report: Report, cancelled: Cancelled) -> None:
+        if not engine.running():
+            report(0.0, "Starting the engine")
+        port = engine.start(cancelled)
+        run.result = run_mesh(ComfyClient(port), graph, image, output_root, report, cancelled)
+
+    if not job.start(work):
+        raise RuntimeError(_BUSY)
+    return run
 
 
 def open_session() -> None:

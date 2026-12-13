@@ -4,13 +4,14 @@ import shutil
 import bpy
 
 from .. import completion, detection, preferences, properties, state
+from ..core.engine_cli import EnginePaths
 from ..core.install_plan import BYTES_PER_GB, ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import CORE_TIERS, EngineManifest, files_for
 from ..core.profiles import Profile
 from ..core.requirements import Level, install_allowed
 from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
-from ..runtime.jobs import Report
+from ..runtime.jobs import JobState, Outcome, Report
 
 
 def _check_requirements(context: bpy.types.Context) -> None:
@@ -66,6 +67,11 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
     return manifest, profile, platform
 
 
+def _start_background_after(paths: EnginePaths, finished: JobState) -> None:
+    if finished.outcome is Outcome.DONE:
+        state.start_background(paths)
+
+
 class WF_CREATE_OT_install_engine(bpy.types.Operator):
     bl_idname = "wf_create.install_engine"
     bl_label = "Install Engine"
@@ -105,5 +111,5 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator):
         if not state.job.start(work, abort=run.stop):
             self.report({"ERROR"}, "Another engine task is already running.")
             return False
-        completion.watch(functools.partial(state.start_background, paths))
+        completion.watch(functools.partial(_start_background_after, paths))
         return True
