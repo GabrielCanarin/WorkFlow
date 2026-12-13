@@ -14,6 +14,7 @@ def save_image(
 ) -> Path:
     # white_rows count from the top of the picture, as an image viewer shows it. A background
     # alpha saves an RGBA file whose other pixels have that alpha; without it the file is RGB.
+    # A .jpg path saves a JPEG, any other a PNG.
     alpha = background_alpha is not None
     image = bpy.data.images.new(path.stem, width, height, alpha=alpha)
     pixels = [0.0, 0.0, 0.0, background_alpha if alpha else 1.0] * (width * height)
@@ -23,7 +24,7 @@ def save_image(
         pixels[start : start + width * 4] = [1.0, 1.0, 1.0, 1.0] * width
     image.pixels.foreach_set(pixels)
     image.filepath_raw = str(path)
-    image.file_format = "PNG"
+    image.file_format = "JPEG" if path.suffix == ".jpg" else "PNG"
     image.save()
     bpy.data.images.remove(image)
     return path
