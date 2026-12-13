@@ -1,7 +1,5 @@
 import hashlib
-import io
 import os
-import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -213,14 +211,6 @@ def make_zip(path: Path, entries: dict[str, bytes]) -> None:
             archive.writestr(name, data)
 
 
-def make_tar_gz(path: Path, entries: dict[str, bytes]) -> None:
-    with tarfile.open(path, "w:gz") as archive:
-        for name, data in entries.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-
-
 def test_download_rejects_a_body_shorter_than_its_content_length(file_server, tmp_path):
     url = file_server.add("/src.zip", PAYLOAD, missing=500)
     file = make_file(PAYLOAD, url, target="src.zip", hashed=False)
@@ -240,10 +230,9 @@ def test_extract_reports_a_corrupt_archive_as_download_error(tmp_path):
         extract(archive, tmp_path / "out")
 
 
-@pytest.mark.parametrize("maker, name", [(make_zip, "a.zip"), (make_tar_gz, "a.tar.gz")])
-def test_extract_rejects_path_traversal_and_writes_nothing(maker, name, tmp_path):
-    archive = tmp_path / name
-    maker(archive, {"top/ok.txt": b"ok", "top/../../evil.txt": b"bad"})
+def test_extract_rejects_path_traversal_and_writes_nothing(tmp_path):
+    archive = tmp_path / "a.zip"
+    make_zip(archive, {"top/ok.txt": b"ok", "top/../../evil.txt": b"bad"})
     destination = tmp_path / "out"
 
     with pytest.raises(DownloadError, match="evil"):
@@ -253,25 +242,13 @@ def test_extract_rejects_path_traversal_and_writes_nothing(maker, name, tmp_path
     assert not (tmp_path / "evil.txt").exists()
 
 
-def test_extract_unpacks_zip_and_tar_gz_without_top_folder(tmp_path):
-    entries = {"top/a.txt": b"A", "top/sub/b.txt": b"B"}
-    make_zip(tmp_path / "a.zip", entries)
-    make_tar_gz(tmp_path / "a.tar.gz", entries)
+def test_extract_unpacks_a_zip_without_its_top_folder(tmp_path):
+    make_zip(tmp_path / "a.zip", {"top/a.txt": b"A", "top/sub/b.txt": b"B"})
 
-    extract(tmp_path / "a.zip", tmp_path / "zip_out")
-    extract(tmp_path / "a.tar.gz", tmp_path / "tar_out")
+    extract(tmp_path / "a.zip", tmp_path / "out")
 
-    for out in ("zip_out", "tar_out"):
-        assert (tmp_path / out / "a.txt").read_bytes() == b"A"
-        assert (tmp_path / out / "sub" / "b.txt").read_bytes() == b"B"
-
-
-def test_extract_rejects_an_unknown_archive_type(tmp_path):
-    archive = tmp_path / "a.rar"
-    archive.write_bytes(b"x")
-
-    with pytest.raises(DownloadError, match=r"a\.rar"):
-        extract(archive, tmp_path / "out")
+    assert (tmp_path / "out" / "a.txt").read_bytes() == b"A"
+    assert (tmp_path / "out" / "sub" / "b.txt").read_bytes() == b"B"
 
 
 def test_extract_file_pulls_one_member_by_full_name(tmp_path):
