@@ -25,6 +25,7 @@ from .core.install_plan import (
 from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
 from .core.model_match import extra_model_paths_yaml
 from .core.profiles import Profile
+from .core.texture_graph import TextureRequest, texture_graph
 from .core.updates import (
     engine_pins,
     plan_update,
@@ -35,7 +36,13 @@ from .runtime.background import BackgroundDownloads
 from .runtime.comfy import ComfyClient
 from .runtime.engine import EngineError, EngineSession
 from .runtime.fetch import Cancelled
-from .runtime.generation import GenerationCancelled, MeshResult, run_mesh
+from .runtime.generation import (
+    GenerationCancelled,
+    MeshResult,
+    TextureResult,
+    run_mesh,
+    run_texture,
+)
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, Report
 
@@ -291,6 +298,45 @@ def start_generation(
         port = engine.start(cancelled)
         result = run_mesh(ComfyClient(port), graph, image, output_root, report, cancelled)
         # A cancel that arrives while the files are fetched still means nothing is imported.
+        if cancelled():
+            raise GenerationCancelled("Generation cancelled.")
+        run.result = result
+
+    if not job.start(work, tag=token):
+        raise RuntimeError(_BUSY)
+    return run, note
+
+
+def export_folder(token: str) -> Path:
+    # The selected mesh is written here on the main thread before the run uploads it.
+    return engine_paths().output / "wf_create" / token
+
+
+@dataclass
+class TextureRun:
+    # Written once by the worker before the job ends, read by the main thread after it ends.
+    result: TextureResult | None = None
+
+
+def start_texture(
+    request: TextureRequest, mesh: Path, image: Path | None, profile: Profile, token: str
+) -> tuple[TextureRun, str | None]:
+    if job_running():
+        raise RuntimeError(_BUSY)
+    if image is not None and not image.is_file():
+        raise RuntimeError(f"The image file is missing: {image}.")
+    note = _prepare_engine(profile)
+    engine = session
+    graph = texture_graph(request)
+    output_root = engine_paths().output
+    run = TextureRun()
+
+    def work(report: Report, cancelled: Cancelled) -> None:
+        if not engine.running():
+            report(0.0, "Starting the engine")
+        port = engine.start(cancelled)
+        client = ComfyClient(port)
+        result = run_texture(client, graph, mesh, image, output_root, report, cancelled)
         if cancelled():
             raise GenerationCancelled("Generation cancelled.")
         run.result = result

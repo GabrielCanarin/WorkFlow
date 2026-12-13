@@ -1,0 +1,170 @@
+import threading
+
+import bpy
+import pytest
+from blend_builders import export_glb, save_image
+from engine_doubles import FakeSession, install_fake_engine
+from fake_comfy import PROMPT_ID, event
+
+from wf_create import completion, state
+from wf_create.canvas.tree import ensure_canvas
+from wf_create.core.texture_graph import MapKind, TextureRequest, texture_graph
+from wf_create.runtime.jobs import Outcome
+
+pytestmark = pytest.mark.blender
+
+
+@pytest.fixture
+def canvas(registered, tmp_path):
+    bpy.ops.wm.read_homefile(use_empty=True)
+    tree = ensure_canvas(bpy.data)
+    image = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeImage")
+    texture = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeTexture")
+    picture = save_image(tmp_path / "car.png", 16, 16, white_rows=range(4, 12))
+    image.image_path = str(picture)
+    return texture
+
+
+@pytest.fixture
+def target(canvas):
+    bpy.ops.mesh.primitive_cube_add(size=2.0, location=(3.0, 0.0, 1.0))
+    obj = bpy.context.active_object
+    obj.name = "Car"
+    obj["wf_stage"] = "create"
+    obj.data.materials.append(bpy.data.materials.new("Clay"))
+    return obj
+
+
+@pytest.fixture
+def engine(registered, monkeypatch, fake_comfy):
+    install_fake_engine(registered)
+    session = FakeSession(port=fake_comfy.port)
+    monkeypatch.setattr(state, "session", session)
+    fake_comfy.output_root = state.engine_paths().output
+    fake_comfy.output_root.mkdir(parents=True, exist_ok=True)
+    return session
+
+
+def serve_texture(fake_comfy, maps=frozenset(MapKind)) -> None:
+    graph = texture_graph(TextureRequest(frozenset(maps), 1024, 1, "wf_create/run/"))
+    folder = fake_comfy.output_root / "wf_create" / "run"
+    folder.mkdir(parents=True)
+    export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 0.0)])
+
+    def saved(name: str) -> dict:
+        return {"filename": name, "subfolder": "wf_create/run", "type": "output"}
+
+    outputs = {graph.mesh_node: {"3d": [saved("mesh_00001_.glb")]}}
+    for kind, node in graph.map_nodes.items():
+        save_image(folder / f"{kind.value}.png", 8, 8)
+        outputs[node] = {"images": [saved(f"{kind.value}.png")]}
+    fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
+    fake_comfy.history_entry = {
+        "outputs": outputs,
+        "status": {"status_str": "success", "completed": True, "messages": []},
+    }
+
+
+def finish_job() -> None:
+    state.job.join(10)
+    completion.poll()
+
+
+def test_generate_texture_needs_a_selected_mesh(canvas, engine):
+    bpy.ops.object.select_all(action="DESELECT")
+
+    with pytest.raises(RuntimeError, match="Select the mesh"):
+        bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+
+    assert not state.job_running()
+
+
+def test_generate_texture_needs_a_ticked_map(canvas, engine, target):
+    canvas.map_color = canvas.map_metal = canvas.map_roughness = canvas.map_ao = False
+
+    with pytest.raises(RuntimeError, match="at least one map"):
+        bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+
+    assert not state.job_running()
+
+
+def test_generate_texture_paints_the_selected_mesh(canvas, engine, fake_comfy, target):
+    serve_texture(fake_comfy)
+    old_mesh = target.data.name
+
+    result = bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    finish_job()
+
+    assert result == {"FINISHED"}
+    assert state.job.snapshot().outcome is Outcome.DONE
+    assert canvas.error == ""
+    assert bpy.data.objects.get("Car") == target
+    assert target.data.name == old_mesh
+    assert tuple(target.location) == pytest.approx((3.0, 0.0, 1.0))
+    assert [material.name for material in target.data.materials] == ["M_Car"]
+    assert {image.name for image in bpy.data.images} == {
+        "T_Car_BaseColor.png",
+        "T_Car_Metallic.png",
+        "T_Car_Roughness.png",
+        "T_Car_AO.png",
+    }
+    assert len(bpy.data.objects) == 1
+    uploads = [upload["filename"] for upload in fake_comfy.uploads]
+    assert uploads == ["source.glb", "car.png"]
+
+
+def test_generate_texture_with_ao_only_sends_no_image(canvas, engine, fake_comfy, target):
+    canvas.map_color = canvas.map_metal = canvas.map_roughness = False
+    serve_texture(fake_comfy, {MapKind.AO})
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    finish_job()
+
+    assert [upload["filename"] for upload in fake_comfy.uploads] == ["source.glb"]
+    assert {image.name for image in bpy.data.images} == {"T_Car_AO.png"}
+
+
+def test_cancel_leaves_the_mesh_untouched(canvas, engine, fake_comfy, target):
+    serve_texture(fake_comfy)
+    fake_comfy.after_script = "wait"
+    mesh = target.data
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    assert fake_comfy.queued.wait(10)
+    bpy.ops.wf_create.cancel_generation(node_name=canvas.name)
+    finish_job()
+
+    assert target.data == mesh
+    assert [material.name for material in target.data.materials] == ["Clay"]
+    assert (canvas.run_token, canvas.error) == ("", "")
+
+
+def test_a_deleted_target_is_reported_and_nothing_changes(
+    canvas, fake_comfy, registered, monkeypatch, target
+):
+    install_fake_engine(registered)
+    release = threading.Event()
+    monkeypatch.setattr(state, "session", FakeSession(port=fake_comfy.port, release=release))
+    fake_comfy.output_root = state.engine_paths().output
+    fake_comfy.output_root.mkdir(parents=True, exist_ok=True)
+    serve_texture(fake_comfy)
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    bpy.data.objects.remove(target)
+    release.set()
+    finish_job()
+
+    assert "gone" in canvas.error
+    assert not bpy.data.images
+
+
+def test_mesh_and_texture_runs_lock_each_other(canvas, registered, monkeypatch, target):
+    install_fake_engine(registered)
+    monkeypatch.setattr(state, "session", FakeSession(release=threading.Event()))
+    mesh_card = next(node for node in canvas.id_data.nodes if node.bl_idname == "WF_CreateNodeMesh")
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    with pytest.raises(RuntimeError, match="already running"):
+        bpy.ops.wf_create.generate(node_name=mesh_card.name)
+    state.job.cancel()
+    finish_job()
