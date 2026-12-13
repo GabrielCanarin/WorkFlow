@@ -52,6 +52,16 @@ class _Context:
     cancelled: Cancelled
 
 
+@dataclass(frozen=True)
+class InstallRequest:
+    manifest: EngineManifest
+    profile: Profile
+    paths: EnginePaths
+    platform: str
+    tiers: frozenset[Tier] = frozenset(Tier)
+    roots: tuple[Path, ...] = ()
+
+
 class CommandError(RuntimeError):
     pass
 
@@ -128,17 +138,9 @@ def _describe(command: list[str]) -> str:
     return " ".join(["uv", *words])
 
 
-def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
-    manifest: EngineManifest,
-    profile: Profile,
-    paths: EnginePaths,
-    platform: str,
-    run: Runner,
-    report: Report,
-    cancelled: Cancelled,
-    tiers: frozenset[Tier] = frozenset(Tier),
-    roots: list[Path] | None = None,
-) -> None:
+def install(request: InstallRequest, run: Runner, report: Report, cancelled: Cancelled) -> None:
+    manifest, profile, paths = request.manifest, request.profile, request.paths
+    platform, tiers = request.platform, request.tiers
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.log.parent.mkdir(parents=True, exist_ok=True)
     validate_reused(paths)
@@ -146,7 +148,7 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
     update_state(
         paths, lambda current: reconcile_pins(replace(current, profile=profile.value), pins)
     )
-    current = _reuse_models(manifest, profile, paths, tiers, roots or [], report, cancelled)
+    current = _reuse_models(request, report, cancelled)
     steps = install_steps(manifest, profile, platform, current.done, tiers)
     total = sum(step.weight for step in steps)
     context = _Context(manifest, paths, platform, uv_commands(paths, manifest), run, cancelled)
@@ -244,21 +246,15 @@ def validate_reused(paths: EnginePaths) -> list[str]:
     return sorted(gone)
 
 
-def _reuse_models(  # noqa: PLR0913, PLR0917 - everything the scan needs from install()
-    manifest: EngineManifest,
-    profile: Profile,
-    paths: EnginePaths,
-    tiers: frozenset[Tier],
-    roots: list[Path],
-    report: Report,
-    cancelled: Cancelled,
-) -> InstallState:
+def _reuse_models(request: InstallRequest, report: Report, cancelled: Cancelled) -> InstallState:
+    manifest, profile, paths = request.manifest, request.profile, request.paths
+    roots = list(request.roots)
     current = read_state(paths)
     wanted = [
         model
         for model in manifest.models
         if profile in model.profiles
-        and model.tier in tiers
+        and model.tier in request.tiers
         and model_step(model.id) not in current.done
     ]
     if not wanted or not roots:

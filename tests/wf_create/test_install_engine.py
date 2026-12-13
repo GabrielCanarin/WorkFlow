@@ -188,8 +188,8 @@ def fake_install(monkeypatch, calls, fail=False):
     )
     monkeypatch.setattr(discover, "machine_roots", lambda extra: [])
 
-    def install(*arguments):
-        calls.append(arguments[7])
+    def install(request, run, report, cancelled):
+        calls.append(request.tiers)
         if fail:
             raise RuntimeError("boom")
 
@@ -378,9 +378,8 @@ def test_the_cancel_button_stops_the_running_install(registered, monkeypatch):
     started = threading.Event()
     fake_install(monkeypatch, [])
 
-    def install(*arguments):
+    def install(request, run, report, cancelled):
         started.set()
-        cancelled = arguments[6]
         while not cancelled():
             time.sleep(0.01)
         seen.append("stopped")

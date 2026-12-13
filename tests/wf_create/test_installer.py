@@ -19,6 +19,7 @@ from wf_create.core.profiles import Profile
 from wf_create.core.updates import engine_pins
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
 from wf_create.runtime.installer import (
+    InstallRequest,
     SubprocessRunner,
     install,
     read_state,
@@ -104,16 +105,10 @@ def run_install(manifest, paths, run, reports=None, **options) -> None:
         if reports is not None:
             reports.append((fraction, label))
 
-    install(
-        manifest,
-        Profile.LIGHT,
-        paths,
-        PLATFORM,
-        run,
-        report,
-        options.get("cancelled", never),
-        roots=list(options.get("roots", ())),
+    request = InstallRequest(
+        manifest, Profile.LIGHT, paths, PLATFORM, roots=tuple(options.get("roots", ()))
     )
+    install(request, run, report, options.get("cancelled", never))
 
 
 def test_install_runs_uv_commands_in_order(manifest, paths):
@@ -366,16 +361,8 @@ def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_
     extra = replace(extra, tier=Tier.EXTRA)
     manifest = replace(manifest, models=(*manifest.models, extra))
 
-    install(
-        manifest,
-        Profile.LIGHT,
-        paths,
-        PLATFORM,
-        Recorder(),
-        lambda fraction, label: None,
-        never,
-        CORE_TIERS,
-    )
+    request = InstallRequest(manifest, Profile.LIGHT, paths, PLATFORM, CORE_TIERS)
+    install(request, Recorder(), lambda fraction, label: None, never)
 
     assert not (paths.root / "downloads" / "extra.bin").exists()
     assert (paths.models / "vae" / "model.bin").exists()
