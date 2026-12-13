@@ -12,21 +12,18 @@ from bpy.props import StringProperty
 from .. import completion, state
 from ..canvas.cards import (
     GENERATE_ID,
-    WF_CreateNodeImage,
     WF_CreateNodeMesh,
     image_source,
+    wired_image,
 )
 from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
+from ..runtime.generation import MeshResult
 from ..runtime.jobs import JobState, Outcome
-from ..services.importer import (
-    MeshPlacement,
-    discard_collections,
-    discard_imported,
-    place_mesh,
-)
+from ..services.importer import MeshPlacement, place_mesh
 from ..services.transparency import has_transparency
+from .gltf import import_glb
 
 
 @dataclass(frozen=True)
@@ -36,34 +33,7 @@ class _Pending:
     node: str
     scene: str
     placement: MeshPlacement
-    run: state.GenerationRun
-
-
-def import_glb(
-    context: bpy.types.Context, path: Path, scene: bpy.types.Scene
-) -> list[bpy.types.Object]:
-    # The glTF importer exists only as an operator; it is the one bpy.ops call of the stage.
-    before = set(context.blend_data.objects)
-    window = next((item for item in context.window_manager.windows if item.scene == scene), None)
-    view_layer = window.view_layer if window is not None else scene.view_layers[0]
-    override = {"scene": scene, "view_layer": view_layer, "collection": scene.collection}
-    if window is not None:
-        override["window"] = window
-    try:
-        with context.temp_override(**override):
-            bpy.ops.import_scene.gltf(filepath=str(path), import_scene_as_collection=False)
-    except RuntimeError as error:
-        discard_imported([obj for obj in context.blend_data.objects if obj not in before])
-        raise RuntimeError(f"Could not import the engine's mesh {path.name}: {error}") from error
-    return [obj for obj in context.blend_data.objects if obj not in before]
-
-
-def _image_card(card: bpy.types.Node) -> bpy.types.Node:
-    links = card.inputs[0].links if card.inputs else ()
-    image = links[0].from_node if links else None
-    if not isinstance(image, WF_CreateNodeImage):
-        raise ValueError("Connect an Image card to the 3D card.")
-    return image
+    run: state.Run[MeshResult]
 
 
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
@@ -84,14 +54,7 @@ def _import_mesh(
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
-    collections = set(context.blend_data.collections)
-    try:
-        objects = import_glb(context, result.glb, scene)
-    finally:
-        # Only what the importer made goes; the stage collection is created afterwards.
-        discard_collections(
-            [item for item in context.blend_data.collections if item not in collections]
-        )
+    objects = import_glb(context, result.glb, scene)
     return place_mesh(objects, card, scene, pending.placement)
 
 
@@ -113,6 +76,7 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
     except (RuntimeError, ValueError, OSError) as error:
         card.error = str(error)
         return
+    card.last_mesh = generated
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 
@@ -136,7 +100,7 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             self.report({"ERROR"}, "Pick a 3D card on the Create 3D canvas first.")
             return {"CANCELLED"}
         try:
-            image = _image_card(card)
+            image = wired_image(card)
             path = image_source(image)
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex
@@ -144,7 +108,7 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
                 remove_background=_removes_background(image, path),
                 final_faces=card.final_faces,
                 seed=random.randrange(SEED_LIMIT),
-                prefix=f"wf_create/{token}/",
+                prefix=state.run_folder(token),
                 profile=profile,
             )
             run, note = state.start_generation(request, path, profile, token)

@@ -39,16 +39,22 @@ def cards_of(tree: bpy.types.NodeTree) -> tuple[bpy.types.Node, bpy.types.Node]:
     return image, mesh
 
 
-def test_ensure_canvas_creates_image_wired_to_mesh(canvas_file):
+def texture_of(tree: bpy.types.NodeTree) -> bpy.types.Node:
+    return next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeTexture")
+
+
+def test_ensure_canvas_creates_image_wired_to_mesh_wired_to_texture(canvas_file):
     tree = ensure_canvas(canvas_file)
 
     assert tree.bl_idname == "WF_CreateTree"
     assert tree.name == CANVAS_NAME
     image, mesh = cards_of(tree)
-    assert len(tree.nodes) == 2
-    assert len(tree.links) == 1
-    assert tree.links[0].from_node == image
-    assert tree.links[0].to_node == mesh
+    texture = texture_of(tree)
+    assert len(tree.nodes) == 3
+    assert {(link.from_node, link.to_node) for link in tree.links} == {
+        (image, mesh),
+        (mesh, texture),
+    }
     assert image.remove_background
     assert mesh.target_height == pytest.approx(1.0)
     assert mesh.final_faces == 30_000
@@ -56,9 +62,10 @@ def test_ensure_canvas_creates_image_wired_to_mesh(canvas_file):
 
 def test_ensure_canvas_keeps_an_existing_tree(canvas_file):
     tree = ensure_canvas(canvas_file)
-    image, _ = cards_of(tree)
+    image, mesh = cards_of(tree)
     image.remove_background = False
-    tree.nodes.remove(tree.links[0].to_node)
+    tree.nodes.remove(texture_of(tree))
+    tree.nodes.remove(mesh)
 
     again = ensure_canvas(canvas_file)
 
@@ -70,6 +77,43 @@ def test_ensure_canvas_keeps_an_existing_tree(canvas_file):
     assert not again.nodes[0].remove_background
 
 
+def test_ensure_canvas_adds_a_texture_card_to_an_older_canvas_once(canvas_file):
+    tree = ensure_canvas(canvas_file)
+    _, mesh = cards_of(tree)
+    tree.nodes.remove(texture_of(tree))
+    del tree["wf_texture_card_added"]
+    mesh.location = (100.0, 50.0)
+
+    ensure_canvas(canvas_file)
+    ensure_canvas(canvas_file)
+
+    texture = texture_of(tree)
+    assert len(tree.nodes) == 3
+    assert [link.from_node for link in texture.inputs[0].links] == [mesh]
+    assert tuple(texture.location) == pytest.approx((440.0, 50.0))
+
+
+def test_a_texture_card_the_user_deleted_stays_deleted(canvas_file):
+    tree = ensure_canvas(canvas_file)
+    tree.nodes.remove(texture_of(tree))
+
+    ensure_canvas(canvas_file)
+
+    assert len(tree.nodes) == 2
+
+
+def test_texture_card_defaults_make_every_map_at_2k(canvas_file):
+    texture = texture_of(ensure_canvas(canvas_file))
+
+    assert texture.size == "2048"
+    assert (texture.map_color, texture.map_metal, texture.map_roughness, texture.map_ao) == (
+        True,
+        True,
+        True,
+        True,
+    )
+
+
 def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     path = make_image("shark", 64, 128)
     tree = ensure_canvas(canvas_file)
@@ -78,6 +122,9 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     image.remove_background = False
     mesh.target_height = 2.5
     mesh.final_faces = 12_000
+    texture = texture_of(tree)
+    texture.size = "4096"
+    texture.map_metal = False
     blend = tmp_path / "canvas.blend"
 
     bpy.ops.wm.save_as_mainfile(filepath=str(blend), copy=False)
@@ -88,7 +135,9 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     assert bpy.types.Node.bl_rna_get_subclass_py("WF_CreateNodeMesh") is not None
     tree = bpy.data.node_groups[CANVAS_NAME]
     image, mesh = cards_of(tree)
-    assert len(tree.links) == 1
+    assert len(tree.links) == 2
+    assert texture_of(tree).size == "4096"
+    assert not texture_of(tree).map_metal
     assert Path(image.image_path) == path
     assert not image.remove_background
     assert mesh.target_height == pytest.approx(2.5)
@@ -273,3 +322,27 @@ def test_image_card_loads_the_thumbnail_of_its_file(canvas_file, make_image, mon
 
     assert loaded == [str(path)]
     assert ("prop", "image_path") in layout.calls
+
+
+def test_texture_card_draws_size_maps_and_its_own_generate(canvas_file, monkeypatch):
+    texture = texture_of(ensure_canvas(canvas_file))
+    monkeypatch.setattr(cards.state, "job", None)
+    layout = LayoutDouble()
+
+    texture.draw_buttons(bpy.context, layout)
+
+    props = [name for kind, name in layout.calls if kind == "prop"]
+    assert props == ["size", "map_color", "map_metal", "map_roughness", "map_ao"]
+    assert ("operator", "wf_create.generate_texture") in layout.calls
+    assert ("operator", "wf_create.generate") not in layout.calls
+
+
+def test_texture_card_draws_progress_and_cancel_for_its_own_run(canvas_file, running_job):
+    texture = texture_of(ensure_canvas(canvas_file))
+    texture.run_token = "c" * 32
+    running_job("c" * 32)
+    layout = LayoutDouble()
+
+    texture.draw_buttons(bpy.context, layout)
+
+    assert ("operator", "wf_create.cancel_generation") in layout.calls

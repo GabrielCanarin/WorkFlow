@@ -4,7 +4,7 @@ import pytest
 from blend_builders import box_geometry, export_glb
 
 from wf_create.canvas.tree import ensure_canvas
-from wf_create.operators.generate import import_glb
+from wf_create.operators.gltf import import_glb
 from wf_create.services.importer import MeshPlacement, place_mesh
 
 pytestmark = pytest.mark.blender

@@ -233,7 +233,7 @@ def test_shipped_engine_manifest_is_valid_and_has_standard_models():
     assert {file.id for file in files} >= {"uv-windows-x86_64", "comfyui", "birefnet", "pixal3d"}
     assert all(file.license for file in files)
     assert manifest.nodes == ()
-    assert len(manifest.models) == 6
+    assert len(manifest.models) == 12
     assert all(m.tier is Tier.CORE and m.profiles == frozenset(Profile) for m in manifest.models)
     assert {urlparse(f.url).hostname for f in manifest.uv.values()} == {"files.pythonhosted.org"}
 
@@ -265,3 +265,22 @@ def test_files_for_core_tiers_only_skips_extra_models():
     files = files_for(manifest, Profile.STRONG, "linux-x86_64", CORE_TIERS)
 
     assert [file.id for file in files] == ["uv-linux-x86_64", "comfyui", "node-a", "core"]
+
+
+def test_shipped_engine_manifest_pins_the_ultratex_models():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+    pinned = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/"
+
+    ultratex = {model.id: model for model in manifest.models if model.url.startswith(pinned)}
+
+    assert set(ultratex) == {
+        "klein9b_int8",
+        "klein9b_distill_lora",
+        "ultratex_albedo_lora",
+        "ultratex_mr_lora",
+        "ultratex_vae",
+        "klein9b_empty_prompt",
+    }
+    assert all(model.tier is Tier.CORE for model in ultratex.values())
+    assert all(model.profiles == frozenset(Profile) for model in ultratex.values())
+    assert all(model.license == "FLUX Non-Commercial" for model in ultratex.values())
