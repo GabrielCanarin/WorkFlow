@@ -67,11 +67,25 @@ def detect_once() -> None:
     apply_detection(bpy.context)
 
 
-def register() -> None:
+def _schedule() -> None:
+    # Blender drops non-persistent timers when it loads the startup file after add-ons register.
     if not bpy.app.timers.is_registered(detect_once):
-        bpy.app.timers.register(detect_once, first_interval=_FIRST_CHECK_SECONDS)
+        bpy.app.timers.register(detect_once, first_interval=_FIRST_CHECK_SECONDS, persistent=True)
+
+
+@bpy.app.handlers.persistent
+def on_file_loaded(*_args: object) -> None:
+    _schedule()
+
+
+def register() -> None:
+    _schedule()
+    if on_file_loaded not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(on_file_loaded)
 
 
 def unregister() -> None:
+    if on_file_loaded in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(on_file_loaded)
     if bpy.app.timers.is_registered(detect_once):
         bpy.app.timers.unregister(detect_once)
