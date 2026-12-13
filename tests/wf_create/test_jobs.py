@@ -144,3 +144,23 @@ def test_job_outcome_is_pending_while_running_and_failed_after_an_error():
 
     assert job.snapshot().outcome is Outcome.FAILED
     assert job.snapshot().error == "boom"
+
+
+def test_job_snapshots_carry_the_tag_of_the_running_work():
+    job = Job()
+    release = threading.Event()
+
+    def work(report, cancelled) -> None:
+        report(0.5, "halfway")
+        release.wait(5)
+
+    job.start(work, tag="generation-1")
+    running = job.snapshot()
+    release.set()
+    job.join(5)
+    job.start(lambda report, cancelled: None)
+    untagged = job.snapshot()
+    job.join(5)
+
+    assert running.tag == "generation-1"
+    assert untagged.tag is None

@@ -23,6 +23,8 @@ class JobState:
     message: str = ""
     error: str | None = None
     outcome: Outcome = Outcome.PENDING
+    # Names the work, so the UI can tell which of its tasks is running.
+    tag: str | None = None
 
 
 class Job:
@@ -34,13 +36,16 @@ class Job:
         self._abort: Callable[[], None] | None = None
 
     def start(
-        self, work: Callable[[Report, Cancelled], None], abort: Callable[[], None] | None = None
+        self,
+        work: Callable[[Report, Cancelled], None],
+        abort: Callable[[], None] | None = None,
+        tag: str | None = None,
     ) -> bool:
         with self._lock:
             if self._state.running:
                 return False
             self._cancel = threading.Event()
-            self._state = JobState(running=True)
+            self._state = JobState(running=True, tag=tag)
             self._abort = abort
             thread = threading.Thread(target=self._run, args=(work, self._cancel), daemon=True)
             self._thread = thread
@@ -71,7 +76,7 @@ class Job:
     def _run(self, work: Callable[[Report, Cancelled], None], cancel: threading.Event) -> None:
         def report(progress: float, message: str) -> None:
             with self._lock:
-                self._state = JobState(True, progress, message)
+                self._state = JobState(True, progress, message, tag=self._state.tag)
 
         try:
             work(report, cancel.is_set)
@@ -83,10 +88,10 @@ class Job:
     def _finish(self, cancel: threading.Event, error: str | None) -> None:
         with self._lock:
             self._abort = None
-            progress = self._state.progress
+            progress, tag = self._state.progress, self._state.tag
             if cancel.is_set() and error is not None:
-                self._state = JobState(False, progress, "Cancelled", None, Outcome.CANCELLED)
+                self._state = JobState(False, progress, "Cancelled", None, Outcome.CANCELLED, tag)
             elif error is not None:
-                self._state = JobState(False, progress, "Failed", error, Outcome.FAILED)
+                self._state = JobState(False, progress, "Failed", error, Outcome.FAILED, tag)
             else:
-                self._state = JobState(False, 1.0, "Done", None, Outcome.DONE)
+                self._state = JobState(False, 1.0, "Done", None, Outcome.DONE, tag)

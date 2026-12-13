@@ -1,9 +1,11 @@
-# Keeps the panel fresh while the background downloads run: a timer tags the 3D viewport UI region.
+# Keeps the panel and the canvas cards fresh while a job or the background downloads run:
+# a timer tags the 3D viewport sidebar and the node editor.
 import bpy
 
 from . import state
 
 INTERVAL_SECONDS = 1.0
+_REGIONS = {"VIEW_3D": "UI", "NODE_EDITOR": "WINDOW"}
 
 
 def _windows() -> list[bpy.types.Window]:
@@ -15,10 +17,11 @@ def redraw_all() -> None:
         if window.screen is None:
             continue
         for area in window.screen.areas:
-            if area.type != "VIEW_3D":
+            wanted = _REGIONS.get(area.type)
+            if wanted is None:
                 continue
             for region in area.regions:
-                if region.type == "UI":
+                if region.type == wanted:
                     region.tag_redraw()
 
 

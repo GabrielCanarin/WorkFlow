@@ -12,6 +12,7 @@ from ..operators.background_downloads import (
 )
 from ..operators.cancel_install import WF_CREATE_OT_cancel_install
 from ..operators.install_engine import WF_CREATE_OT_install_engine
+from ..operators.open_canvas import WF_CREATE_OT_open_canvas
 from ..runtime.background import QueueState
 from ..runtime.jobs import JobState
 
@@ -38,6 +39,10 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
         layout.use_property_decorate = False
 
         settings = context.window_manager.wf_create
+        column = layout.column()
+        column.scale_y = 1.6
+        column.enabled = create_enabled(EngineStatus(settings.engine_status))
+        column.operator(WF_CREATE_OT_open_canvas.bl_idname, icon="MESH_MONKEY")
         if state.job is None:
             return
 
@@ -107,6 +112,10 @@ def stage_of(detected: bool, status: EngineStatus, update: bool, job_running: bo
     if status is EngineStatus.PARTIAL:
         return Stage.PAUSED
     return Stage.UPDATE if update else Stage.READY
+
+
+def create_enabled(status: EngineStatus) -> bool:
+    return status is EngineStatus.INSTALLED
 
 
 def stage_text(stage: Stage) -> str:

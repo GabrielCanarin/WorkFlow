@@ -3,31 +3,17 @@ from pathlib import Path
 
 import bpy
 import pytest
+from engine_doubles import FakeSession, install_fake_engine
 
 from wf_create import state
 from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import (
-    InstallState,
     dump_state,
-    install_steps,
     load_state,
     reuse_file,
 )
-from wf_create.core.manifest import CORE_TIERS
 from wf_create.core.profiles import Profile
 from wf_create.operators.start_engine import WF_CREATE_OT_start_engine
-
-
-def install_fake_engine(root: Path, finished: bool = True) -> None:
-    paths = state.engine_paths()
-    paths.venv_python.parent.mkdir(parents=True)
-    paths.venv_python.write_bytes(b"")
-    paths.comfyui.mkdir(parents=True)
-    (paths.comfyui / "main.py").write_bytes(b"")
-    manifest = state.load_engine_manifest()
-    steps = install_steps(manifest, Profile.LIGHT, state.platform_name(), frozenset(), CORE_TIERS)
-    done = frozenset(step.id for step in steps) if finished else frozenset({"uv"})
-    paths.state_file.write_text(dump_state(InstallState(done)), encoding="utf-8")
 
 
 def reuse_model(model_id: str, path: Path) -> None:
@@ -43,22 +29,6 @@ def reuse_model(model_id: str, path: Path) -> None:
     cache.write_text(json.dumps(entries), encoding="utf-8")
     current = load_state(paths.state_file.read_text(encoding="utf-8"))
     paths.state_file.write_text(dump_state(reuse_file(current, model_id, str(path))))
-
-
-class FakeSession:
-    def __init__(self) -> None:
-        self.started = False
-        self.extra_models = None
-
-    def start(self, cancelled) -> int:
-        self.started = True
-        return 1
-
-    def running(self) -> bool:
-        return self.started
-
-    def stop(self) -> None:
-        self.started = False
 
 
 def test_start_engine_cancels_when_the_engine_is_not_installed(registered):

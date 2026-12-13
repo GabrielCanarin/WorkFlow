@@ -1,0 +1,579 @@
+{
+ "CFGOverride": {
+  "optional": {},
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "cfg": {
+    "type": "FLOAT"
+   },
+   "end_percent": {
+    "type": "FLOAT"
+   },
+   "model": {
+    "type": "MODEL"
+   },
+   "start_percent": {
+    "type": "FLOAT"
+   }
+  }
+ },
+ "CLIPVisionLoader": {
+  "optional": {},
+  "output": [
+   "CLIP_VISION"
+  ],
+  "required": {
+   "clip_name": {
+    "combo": [
+     "clip-vit-large-patch14\\model.safetensors",
+     "dino_v3_L_naf_fp32.safetensors",
+     "dinov2-large\\model.safetensors"
+    ]
+   }
+  }
+ },
+ "DecimateMesh": {
+  "optional": {},
+  "output": [
+   "MESH"
+  ],
+  "required": {
+   "mesh": {
+    "type": "MESH"
+   },
+   "placement_mode": {
+    "dynamic": {
+     "midpoint": [],
+     "qem": [
+      "clamp_v_to_edge",
+      "feature_edge_min_dihedral_deg",
+      "feature_edge_quadric_weight",
+      "line_quadric_weight"
+     ]
+    }
+   },
+   "target_face_count": {
+    "type": "INT"
+   }
+  }
+ },
+ "EmptyTrellis2LatentStructure": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "batch_size": {
+    "type": "INT"
+   }
+  }
+ },
+ "ImageCropToMask": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "background": {
+    "type": "COLOR"
+   },
+   "grow_mask": {
+    "type": "INT"
+   },
+   "height": {
+    "type": "INT"
+   },
+   "images": {
+    "type": "IMAGE"
+   },
+   "masks": {
+    "type": "MASK"
+   },
+   "pad_factor": {
+    "type": "FLOAT"
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
+ "InvertMask": {
+  "optional": {},
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "mask": {
+    "type": "MASK"
+   }
+  }
+ },
+ "JoinImageWithAlpha": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "alpha": {
+    "type": "MASK"
+   },
+   "image": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "KSampler": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "cfg": {
+    "type": "FLOAT"
+   },
+   "denoise": {
+    "type": "FLOAT"
+   },
+   "latent_image": {
+    "type": "LATENT"
+   },
+   "model": {
+    "type": "MODEL"
+   },
+   "negative": {
+    "type": "CONDITIONING"
+   },
+   "positive": {
+    "type": "CONDITIONING"
+   },
+   "sampler_name": {
+    "combo": [
+     "euler",
+     "euler_cfg_pp",
+     "euler_ancestral",
+     "euler_ancestral_cfg_pp",
+     "heun",
+     "heunpp2",
+     "exp_heun_2_x0",
+     "exp_heun_2_x0_sde",
+     "dpm_2",
+     "dpm_2_ancestral",
+     "lms",
+     "dpm_fast",
+     "dpm_adaptive",
+     "dpmpp_2s_ancestral",
+     "dpmpp_2s_ancestral_cfg_pp",
+     "dpmpp_sde",
+     "dpmpp_sde_gpu",
+     "dpmpp_2m",
+     "dpmpp_2m_cfg_pp",
+     "dpmpp_2m_sde",
+     "dpmpp_2m_sde_gpu",
+     "dpmpp_2m_sde_heun",
+     "dpmpp_2m_sde_heun_gpu",
+     "dpmpp_3m_sde",
+     "dpmpp_3m_sde_gpu",
+     "ddpm",
+     "lcm",
+     "ipndm",
+     "ipndm_v",
+     "deis",
+     "cfgpp_ud10_ab",
+     "res_multistep",
+     "res_multistep_cfg_pp",
+     "res_multistep_ancestral",
+     "res_multistep_ancestral_cfg_pp",
+     "gradient_estimation",
+     "gradient_estimation_cfg_pp",
+     "er_sde",
+     "seeds_2",
+     "seeds_3",
+     "sa_solver",
+     "sa_solver_pece",
+     "ddim",
+     "uni_pc",
+     "uni_pc_bh2"
+    ]
+   },
+   "scheduler": {
+    "combo": [
+     "simple",
+     "sgm_uniform",
+     "karras",
+     "exponential",
+     "ddim_uniform",
+     "beta",
+     "normal",
+     "linear_quadratic",
+     "kl_optimal"
+    ]
+   },
+   "seed": {
+    "type": "INT"
+   },
+   "steps": {
+    "type": "INT"
+   }
+  }
+ },
+ "LoadBackgroundRemovalModel": {
+  "optional": {},
+  "output": [
+   "BACKGROUND_REMOVAL"
+  ],
+  "required": {
+   "bg_removal_name": {
+    "combo": [
+     "birefnet.safetensors",
+     "lucida.safetensors"
+    ]
+   }
+  }
+ },
+ "LoadImage": {
+  "optional": {},
+  "output": [
+   "IMAGE",
+   "MASK"
+  ],
+  "required": {
+   "image": {
+    "combo": []
+   }
+  }
+ },
+ "LoadMoGeModel": {
+  "optional": {},
+  "output": [
+   "MOGE_MODEL"
+  ],
+  "required": {
+   "model_name": {
+    "combo": [
+     "moge_2_vitl_normal_fp16.safetensors"
+    ]
+   }
+  }
+ },
+ "MoGeGeometryToFOV": {
+  "optional": {},
+  "output": [
+   "FLOAT",
+   "FLOAT"
+  ],
+  "required": {
+   "axis": {
+    "combo": [
+     "vertical",
+     "horizontal",
+     "diagonal"
+    ]
+   },
+   "moge_geometry": {
+    "type": "MOGE_GEOMETRY"
+   },
+   "unit": {
+    "combo": [
+     "degrees",
+     "radians"
+    ]
+   }
+  }
+ },
+ "MoGeInference": {
+  "optional": {},
+  "output": [
+   "MOGE_GEOMETRY"
+  ],
+  "required": {
+   "apply_mask": {
+    "type": "BOOLEAN"
+   },
+   "batch_size": {
+    "type": "INT"
+   },
+   "force_projection": {
+    "type": "BOOLEAN"
+   },
+   "fov_x_degrees": {
+    "type": "FLOAT"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "moge_model": {
+    "type": "MOGE_MODEL"
+   },
+   "refine_steps": {
+    "type": "INT"
+   },
+   "resolution_level": {
+    "type": "INT"
+   }
+  }
+ },
+ "ModelSamplingSD3": {
+  "optional": {},
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "model": {
+    "type": "MODEL"
+   },
+   "shift": {
+    "type": "FLOAT"
+   }
+  }
+ },
+ "Pixal3DConditioning": {
+  "optional": {},
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING"
+  ],
+  "required": {
+   "camera_angle_x": {
+    "type": "FLOAT"
+   },
+   "clip_vision_model": {
+    "type": "CLIP_VISION"
+   },
+   "image": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "RemeshMesh": {
+  "optional": {},
+  "output": [
+   "MESH"
+  ],
+  "required": {
+   "band": {
+    "type": "FLOAT"
+   },
+   "drop_small_components": {
+    "type": "FLOAT"
+   },
+   "fix_poles": {
+    "type": "BOOLEAN"
+   },
+   "mesh": {
+    "type": "MESH"
+   },
+   "precluster_max_verts": {
+    "type": "INT"
+   },
+   "project_back": {
+    "type": "FLOAT"
+   },
+   "resolution": {
+    "type": "INT"
+   },
+   "sign_mode": {
+    "dynamic": {
+     "sdf": [
+      "manifold",
+      "qef"
+     ],
+     "solid": [
+      "fill",
+      "qef"
+     ],
+     "udf": [
+      "drop_enclosed_components",
+      "drop_inverted_components",
+      "qef"
+     ]
+    }
+   },
+   "smooth_iters": {
+    "type": "INT"
+   }
+  }
+ },
+ "RemoveBackground": {
+  "optional": {
+   "resolution": {
+    "type": "INT"
+   }
+  },
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "bg_removal_model": {
+    "type": "BACKGROUND_REMOVAL"
+   },
+   "image": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "RescaleCFG": {
+  "optional": {},
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "model": {
+    "type": "MODEL"
+   },
+   "multiplier": {
+    "type": "FLOAT"
+   }
+  }
+ },
+ "SaveGLB": {
+  "optional": {},
+  "output": [],
+  "required": {
+   "filename_prefix": {
+    "type": "STRING"
+   },
+   "mesh": {
+    "type": "MESH,FILE_3D_GLB,FILE_3D_GLTF,FILE_3D_OBJ,FILE_3D_FBX,FILE_3D_STL,FILE_3D_USDZ,FILE_3D_PLY,FILE_3D_SPLAT,FILE_3D_SPZ,FILE_3D_KSPLAT,FILE_3D_SPLAT_ANY,FILE_3D_POINT_CLOUD_ANY,FILE_3D"
+   }
+  }
+ },
+ "SaveImage": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "filename_prefix": {
+    "type": "STRING"
+   },
+   "images": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "Trellis2ShapeStage": {
+  "optional": {},
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "required": {
+   "negative": {
+    "type": "CONDITIONING"
+   },
+   "positive": {
+    "type": "CONDITIONING"
+   },
+   "voxel": {
+    "type": "VOXEL"
+   }
+  }
+ },
+ "Trellis2UpsampleStage": {
+  "optional": {},
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "required": {
+   "negative": {
+    "type": "CONDITIONING"
+   },
+   "positive": {
+    "type": "CONDITIONING"
+   },
+   "shape_latent": {
+    "type": "LATENT"
+   },
+   "target_resolution": {
+    "type": "INT"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  }
+ },
+ "UNETLoader": {
+  "optional": {},
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "unet_name": {
+    "combo": [
+     "flux-2-klein-base-9b_int8_convrot.safetensors",
+     "hi3d\\transformer_1024\\model.safetensors",
+     "hi3d\\transformer_512\\model.safetensors",
+     "pixal3d_bf16.safetensors",
+     "qwen_image_edit_2511_int8_convrot.safetensors",
+     "trellis_2_bf16.safetensors"
+    ]
+   },
+   "weight_dtype": {
+    "combo": [
+     "default",
+     "fp8_e4m3fn",
+     "fp8_e4m3fn_fast",
+     "fp8_e5m2"
+    ]
+   }
+  }
+ },
+ "VAELoader": {
+  "optional": {},
+  "output": [
+   "VAE"
+  ],
+  "required": {
+   "vae_name": {
+    "combo": [
+     "hi3d\\model.safetensors",
+     "qwen_image_vae.safetensors",
+     "trellis_2_shape_vae_bf16.safetensors",
+     "trellis_2_texture_vae_bf16.safetensors",
+     "ultratex_flux2_vae_fp32.safetensors",
+     "pixel_space"
+    ]
+   }
+  }
+ },
+ "VaeDecodeShapeTrellis": {
+  "optional": {},
+  "output": [
+   "MESH",
+   "SHAPE_SUBDIVIDES"
+  ],
+  "required": {
+   "samples": {
+    "type": "LATENT"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  }
+ },
+ "VaeDecodeStructureTrellis2": {
+  "optional": {},
+  "output": [
+   "VOXEL"
+  ],
+  "required": {
+   "resolution": {
+    "combo": [
+     "32",
+     "64"
+    ]
+   },
+   "samples": {
+    "type": "LATENT"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  }
+ }
+}
