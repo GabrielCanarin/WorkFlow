@@ -130,3 +130,9 @@ def test_upload_model_goes_to_the_folder_load3d_reads(fake_comfy, tmp_path):
 
     assert name == "3d/car.glb"
     assert fake_comfy.uploads[0]["fields"] == {"subfolder": "3d", "overwrite": "true"}
+
+
+def test_free_unloads_the_models_and_frees_the_memory(fake_comfy):
+    ComfyClient(fake_comfy.port).free()
+
+    assert fake_comfy.frees == [(0, {"unload_models": True, "free_memory": True})]
