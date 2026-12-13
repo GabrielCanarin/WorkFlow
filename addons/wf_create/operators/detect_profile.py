@@ -2,11 +2,11 @@ import bpy
 
 from .. import preferences, state
 from ..core.install_plan import required_bytes
-from ..core.manifest import ManifestError, Tier, files_for
+from ..core.manifest import ManifestError, files_for
 from ..core.profiles import Profile, pick_profile
 from ..runtime import gpu
+from ..state import CORE_TIERS
 
-CORE_TIERS = frozenset({Tier.CORE})
 _BYTES_PER_GB = 1024**3
 
 
@@ -28,7 +28,7 @@ def apply_detection(context: bpy.types.Context) -> Profile:
     if override is not None:
         profile, reason = override, f"{reason}; forced to {override.value.capitalize()}"
 
-    settings = context.scene.wf_create
+    settings = context.window_manager.wf_create
     settings.profile = profile.value
     settings.profile_reason = reason
     settings.gpu_found = bool(gpus)
@@ -44,5 +44,5 @@ class WF_CREATE_OT_detect_profile(bpy.types.Operator):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         profile = apply_detection(context)
-        self.report({"INFO"}, context.scene.wf_create.profile_reason or profile.value)
+        self.report({"INFO"}, context.window_manager.wf_create.profile_reason or profile.value)
         return {"FINISHED"}

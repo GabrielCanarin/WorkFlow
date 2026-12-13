@@ -2,9 +2,16 @@ import bpy
 
 from .. import preferences, state
 from ..core.engine_cli import extra_model_paths_yaml
+from ..core.install_plan import EngineStatus
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
+from .detect_profile import apply_detection
 from .job_modal import JobModal
+
+_NOT_READY = {
+    EngineStatus.NOT_INSTALLED: "The engine is not installed yet. Install it first.",
+    EngineStatus.PARTIAL: "The engine install is not finished. Resume the install first.",
+}
 
 
 class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
@@ -31,8 +38,13 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
         return self.begin_modal(context)
 
     def _start(self, context: bpy.types.Context) -> bool:
-        if not state.engine_installed():
-            self.report({"ERROR"}, "The engine is not installed yet. Install it first.")
+        try:
+            status = state.engine_status_for(apply_detection(context))
+        except (ValueError, OSError) as error:
+            self.report({"ERROR"}, str(error))
+            return False
+        if status is not EngineStatus.INSTALLED:
+            self.report({"ERROR"}, _NOT_READY[status])
             return False
 
         paths = state.engine_paths()
@@ -43,7 +55,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
         except OSError as error:
             self.report({"ERROR"}, f"Could not write the model folder list: {error}")
             return False
-        state.extra_models = paths.extra_paths_file if folder is not None else None
+        state.session.extra_models = paths.extra_paths_file if folder is not None else None
 
         session = state.session
 

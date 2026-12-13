@@ -1,3 +1,4 @@
+# Machine detection lives on the WindowManager so it is never saved into the .blend file.
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 
@@ -41,9 +42,9 @@ _register_classes, _unregister_classes = bpy.utils.register_classes_factory(clas
 
 def register() -> None:
     _register_classes()
-    bpy.types.Scene.wf_create = PointerProperty(type=WF_CREATE_PG_settings)
+    bpy.types.WindowManager.wf_create = PointerProperty(type=WF_CREATE_PG_settings)
 
 
 def unregister() -> None:
-    del bpy.types.Scene.wf_create
+    del bpy.types.WindowManager.wf_create
     _unregister_classes()

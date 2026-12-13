@@ -10,7 +10,8 @@ from ..core.profiles import Profile
 from ..runtime import installer
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
-from .detect_profile import CORE_TIERS, apply_detection
+from ..state import CORE_TIERS
+from .detect_profile import apply_detection
 from .job_modal import JobModal
 
 _BYTES_PER_GB = 1024**3
@@ -25,7 +26,7 @@ def _platform() -> str:
 
 
 def _nearest_existing(path: Path) -> Path:
-    while not path.exists():
+    while not path.exists() and path.parent != path:
         path = path.parent
     return path
 
@@ -59,8 +60,10 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
     if not platform:
         raise RuntimeError("This platform is not supported: the engine runs on Windows and Linux.")
 
-    settings = context.scene.wf_create
-    profile = Profile(settings.profile) if settings.detected else apply_detection(context)
+    if state.session is not None and state.session.running():
+        raise RuntimeError("Stop the engine before installing.")
+
+    profile = apply_detection(context)
     manifest = state.load_engine_manifest()
     _check_disk(manifest, profile, platform)
     return manifest, profile, platform
@@ -75,7 +78,12 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return state.job is not None and not state.job.snapshot().running
+        return (
+            state.job is not None
+            and state.session is not None
+            and not state.job.snapshot().running
+            and not state.session.running()
+        )
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         return {"FINISHED"} if self._start(context) else {"CANCELLED"}
@@ -88,7 +96,7 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
     def _start(self, context: bpy.types.Context) -> bool:
         try:
             manifest, profile, platform = _preflight(context)
-        except (RuntimeError, ValueError) as error:
+        except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return False
 

@@ -4,11 +4,12 @@ import wf_create
 from wf_create import state
 
 
-def test_register_and_unregister_leave_no_scene_property():
+def test_register_and_unregister_leave_no_window_manager_property():
     wf_create.register()
-    assert hasattr(bpy.types.Scene, "wf_create")
-    wf_create.unregister()
+    assert hasattr(bpy.types.WindowManager, "wf_create")
     assert not hasattr(bpy.types.Scene, "wf_create")
+    wf_create.unregister()
+    assert not hasattr(bpy.types.WindowManager, "wf_create")
 
 
 def test_unregister_stops_the_engine_and_removes_the_exit_hook(monkeypatch):
@@ -42,3 +43,4 @@ def test_unregister_stops_the_engine_and_removes_the_exit_hook(monkeypatch):
     assert events[-1] == ("unregister", session.stop)
     assert state.session is None
     assert state.job is None
+    assert not hasattr(state, "extra_models")

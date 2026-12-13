@@ -44,6 +44,7 @@ class EngineSession:
         self._process: subprocess.Popen[bytes] | None = None
         self._log_file: IO[bytes] | None = None
         self.port: int | None = None
+        self.extra_models: Path | None = None
         self._state = threading.RLock()
         self._starting = threading.Lock()
 
