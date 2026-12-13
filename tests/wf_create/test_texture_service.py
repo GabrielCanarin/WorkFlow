@@ -7,10 +7,10 @@ from blend_builders import save_image
 from mathutils import Vector
 
 from wf_create.core.texture_graph import MapKind
+from wf_create.services.importer import discard_imported
 from wf_create.services.texture import (
     GLTF_OUTPUT_GROUP,
     build_material,
-    discard_copy,
     earlier_maps,
     export_copy,
     store_maps,
@@ -54,14 +54,15 @@ def test_export_copy_centres_the_mesh_without_materials(scene):
     obj = box(scene, "Car", (1.0, 2.0, 0.0), (3.0, 6.0, 2.0))
     obj.data.materials.append(bpy.data.materials.new("Paint"))
 
-    copy, centre = export_copy(obj, scene)
+    exported = export_copy(obj, scene)
+    copy, centre = exported.obj, exported.centre
 
     corners = positions(copy.data)
     assert tuple(centre) == pytest.approx((2.0, 4.0, 1.0))
     assert corners.min(axis=0) == pytest.approx([-1.0, -2.0, -1.0])
     assert len(copy.data.materials) == 0
     assert len(obj.data.materials) == 1
-    discard_copy(copy)
+    discard_imported([copy])
     assert len(bpy.data.objects) == 1
 
 
@@ -146,10 +147,10 @@ def test_export_copy_takes_the_mesh_before_its_modifiers(scene):
     obj = box(scene, "Car", (0.0, 0.0, 0.0), (2.0, 2.0, 2.0))
     obj.modifiers.new("Smooth", "SUBSURF")
 
-    copy, _ = export_copy(obj, scene)
+    copy = export_copy(obj, scene).obj
 
     assert len(copy.data.vertices) == len(obj.data.vertices)
-    discard_copy(copy)
+    discard_imported([copy])
 
 
 def test_earlier_maps_are_found_for_a_long_object_name(scene, maps):

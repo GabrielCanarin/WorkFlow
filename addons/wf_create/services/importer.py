@@ -12,6 +12,7 @@ from mathutils import Matrix, Vector
 from ..core import contract
 from ..core.naming import base_name
 from ..core.scale import mesh_scale
+from .mesh_data import vertex_positions
 
 
 @dataclass(frozen=True)
@@ -60,14 +61,14 @@ def place_mesh(
     return obj
 
 
-def discard_imported(objects: list[bpy.types.Object]) -> None:
+def discard_imported(objects: list[bpy.types.Object], keep: bpy.types.Mesh | None = None) -> None:
     # Only for objects the importer just created: their meshes go too once nothing else uses them.
     # A set, since glTF instancing lets several objects share one mesh.
     meshes = {obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh)}
     for obj in objects:
         bpy.data.objects.remove(obj)
     for mesh in meshes:
-        if mesh.users == 0:
+        if mesh.users == 0 and mesh != keep:
             bpy.data.meshes.remove(mesh)
 
 
@@ -125,11 +126,9 @@ def _remapped_materials(
 
 
 def _stand_on_ground(mesh: bpy.types.Mesh, height: float) -> None:
-    positions = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
-    mesh.vertices.foreach_get("co", positions)
-    if positions.size == 0:
+    points = vertex_positions(mesh)
+    if points.size == 0:
         raise ValueError("The engine's mesh has no vertices.")
-    points = positions.reshape(-1, 3)
     low, high = points.min(axis=0).astype(float), points.max(axis=0).astype(float)
     factor = mesh_scale(high[2] - low[2], height)
     bottom_center = Vector(((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]))

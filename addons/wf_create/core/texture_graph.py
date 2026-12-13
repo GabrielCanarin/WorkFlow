@@ -28,7 +28,7 @@ class MapKind(StrEnum):
     AO = "AO"
 
 
-_PAINTED = frozenset({MapKind.COLOR, MapKind.METAL, MapKind.ROUGHNESS})
+PAINTED_MAPS = frozenset({MapKind.COLOR, MapKind.METAL, MapKind.ROUGHNESS})
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,11 @@ class TextureRequest:
             raise ValueError("Pick at least one map to make.")
         if self.size not in TEXTURE_SIZES:
             raise ValueError(f"Texture size must be one of {TEXTURE_SIZES}, got {self.size}.")
+
+    @property
+    def needs_image(self) -> bool:
+        # Only the painted maps look at the source image; AO comes from the mesh alone.
+        return bool(self.maps & PAINTED_MAPS)
 
 
 @dataclass(frozen=True)
@@ -81,7 +86,7 @@ def texture_graph(request: TextureRequest) -> TextureGraph:
             "SaveGLB", {"mesh": [unwrapped, 0], "filename_prefix": f"{request.prefix}_mesh"}
         )
     map_nodes: dict[MapKind, str] = {}
-    if request.maps & _PAINTED:
+    if request.needs_image:
         map_nodes |= _painted_maps(builder, request, unwrapped)
     if MapKind.AO in request.maps:
         occlusion = builder.add(
@@ -199,7 +204,37 @@ def _painted_maps(builder: GraphBuilder, request: TextureRequest, mesh: str) -> 
     latent = builder.add(
         "EmptyFlux2LatentImage", {"width": VIEW_SIZE, "height": VIEW_SIZE, "batch_size": _VIEWS}
     )
-    paint = _Painter(builder, mesh, cameras, condition, latent, vae, request.size)
+
+    def paint(model: str, seed: int, steps: int, what: str) -> str:
+        sampled = builder.add(
+            "KSampler",
+            {
+                "model": [model, 0],
+                "positive": [condition, 0],
+                "negative": [condition, 0],
+                "latent_image": [latent, 0],
+                "seed": seed,
+                "steps": steps,
+                **_SAMPLER,
+            },
+            float(steps),
+            f"Painting the {what}",
+        )
+        decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [vae, 0]})
+        return builder.add(
+            "BakeTextureFromViews",
+            {
+                "mesh": [mesh, 0],
+                "images": [decoded, 0],
+                "camera_info": [cameras, 0],
+                "resolution": request.size,
+                "blend_exponent": 4.0,
+                "fill_unseen": True,
+            },
+            1.0,
+            f"Baking the {what} onto the UV",
+        )
+
     saved: dict[MapKind, str] = {}
     if MapKind.COLOR in request.maps:
         distill = _lora(builder, [sparse, 0], _DISTILL, 0.5)
@@ -217,56 +252,6 @@ def _painted_maps(builder: GraphBuilder, request: TextureRequest, mesh: str) -> 
             if kind in metal_rough:
                 saved[kind] = _save(builder, [channels, index], request.prefix, kind)
     return saved
-
-
-class _Painter:
-    def __init__(  # noqa: PLR0913, PLR0917 - the shared nodes every painted map reuses
-        self,
-        builder: GraphBuilder,
-        mesh: str,
-        cameras: str,
-        condition: str,
-        latent: str,
-        vae: str,
-        size: int,
-    ) -> None:
-        self.builder = builder
-        self.mesh = mesh
-        self.cameras = cameras
-        self.condition = condition
-        self.latent = latent
-        self.vae = vae
-        self.size = size
-
-    def __call__(self, model: str, seed: int, steps: int, what: str) -> str:
-        sampled = self.builder.add(
-            "KSampler",
-            {
-                "model": [model, 0],
-                "positive": [self.condition, 0],
-                "negative": [self.condition, 0],
-                "latent_image": [self.latent, 0],
-                "seed": seed,
-                "steps": steps,
-                **_SAMPLER,
-            },
-            float(steps),
-            f"Painting the {what}",
-        )
-        decoded = self.builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [self.vae, 0]})
-        return self.builder.add(
-            "BakeTextureFromViews",
-            {
-                "mesh": [self.mesh, 0],
-                "images": [decoded, 0],
-                "camera_info": [self.cameras, 0],
-                "resolution": self.size,
-                "blend_exponent": 4.0,
-                "fill_unseen": True,
-            },
-            1.0,
-            f"Baking the {what} onto the UV",
-        )
 
 
 def _lora(builder: GraphBuilder, model: list, name: str, strength: float) -> str:

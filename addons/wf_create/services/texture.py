@@ -1,9 +1,11 @@
 # Puts a generated texture on a mesh object: a centred copy of the mesh for export, the swap to the
 # engine's UV-unwrapped mesh, the map images beside the .blend (packed when it was never saved),
-# and one PBR material. The object keeps its name, transform, collections and contract keys.
+# and one PBR material. The object keeps its name, transform, collections and contract keys;
+# maps and material are found by a paint id stored on it, never by name.
 import hashlib
 import shutil
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
@@ -12,6 +14,8 @@ from mathutils import Matrix, Vector
 
 from ..core.texture_files import map_file_name, material_name, texture_folder
 from ..core.texture_graph import MapKind
+from .importer import discard_imported
+from .mesh_data import vertex_positions
 
 GLTF_OUTPUT_GROUP = "glTF Material Output"
 OCCLUSION_SOCKET = "Occlusion"
@@ -25,39 +29,76 @@ _BSDF_INPUTS = {
 }
 
 
-def export_copy(obj: bpy.types.Object, scene: bpy.types.Scene) -> tuple[bpy.types.Object, Vector]:
+@dataclass(frozen=True)
+class ExportCopy:
+    obj: bpy.types.Object
+    centre: tuple[float, float, float]
+    fingerprint: str
+
+
+def export_copy(obj: bpy.types.Object, scene: bpy.types.Scene) -> ExportCopy:
     # The copy holds the base mesh, before modifiers, in the object's own space, centred on its
     # bounds and without materials: the painting cameras frame it, the swap maps back, and the
-    # modifiers still run once on the painted mesh.
-    mesh = obj.data.copy()
-    if not mesh.vertices:
-        bpy.data.meshes.remove(mesh)
+    # modifiers still run once on the painted mesh. Discard it with discard_imported.
+    points = vertex_positions(obj.data)
+    if not points.size:
         raise ValueError(f"{obj.name} has no geometry to paint.")
-    positions = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float64)
-    mesh.vertices.foreach_get("co", positions)
-    corners = positions.reshape(-1, 3)
-    centre = Vector((corners.min(axis=0) + corners.max(axis=0)) / 2)
+    centre = Vector((points.min(axis=0) + points.max(axis=0)) / 2)
+    mesh = obj.data.copy()
     mesh.transform(Matrix.Translation(-centre))
     mesh.materials.clear()
     copy = bpy.data.objects.new(f"{obj.name} texture export", mesh)
     scene.collection.objects.link(copy)
-    return copy, centre
+    return ExportCopy(copy, tuple(centre), _fingerprint(points, obj.data))
 
 
 def mesh_fingerprint(mesh: bpy.types.Mesh) -> str:
     # Tells whether the mesh was edited between the export and the swap.
-    positions = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
-    mesh.vertices.foreach_get("co", positions)
-    digest = hashlib.sha1(positions.tobytes())
+    return _fingerprint(vertex_positions(mesh), mesh)
+
+
+def unwrapped_mesh(objects: list[bpy.types.Object]) -> bpy.types.Mesh:
+    # The single mesh of the engine's unwrapped file, in the space it was exported in; the
+    # imported objects are removed.
+    meshes = [item for item in objects if item.type == "MESH"]
+    if len(meshes) != 1 or meshes[0].data.users != 1:
+        discard_imported(objects)
+        raise RuntimeError("The engine's unwrapped mesh file has no single mesh in it.")
+    mesh = meshes[0].data
+    mesh.transform(meshes[0].matrix_world)
+    discard_imported(objects, keep=mesh)
+    return mesh
+
+
+def apply_texture(  # noqa: PLR0913, PLR0917 - one finished run and where it goes
+    obj: bpy.types.Object,
+    maps: dict[MapKind, Path],
+    unwrapped: bpy.types.Mesh | None,
+    centre: tuple[float, float, float],
+    fingerprint: str,
+    blend_path: str,
+) -> None:
+    # An unwrapped mesh replaces the object's mesh; without one the object kept its UV, so maps
+    # that were not made again keep their earlier images.
+    try:
+        if mesh_fingerprint(obj.data) != fingerprint:
+            raise RuntimeError(f"{obj.name} changed while it was painted; generate again.")
+        images = store_maps(maps, obj, blend_path)
+    except (RuntimeError, OSError):
+        if unwrapped is not None:
+            bpy.data.meshes.remove(unwrapped)
+        raise
+    if unwrapped is None:
+        images = earlier_maps(obj, frozenset(images)) | images
+    else:
+        swap_mesh(obj, unwrapped, Vector(centre))
+    build_material(obj, images)
+
+
+def _fingerprint(points: numpy.ndarray, mesh: bpy.types.Mesh) -> str:
+    digest = hashlib.sha1(points.tobytes())
     digest.update(f"{len(mesh.polygons)}|{len(mesh.uv_layers)}".encode())
     return digest.hexdigest()
-
-
-def discard_copy(copy: bpy.types.Object) -> None:
-    mesh = copy.data
-    bpy.data.objects.remove(copy)
-    if mesh is not None and mesh.users == 0:
-        bpy.data.meshes.remove(mesh)
 
 
 def swap_mesh(obj: bpy.types.Object, mesh: bpy.types.Mesh, centre: Vector) -> None:
