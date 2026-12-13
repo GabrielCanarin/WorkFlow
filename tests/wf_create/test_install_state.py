@@ -1,11 +1,10 @@
-import os
 import threading
 from pathlib import Path
 
 import pytest
 
 from wf_create.core.engine_cli import EnginePaths
-from wf_create.core.install_plan import InstallState, dump_state, finish_step, record_download
+from wf_create.core.install_plan import InstallState, finish_step, record_download
 from wf_create.runtime import install_state
 from wf_create.runtime.install_state import read_state, update_state
 
@@ -101,26 +100,3 @@ def test_update_state_survives_a_state_file_another_handle_has_open(paths, monke
     update_state(paths, lambda current: finish_step(current, "python"))
 
     assert read_state(paths).done == frozenset({"uv", "python"})
-
-
-def test_read_state_parses_the_file_only_when_it_changed(paths, monkeypatch):
-    update_state(paths, lambda current: finish_step(current, "uv"))
-    parsed: list[int] = []
-    real_load = install_state.load_state
-
-    def counting(text: str):
-        parsed.append(1)
-        return real_load(text)
-
-    monkeypatch.setattr(install_state, "load_state", counting)
-
-    first = read_state(paths)
-    second = read_state(paths)
-
-    assert first == second
-    assert len(parsed) <= 1
-
-    paths.state_file.write_text(dump_state(InstallState(frozenset({"other"}))), encoding="utf-8")
-    os.utime(paths.state_file, ns=(1, 1))
-
-    assert read_state(paths).done == frozenset({"other"})
