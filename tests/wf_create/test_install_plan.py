@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from builders import remote_file
 
 from wf_create.core.install_plan import (
     ENGINE_HEADROOM_BYTES,
@@ -23,16 +24,7 @@ HASH = "a" * 64
 
 
 def remote(file_id: str, profiles=frozenset(Profile), size: int = 100_000_000) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url=f"https://example.org/{file_id}",
-        size=size,
-        sha256=HASH,
-        license="MIT",
-        target=f"downloads/{file_id}",
-        profiles=profiles,
-        tier=Tier.CORE,
-    )
+    return remote_file(file_id, target=f"downloads/{file_id}", size=size, profiles=profiles)
 
 
 MANIFEST = EngineManifest(

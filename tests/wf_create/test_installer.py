@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from builders import remote_file
 
 from wf_create.core.engine_cli import EnginePaths, uv_environment
 from wf_create.core.manifest import CORE_TIERS, CustomNode, EngineManifest, RemoteFile, Tier
@@ -40,16 +41,7 @@ def zip_bytes(entries: dict[str, bytes]) -> bytes:
 
 
 def remote(file_id: str, url: str, target: str, data: bytes, pinned: bool = True) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url=url,
-        size=len(data) if pinned else 0,
-        sha256=hashlib.sha256(data).hexdigest() if pinned else "",
-        license="MIT",
-        target=target,
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
-    )
+    return remote_file(file_id, data, url=url, target=target, pinned=pinned)
 
 
 class Recorder:

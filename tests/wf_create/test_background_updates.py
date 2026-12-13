@@ -1,14 +1,12 @@
-import hashlib
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from builders import extra_file
 
 from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import record_download
-from wf_create.core.manifest import RemoteFile, Tier
-from wf_create.core.profiles import Profile
 from wf_create.core.updates import UpdatePlan
 from wf_create.runtime import background as background_module
 from wf_create.runtime.background import BackgroundDownloads
@@ -17,17 +15,7 @@ from wf_create.runtime.install_state import read_state, update_state
 THREAD_NAME = "wf_create-background-downloads"
 
 
-def remote(file_id: str, data: bytes) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url="",
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        license="MIT",
-        target=f"ComfyUI/models/vae/{file_id}.bin",
-        profiles=frozenset(Profile),
-        tier=Tier.EXTRA,
-    )
+remote = extra_file
 
 
 def wait_idle(queue: BackgroundDownloads, timeout: float = 10.0) -> None:
