@@ -1,10 +1,11 @@
 import bpy
 
-from .. import preferences, state
+from .. import preferences, properties, state
 from ..core.install_plan import required_bytes
 from ..core.manifest import ManifestError, files_for
 from ..core.profiles import Profile, pick_profile
-from ..runtime import gpu
+from ..core.requirements import check
+from ..runtime import machine
 from ..state import CORE_TIERS
 
 _BYTES_PER_GB = 1024**3
@@ -22,7 +23,8 @@ def _disk_needed_gb(profile: Profile) -> float:
 
 
 def apply_detection(context: bpy.types.Context) -> Profile:
-    gpus = gpu.query_gpus()
+    described = machine.describe_machine(state.engine_root())
+    gpus = list(described.gpus)
     profile, reason = pick_profile(gpus)
     override = preferences.profile_override(context)
     if override is not None:
@@ -32,6 +34,8 @@ def apply_detection(context: bpy.types.Context) -> Profile:
     settings.profile = profile.value
     settings.profile_reason = reason
     settings.gpu_found = bool(gpus)
+    properties.store_findings(settings, check(described))
+    properties.store_drives(settings, machine.list_drives())
     settings.disk_needed_gb = _disk_needed_gb(profile)
     settings.detected = True
     return profile

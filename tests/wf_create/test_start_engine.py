@@ -36,6 +36,9 @@ class FakeSession:
         self.started = False
         self.extra_models = None
 
+    def relocate(self, command, cwd, log) -> None:
+        self.relocated = (cwd, log)
+
     def start(self, cancelled) -> int:
         self.started = True
         return 1
