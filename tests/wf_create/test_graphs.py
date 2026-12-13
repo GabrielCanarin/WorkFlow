@@ -43,13 +43,29 @@ def test_graph_passes_the_engine_check_for_every_profile(profile, remove_backgro
     assert check_graph(graph.nodes, OBJECT_INFO) == []
 
 
-def test_graph_without_background_removal_uses_the_image_alpha():
+def test_graph_without_background_removal_uses_the_inverted_image_alpha():
+    # LoadImage gives 1 - alpha as its mask, so the subject is 0 until it is inverted.
     graph = image_to_mesh(request(remove_background=False))
 
     load_image = node_id(graph.nodes, "LoadImage")
+    invert = node_id(graph.nodes, "InvertMask")
     assert nodes_of(graph.nodes, "RemoveBackground") == []
     assert nodes_of(graph.nodes, "LoadBackgroundRemovalModel") == []
-    assert only(graph.nodes, "ImageCropToMask")["inputs"]["masks"] == [load_image, 1]
+    assert graph.nodes[invert]["inputs"]["mask"] == [load_image, 1]
+    assert only(graph.nodes, "ImageCropToMask")["inputs"]["masks"] == [invert, 0]
+
+
+@pytest.mark.parametrize("remove_background", [True, False])
+def test_graph_saves_the_full_size_subject_mask(remove_background):
+    graph = image_to_mesh(request(prefix="run/", remove_background=remove_background))
+
+    saved = graph.nodes[graph.mask_node]
+    to_image = graph.nodes[saved["inputs"]["images"][0]]
+    crop_mask = only(graph.nodes, "ImageCropToMask")["inputs"]["masks"]
+    assert saved["class_type"] == "SaveImage"
+    assert saved["inputs"]["filename_prefix"] == "run/mask"
+    assert to_image["class_type"] == "MaskToImage"
+    assert to_image["inputs"]["mask"] == crop_mask
 
 
 def test_graph_with_background_removal_crops_with_the_removed_mask():

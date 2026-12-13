@@ -44,6 +44,7 @@ class Graph:
     weights: dict[str, tuple[float, str]]
     mesh_node: str
     crop_node: str
+    mask_node: str
 
 
 class _Builder:
@@ -81,6 +82,10 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     )
     crop_save = builder.add(
         "SaveImage", {"images": [crop, 0], "filename_prefix": f"{request.prefix}crop"}
+    )
+    mask_image = builder.add("MaskToImage", {"mask": mask})
+    mask_save = builder.add(
+        "SaveImage", {"images": [mask_image, 0], "filename_prefix": f"{request.prefix}mask"}
     )
     latent, shape_vae = _shape_latent(builder, crop, request)
     mesh = builder.add(
@@ -120,12 +125,13 @@ def image_to_mesh(request: MeshRequest) -> Graph:
         1,
         "Saving the mesh",
     )
-    return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
+    return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, mask_save)
 
 
 def _subject_mask(builder: _Builder, image: str, remove_background: bool) -> Link:
     if not remove_background:
-        return [image, 1]
+        # LoadImage gives 1 - alpha, so the subject is 0 until it is inverted.
+        return [builder.add("InvertMask", {"mask": [image, 1]}), 0]
     model = builder.add(
         "LoadBackgroundRemovalModel",
         {"bg_removal_name": "birefnet.safetensors"},
