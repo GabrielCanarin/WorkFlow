@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .graphs import GraphBuilder, Link, MeshRequest, subject_mask, uses_judge
+from .graphs import GraphBuilder, Link, MeshRequest, subject_mask
 from .profiles import Profile
 
 REFINED_FACE_CAP = 1_000_000
@@ -33,12 +33,6 @@ class RefineGraph:
 def parse_verdict(text: str) -> Refiner:
     words = text.strip().upper().split()
     return Refiner.DIRECT3D if words and words[0].strip(".,!:") == "HARD" else Refiner.HI3D
-
-
-def choose_refiner(profile: Profile, verdict: str | None) -> Refiner:
-    if not uses_judge(profile) or verdict is None:
-        return Refiner.HI3D
-    return parse_verdict(verdict)
 
 
 def refine_graph(request: MeshRequest, refiner: Refiner) -> RefineGraph:

@@ -6,7 +6,6 @@ from wf_create.core.profiles import Profile
 from wf_create.core.refine import (
     REFINED_FACE_CAP,
     Refiner,
-    choose_refiner,
     parse_verdict,
     refine_graph,
 )
@@ -30,12 +29,6 @@ def test_parse_verdict_counts_anything_but_hard_as_organic(text, refiner):
 
 def test_only_light_skips_the_judge():
     assert [uses_judge(profile) for profile in Profile] == [False, True, True]
-
-
-def test_choose_refiner_uses_hi3d_without_a_judge_or_an_answer():
-    assert choose_refiner(Profile.LIGHT, "HARD") is Refiner.HI3D
-    assert choose_refiner(Profile.STANDARD, None) is Refiner.HI3D
-    assert choose_refiner(Profile.STRONG, "HARD") is Refiner.DIRECT3D
 
 
 @pytest.mark.parametrize("profile", list(Profile))

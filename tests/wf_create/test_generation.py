@@ -4,6 +4,7 @@ import pytest
 from fake_comfy import PROMPT_ID, event, output
 
 from wf_create.core.graphs import Graph
+from wf_create.core.refine import RefineGraph, Refiner
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import (
     OUT_OF_MEMORY,
@@ -291,3 +292,109 @@ def test_run_mesh_times_out_and_interrupts(fake_comfy, image):
         run(fake_comfy, image, timeout=0.5)
 
     assert fake_comfy.interrupts == 1
+
+
+JUDGED = Graph(
+    nodes={**GRAPH.nodes, "5": {"class_type": "PreviewAny", "inputs": {"source": ["2", 0]}}},
+    weights=GRAPH.weights,
+    mesh_node="3",
+    crop_node="4",
+    judge_node="5",
+)
+REFINE = RefineGraph(
+    nodes={
+        "11": {"class_type": "LoadImage", "inputs": {"image": ""}},
+        "12": {"class_type": "Load3DAdvanced", "inputs": {"model_file": ""}},
+        "13": {"class_type": "SaveGLB", "inputs": {"mesh": ["12", 0]}},
+    },
+    weights={"13": (1.0, "Refining")},
+    mesh_node="13",
+)
+
+
+@pytest.fixture
+def refined(fake_comfy, finished):
+    finished["outputs"]["5"] = {"text": ["HARD"]}
+    finished["outputs"]["13"] = {"3d": [fake_comfy.write_output("wf_refined_00001_.glb", b"r")]}
+    return finished
+
+
+def run_refined(fake_comfy, image, graph=JUDGED, reports=None, cancelled=lambda: False):
+    chosen: list[Refiner] = []
+
+    def refine_with(refiner: Refiner) -> RefineGraph:
+        chosen.append(refiner)
+        return REFINE
+
+    def report(fraction: float, message: str) -> None:
+        if reports is not None:
+            reports.append((round(fraction, 6), message))
+
+    result = run_mesh(
+        ComfyClient(fake_comfy.port),
+        graph,
+        image,
+        fake_comfy.output_root,
+        report,
+        cancelled,
+        refine_with=refine_with,
+        poll_seconds=0.05,
+    )
+    return result, chosen
+
+
+def test_refined_run_follows_the_judge_and_frees_memory_between_graphs(fake_comfy, image, refined):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, chosen = run_refined(fake_comfy, image)
+
+    assert chosen == [Refiner.DIRECT3D]
+    assert result == MeshResult(
+        glb=fake_comfy.output_root / "wf_refined_00001_.glb",
+        crop=fake_comfy.output_root / "wf_crop_00001_.png",
+        refiner=Refiner.DIRECT3D,
+    )
+    assert fake_comfy.frees == [(1, {"unload_models": True, "free_memory": True})]
+    second = fake_comfy.prompts[1]["prompt"]
+    assert second["11"]["inputs"]["image"] == "wf_create/shark.png"
+    assert second["12"]["inputs"]["model_file"] == "3d/wf_mesh_00001_.glb"
+    assert [upload["filename"] for upload in fake_comfy.uploads] == [
+        "shark.png",
+        "shark.png",
+        "wf_mesh_00001_.glb",
+    ]
+
+
+def test_refined_run_without_a_judge_uses_hi3d(fake_comfy, image, refined):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, chosen = run_refined(fake_comfy, image, graph=GRAPH)
+
+    assert chosen == [Refiner.HI3D]
+    assert result.refiner is Refiner.HI3D
+
+
+def test_refined_run_splits_progress_between_the_graphs(fake_comfy, image, refined):
+    fake_comfy.script = [
+        event("executing", node="2", prompt_id=PROMPT_ID),
+        event("executing", node="13", prompt_id=PROMPT_ID),
+        event("executing", node=None, prompt_id=PROMPT_ID),
+    ]
+    reports: list[tuple[float, str]] = []
+
+    run_refined(fake_comfy, image, reports=reports)
+
+    fractions = [fraction for fraction, _ in reports]
+    assert fractions == sorted(fractions)
+    assert (0.4, "Uploading the mesh") in reports
+    assert reports[-1] == (1.0, "Refining")
+    assert max(fraction for fraction, message in reports if message == "Shaping") <= 0.4
+
+
+def test_refined_run_cancelled_between_graphs_queues_nothing_more(fake_comfy, image, refined):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    with pytest.raises(GenerationCancelled):
+        run_refined(fake_comfy, image, cancelled=lambda: bool(fake_comfy.frees))
+
+    assert len(fake_comfy.prompts) == 1
