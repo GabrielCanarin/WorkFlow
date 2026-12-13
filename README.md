@@ -11,7 +11,7 @@ Each stage is an independent Blender extension: install only the ones you need, 
 | # | Extension | What it does | Status |
 |---|---|---|---|
 | 1 | `wf_reference` | Loads an image as a sized reference (front, side or top), hidden from renders | Ready |
-| 2 | Generation / modeling | Base mesh from the reference | Planned |
+| 2 | `wf_create` | Turns the reference image into a textured 3D model with a local AI engine | In progress |
 | 3 | Cleanup and retopology | Optimized mesh | Planned |
 | 4 | UV and textures | Mapping and materials | Planned |
 | 5 | Export | Engine-ready asset | Planned |

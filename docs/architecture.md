@@ -27,6 +27,7 @@ ui ──────► operators ──────► services ────�
 | Properties | `properties.py` | User configuration (`PropertyGroup` on `Scene`) | Property types | covered by operators |
 | Operators | `operators/` | Command: context → core/services → selection and report | Context and operators | `bpy.ops` in tests |
 | UI | `ui/` | View: draws properties and buttons | Layout | registration covered |
+| Runtime | `runtime/` | OS edge for external programs: downloads, processes, HTTP (ADR 0007) | No (no `bpy`) | plain pytest |
 
 Dependency rules:
 
