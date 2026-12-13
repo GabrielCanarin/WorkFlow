@@ -5,7 +5,6 @@ import bpy
 import bpy.utils.previews
 from bpy.props import (
     BoolProperty,
-    CollectionProperty,
     EnumProperty,
     FloatProperty,
     IntProperty,
@@ -22,7 +21,6 @@ from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 TREE_ID = "WF_CreateTree"
 GENERATE_ID = "wf_create.generate"
 CANCEL_ID = "wf_create.cancel_generation"
-PICK_VERSION_ID = "wf_create.pick_version"
 LOAD_IMAGE_ID = "wf_create.load_image"
 _THUMBNAIL_SCALE = 8.0
 
@@ -175,13 +173,6 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
             layout.prop(self, "height")
 
 
-class WF_CREATE_PG_version(bpy.types.PropertyGroup):
-    version: IntProperty(name="Version", description="Version number", default=1, min=1)
-    object: PointerProperty(
-        name="Object", description="Mesh object of this version", type=bpy.types.Object
-    )
-
-
 class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeMesh"
     bl_label = "3D"
@@ -195,13 +186,6 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         min=5_000,
         max=300_000,
         step=1_000,
-    )
-    versions: CollectionProperty(type=WF_CREATE_PG_version)
-    chosen: IntProperty(
-        name="Chosen",
-        description="Version shown in the scene; the others stay hidden",
-        default=0,
-        min=0,
     )
     run_token: StringProperty(
         name="Run token",
@@ -239,18 +223,8 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
                 tree_name=self.id_data.name,
                 node_name=self.name,
             )
-        if self.versions:
-            row = layout.row(align=True)
-            for entry in self.versions:
-                properties = row.operator(
-                    PICK_VERSION_ID, text=f"v{entry.version}", depress=entry.version == self.chosen
-                )
-                if properties is not None:
-                    properties.tree_name = self.id_data.name
-                    properties.node_name = self.name
-                    properties.version = entry.version
         if self.error:
             layout.label(text=self.error, icon="ERROR")
 
 
-classes = (WF_CREATE_PG_version, WF_CreateNodeImage, WF_CreateNodeMesh)
+classes = (WF_CreateNodeImage, WF_CreateNodeMesh)

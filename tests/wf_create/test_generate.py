@@ -13,7 +13,6 @@ from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
 from wf_create.operators.generate import WF_CREATE_OT_generate
-from wf_create.operators.versions import WF_CREATE_OT_pick_version
 from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
 from wf_create.runtime.jobs import Outcome
 
@@ -71,7 +70,7 @@ def finish_job() -> None:
     completion.poll()
 
 
-def created_versions() -> list[bpy.types.Object]:
+def created_meshes() -> list[bpy.types.Object]:
     return [obj for obj in bpy.data.objects if obj.get("wf_stage") == "create"]
 
 
@@ -132,7 +131,7 @@ def test_generate_starts_one_job_and_refuses_a_second(canvas, registered, monkey
 
     assert first == {"FINISHED"}
     assert running
-    assert not created_versions()
+    assert not created_meshes()
 
 
 def test_generate_marks_the_card_with_a_run_token(canvas, registered, monkeypatch):
@@ -160,15 +159,12 @@ def test_a_generation_never_imports_into_another_file(canvas, engine, fake_comfy
     bpy.ops.wf_create.generate(node_name=mesh.name)
 
     bpy.ops.wm.read_homefile(use_empty=True)
-    other = next(
-        node for node in ensure_canvas(bpy.data).nodes if node.bl_idname == "WF_CreateNodeMesh"
-    )
+    ensure_canvas(bpy.data)
     release.set()
     finish_job()
 
     assert state.job.snapshot().outcome is Outcome.DONE
-    assert not created_versions()
-    assert len(other.versions) == 0
+    assert not created_meshes()
 
 
 def test_cancel_generation_leaves_a_job_that_is_not_the_cards_generation(canvas):
@@ -201,8 +197,7 @@ def test_cancel_interrupts_and_imports_nothing(canvas, engine, fake_comfy, tmp_p
     finish_job()
 
     assert fake_comfy.interrupts >= 1
-    assert not created_versions()
-    assert len(mesh.versions) == 0
+    assert not created_meshes()
     assert (mesh.run_token, mesh.error) == ("", "")
     assert not state.job_running()
 
@@ -227,7 +222,7 @@ def test_a_cancel_once_the_engine_finished_imports_nothing(
     finish_job()
 
     assert state.job.snapshot().outcome is Outcome.CANCELLED
-    assert not created_versions()
+    assert not created_meshes()
     assert mesh.error == ""
 
 
@@ -254,15 +249,15 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
 
     assert result == {"FINISHED"}
     assert engine.started
-    [version] = created_versions()
-    assert version.name == "Shark v1"
-    assert [item.name for item in version.users_collection] == ["WF Create"]
+    [generated] = created_meshes()
+    assert generated.name == "Shark"
+    assert [item.name for item in generated.users_collection] == ["WF Create"]
     assert "WF Create" in bpy.context.scene.collection.children
-    assert version.dimensions.z == pytest.approx(0.9)
-    assert tuple(version.location) == pytest.approx((2.0, 3.0, 0.0))
-    assert version["wf_source_image"] == str(tmp_path / "shark.png")
-    assert [entry.object for entry in mesh.versions] == [version]
-    assert (mesh.chosen, mesh.run_token, mesh.error) == (1, "", "")
+    assert generated.dimensions.z == pytest.approx(0.9)
+    assert tuple(generated.location) == pytest.approx((2.0, 3.0, 0.0))
+    assert generated["wf_source_image"] == str(tmp_path / "shark.png")
+    assert (generated.hide_viewport, generated.hide_render) == (False, False)
+    assert (mesh.run_token, mesh.error) == ("", "")
     prompt = fake_comfy.prompts[0]["prompt"]
     prefixes = {
         node["inputs"]["filename_prefix"]
@@ -286,8 +281,8 @@ def test_generate_measures_a_rotated_and_scaled_reference_along_its_image_height
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
-    [version] = created_versions()
-    assert version.dimensions.z == pytest.approx(1.8)
+    [generated] = created_meshes()
+    assert generated.dimensions.z == pytest.approx(1.8)
 
 
 def queued_classes(fake_comfy) -> set[str]:
@@ -337,7 +332,7 @@ def test_generate_keeps_the_background_when_the_card_says_so(canvas, engine, fak
     assert "RemoveBackground" not in queued_classes(fake_comfy)
 
 
-def test_two_generations_use_different_seeds_and_add_versions(canvas, engine, fake_comfy, tmp_path):
+def test_two_generations_use_different_seeds(canvas, engine, fake_comfy, tmp_path):
     serve_result(fake_comfy, range(5, 15))
     _, mesh = canvas
 
@@ -351,8 +346,29 @@ def test_two_generations_use_different_seeds_and_add_versions(canvas, engine, fa
         for body in fake_comfy.prompts
     ]
     assert seeds[0] != seeds[1]
-    assert [entry.version for entry in mesh.versions] == [1, 2]
-    assert [obj.hide_viewport for obj in created_versions()] == [True, False]
+
+
+def test_a_second_generate_adds_a_visible_mesh_and_leaves_the_first_untouched(
+    canvas, engine, fake_comfy
+):
+    serve_result(fake_comfy, range(5, 15))
+    _, mesh = canvas
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+    [first] = created_meshes()
+    first.location = (9.0, 9.0, 0.0)
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    second = next(obj for obj in created_meshes() if obj != first)
+    assert (first.name, second.name) == ("Shark", "Shark.001")
+    assert tuple(first.location) == pytest.approx((9.0, 9.0, 0.0))
+    assert [(obj.hide_viewport, obj.hide_render) for obj in (first, second)] == [
+        (False, False),
+        (False, False),
+    ]
+    assert [item.name for item in second.users_collection] == ["WF Create"]
 
 
 def test_generate_without_reference_uses_the_typed_height_at_the_cursor(
@@ -368,9 +384,9 @@ def test_generate_without_reference_uses_the_typed_height_at_the_cursor(
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
-    [version] = created_versions()
-    assert version.dimensions.z == pytest.approx(2.5)
-    assert tuple(version.location) == pytest.approx((4.0, 5.0, 1.0))
+    [generated] = created_meshes()
+    assert generated.dimensions.z == pytest.approx(2.5)
+    assert tuple(generated.location) == pytest.approx((4.0, 5.0, 1.0))
 
 
 def test_generate_puts_the_engine_failure_on_the_card(canvas, engine, fake_comfy):
@@ -391,7 +407,7 @@ def test_generate_puts_the_engine_failure_on_the_card(canvas, engine, fake_comfy
 
     assert mesh.error == OUT_OF_MEMORY
     assert mesh.run_token == ""
-    assert not created_versions()
+    assert not created_meshes()
 
 
 def test_generate_puts_an_empty_mask_on_the_card(canvas, engine, fake_comfy, tmp_path):
@@ -402,35 +418,9 @@ def test_generate_puts_an_empty_mask_on_the_card(canvas, engine, fake_comfy, tmp
     finish_job()
 
     assert "empty" in mesh.error
-    assert not created_versions()
+    assert not created_meshes()
     assert not [obj for obj in bpy.data.objects if obj.type == "MESH"]
 
 
-def test_pick_version_leaves_one_visible(canvas, engine, fake_comfy, tmp_path):
-    serve_result(fake_comfy, range(5, 15))
-    _, mesh = canvas
-    for _ in range(3):
-        bpy.ops.wf_create.generate(node_name=mesh.name)
-        finish_job()
-
-    result = bpy.ops.wf_create.pick_version(node_name=mesh.name, version=2)
-
-    assert result == {"FINISHED"}
-    assert mesh.chosen == 2
-    shown = [obj["wf_version"] for obj in created_versions() if not obj.hide_viewport]
-    rendered = [obj["wf_version"] for obj in created_versions() if not obj.hide_render]
-    assert shown == rendered == [2]
-
-
-def test_pick_version_refuses_an_unknown_version(canvas):
-    _, mesh = canvas
-
-    with pytest.raises(RuntimeError, match="no version 4"):
-        bpy.ops.wf_create.pick_version(node_name=mesh.name, version=4)
-
-    assert mesh.chosen == 0
-
-
-def test_the_card_operators_support_undo():
-    assert "UNDO" in WF_CREATE_OT_pick_version.bl_options
+def test_generate_supports_undo():
     assert "UNDO" in WF_CREATE_OT_generate.bl_options

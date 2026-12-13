@@ -24,6 +24,8 @@
 
 ## Review Focus
 
+> **Changed after review on a real PC:** versions were dropped. Each Generate adds a new mesh to `WF Create` and leaves the earlier ones untouched; the user manages them in the outliner. `next_version`, `version_name`, `visible_versions`, `wf_create.pick_version`, the card's version list and the `wf_version` key no longer exist; `base_name` lives in `core/naming.py`. The version items below are kept as the original plan.
+
 - A graph that names a node, input or combo value the engine does not have must fail in tests, not on the user's PC. Owned by Task 1.
 - Cancel during a run must interrupt the engine, leave no half-imported object and let the next Generate start. Owned by Task 4 and Task 7.
 - The `.blend` must reopen with the canvas, its cards, settings and versions intact, without the engine running. Owned by Task 5.
@@ -62,6 +64,8 @@
 - [ ] **Step 5:** Commit `feat(wf_create): scale rules for imported meshes`.
 
 ### Task 3: Version names
+
+> **Changed after review on a real PC:** versions were dropped; only `base_name` remains, in `addons/wf_create/core/naming.py` with `tests/wf_create/test_naming.py`.
 
 **Files:**
 - Create: `addons/wf_create/core/versions.py`, `tests/wf_create/test_versions.py`

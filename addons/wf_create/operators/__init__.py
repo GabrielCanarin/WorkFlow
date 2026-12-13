@@ -10,7 +10,6 @@ from .model_folders import WF_CREATE_OT_add_model_folder, WF_CREATE_OT_remove_mo
 from .open_canvas import WF_CREATE_OT_open_canvas, unregister_timer
 from .remove_engine import WF_CREATE_OT_remove_engine
 from .start_engine import WF_CREATE_OT_start_engine
-from .versions import WF_CREATE_OT_pick_version
 
 classes = (
     WF_CREATE_OT_install_engine,
@@ -25,7 +24,6 @@ classes = (
     WF_CREATE_OT_open_canvas,
     WF_CREATE_OT_generate,
     WF_CREATE_OT_cancel_generation,
-    WF_CREATE_OT_pick_version,
 )
 register, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
