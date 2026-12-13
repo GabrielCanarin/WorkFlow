@@ -59,3 +59,17 @@ def test_open_canvas_without_a_window_still_creates_the_canvas(canvas_file):
     assert result == {"FINISHED"}
     assert len(canvas_trees()) == 1
     assert not create_workspaces()
+
+
+def test_open_canvas_hides_the_canvas_sidebar(canvas_file):
+    bpy.ops.wf_create.open_canvas()
+
+    areas = bpy.data.workspaces[WORKSPACE_NAME].screens[0].areas
+    editor = next(area for area in areas if area.ui_type == TREE_ID)
+    assert editor.spaces.active.show_region_ui is False
+
+
+def test_frame_canvas_without_a_window_does_nothing(canvas_file):
+    from wf_create.operators.open_canvas import frame_canvas
+
+    assert frame_canvas() is None

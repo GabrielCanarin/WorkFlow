@@ -5,6 +5,7 @@ from ..canvas.tree import TREE_ID, ensure_canvas
 
 WORKSPACE_NAME = "Create 3D"
 _CANVAS_FACTOR = 0.45
+_FRAME_DELAY_SECONDS = 0.2
 
 
 def _largest_viewport(screen: bpy.types.Screen) -> bpy.types.Area | None:
@@ -39,12 +40,24 @@ def _create_workspace(context: bpy.types.Context, tree: bpy.types.NodeTree) -> b
     space = canvas.spaces.active
     space.tree_type = TREE_ID
     space.node_tree = tree
-
-    region = _window_region(canvas)
-    if region is not None:
-        with context.temp_override(window=window, screen=screen, area=canvas, region=region):
-            bpy.ops.node.view_all()
+    space.show_region_ui = False
     return workspace
+
+
+def frame_canvas() -> None:
+    # The new area has no size until the workspace is drawn, so framing waits for a later tick.
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            region = _window_region(area)
+            if area.ui_type != TREE_ID or region is None or area.width <= 1:
+                continue
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.node.view_all()
+
+
+def unregister_timer() -> None:
+    if bpy.app.timers.is_registered(frame_canvas):
+        bpy.app.timers.unregister(frame_canvas)
 
 
 class WF_CREATE_OT_open_canvas(bpy.types.Operator):
@@ -68,5 +81,7 @@ class WF_CREATE_OT_open_canvas(bpy.types.Operator):
             return {"FINISHED"}
 
         context.window.workspace = workspace
+        unregister_timer()
+        bpy.app.timers.register(frame_canvas, first_interval=_FRAME_DELAY_SECONDS)
         self.report({"INFO"}, f"Opened the {WORKSPACE_NAME} workspace")
         return {"FINISHED"}
