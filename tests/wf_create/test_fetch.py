@@ -220,6 +220,25 @@ def make_tar_gz(path: Path, entries: dict[str, bytes]) -> None:
             archive.addfile(info, io.BytesIO(data))
 
 
+def test_download_rejects_a_body_shorter_than_its_content_length(file_server, tmp_path):
+    url = file_server.add("/src.zip", PAYLOAD, missing=500)
+    file = make_file(PAYLOAD, url, target="src.zip", hashed=False)
+
+    with pytest.raises(DownloadError, match="ended early"):
+        download(file, tmp_path, ignore, never)
+
+    assert not (tmp_path / "src.zip").exists()
+    assert (tmp_path / "src.zip.part").exists()
+
+
+def test_extract_reports_a_corrupt_archive_as_download_error(tmp_path):
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(b"not a zip")
+
+    with pytest.raises(DownloadError):
+        extract(archive, tmp_path / "out")
+
+
 @pytest.mark.parametrize("maker, name", [(make_zip, "a.zip"), (make_tar_gz, "a.tar.gz")])
 def test_extract_rejects_path_traversal_and_writes_nothing(maker, name, tmp_path):
     archive = tmp_path / name
