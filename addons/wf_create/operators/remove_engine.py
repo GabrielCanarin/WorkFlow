@@ -1,6 +1,6 @@
 import bpy
 
-from .. import state
+from .. import detection, state
 from ..runtime.install_state import read_state
 from ..runtime.removal import remove_engine, summary
 
@@ -41,5 +41,6 @@ class WF_CREATE_OT_remove_engine(bpy.types.Operator):
             self.report({"ERROR"}, f"Could not remove the engine: {error}")
             return {"CANCELLED"}
 
+        detection.refresh_engine(context)
         self.report({"INFO"}, summary(report))
         return {"FINISHED"}

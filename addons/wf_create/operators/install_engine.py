@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import bpy
 
-from .. import preferences, properties, state
+from .. import detection, preferences, properties, state
 from ..core.engine_cli import EnginePaths
 from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import EngineManifest, files_for
@@ -14,7 +14,6 @@ from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
 from ..state import CORE_TIERS
-from .detect_profile import apply_detection
 from .job_modal import JobModal
 
 _BYTES_PER_GB = 1024**3
@@ -40,6 +39,7 @@ def _publish_background(paths: EnginePaths) -> float | None:
     snapshot = state.job.snapshot()
     if snapshot.running:
         return _POLL_SECONDS
+    detection.refresh_engine(bpy.context)
     if snapshot.error is None and snapshot.message == "Done":
         state.start_background(paths)
     return None
@@ -82,9 +82,6 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
         raise RuntimeError(
             "Allow Online Access in Preferences > System > Network to install the engine."
         )
-    problem = preferences.engine_folder_problem(context)
-    if problem is not None:
-        raise RuntimeError(problem)
     platform = _platform()
     if not platform:
         raise RuntimeError("This platform is not supported: the engine runs on Windows and Linux.")
@@ -94,7 +91,7 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
     if state.background_running():
         raise RuntimeError("Stop the background downloads before installing.")
 
-    profile = apply_detection(context)
+    profile = detection.apply_detection(context)
     _check_requirements(context)
     manifest = state.load_engine_manifest()
     _check_disk(manifest, profile, platform)

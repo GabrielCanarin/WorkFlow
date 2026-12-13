@@ -3,8 +3,7 @@ from types import SimpleNamespace
 import bpy
 
 import wf_create
-from wf_create import state
-from wf_create.ui import redraw
+from wf_create import redraw, state
 
 
 class Region:

@@ -1,6 +1,4 @@
 # Machine detection lives on the WindowManager so it is never saved into the .blend file.
-from pathlib import Path
-
 import bpy
 from bpy.props import (
     BoolProperty,
@@ -11,10 +9,9 @@ from bpy.props import (
     StringProperty,
 )
 
+from .core.install_plan import EngineStatus
 from .core.profiles import Profile
 from .core.requirements import Finding, Level
-
-_MIB_PER_GB = 1024
 
 
 class WF_CREATE_PG_finding(bpy.types.PropertyGroup):
@@ -23,11 +20,6 @@ class WF_CREATE_PG_finding(bpy.types.PropertyGroup):
     minimum: StringProperty(name="Minimum")
     recommended: StringProperty(name="Recommended")
     level: StringProperty(name="Level", default=Level.OK.value)
-
-
-class WF_CREATE_PG_drive(bpy.types.PropertyGroup):
-    path: StringProperty(name="Drive")
-    free_gb: FloatProperty(name="Free", unit="NONE")
 
 
 class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
@@ -47,15 +39,24 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         description="Whether nvidia-smi reported a GPU the last time it was checked",
         default=False,
     )
-    disk_needed_gb: FloatProperty(
-        name="Disk Needed",
-        description="Disk space the install needs for this profile, in GB",
+    download_gb: FloatProperty(
+        name="Download Size",
+        description="About how much the install downloads for this profile, in GB",
         default=0.0,
         min=0.0,
         unit="NONE",
     )
+    engine_status: StringProperty(
+        name="Engine Status",
+        description="Install state of the engine, refreshed outside the panel redraw",
+        default=EngineStatus.NOT_INSTALLED.value,
+    )
+    update_available: BoolProperty(
+        name="Update Available",
+        description="Whether the shipped engine pins differ from the installed ones",
+        default=False,
+    )
     findings: CollectionProperty(type=WF_CREATE_PG_finding)
-    drives: CollectionProperty(type=WF_CREATE_PG_drive)
     accept_below_minimum: BoolProperty(
         name="I understand it may not work",
         description="Install even though this machine is below the minimum requirements",
@@ -86,15 +87,7 @@ def stored_findings(settings: bpy.types.PropertyGroup) -> list[Finding]:
     ]
 
 
-def store_drives(settings: bpy.types.PropertyGroup, drives: list[tuple[Path, int]]) -> None:
-    settings.drives.clear()
-    for path, free_mib in drives:
-        entry = settings.drives.add()
-        entry.path = str(path)
-        entry.free_gb = free_mib / _MIB_PER_GB
-
-
-classes = (WF_CREATE_PG_finding, WF_CREATE_PG_drive, WF_CREATE_PG_settings)
+classes = (WF_CREATE_PG_finding, WF_CREATE_PG_settings)
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 

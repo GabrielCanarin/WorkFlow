@@ -2,7 +2,7 @@ from pathlib import Path
 
 import bpy
 
-from .. import state
+from .. import detection, state
 from ..core.engine_cli import EnginePaths
 from ..core.install_plan import EngineStatus
 from ..core.manifest import EngineManifest
@@ -10,7 +10,6 @@ from ..core.model_match import extra_model_paths_yaml
 from ..runtime import installer
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
-from .detect_profile import apply_detection
 from .job_modal import JobModal
 
 _NOT_READY = {
@@ -46,7 +45,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
         paths = state.engine_paths()
         try:
             dropped = installer.validate_reused(paths)
-            status = state.engine_status_for(apply_detection(context))
+            status = state.engine_status_for(detection.apply_detection(context))
             manifest = state.load_engine_manifest()
         except (ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))

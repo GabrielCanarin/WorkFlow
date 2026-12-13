@@ -1,6 +1,6 @@
-from . import operators, preferences, properties, state, ui
+from . import detection, operators, preferences, properties, state, ui
 
-_modules = (preferences, properties, operators, ui)
+_modules = (preferences, properties, operators, ui, detection)
 
 
 def register() -> None:

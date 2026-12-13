@@ -1,6 +1,6 @@
 import bpy
 
-from . import redraw
+from .. import redraw
 from .panel import WF_CREATE_PT_engine
 
 classes = (WF_CREATE_PT_engine,)

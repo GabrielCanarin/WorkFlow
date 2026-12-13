@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import bpy
@@ -32,12 +31,6 @@ class WF_CREATE_AP_preferences(bpy.types.AddonPreferences):
         items=_OVERRIDE_ITEMS,
         default="AUTO",
     )
-    engine_folder: StringProperty(
-        name="Engine Folder",
-        description="Where the engine and its models are installed; empty uses the default",
-        subtype="DIR_PATH",
-        default="",
-    )
     extra_model_folders: CollectionProperty(type=WF_CREATE_PG_model_folder)
 
     def draw(self, context: bpy.types.Context) -> None:
@@ -45,7 +38,6 @@ class WF_CREATE_AP_preferences(bpy.types.AddonPreferences):
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.prop(self, "profile_override")
-        layout.prop(self, "engine_folder")
         box = layout.box()
         box.label(text="Extra folders to look for models")
         for index, folder in enumerate(self.extra_model_folders):
@@ -54,6 +46,8 @@ class WF_CREATE_AP_preferences(bpy.types.AddonPreferences):
             remove = row.operator("wf_create.remove_model_folder", text="", icon="X")
             remove.index = index
         box.operator("wf_create.add_model_folder", icon="ADD")
+        layout.separator()
+        layout.operator("wf_create.remove_engine", icon="TRASH")
 
 
 def addon_preferences(context: bpy.types.Context) -> WF_CREATE_AP_preferences | None:
@@ -66,23 +60,6 @@ def profile_override(context: bpy.types.Context) -> Profile | None:
     if preferences is None or preferences.profile_override == "AUTO":
         return None
     return Profile(preferences.profile_override)
-
-
-def engine_folder(context: bpy.types.Context) -> Path | None:
-    preferences = addon_preferences(context)
-    if preferences is None or not preferences.engine_folder:
-        return None
-    return Path(bpy.path.abspath(os.path.expanduser(preferences.engine_folder)))  # noqa: PTH111
-
-
-def engine_folder_problem(context: bpy.types.Context) -> str | None:
-    chosen = engine_folder(context)
-    if chosen is None or chosen.is_absolute():
-        return None
-    return (
-        f'The engine folder must be an absolute path (for example "D:\\Models"), got "{chosen}". '
-        "Nothing was downloaded."
-    )
 
 
 def extra_model_folders(context: bpy.types.Context) -> list[Path]:

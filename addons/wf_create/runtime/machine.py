@@ -1,4 +1,4 @@
-# Machine description: RAM, free disk, system and GPUs, plus the drives to choose a folder from.
+# Machine description: RAM, free disk, system and GPUs, plus the drives to look for models on.
 import ctypes
 import os
 import platform

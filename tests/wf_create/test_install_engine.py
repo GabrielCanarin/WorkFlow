@@ -3,7 +3,6 @@ import threading
 from collections import namedtuple
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import bpy
 import pytest
@@ -166,37 +165,6 @@ def test_install_engine_preflight_passes_on_a_machine_meeting_the_minimums(regis
     install_engine._preflight(bpy.context)
 
 
-def test_install_engine_uses_the_chosen_folder(registered, tmp_path, monkeypatch):
-    monkeypatch.undo()
-    chosen = tmp_path / "big drive" / "models"
-    seen: list[Path] = []
-
-    def describe(folder: Path) -> Machine:
-        seen.append(folder)
-        return machine_with()
-
-    monkeypatch.setattr(machine, "describe_machine", describe)
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
-    monkeypatch.setattr(preferences, "engine_folder", lambda context: chosen)
-    monkeypatch.setattr(state, "default_engine_root", lambda: tmp_path / "default")
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**12, 0, 0))
-
-    with pytest.raises(RuntimeError, match="GB free"):
-        bpy.ops.wf_create.install_engine()
-
-    assert state.engine_root() == chosen / "WorkFlowEngine"
-    assert state.engine_paths().root == chosen / "WorkFlowEngine"
-    assert seen == [chosen / "WorkFlowEngine"]
-    assert not chosen.exists()
-
-
-def test_the_default_folder_is_used_when_no_folder_is_chosen(monkeypatch, tmp_path):
-    monkeypatch.setattr(preferences, "engine_folder", lambda context: None)
-    monkeypatch.setattr(state, "default_engine_root", lambda: tmp_path / "default")
-
-    assert state.engine_root() == tmp_path / "default"
-
-
 class RunningBackground:
     def snapshot(self):
         return QueueState(running=True)
@@ -306,13 +274,11 @@ def test_install_engine_starts_the_queue_on_the_main_thread_once_the_job_is_done
     finished_core_state()
     state.job.join(5)
     publish = calls[-1]
-    asked_before = len(worker_threads)
 
     assert publish() is None
 
     assert QueueDouble.started == [(threading.main_thread().name, real_engine_paths())]
     assert set(worker_threads) == {threading.main_thread().name}
-    assert len(worker_threads) == asked_before
 
 
 def test_the_publisher_waits_while_the_install_still_runs(registered, monkeypatch):
@@ -350,31 +316,27 @@ def test_install_engine_does_not_start_the_background_queue_when_the_install_fai
     assert QueueDouble.started == []
 
 
-def test_install_engine_refuses_a_relative_engine_folder(registered, monkeypatch):
+def test_the_engine_root_is_the_automatic_per_user_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+
+    assert state.engine_root() == tmp_path / "WorkFlow" / "Engine"
+    assert state.engine_paths().root == tmp_path / "WorkFlow" / "Engine"
+
+
+def test_install_engine_measures_the_disk_of_the_engine_root(registered, monkeypatch):
+    seen: list[Path] = []
+
+    def describe(folder: Path) -> Machine:
+        seen.append(folder)
+        return machine_with()
+
+    monkeypatch.setattr(machine, "describe_machine", describe)
     monkeypatch.setattr(install_engine, "_online", lambda: True)
-    monkeypatch.setattr(
-        preferences, "addon_preferences", lambda context: SimpleNamespace(engine_folder="models")
-    )
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**12, 0, 0))
 
-    with pytest.raises(RuntimeError, match="absolute path"):
-        install_engine._preflight(bpy.context)
+    with pytest.raises(RuntimeError, match="GB free"):
+        bpy.ops.wf_create.install_engine()
 
-
-def test_a_relative_engine_folder_never_places_the_engine_next_to_blender(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        preferences, "addon_preferences", lambda context: SimpleNamespace(engine_folder="models")
-    )
-    monkeypatch.setattr(state, "default_engine_root", lambda: tmp_path / "default")
-
-    assert state.engine_root() == tmp_path / "default"
-
-
-def test_the_engine_folder_expands_the_home_shortcut(monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(
-        preferences, "addon_preferences", lambda context: SimpleNamespace(engine_folder="~/models")
-    )
-
-    assert preferences.engine_folder(bpy.context) == tmp_path / "models"
-    assert preferences.engine_folder_problem(bpy.context) is None
+    assert seen == [registered]
+    assert not registered.exists()

@@ -1,7 +1,7 @@
 # Shared modal loop: polls the background job on a timer and finishes when it stops.
 import bpy
 
-from .. import state
+from .. import detection, state
 
 _TIMER_SECONDS = 0.25
 
@@ -29,6 +29,7 @@ class JobModal:
             return {"RUNNING_MODAL"}
 
         self._end(context)
+        detection.refresh_engine(context)
         if snapshot.error is not None:
             self.report({"ERROR"}, snapshot.error)
             return {"CANCELLED"}
