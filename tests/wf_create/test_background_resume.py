@@ -298,21 +298,6 @@ def test_no_engine_update_is_reported_when_the_pins_match(engine):
     assert state.engine_status_for(Profile.LIGHT) is EngineStatus.INSTALLED
 
 
-def test_register_fills_unknown_hashes_of_files_that_still_match_by_size(engine, unregister_after):
-    known = remote("core_model")
-    path = engine / known.target
-    path.parent.mkdir(parents=True)
-    with path.open("wb") as output:
-        output.truncate(known.size)
-    done = ENGINE_STEPS | {"model:core_model", "model:extra_a", "model:extra_b"}
-    write_state(done, downloaded={known.target: ""})
-
-    wf_create.register()
-
-    assert read_state(state.engine_paths()).downloaded == {known.target: known.sha256}
-    assert state.background is None
-
-
 def test_the_queue_unloads_engine_models_through_the_running_session(
     engine, monkeypatch, unregister_after
 ):

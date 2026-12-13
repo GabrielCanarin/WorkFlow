@@ -7,8 +7,6 @@ from .manifest import EngineManifest, RemoteFile, Tier, bytes_needed
 from .profiles import Profile
 
 _STATE_VERSION = 3
-_SECOND_STATE_VERSION = 2
-_FIRST_STATE_VERSION = 1
 _UNIT_BYTES = 100_000_000
 _COMMAND_WEIGHTS = {"python": 5.0, "venv": 1.0, "torch": 30.0, "comfyui-requirements": 10.0}
 _NODE_REQUIREMENTS_WEIGHT = 2.0
@@ -126,34 +124,14 @@ def load_state(text: str) -> InstallState:
 
 
 def _from_json(data: dict) -> InstallState | None:
-    done = data.get("done")
-    if not _texts(done):
-        return None
-    version = data.get("version")
-    if version == _FIRST_STATE_VERSION:
-        return InstallState(frozenset(done))
-    if version not in (_SECOND_STATE_VERSION, _STATE_VERSION):
-        return None
-
-    reused, profile = data.get("reused"), data.get("profile", "")
-    if not _text_map(reused) or not isinstance(profile, str):
-        return None
-    downloaded, pins = _downloads_and_pins(data, version)
-    if downloaded is None or pins is None:
-        return None
-    return InstallState(frozenset(done), dict(reused), downloaded, profile, pins)
-
-
-def _downloads_and_pins(
-    data: dict, version: int
-) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    done, reused = data.get("done"), data.get("reused")
     downloaded, pins = data.get("downloaded"), data.get("pins", {})
-    if version == _SECOND_STATE_VERSION:
-        # The list form recorded targets only; an empty hash means "unknown, treat as changed".
-        return (dict.fromkeys(downloaded, "") if _texts(downloaded) else None), {}
-    if not _text_map(downloaded) or not _text_map(pins):
-        return None, None
-    return dict(downloaded), dict(pins)
+    profile = data.get("profile", "")
+    if data.get("version") != _STATE_VERSION or not _texts(done) or not isinstance(profile, str):
+        return None
+    if not (_text_map(reused) and _text_map(downloaded) and _text_map(pins)):
+        return None
+    return InstallState(frozenset(done), dict(reused), dict(downloaded), profile, dict(pins))
 
 
 def dump_state(state: InstallState) -> str:
