@@ -11,6 +11,7 @@ from ..operators.background_downloads import (
 from ..operators.cancel_install import WF_CREATE_OT_cancel_install
 from ..operators.check_machine import WF_CREATE_OT_check_machine
 from ..operators.install_engine import WF_CREATE_OT_install_engine
+from ..operators.remove_engine import WF_CREATE_OT_remove_engine
 from ..operators.start_engine import WF_CREATE_OT_start_engine
 from ..operators.stop_engine import WF_CREATE_OT_stop_engine
 from ..runtime.background import QueueState
@@ -52,13 +53,16 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
             layout.operator(WF_CREATE_OT_stop_engine.bl_idname, icon="PAUSE")
         elif status is EngineStatus.INSTALLED:
             layout.operator(WF_CREATE_OT_start_engine.bl_idname, icon="PLAY")
-        text = install_button_text(status)
+        update = state.engine_update_available()
+        text = install_button_text(status, update)
         if text is not None and not running:
             row = layout.row()
             row.enabled = install_enabled(
                 properties.stored_findings(settings), settings.accept_below_minimum
             )
             row.operator(WF_CREATE_OT_install_engine.bl_idname, text=text, icon="IMPORT")
+        if status is not EngineStatus.NOT_INSTALLED and not running:
+            layout.operator(WF_CREATE_OT_remove_engine.bl_idname, icon="TRASH")
 
     def _draw_background(self, layout: bpy.types.UILayout) -> None:
         if state.background is None:
@@ -127,10 +131,12 @@ def install_enabled(findings: list[Finding], accepted: bool) -> bool:
     return bool(findings) and install_allowed(findings, accepted)
 
 
-def install_button_text(status: EngineStatus) -> str | None:
+def install_button_text(status: EngineStatus, update: bool = False) -> str | None:
     if status is EngineStatus.INSTALLED:
         return None
-    return "Resume Install" if status is EngineStatus.PARTIAL else "Install Engine"
+    if status is EngineStatus.PARTIAL:
+        return "Engine update available \N{EM DASH} Resume Install" if update else "Resume Install"
+    return "Install Engine"
 
 
 def _status(profile: Profile) -> EngineStatus:

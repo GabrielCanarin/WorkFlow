@@ -193,3 +193,35 @@ def test_relocate_points_the_next_start_at_the_new_folder(make_session, tmp_path
     assert session._cwd == moved
     assert session._log == moved / "engine.log"
     assert session._command is command
+
+
+def test_idle_is_true_when_the_engine_is_not_running(make_session) -> None:
+    session = make_session()
+
+    assert session.idle()
+
+
+def test_idle_is_true_when_the_running_engine_has_an_empty_queue(make_session) -> None:
+    session = make_session()
+    session.start(lambda: False)
+
+    assert session.idle()
+
+
+@pytest.mark.parametrize(
+    "queue",
+    [
+        '{"queue_running": [[0, "a"]], "queue_pending": []}',
+        '{"queue_running": [], "queue_pending": [[1, "b"]]}',
+        "not json",
+        '{"queue_running": []}',
+    ],
+)
+def test_idle_is_false_while_a_prompt_runs_waits_or_the_answer_is_unreadable(
+    make_session, tmp_path: Path, queue: str
+) -> None:
+    session = make_session()
+    session.start(lambda: False)
+    (tmp_path / "queue.json").write_text(queue)
+
+    assert not session.idle()

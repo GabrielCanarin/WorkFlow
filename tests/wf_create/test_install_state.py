@@ -29,11 +29,11 @@ def test_update_state_writes_the_changed_state_and_returns_it(paths):
 def test_update_state_builds_on_what_is_already_stored(paths):
     update_state(paths, lambda current: finish_step(current, "uv"))
 
-    update_state(paths, lambda current: record_download(current, "downloads/a"))
+    update_state(paths, lambda current: record_download(current, "downloads/a", "f" * 64))
 
     stored = read_state(paths)
     assert stored.done == frozenset({"uv"})
-    assert stored.downloaded == ("downloads/a",)
+    assert stored.downloaded == {"downloads/a": "f" * 64}
 
 
 def test_update_state_from_many_threads_loses_no_update(paths):

@@ -79,7 +79,7 @@ def test_background_downloads_continue_until_the_queue_is_empty(created, paths, 
     assert snapshot.done_bytes == snapshot.total_bytes == first.size + second.size
     stored = read_state(paths)
     assert {"model:a", "model:b"} <= stored.done
-    assert stored.downloaded == (first.target, second.target)
+    assert stored.downloaded == {first.target: first.sha256, second.target: second.sha256}
 
 
 def test_background_downloads_skip_files_that_are_already_done(created, paths, file_server):
@@ -93,7 +93,7 @@ def test_background_downloads_skip_files_that_are_already_done(created, paths, f
 
     assert not (paths.root / reused.target).exists()
     assert list(file_server.requests) == [{"Range": None}]
-    assert read_state(paths).downloaded == (wanted.target,)
+    assert read_state(paths).downloaded == {wanted.target: wanted.sha256}
     assert queue.snapshot().done_bytes == reused.size + wanted.size
 
 

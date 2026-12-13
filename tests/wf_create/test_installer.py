@@ -15,6 +15,7 @@ import pytest
 from wf_create.core.engine_cli import EnginePaths, uv_environment
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
+from wf_create.core.updates import engine_pins
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
 from wf_create.runtime.gpu import query_gpus
 from wf_create.runtime.installer import (
@@ -27,6 +28,7 @@ from wf_create.runtime.installer import (
 PLATFORM = "linux-x86_64"
 UV_BYTES = b"#!uv-binary"
 MODEL_BYTES = b"model-weights" * 1000
+MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
 
 
 def zip_bytes(entries: dict[str, bytes]) -> bytes:
@@ -486,8 +488,25 @@ def test_install_records_the_models_it_downloads_but_not_the_reused_ones(manifes
     run_install(manifest, paths, Recorder(), roots=[tmp_path / "nothing-here"])
 
     state = read_state(paths)
-    assert state.downloaded == ("ComfyUI/models/vae/model.bin",)
+    assert state.downloaded == {"ComfyUI/models/vae/model.bin": MODEL_SHA}
     assert state.reused == {}
+
+
+def test_install_records_the_pins_of_the_steps_it_finishes(manifest, paths):
+    run_install(manifest, paths, Recorder())
+
+    assert read_state(paths).pins == engine_pins(manifest, PLATFORM)
+
+
+def test_install_runs_again_only_the_steps_behind_a_changed_pin(manifest, paths):
+    run_install(manifest, paths, Recorder())
+    newer = replace(manifest, torch_packages=("torch==9.9.9",))
+    recorder = Recorder()
+
+    run_install(newer, paths, recorder)
+
+    assert [call[0][1:3] for call in recorder.calls] == [["pip", "install"], ["pip", "install"]]
+    assert read_state(paths).pins == engine_pins(newer, PLATFORM)
 
 
 def test_install_reports_that_it_is_looking_for_existing_models(manifest, paths, tmp_path):
@@ -531,7 +550,7 @@ def test_install_downloads_a_model_whose_reused_file_changed(
     state = read_state(paths)
     assert state.reused == {}
     assert (paths.models / "vae" / "model.bin").read_bytes() == MODEL_BYTES
-    assert state.downloaded == ("ComfyUI/models/vae/model.bin",)
+    assert state.downloaded == {"ComfyUI/models/vae/model.bin": MODEL_SHA}
     assert mine.read_bytes() == b"edited"
 
 
