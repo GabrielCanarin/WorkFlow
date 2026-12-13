@@ -21,6 +21,10 @@ def test_install_button_is_hidden_once_the_install_is_complete():
     assert install_button_text(EngineStatus.INSTALLED) is None
 
 
+def test_install_button_offers_an_update_of_a_working_engine():
+    assert install_button_text(EngineStatus.INSTALLED, update=True) == "Update Engine"
+
+
 def test_install_is_enabled_only_when_the_requirements_allow_it():
     ready = [Finding("RAM", "32 GB", "16 GB", "32 GB", Level.OK)]
     low = [Finding("RAM", "8 GB", "16 GB", "32 GB", Level.BELOW_MINIMUM)]

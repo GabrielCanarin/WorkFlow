@@ -14,6 +14,7 @@ from wf_create.core.profiles import Profile
 from wf_create.core.updates import (
     UpdatePlan,
     adopt_manifest_hashes,
+    adopt_pins,
     engine_pins,
     owned_paths,
     plan_update,
@@ -438,3 +439,17 @@ def test_update_total_counts_the_bytes_of_the_files_to_replace(created, paths, f
     queue = make(created, paths, UpdatePlan(download=(file,)))
 
     assert queue.snapshot().total_bytes == file.size
+
+
+def test_adopt_pins_records_pins_without_unfinishing_any_step():
+    old = engine_pins(manifest_of(), "linux-x86_64")
+    new = engine_pins(manifest_of(torch="torch==2.12.0"), "linux-x86_64")
+    done = frozenset({"uv", "python", "venv", "torch", "comfyui"})
+    state = InstallState(done, pins={"python": old["python"], "torch": old["torch"]})
+
+    adopted = adopt_pins(state, new)
+
+    assert adopted.done == done
+    assert adopted.pins["torch"] == old["torch"]
+    assert adopted.pins["uv"] == new["uv"]
+    assert adopted.pins["comfyui"] == new["comfyui"]

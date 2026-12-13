@@ -1,19 +1,24 @@
 import shutil
+import threading
 from collections import namedtuple
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
 import pytest
 
 import wf_create
 from wf_create import preferences, state
-from wf_create.core.install_plan import ENGINE_HEADROOM_BYTES
+from wf_create.core.install_plan import ENGINE_HEADROOM_BYTES, install_steps
 from wf_create.core.manifest import Tier
 from wf_create.core.profiles import Gpu, Profile
 from wf_create.core.requirements import Machine
 from wf_create.operators import install_engine
 from wf_create.runtime import discover, installer, machine
 from wf_create.runtime.background import QueueState
+from wf_create.runtime.install_state import update_state
+from wf_create.state import CORE_TIERS
 
 Usage = namedtuple("Usage", "total used free")
 
@@ -217,6 +222,7 @@ def fake_install(monkeypatch, calls, fail=False):
         lambda context: (manifest, Profile.LIGHT, "linux-x86_64"),
     )
     monkeypatch.setattr(discover, "machine_roots", lambda extra: [])
+    monkeypatch.setattr(install_engine, "_schedule", calls.append)
 
     def install(*arguments):
         calls.append(arguments[7])
@@ -224,10 +230,40 @@ def fake_install(monkeypatch, calls, fail=False):
             raise RuntimeError("boom")
 
     monkeypatch.setattr(installer, "install", install)
-    monkeypatch.setattr(state, "start_background", lambda: calls.append("background") or True)
 
 
-def test_install_engine_installs_the_core_tier_then_starts_the_background_queue(
+class QueueDouble:
+    started: list[tuple[str, object]] = []
+
+    def __init__(self, files, paths, updates=None, idle=None, unload=None) -> None:
+        self.paths = paths
+
+    def start(self) -> bool:
+        QueueDouble.started.append((threading.current_thread().name, self.paths))
+        return True
+
+    def snapshot(self):
+        return QueueState()
+
+    def stop(self) -> None:
+        return None
+
+    def alive(self) -> bool:
+        return False
+
+
+def finished_core_state(profile: Profile = Profile.LIGHT):
+    manifest = state.load_engine_manifest()
+    platform = "linux-x86_64"
+    paths = state.engine_paths()
+    done = frozenset(
+        step.id for step in install_steps(manifest, profile, platform, frozenset(), CORE_TIERS)
+    )
+    paths.root.mkdir(parents=True, exist_ok=True)
+    update_state(paths, lambda current: replace(current, done=done, profile=profile.value))
+
+
+def test_install_engine_installs_the_core_tier_and_leaves_the_queue_to_the_main_thread(
     registered, monkeypatch
 ):
     calls = []
@@ -236,17 +272,109 @@ def test_install_engine_installs_the_core_tier_then_starts_the_background_queue(
     bpy.ops.wf_create.install_engine()
     state.job.join(5)
 
-    assert calls == [frozenset({Tier.CORE}), "background"]
+    assert calls[0] is not None
+    assert [call for call in calls if call == frozenset({Tier.CORE})]
+    assert state.background is None
+    assert len(calls) == 2
+    assert callable(calls[1])
+
+
+def test_install_engine_starts_the_queue_on_the_main_thread_once_the_job_is_done(
+    registered, monkeypatch
+):
+    calls = []
+    QueueDouble.started = []
+    fake_install(monkeypatch, calls)
+    manifest = state.load_engine_manifest()
+    extra = replace(
+        manifest.models[0], id="extra", target="ComfyUI/models/extra.bin", tier=Tier.EXTRA
+    )
+    monkeypatch.setattr(
+        state, "load_engine_manifest", lambda: replace(manifest, models=(*manifest.models, extra))
+    )
+    monkeypatch.setattr(state, "BackgroundDownloads", QueueDouble)
+    worker_threads: list[str] = []
+    real_engine_paths = state.engine_paths
+
+    def watched_paths():
+        worker_threads.append(threading.current_thread().name)
+        return real_engine_paths()
+
+    monkeypatch.setattr(state, "engine_paths", watched_paths)
+
+    bpy.ops.wf_create.install_engine()
+    finished_core_state()
+    state.job.join(5)
+    publish = calls[-1]
+    asked_before = len(worker_threads)
+
+    assert publish() is None
+
+    assert QueueDouble.started == [(threading.main_thread().name, real_engine_paths())]
+    assert set(worker_threads) == {threading.main_thread().name}
+    assert len(worker_threads) == asked_before
+
+
+def test_the_publisher_waits_while_the_install_still_runs(registered, monkeypatch):
+    calls = []
+    release = threading.Event()
+    fake_install(monkeypatch, calls)
+    monkeypatch.setattr(
+        installer, "install", lambda *arguments: release.wait(5) or calls.append("done")
+    )
+
+    bpy.ops.wf_create.install_engine()
+    publish = calls[-1] if callable(calls[-1]) else None
+    assert publish is not None
+    interval = publish()
+    release.set()
+    state.job.join(5)
+
+    assert interval == install_engine._POLL_SECONDS
 
 
 def test_install_engine_does_not_start_the_background_queue_when_the_install_fails(
     registered, monkeypatch
 ):
     calls = []
+    QueueDouble.started = []
     fake_install(monkeypatch, calls, fail=True)
+    monkeypatch.setattr(state, "BackgroundDownloads", QueueDouble)
 
     bpy.ops.wf_create.install_engine()
     state.job.join(5)
+    calls[-1]()
 
-    assert calls == [frozenset({Tier.CORE})]
+    assert calls[0] == frozenset({Tier.CORE})
     assert state.job.snapshot().error == "boom"
+    assert QueueDouble.started == []
+
+
+def test_install_engine_refuses_a_relative_engine_folder(registered, monkeypatch):
+    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(
+        preferences, "addon_preferences", lambda context: SimpleNamespace(engine_folder="models")
+    )
+
+    with pytest.raises(RuntimeError, match="absolute path"):
+        install_engine._preflight(bpy.context)
+
+
+def test_a_relative_engine_folder_never_places_the_engine_next_to_blender(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        preferences, "addon_preferences", lambda context: SimpleNamespace(engine_folder="models")
+    )
+    monkeypatch.setattr(state, "default_engine_root", lambda: tmp_path / "default")
+
+    assert state.engine_root() == tmp_path / "default"
+
+
+def test_the_engine_folder_expands_the_home_shortcut(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(
+        preferences, "addon_preferences", lambda context: SimpleNamespace(engine_folder="~/models")
+    )
+
+    assert preferences.engine_folder(bpy.context) == tmp_path / "models"
+    assert preferences.engine_folder_problem(bpy.context) is None
