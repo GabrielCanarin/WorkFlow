@@ -7,7 +7,7 @@ The goal of the collection is to take an **image** to an **engine-ready asset**.
 | # | Extension | Receives | Delivers | Status |
 |---|---|---|---|---|
 | 1 | `wf_reference` | Image file | Sized image empty in the `WF Reference` collection | Implemented |
-| 2 | `wf_create` | Reference from stage 1 | Textured 3D model | Phase 1 done: engine installer (no generation yet) |
+| 2 | `wf_create` | Reference from stage 1 | Textured 3D model | Phase 2 done: canvas, image to untextured mesh at real scale (texture in phase 3) |
 | 3 | Cleanup and retopology | Base mesh | Optimized mesh | Planned |
 | 4 | UV and textures | Optimized mesh | Mesh with UVs and materials | Planned |
 | 5 | Export | Final mesh | File for the engine | Planned (engine to be defined) |
@@ -31,6 +31,8 @@ How a stage finds its input:
 3. It never relies on object names, which the user may change.
 
 A stage **may** accept unmarked objects (a hand-made model, for example), as long as it treats that as valid input and tests the case.
+
+Stage 2 also marks each generated mesh with `obj["wf_version"]` (its version number) and `obj["wf_card"]` (the canvas card that made it). These keys are local to `wf_create` and later stages must not depend on them.
 
 ## Changing the contract
 

@@ -2,6 +2,7 @@
 
 - **Status:** Approved by the maintainer on 2026-12-13 (development plan reviewed in the project thread)
 - **Plan for phase 1:** `docs/superpowers/plans/2026-12-13-create-3d-phase-1-engine-installer.md`
+- **Plan for phase 2:** `docs/superpowers/plans/2026-12-13-create-3d-phase-2-image-to-mesh.md`
 - **Engine decision:** `docs/decisions/0007-managed-comfyui-engine.md`
 
 This is a plan. Nothing described here exists in the code until the matching phase is merged.
