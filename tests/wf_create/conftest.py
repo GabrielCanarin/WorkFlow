@@ -1,17 +1,36 @@
 import contextlib
 import threading
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 import wf_create
+from wf_create import state
+from wf_create.core.engine_cli import EnginePaths
 
 
-@pytest.fixture(scope="session")
-def addon():
+@pytest.fixture(autouse=True)
+def engine_home(tmp_path, monkeypatch) -> Path:
+    home = tmp_path / "data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home))
+    return home
+
+
+@pytest.fixture
+def registered() -> Iterator[Path]:
     wf_create.register()
-    yield wf_create
+    yield state.engine_root()
     wf_create.unregister()
+
+
+@pytest.fixture
+def paths() -> EnginePaths:
+    engine = state.engine_paths()
+    engine.root.mkdir(parents=True)
+    return engine
 
 
 class FileServer:
@@ -57,7 +76,9 @@ def file_server(monkeypatch):
         monkeypatch.setenv(name, "127.0.0.1,localhost")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     yield server
     httpd.shutdown()

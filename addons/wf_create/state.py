@@ -1,22 +1,43 @@
 # The two live objects of the stage: the engine process and the single background job (ADR 0007).
 import atexit
+import contextlib
+import functools
 import os
 import sys
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import bpy
 
+from .core.download_queue import core_ready, queued_files
 from .core.engine_cli import EnginePaths, comfy_arguments
-from .core.install_plan import EngineStatus, engine_status, install_steps, load_state
-from .core.manifest import EngineManifest, Tier, load_manifest
+from .core.engine_location import default_engine_root
+from .core.install_plan import (
+    EngineStatus,
+    InstallState,
+    engine_status,
+    install_steps,
+    reused_paths,
+)
+from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
+from .core.model_match import extra_model_paths_yaml
 from .core.profiles import Profile
-from .runtime.engine import EngineSession
-from .runtime.jobs import Job
+from .core.updates import (
+    engine_pins,
+    plan_update,
+    stale_steps,
+)
+from .runtime import installer
+from .runtime.background import BackgroundDownloads
+from .runtime.engine import EngineError, EngineSession
+from .runtime.fetch import Cancelled
+from .runtime.install_state import read_state
+from .runtime.jobs import Job, Report
 
 session: EngineSession | None = None
 job: Job | None = None
-
-CORE_TIERS = frozenset({Tier.CORE})
+background: BackgroundDownloads | None = None
 
 
 def platform_name() -> str:
@@ -28,16 +49,13 @@ def platform_name() -> str:
     return ""
 
 
+@functools.cache
 def load_engine_manifest() -> EngineManifest:
     return load_manifest((Path(__file__).parent / "engine.toml").read_text(encoding="utf-8"))
 
 
 def engine_root() -> Path:
-    try:
-        return Path(bpy.utils.extension_path_user(__package__, path="engine", create=False))
-    except ValueError:
-        # Loaded as a plain add-on (development, headless tests): there is no extension folder.
-        return Path(bpy.utils.user_resource("CONFIG")) / "wf_create" / "engine"
+    return default_engine_root(os.name == "nt", os.environ, Path.home())
 
 
 def engine_paths() -> EnginePaths:
@@ -49,29 +67,182 @@ def engine_status_for(profile: Profile) -> EngineStatus:
     if not platform:
         return EngineStatus.NOT_INSTALLED
     paths = engine_paths()
-    done = frozenset()
-    if paths.state_file.is_file():
-        done = load_state(paths.state_file.read_text(encoding="utf-8"))
-    remaining = install_steps(load_engine_manifest(), profile, platform, done, CORE_TIERS)
+    manifest = load_engine_manifest()
+    done = read_state(paths).done
+    remaining = install_steps(manifest, profile, platform, done, CORE_TIERS)
     return engine_status(remaining, done)
+
+
+def engine_update_available() -> bool:
+    try:
+        manifest = load_engine_manifest()
+        recorded = read_state(engine_paths()).pins
+    except (ManifestError, OSError, ValueError):
+        return False
+    return bool(stale_steps(engine_pins(manifest, platform_name()), recorded))
+
+
+def engine_idle() -> bool:
+    return session is None or session.idle()
+
+
+def free_engine_memory() -> None:
+    if session is not None and session.running():
+        with contextlib.suppress(EngineError):
+            session.free_memory()
+
+
+def online() -> bool:
+    return bpy.app.online_access
+
+
+def job_running() -> bool:
+    return job is not None and job.snapshot().running
+
+
+def background_running() -> bool:
+    return background is not None and background.snapshot().running
+
+
+def background_alive() -> bool:
+    return background is not None and background.alive()
+
+
+def discard_background() -> None:
+    global background  # noqa: PLW0603 - the live object of ADR 0007
+    background = None
+
+
+def stop_background() -> None:
+    if background is not None:
+        background.stop()
+
+
+def _stored_profile(stored: InstallState) -> Profile | None:
+    try:
+        return Profile(stored.profile)
+    except ValueError:
+        return None
+
+
+def prepare_background(paths: EnginePaths) -> bool:
+    # Main thread only: it publishes the live object, and the caller captured the paths.
+    global background  # noqa: PLW0603 - the live object of ADR 0007
+    if background_running() or background_alive():
+        return True
+
+    discard_background()
+    try:
+        stored = read_state(paths)
+        profile = _stored_profile(stored)
+        manifest = load_engine_manifest()
+    except (ManifestError, OSError, ValueError):
+        return False
+    if profile is None or not core_ready(manifest, profile, stored.done):
+        return False
+
+    files = queued_files(manifest, profile, stored.done)
+    plan = plan_update(manifest, profile, stored.downloaded, reused_paths(stored))
+    queued = {file.id for file in files}
+    plan = replace(plan, download=tuple(file for file in plan.download if file.id not in queued))
+    if not files and not plan.download and not plan.delete_after:
+        return False
+    background = BackgroundDownloads(
+        files, paths, updates=plan, idle=engine_idle, unload=free_engine_memory
+    )
+    return True
+
+
+def start_background(paths: EnginePaths) -> bool:
+    return prepare_background(paths) and background.start()
+
+
+def resume_background() -> bool:
+    if not prepare_background(engine_paths()) or not online():
+        return False
+    return background.start()
+
+
+def session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
+    def command(port: int) -> list[str]:
+        for folder in (paths.input, paths.output, paths.user):
+            folder.mkdir(parents=True, exist_ok=True)
+        extra_models = session.extra_models if session is not None else None
+        arguments = comfy_arguments(paths, port, extra_models)
+        return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
+
+    return command
+
+
+_NOT_READY = {
+    EngineStatus.NOT_INSTALLED: "The engine is not installed yet. Install it first.",
+    EngineStatus.PARTIAL: "The engine install is not finished. Resume the install first.",
+}
+
+
+def _write_extra_models(paths: EnginePaths, manifest: EngineManifest) -> Path | None:
+    reused = reused_paths(read_state(paths))
+    text = extra_model_paths_yaml(reused, {model.id: model.target for model in manifest.models})
+    if not text:
+        paths.extra_paths_file.unlink(missing_ok=True)
+        return None
+    paths.extra_paths_file.write_text(text, encoding="utf-8")
+    return paths.extra_paths_file
+
+
+def launch_engine(profile: Profile) -> str | None:
+    # Returns a note for the user when reused model files vanished but the install is still whole.
+    paths = engine_paths()
+    dropped = installer.validate_reused(paths)
+    status = engine_status_for(profile)
+    manifest = load_engine_manifest()
+
+    note = None
+    if dropped:
+        names = ", ".join(dropped)
+        if status is not EngineStatus.INSTALLED:
+            raise RuntimeError(
+                f"Model files you already had are gone or changed ({names}). "
+                "Run Resume Install to download them."
+            )
+        note = (
+            f"Model files you already had are gone or changed ({names}); "
+            "they will be downloaded on the next install."
+        )
+    if status is not EngineStatus.INSTALLED:
+        raise RuntimeError(_NOT_READY[status])
+
+    try:
+        session.extra_models = _write_extra_models(paths, manifest)
+    except OSError as error:
+        raise RuntimeError(f"Could not write the model folder list: {error}") from error
+
+    engine = session
+
+    def work(report: Report, cancelled: Cancelled) -> None:
+        report(0.0, "Starting the engine")
+        engine.start(cancelled)
+
+    if not job.start(work):
+        raise RuntimeError("Another engine task is already running.")
+    return note
 
 
 def open_session() -> None:
     global session, job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
-
-    def command(port: int) -> list[str]:
-        arguments = comfy_arguments(paths, port, engine.extra_models)
-        return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
-
-    engine = session = EngineSession(command, paths.comfyui, paths.log)
+    session = EngineSession(session_command(paths), paths.comfyui, paths.log)
     job = Job()
     atexit.register(session.stop)
     atexit.register(job.abort)
+    atexit.register(stop_background)
 
 
 def close_session() -> None:
     global session, job  # noqa: PLW0603 - the live objects of ADR 0007
+    stop_background()
+    discard_background()
+    atexit.unregister(stop_background)
     if job is not None:
         job.abort()
         job.join(2.0)

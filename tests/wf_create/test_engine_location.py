@@ -1,0 +1,37 @@
+from pathlib import Path
+
+from wf_create.core.engine_location import default_engine_root
+
+HOME = Path("/home/ana")
+
+
+def test_default_engine_root_on_windows_uses_local_app_data():
+    env = {"LOCALAPPDATA": "C:/Users/Ana/AppData/Local"}
+
+    root = default_engine_root(True, env, HOME)
+
+    assert root == Path("C:/Users/Ana/AppData/Local") / "WorkFlow" / "Engine"
+
+
+def test_default_engine_root_on_windows_falls_back_to_the_home_folder():
+    root = default_engine_root(True, {}, HOME)
+
+    assert root == HOME / "AppData" / "Local" / "WorkFlow" / "Engine"
+
+
+def test_default_engine_root_on_windows_ignores_an_empty_variable():
+    root = default_engine_root(True, {"LOCALAPPDATA": ""}, HOME)
+
+    assert root == HOME / "AppData" / "Local" / "WorkFlow" / "Engine"
+
+
+def test_default_engine_root_elsewhere_uses_the_xdg_data_home():
+    root = default_engine_root(False, {"XDG_DATA_HOME": "/data/xdg"}, HOME)
+
+    assert root == Path("/data/xdg") / "WorkFlow" / "Engine"
+
+
+def test_default_engine_root_elsewhere_falls_back_to_local_share():
+    root = default_engine_root(False, {}, HOME)
+
+    assert root == HOME / ".local" / "share" / "WorkFlow" / "Engine"

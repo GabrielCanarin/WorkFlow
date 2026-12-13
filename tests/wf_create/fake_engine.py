@@ -20,7 +20,13 @@ def main() -> None:
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            self._reply(b'{"system": {}}')
+            queue = folder / "queue.json"
+            if self.path == "/queue" and queue.exists():
+                self._reply(queue.read_bytes())
+            elif self.path == "/queue":
+                self._reply(b'{"queue_running": [], "queue_pending": []}')
+            else:
+                self._reply(b'{"system": {}}')
 
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))

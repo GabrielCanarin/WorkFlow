@@ -1,19 +1,8 @@
-# Command lines for the private engine: uv steps, ComfyUI arguments and the model-folder YAML.
+# Command lines for the private engine: uv steps and ComfyUI arguments.
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from .manifest import EngineManifest
-
-MODEL_KINDS = (
-    "checkpoints",
-    "diffusion_models",
-    "loras",
-    "text_encoders",
-    "vae",
-    "clip_vision",
-    "background_removal",
-    "geometry_estimation",
-)
 
 
 @dataclass(frozen=True)
@@ -68,18 +57,22 @@ class EnginePaths:
         return self.root / "install_state.json"
 
     @property
+    def hash_cache(self) -> Path:
+        return self.root / "cache" / "model_hashes.json"
+
+    @property
     def extra_paths_file(self) -> Path:
         return self.root / "extra_model_paths.yaml"
 
 
-def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]:
+def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> dict[str, list[str]]:
     uv = str(paths.uv)
     python = str(paths.venv_python)
     # The requirements step repeats the torch pins with the CUDA index, so uv keeps the CUDA
     # build instead of replacing it with a PyPI one.
     torch = [*manifest.torch_packages, "--extra-index-url", manifest.torch_index]
-    return [
-        [
+    return {
+        "python": [
             uv,
             "python",
             "install",
@@ -89,7 +82,7 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             "--no-bin",
             "--no-registry",
         ],
-        [
+        "venv": [
             uv,
             "venv",
             str(paths.venv),
@@ -98,8 +91,8 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             "--managed-python",
             "--allow-existing",
         ],
-        [uv, "pip", "install", "--python", python, *torch],
-        [
+        "torch": [uv, "pip", "install", "--python", python, *torch],
+        "comfyui-requirements": [
             uv,
             "pip",
             "install",
@@ -109,7 +102,7 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             str(paths.comfyui / "requirements.txt"),
             *torch,
         ],
-    ]
+    }
 
 
 def uv_environment(paths: EnginePaths) -> dict[str, str]:
@@ -151,15 +144,3 @@ def comfy_arguments(paths: EnginePaths, port: int, extra_models: Path | None) ->
     if extra_models is not None:
         arguments += ["--extra-model-paths-config", str(extra_models)]
     return arguments
-
-
-def extra_model_paths_yaml(folder: PurePath) -> str:
-    base = folder.as_posix()
-    lines = ["wf_create_reuse:", f"    base_path: {_quote(base)}"]
-    lines += [f"    {kind}: {_quote(f'{base}/{kind}')}" for kind in MODEL_KINDS]
-    return "\n".join(lines) + "\n"
-
-
-def _quote(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'

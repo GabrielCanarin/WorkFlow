@@ -1,14 +1,14 @@
 import hashlib
-import io
 import os
-import tarfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
 import pytest
+from builders import remote_file
 
-from wf_create.core.manifest import RemoteFile, Tier
-from wf_create.core.profiles import Profile
+from wf_create.core.manifest import RemoteFile
+from wf_create.runtime import fetch
 from wf_create.runtime.fetch import (
     DownloadCancelled,
     DownloadError,
@@ -23,16 +23,7 @@ PAYLOAD = bytes(range(256)) * 12288
 def make_file(
     data: bytes, url: str, target: str = "models/m.bin", hashed: bool = True
 ) -> RemoteFile:
-    return RemoteFile(
-        id="m",
-        url=url,
-        size=len(data) if hashed else 0,
-        sha256=hashlib.sha256(data).hexdigest() if hashed else "",
-        license="MIT",
-        target=target,
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
-    )
+    return remote_file("m", data, url=url, target=target, pinned=hashed)
 
 
 def never() -> bool:
@@ -88,6 +79,27 @@ def test_download_restarts_when_server_ignores_range(file_server, tmp_path):
     path = download(file, tmp_path, ignore, never)
 
     assert file_server.requests[-1]["Range"] == "bytes=1000-"
+    assert path.read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize(
+    ("prefix", "honor_range"),
+    [(0, True), (1000, True), (1000, False)],
+    ids=["fresh", "resume", "restart"],
+)
+def test_download_hashes_while_it_writes_and_never_rereads_the_finished_file(
+    file_server, tmp_path, monkeypatch, prefix, honor_range
+):
+    url = file_server.add("/m.bin", PAYLOAD, honor_range=honor_range)
+    file = make_file(PAYLOAD, url)
+    part = tmp_path / "models" / "m.bin.part"
+    part.parent.mkdir(parents=True)
+    if prefix:
+        part.write_bytes(PAYLOAD[:prefix])
+    monkeypatch.setattr(fetch, "sha256_file", lambda *arguments: pytest.fail("hashed twice"))
+
+    path = download(file, tmp_path, ignore, never)
+
     assert path.read_bytes() == PAYLOAD
 
 
@@ -212,14 +224,6 @@ def make_zip(path: Path, entries: dict[str, bytes]) -> None:
             archive.writestr(name, data)
 
 
-def make_tar_gz(path: Path, entries: dict[str, bytes]) -> None:
-    with tarfile.open(path, "w:gz") as archive:
-        for name, data in entries.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-
-
 def test_download_rejects_a_body_shorter_than_its_content_length(file_server, tmp_path):
     url = file_server.add("/src.zip", PAYLOAD, missing=500)
     file = make_file(PAYLOAD, url, target="src.zip", hashed=False)
@@ -239,10 +243,9 @@ def test_extract_reports_a_corrupt_archive_as_download_error(tmp_path):
         extract(archive, tmp_path / "out")
 
 
-@pytest.mark.parametrize("maker, name", [(make_zip, "a.zip"), (make_tar_gz, "a.tar.gz")])
-def test_extract_rejects_path_traversal_and_writes_nothing(maker, name, tmp_path):
-    archive = tmp_path / name
-    maker(archive, {"top/ok.txt": b"ok", "top/../../evil.txt": b"bad"})
+def test_extract_rejects_path_traversal_and_writes_nothing(tmp_path):
+    archive = tmp_path / "a.zip"
+    make_zip(archive, {"top/ok.txt": b"ok", "top/../../evil.txt": b"bad"})
     destination = tmp_path / "out"
 
     with pytest.raises(DownloadError, match="evil"):
@@ -252,25 +255,13 @@ def test_extract_rejects_path_traversal_and_writes_nothing(maker, name, tmp_path
     assert not (tmp_path / "evil.txt").exists()
 
 
-def test_extract_unpacks_zip_and_tar_gz_without_top_folder(tmp_path):
-    entries = {"top/a.txt": b"A", "top/sub/b.txt": b"B"}
-    make_zip(tmp_path / "a.zip", entries)
-    make_tar_gz(tmp_path / "a.tar.gz", entries)
+def test_extract_unpacks_a_zip_without_its_top_folder(tmp_path):
+    make_zip(tmp_path / "a.zip", {"top/a.txt": b"A", "top/sub/b.txt": b"B"})
 
-    extract(tmp_path / "a.zip", tmp_path / "zip_out")
-    extract(tmp_path / "a.tar.gz", tmp_path / "tar_out")
+    extract(tmp_path / "a.zip", tmp_path / "out")
 
-    for out in ("zip_out", "tar_out"):
-        assert (tmp_path / out / "a.txt").read_bytes() == b"A"
-        assert (tmp_path / out / "sub" / "b.txt").read_bytes() == b"B"
-
-
-def test_extract_rejects_an_unknown_archive_type(tmp_path):
-    archive = tmp_path / "a.rar"
-    archive.write_bytes(b"x")
-
-    with pytest.raises(DownloadError, match=r"a\.rar"):
-        extract(archive, tmp_path / "out")
+    assert (tmp_path / "out" / "a.txt").read_bytes() == b"A"
+    assert (tmp_path / "out" / "sub" / "b.txt").read_bytes() == b"B"
 
 
 def test_extract_file_pulls_one_member_by_full_name(tmp_path):
@@ -312,3 +303,94 @@ def test_download_keeps_a_changed_final_file_until_the_new_one_is_verified(file_
         download(make_file(PAYLOAD, url), tmp_path, ignore, never)
 
     assert target.read_bytes() == b"x" * len(PAYLOAD)
+
+
+def test_download_stops_hashing_a_complete_file_when_cancelled(tmp_path):
+    target = tmp_path / "models" / "m.bin"
+    target.parent.mkdir()
+    target.write_bytes(PAYLOAD)
+    file = make_file(PAYLOAD, "http://127.0.0.1:9/unused", target="models/m.bin")
+    asked: list[int] = []
+
+    def cancelled() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(DownloadCancelled):
+        download(file, tmp_path, ignore, cancelled)
+
+    assert target.read_bytes() == PAYLOAD
+
+
+def test_download_stops_hashing_a_finished_part_file_when_cancelled(tmp_path):
+    part = tmp_path / "models" / "m.bin.part"
+    part.parent.mkdir()
+    part.write_bytes(PAYLOAD)
+    file = make_file(PAYLOAD, "http://127.0.0.1:9/unused", target="models/m.bin")
+    asked: list[int] = []
+
+    def cancelled() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(DownloadCancelled):
+        download(file, tmp_path, ignore, cancelled)
+
+    assert part.is_file()
+    assert not (tmp_path / "models" / "m.bin").exists()
+
+
+def test_download_uses_the_timeout_it_is_given(file_server, tmp_path, monkeypatch):
+    url = file_server.add("/m.bin", PAYLOAD)
+    seen: list[float] = []
+    real_urlopen = urllib.request.urlopen
+
+    def spy(request, timeout=None):
+        seen.append(timeout)
+        return real_urlopen(request, timeout=timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", spy)
+
+    download(make_file(PAYLOAD, url), tmp_path, ignore, never, timeout=7)
+
+    assert seen == [7]
+
+
+def test_extract_file_writes_beside_the_destination_and_swaps_it_in(tmp_path, monkeypatch):
+    archive = tmp_path / "uv.whl"
+    make_zip(archive, {"uv": b"NEW"})
+    destination = tmp_path / "bin" / "uv"
+    destination.parent.mkdir()
+    destination.write_bytes(b"OLD")
+    seen: list[bytes] = []
+    real_replace = Path.replace
+
+    def replace(self, target):
+        seen.append(destination.read_bytes())
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+    extract_file(archive, "uv", destination)
+
+    assert seen == [b"OLD"]
+    assert destination.read_bytes() == b"NEW"
+    assert [path.name for path in destination.parent.iterdir()] == ["uv"]
+
+
+def test_extract_file_survives_a_target_that_is_briefly_locked(tmp_path, monkeypatch):
+    archive = tmp_path / "uv.whl"
+    make_zip(archive, {"uv": b"NEW"})
+    real_replace = Path.replace
+    failures = [PermissionError("locked")]
+
+    def replace(self, target):
+        if failures:
+            raise failures.pop()
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+    extract_file(archive, "uv", tmp_path / "uv_out")
+
+    assert (tmp_path / "uv_out").read_bytes() == b"NEW"

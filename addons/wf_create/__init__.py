@@ -1,15 +1,17 @@
-from . import operators, preferences, properties, state, ui
+from . import completion, detection, operators, preferences, properties, redraw, state, ui
 
-_modules = (preferences, properties, operators, ui)
+_modules = (preferences, properties, operators, ui, detection, redraw)
 
 
 def register() -> None:
     for module in _modules:
         module.register()
     state.open_session()
+    state.resume_background()
 
 
 def unregister() -> None:
+    completion.unregister()
     state.close_session()
     for module in reversed(_modules):
         module.unregister()

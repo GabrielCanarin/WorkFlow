@@ -20,7 +20,7 @@
 - `core/` and `runtime/` never import `bpy`; `runtime/` may import `core/`, never the reverse.
 - Every network action checks `bpy.app.online_access` in the operator before starting.
 - Only URLs that download without login; every file in `engine.toml` has `url`, `size`, `sha256` (64 lowercase hex) and `license`.
-- Minimum requirements (lock the install unless the user confirms): NVIDIA GPU with 8 GB, driver 580 or newer, 16 GB RAM, 40 GB free in the chosen folder, Windows 10 or 11 64-bit. Recommended: 12 GB GPU, 32 GB RAM, 100 GB free, Windows 11.
+- Minimum requirements (lock the install unless the user confirms): NVIDIA GPU with 8 GB, driver 580 or newer, 16 GB RAM, 40 GB free where the engine is installed (the automatic folder `%LOCALAPPDATA%\WorkFlow\Engine`; the user does not choose it), Windows 10 or 11 64-bit. Recommended: 12 GB GPU, 32 GB RAM, 100 GB free, Windows 11.
 - The extension deletes only files it downloaded itself (recorded in the install state); model files found elsewhere on the machine are read in place, never copied, moved or deleted.
 - Old model files are replaced only after the new ones are downloaded and verified, and only while the engine is idle.
 - Profiles: Light below 10 GB VRAM, Standard from 10 to below 16 GB, Strong from 16 GB; no NVIDIA GPU found means Light with an "untested GPU" warning.
