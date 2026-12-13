@@ -3,7 +3,7 @@ import subprocess
 import threading
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
@@ -12,10 +12,8 @@ from ..core.install_plan import (
     InstallState,
     Step,
     drop_reused,
-    dump_state,
     finish_step,
     install_steps,
-    load_state,
     record_download,
     reuse_file,
 )
@@ -31,6 +29,7 @@ from .fetch import (
     extract,
     extract_file,
 )
+from .install_state import read_state, update_state
 from .processes import clean_environment, kill_tree, process_options
 
 Runner = Callable[[list[str], Path, dict[str, str], Cancelled], None]
@@ -144,6 +143,7 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.log.parent.mkdir(parents=True, exist_ok=True)
     validate_reused(paths)
+    update_state(paths, lambda current: replace(current, profile=profile.value))
     current = _reuse_models(manifest, profile, paths, tiers, roots or [], report, cancelled)
     steps = install_steps(manifest, profile, platform, current.done, tiers)
     total = sum(step.weight for step in steps)
@@ -160,8 +160,7 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
         step_progress(0.0)
         _run_step(step, context, step_progress)
         finished += step.weight
-        current = _finished(read_state(paths), step, manifest)
-        _write_state(paths, current)
+        update_state(paths, lambda current, step=step: _finished(current, step, manifest))
         step_progress(1.0)
 
     if not steps:
@@ -234,20 +233,14 @@ def _uv_member(wheel: Path, executable: str) -> str:
     return matches[0]
 
 
-def read_state(paths: EnginePaths) -> InstallState:
-    if not paths.state_file.is_file():
-        return InstallState()
-    return load_state(paths.state_file.read_text(encoding="utf-8"))
-
-
 def validate_reused(paths: EnginePaths) -> list[str]:
-    current = read_state(paths)
+    stored = read_state(paths)
     valid = discover.still_valid(
-        {key: Path(value) for key, value in current.reused.items()}, paths.hash_cache
+        {key: Path(value) for key, value in stored.reused.items()}, paths.hash_cache
     )
-    gone = frozenset(current.reused) - frozenset(valid)
+    gone = frozenset(stored.reused) - frozenset(valid)
     if gone:
-        _write_state(paths, drop_reused(current, gone))
+        update_state(paths, lambda current: drop_reused(current, gone))
     return sorted(gone)
 
 
@@ -278,11 +271,15 @@ def _reuse_models(  # noqa: PLR0913, PLR0917 - everything the scan needs from in
         report(0.0, f"{label} ({part:.0%})")
 
     found = discover.scan(roots, wanted, paths.hash_cache, cancelled, on_progress, paths.root)
-    for file_id, path in found.items():
-        current = reuse_file(current, file_id, str(path))
-    if found:
-        _write_state(paths, current)
-    return current
+    if not found:
+        return current
+
+    def reuse_found(stored: InstallState) -> InstallState:
+        for file_id, path in found.items():
+            stored = reuse_file(stored, file_id, str(path))
+        return stored
+
+    return update_state(paths, reuse_found)
 
 
 def _finished(state: InstallState, step: Step, manifest: EngineManifest) -> InstallState:
@@ -292,9 +289,3 @@ def _finished(state: InstallState, step: Step, manifest: EngineManifest) -> Inst
         model = next(model for model in manifest.models if model.id == name)
         state = record_download(state, model.target)
     return state
-
-
-def _write_state(paths: EnginePaths, state: InstallState) -> None:
-    temporary = paths.state_file.with_name(paths.state_file.name + ".tmp")
-    temporary.write_text(dump_state(state), encoding="utf-8")
-    temporary.replace(paths.state_file)

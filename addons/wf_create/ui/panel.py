@@ -4,11 +4,18 @@ from .. import preferences, properties, state
 from ..core.install_plan import EngineStatus
 from ..core.profiles import Profile
 from ..core.requirements import Finding, Level, install_allowed
+from ..operators.background_downloads import (
+    WF_CREATE_OT_resume_downloads,
+    WF_CREATE_OT_stop_downloads,
+)
 from ..operators.cancel_install import WF_CREATE_OT_cancel_install
 from ..operators.check_machine import WF_CREATE_OT_check_machine
 from ..operators.install_engine import WF_CREATE_OT_install_engine
 from ..operators.start_engine import WF_CREATE_OT_start_engine
 from ..operators.stop_engine import WF_CREATE_OT_stop_engine
+from ..runtime.background import QueueState
+
+_BYTES_PER_GB = 1024**3
 
 
 class WF_CREATE_PT_engine(bpy.types.Panel):
@@ -25,6 +32,7 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
 
         settings = context.window_manager.wf_create
         self._draw_machine(layout, settings)
+        self._draw_background(layout)
         if not settings.detected or state.job is None or state.session is None:
             return
 
@@ -51,6 +59,22 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
                 properties.stored_findings(settings), settings.accept_below_minimum
             )
             row.operator(WF_CREATE_OT_install_engine.bl_idname, text=text, icon="IMPORT")
+
+    def _draw_background(self, layout: bpy.types.UILayout) -> None:
+        if state.background is None:
+            return
+        snapshot = state.background.snapshot()
+        text = background_text(snapshot)
+        if text is None:
+            return
+        box = layout.box()
+        box.label(text=text, icon="IMPORT")
+        if snapshot.error is not None:
+            box.label(text=snapshot.error, icon="ERROR")
+        if snapshot.running:
+            box.operator(WF_CREATE_OT_stop_downloads.bl_idname, icon="PAUSE")
+        else:
+            box.operator(WF_CREATE_OT_resume_downloads.bl_idname, icon="PLAY")
 
     def _draw_requirements(
         self, layout: bpy.types.UILayout, settings: bpy.types.PropertyGroup
@@ -114,3 +138,14 @@ def _status(profile: Profile) -> EngineStatus:
         return state.engine_status_for(profile)
     except (ValueError, OSError):
         return EngineStatus.NOT_INSTALLED
+
+
+def background_text(snapshot: QueueState) -> str | None:
+    left = snapshot.total_bytes - snapshot.done_bytes
+    if left <= 0:
+        return None
+
+    gigabytes = left / _BYTES_PER_GB
+    if snapshot.running:
+        return f"Downloading in the background: {gigabytes:.1f} GB left"
+    return f"Background downloads paused: {gigabytes:.1f} GB left"

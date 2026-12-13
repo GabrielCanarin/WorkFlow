@@ -107,6 +107,24 @@ def test_state_round_trips_through_json():
     assert load_state(text) == state
 
 
+def test_state_remembers_the_profile_it_was_installed_for():
+    state = InstallState(frozenset({"uv"}), profile="STRONG")
+
+    assert load_state(dump_state(state)).profile == "STRONG"
+
+
+def test_load_state_without_a_profile_leaves_it_empty():
+    text = json.dumps({"version": 2, "done": ["uv"], "reused": {}, "downloaded": []})
+
+    assert load_state(text) == InstallState(frozenset({"uv"}))
+
+
+def test_load_state_with_a_profile_that_is_not_text_starts_over():
+    text = json.dumps({"version": 2, "done": ["uv"], "reused": {}, "downloaded": [], "profile": 3})
+
+    assert load_state(text) == InstallState()
+
+
 def test_load_state_of_the_first_version_keeps_its_finished_steps():
     text = json.dumps({"version": 1, "done": ["uv", "python"]})
 

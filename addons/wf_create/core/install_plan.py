@@ -82,6 +82,7 @@ class InstallState:
     done: frozenset[str] = frozenset()
     reused: dict[str, str] = field(default_factory=dict)
     downloaded: tuple[str, ...] = ()
+    profile: str = ""
 
 
 def finish_step(state: InstallState, step_id: str) -> InstallState:
@@ -126,9 +127,12 @@ def _from_json(data: dict) -> InstallState | None:
     valid = isinstance(reused, dict) and all(
         isinstance(key, str) and isinstance(value, str) for key, value in reused.items()
     )
+    profile = data.get("profile", "")
     if data.get("version") != _STATE_VERSION or not valid or not _texts(downloaded):
         return None
-    return InstallState(frozenset(done), dict(reused), tuple(downloaded))
+    if not isinstance(profile, str):
+        return None
+    return InstallState(frozenset(done), dict(reused), tuple(downloaded), profile)
 
 
 def dump_state(state: InstallState) -> str:
@@ -138,6 +142,7 @@ def dump_state(state: InstallState) -> str:
             "done": sorted(state.done),
             "reused": dict(sorted(state.reused.items())),
             "downloaded": list(state.downloaded),
+            "profile": state.profile,
         },
         indent=2,
     )

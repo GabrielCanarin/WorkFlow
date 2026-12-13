@@ -18,7 +18,7 @@ _BYTES_PER_GB = 1024**3
 
 
 def _online() -> bool:
-    return bpy.app.online_access
+    return state.online()
 
 
 def _platform() -> str:
@@ -68,6 +68,8 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
 
     if state.session is not None and state.session.running():
         raise RuntimeError("Stop the engine before installing.")
+    if state.background_running():
+        raise RuntimeError("Stop the background downloads before installing.")
 
     profile = apply_detection(context)
     _check_requirements(context)
@@ -90,6 +92,7 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
             and state.session is not None
             and not state.job.snapshot().running
             and not state.session.running()
+            and not state.background_running()
         )
 
     def execute(self, context: bpy.types.Context) -> set[str]:
@@ -117,6 +120,7 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
             installer.install(
                 manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS, roots
             )
+            state.start_background()
 
         if not state.job.start(work, abort=run.stop):
             self.report({"ERROR"}, "Another engine task is already running.")
