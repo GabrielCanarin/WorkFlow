@@ -82,7 +82,8 @@ def image_source(node: bpy.types.Node) -> tuple[Path, float | None, float]:
     width, height = image.size
     if width <= 0 or height <= 0:
         raise ValueError(f"Could not read the reference image {image.filepath!r}.")
-    measured = reference_height(reference.empty_display_size, width / height, reference.scale.z)
+    height_axis = reference.matrix_world.col[1].xyz.length
+    measured = reference_height(reference.empty_display_size, width / height, height_axis)
     return _image_file(image), measured, node.height
 
 

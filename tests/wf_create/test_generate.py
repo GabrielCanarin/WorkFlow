@@ -1,3 +1,4 @@
+import math
 import re
 import threading
 
@@ -218,6 +219,22 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
     assert len(prefixes) == 3
     assert all(re.fullmatch(r"wf_create/[0-9a-f]{32}/(mesh|crop|mask)", item) for item in prefixes)
     assert image.reference is not None
+
+
+def test_generate_measures_a_rotated_and_scaled_reference_along_its_image_height(
+    canvas, engine, fake_comfy, tmp_path
+):
+    serve_result(fake_comfy, tmp_path, range(5, 15))
+    image, mesh = canvas
+    image.reference.rotation_euler = (math.pi / 2, 0.0, 0.0)
+    image.reference.scale = (4.0, 2.0, 0.5)
+    bpy.context.view_layer.update()
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    [version] = created_versions()
+    assert version.dimensions.z == pytest.approx(1.8)
 
 
 def test_two_generations_use_different_seeds_and_add_versions(canvas, engine, fake_comfy, tmp_path):

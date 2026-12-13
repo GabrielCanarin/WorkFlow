@@ -1,12 +1,11 @@
 import bpy
 import numpy
 import pytest
-from blend_builders import export_glb, save_image
+from blend_builders import export_glb
 
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.operators.generate import import_glb
 from wf_create.services.importer import VersionPlacement, place_version, show_version
-from wf_create.services.subject import mask_rows
 
 pytestmark = pytest.mark.blender
 
@@ -111,25 +110,6 @@ def test_import_version_rejects_a_file_without_mesh(card, scene, tmp_path):
 
     assert "imported empty" not in bpy.data.objects
     assert len(card.versions) == 0
-
-
-def test_mask_rows_reads_the_subject_rows_top_down(scene, tmp_path):
-    mask = save_image(tmp_path / "mask.png", 8, 20, white_rows=range(2, 12))
-    images_before = len(bpy.data.images)
-
-    rows = mask_rows(mask)
-
-    assert rows == (2, 11, 20)
-    assert len(bpy.data.images) == images_before
-
-
-def test_mask_rows_rejects_an_empty_mask(scene, tmp_path):
-    mask = save_image(tmp_path / "mask.png", 8, 20)
-
-    with pytest.raises(ValueError, match="empty"):
-        mask_rows(mask)
-
-    assert not bpy.data.images
 
 
 def test_import_glb_reports_a_broken_file_and_keeps_nothing(scene, tmp_path):

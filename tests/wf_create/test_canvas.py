@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 import bpy
@@ -137,7 +138,8 @@ def test_reference_poll_accepts_only_stage_one_empties(canvas_file, make_image):
 def test_image_source_reads_the_reference_height(canvas_file, make_image):
     path = make_image("shark", 200, 100)
     reference = stage_one_reference(path, 3.0)
-    reference.scale.z = 2.0
+    reference.scale.y = 2.0
+    bpy.context.view_layer.update()
     image, _ = cards_of(ensure_canvas(canvas_file))
     image.reference = reference
     image.height = 1.2
@@ -146,6 +148,35 @@ def test_image_source_reads_the_reference_height(canvas_file, make_image):
 
     assert source == (path, pytest.approx(reference_height(3.0, 2.0, 2.0)), pytest.approx(1.2))
     assert source[1] == pytest.approx(3.0)
+
+
+def test_image_source_measures_a_front_reference_along_its_image_height(canvas_file, make_image):
+    reference = stage_one_reference(make_image("shark", 100, 200), 1.8)
+    reference.rotation_euler = (math.pi / 2, 0.0, 0.0)
+    reference.scale = (3.0, 2.0, 5.0)
+    bpy.context.view_layer.update()
+    image, _ = cards_of(ensure_canvas(canvas_file))
+    image.reference = reference
+
+    _, height, _ = cards.image_source(image)
+
+    assert height == pytest.approx(3.6)
+
+
+def test_image_source_includes_the_scale_of_the_reference_parent(canvas_file, make_image):
+    reference = stage_one_reference(make_image("shark", 100, 200), 1.8)
+    reference.rotation_euler = (math.pi / 2, 0.0, 0.0)
+    parent = bpy.data.objects.new("rig", None)
+    bpy.context.scene.collection.objects.link(parent)
+    parent.scale = (1.0, 1.0, 1.5)
+    reference.parent = parent
+    bpy.context.view_layer.update()
+    image, _ = cards_of(ensure_canvas(canvas_file))
+    image.reference = reference
+
+    _, height, _ = cards.image_source(image)
+
+    assert height == pytest.approx(2.7)
 
 
 def test_image_source_reads_a_loaded_file_without_reference(canvas_file, make_image):
