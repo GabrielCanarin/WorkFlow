@@ -1,4 +1,4 @@
-# HTTP client for the private ComfyUI: upload the input image, queue a graph, read its
+# HTTP client for the private ComfyUI: upload input images and meshes, queue a graph, read its
 # history, and interrupt or unqueue it. Every request goes through the proxy-free engine opener.
 import functools
 import itertools
@@ -15,6 +15,8 @@ from urllib.parse import quote
 from .engine import LOCAL_OPENER, EngineError
 
 UPLOAD_SUBFOLDER = "wf_create"
+# Load3D lists and reads meshes from the engine input's 3d folder.
+MODEL_SUBFOLDER = "3d"
 _BAD_REQUEST = 400
 _UPLOAD_CHUNK = 1024 * 1024
 
@@ -25,8 +27,14 @@ class ComfyClient:
         self._timeout = timeout
 
     def upload_image(self, path: Path) -> str:
+        return self._upload(path, UPLOAD_SUBFOLDER)
+
+    def upload_model(self, path: Path) -> str:
+        return self._upload(path, MODEL_SUBFOLDER)
+
+    def _upload(self, path: Path, subfolder: str) -> str:
         boundary = uuid.uuid4().hex
-        fields = {"subfolder": UPLOAD_SUBFOLDER, "overwrite": "true"}
+        fields = {"subfolder": subfolder, "overwrite": "true"}
         head, tail = _multipart_frame(boundary, fields, path.name)
         content_type = f"multipart/form-data; boundary={boundary}"
         # The file is streamed between the form parts, never held whole in memory.
@@ -37,7 +45,7 @@ class ComfyClient:
             reply = self._json("/upload/image", body, content_type, length=length)
         name, subfolder = reply.get("name"), reply.get("subfolder", "")
         if not isinstance(name, str) or not name:
-            raise EngineError(f"The engine did not name the uploaded image: {reply!r}.")
+            raise EngineError(f"The engine did not name the uploaded file: {reply!r}.")
         return f"{subfolder}/{name}" if subfolder else name
 
     def queue(self, nodes: dict, client_id: str) -> str:

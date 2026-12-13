@@ -1,4 +1,4 @@
-# Runs the image to mesh graph on the engine: upload, queue, follow progress over the WebSocket
+# Runs the mesh and texture graphs on the engine: upload, queue, follow progress over the WebSocket
 # (or history polling when it drops), honour cancel, and return the saved files.
 import contextlib
 import os
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.graphs import Graph
+from ..core.texture_graph import MapKind, TextureGraph
 from .comfy import ComfyClient
 from .engine import EngineError
 from .files import Cancelled, inside_real_root
@@ -33,6 +34,12 @@ class MeshResult:
     crop: Path
 
 
+@dataclass(frozen=True)
+class TextureResult:
+    glb: Path
+    maps: dict[MapKind, Path]
+
+
 def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-only knobs for tests
     client: ComfyClient,
     graph: Graph,
@@ -44,16 +51,65 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-
     timeout: float = 900.0,
     poll_seconds: float = 1.0,
 ) -> MeshResult:
-    deadline = time.monotonic() + timeout
-    if cancelled():
-        raise GenerationCancelled("Generation cancelled.")
+    _check_cancel(cancelled)
     report(0.0, "Uploading the image")
-    nodes = _with_image(graph.nodes, client.upload_image(image))
+    nodes = _filled(graph.nodes, "LoadImage", "image", client.upload_image(image))
+    outputs = run_graph(
+        client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
+    )
+    return MeshResult(
+        glb=output_file(outputs, graph.mesh_node, ("3d", "images"), "mesh", output_root),
+        crop=output_file(outputs, graph.crop_node, ("images",), "crop", output_root),
+    )
+
+
+def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-only knobs for tests
+    client: ComfyClient,
+    graph: TextureGraph,
+    mesh: Path,
+    image: Path | None,
+    output_root: Path,
+    report: Report,
+    cancelled: Cancelled,
+    *,
+    timeout: float = 1800.0,
+    poll_seconds: float = 1.0,
+) -> TextureResult:
+    _check_cancel(cancelled)
+    report(0.0, "Uploading the mesh")
+    nodes = _filled(graph.nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
+    if any(node["class_type"] == "LoadImage" for node in nodes.values()):
+        if image is None:
+            raise GenerationError("Painting needs the mesh's source image.")
+        _check_cancel(cancelled)
+        report(0.0, "Uploading the image")
+        nodes = _filled(nodes, "LoadImage", "image", client.upload_image(image))
+    outputs = run_graph(
+        client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
+    )
+    maps = {
+        kind: output_file(outputs, node, ("images",), f"{kind.value.lower()} map", output_root)
+        for kind, node in graph.map_nodes.items()
+    }
+    glb = output_file(outputs, graph.mesh_node, ("3d", "images"), "unwrapped mesh", output_root)
+    return TextureResult(glb=glb, maps=maps)
+
+
+def run_graph(  # noqa: PLR0913 - one run's context plus two keyword-only knobs for tests
+    client: ComfyClient,
+    nodes: dict[str, dict],
+    weights: dict[str, tuple[float, str]],
+    report: Report,
+    cancelled: Cancelled,
+    *,
+    timeout: float,
+    poll_seconds: float,
+) -> dict:
+    deadline = time.monotonic() + timeout
     client_id = uuid.uuid4().hex
     progress = _open_socket(client.port, client_id)
     try:
-        if cancelled():
-            raise GenerationCancelled("Generation cancelled.")
+        _check_cancel(cancelled)
         prompt_id = client.queue(nodes, client_id)
         report(0.0, "Waiting for the engine")
         run = _Run(
@@ -62,22 +118,28 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-
             cancelled=cancelled,
             deadline=deadline,
             timeout=timeout,
-            progress=_Progress(graph.weights, report),
+            progress=_Progress(weights, report),
         )
         entry = run.wait(progress, poll_seconds)
     finally:
         if progress is not None:
             progress.close()
-    return _result(entry, graph, output_root)
+    outputs = entry.get("outputs")
+    return outputs if isinstance(outputs, dict) else {}
 
 
-def _with_image(nodes: dict[str, dict], name: str) -> dict[str, dict]:
-    loaders = [node_id for node_id, node in nodes.items() if node["class_type"] == "LoadImage"]
-    if not loaders:
-        raise ValueError("The graph has no LoadImage node to receive the uploaded image.")
+def _check_cancel(cancelled: Cancelled) -> None:
+    if cancelled():
+        raise GenerationCancelled("Generation cancelled.")
+
+
+def _filled(nodes: dict[str, dict], class_type: str, field: str, value: str) -> dict[str, dict]:
+    targets = [node_id for node_id, node in nodes.items() if node["class_type"] == class_type]
+    if not targets:
+        raise ValueError(f"The graph has no {class_type} node to receive the upload.")
     return {
-        node_id: {**node, "inputs": {**node["inputs"], "image": name}}
-        if node_id in loaders
+        node_id: {**node, "inputs": {**node["inputs"], field: value}}
+        if node_id in targets
         else node
         for node_id, node in nodes.items()
     }
@@ -258,23 +320,10 @@ def _checked(entry: dict) -> dict:
     raise GenerationError("The engine failed without saying why.")
 
 
-def _result(entry: dict, graph: Graph, output_root: Path) -> MeshResult:
-    outputs = entry.get("outputs")
-    outputs = outputs if isinstance(outputs, dict) else {}
-    real_root = Path(os.path.realpath(output_root))
-
-    def find(node_id: str, keys: tuple[str, ...], what: str) -> Path:
-        return _output_file(outputs.get(node_id), keys, what, output_root, real_root)
-
-    return MeshResult(
-        glb=find(graph.mesh_node, ("3d", "images"), "mesh"),
-        crop=find(graph.crop_node, ("images",), "crop"),
-    )
-
-
-def _output_file(
-    node_output: object, keys: tuple[str, ...], what: str, output_root: Path, real_root: Path
+def output_file(
+    outputs: dict, node_id: str, keys: tuple[str, ...], what: str, output_root: Path
 ) -> Path:
+    node_output = outputs.get(node_id)
     items = [
         item
         for key in keys
@@ -286,7 +335,7 @@ def _output_file(
         raise GenerationError(f"The engine did not save the {what}.")
     filename, subfolder = str(items[0]["filename"]), str(items[0].get("subfolder") or "")
     path = output_root / subfolder / filename
-    if not inside_real_root(path, real_root):
+    if not inside_real_root(path, Path(os.path.realpath(output_root))):
         raise GenerationError(
             f"The engine reported a {what} outside its output folder: {subfolder}/{filename}."
         )
