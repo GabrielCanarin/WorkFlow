@@ -245,8 +245,8 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
     assert engine.started
     [generated] = created_meshes()
     assert generated.name == "Shark"
-    assert [item.name for item in generated.users_collection] == ["WF Create"]
-    assert "WF Create" in bpy.context.scene.collection.children
+    assert [item.name for item in generated.users_collection] == ["High Poly"]
+    assert "High Poly" in bpy.context.scene.collection.children
     assert generated.dimensions.z == pytest.approx(1.8)
     assert tuple(generated.location) == pytest.approx((2.0, 3.0, 0.0))
     assert generated["wf_source_image"] == str(tmp_path / "shark.png")
@@ -343,7 +343,7 @@ def test_a_second_generate_adds_a_visible_mesh_and_leaves_the_first_untouched(
         (False, False),
         (False, False),
     ]
-    assert [item.name for item in second.users_collection] == ["WF Create"]
+    assert [item.name for item in second.users_collection] == ["High Poly"]
 
 
 def test_generate_scales_to_the_3d_card_height_on_the_ground_at_the_cursor(
