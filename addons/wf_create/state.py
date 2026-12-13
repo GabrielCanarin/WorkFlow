@@ -4,6 +4,7 @@ import contextlib
 import functools
 import os
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -230,6 +231,25 @@ def _prepare_engine(profile: Profile) -> str | None:
     except OSError as error:
         raise RuntimeError(f"Could not write the model folder list: {error}") from error
     return note
+
+
+def warm_up_engine(profile: Profile) -> bool:
+    # Starts the engine as soon as the canvas opens, so Generate does not wait for it; a run that
+    # starts meanwhile waits on the same session start instead of being refused.
+    if session is None or session.running() or job_running():
+        return False
+    try:
+        _prepare_engine(profile)
+    except RuntimeError:
+        return False
+    engine = session
+
+    def start() -> None:
+        with contextlib.suppress(Exception):
+            engine.start(lambda: session is not engine)
+
+    threading.Thread(target=start, daemon=True).start()
+    return True
 
 
 def launch_engine(profile: Profile) -> str | None:

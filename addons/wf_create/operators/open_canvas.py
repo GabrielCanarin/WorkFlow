@@ -1,7 +1,9 @@
 # Opens the Create 3D workspace: the canvas on the left, a 3D viewport on the right.
 import bpy
 
+from .. import state
 from ..canvas.tree import TREE_ID, ensure_canvas
+from ..core.profiles import Profile
 
 WORKSPACE_NAME = "Create 3D"
 _CANVAS_FACTOR = 0.45
@@ -82,6 +84,7 @@ class WF_CREATE_OT_open_canvas(bpy.types.Operator):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         tree = ensure_canvas(context.blend_data)
+        state.warm_up_engine(Profile(context.window_manager.wf_create.profile))
         if context.window is None:
             self.report({"INFO"}, f"Canvas ready: {tree.name}")
             return {"FINISHED"}
