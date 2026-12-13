@@ -25,7 +25,7 @@ class DownloadError(RuntimeError):
     pass
 
 
-class DamagedArchive(DownloadError):
+class DamagedArchiveError(DownloadError):
     pass
 
 
@@ -60,7 +60,7 @@ def extract(archive: Path, destination: Path) -> None:
     try:
         _extract(archive, destination)
     except (zipfile.BadZipFile, tarfile.TarError, EOFError) as error:
-        raise DamagedArchive(f"Archive {archive} is damaged: {error}") from error
+        raise DamagedArchiveError(f"Archive {archive} is damaged: {error}") from error
 
 
 def _extract(archive: Path, destination: Path) -> None:
