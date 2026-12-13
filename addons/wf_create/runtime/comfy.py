@@ -1,10 +1,14 @@
 # HTTP client for the private ComfyUI: upload the input image, queue a graph, read its
 # history, and interrupt or unqueue it. Every request goes through the proxy-free engine opener.
+import functools
+import itertools
 import json
 import mimetypes
+import os
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import quote
 
@@ -12,6 +16,7 @@ from .engine import _OPENER, EngineError
 
 UPLOAD_SUBFOLDER = "wf_create"
 _BAD_REQUEST = 400
+_UPLOAD_CHUNK = 1024 * 1024
 
 
 class ComfyClient:
@@ -21,13 +26,15 @@ class ComfyClient:
 
     def upload_image(self, path: Path) -> str:
         boundary = uuid.uuid4().hex
-        body, content_type = _multipart(
-            boundary,
-            {"subfolder": UPLOAD_SUBFOLDER, "overwrite": "true"},
-            path.name,
-            path.read_bytes(),
-        )
-        reply = self._json("/upload/image", body, content_type)
+        fields = {"subfolder": UPLOAD_SUBFOLDER, "overwrite": "true"}
+        head, tail = _multipart_frame(boundary, fields, path.name)
+        content_type = f"multipart/form-data; boundary={boundary}"
+        # The file is streamed between the form parts, never held whole in memory.
+        with path.open("rb") as file:
+            length = len(head) + os.fstat(file.fileno()).st_size + len(tail)
+            chunks = iter(functools.partial(file.read, _UPLOAD_CHUNK), b"")
+            body = itertools.chain((head,), chunks, (tail,))
+            reply = self._json("/upload/image", body, content_type, length=length)
         name, subfolder = reply.get("name"), reply.get("subfolder", "")
         if not isinstance(name, str) or not name:
             raise EngineError(f"The engine did not name the uploaded image: {reply!r}.")
@@ -58,13 +65,16 @@ class ComfyClient:
     def _json(
         self,
         path: str,
-        body: bytes | None = None,
+        body: bytes | Iterable[bytes] | None = None,
         content_type: str | None = None,
         refusals: bool = False,
+        length: int | None = None,
     ) -> dict:
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=body)
         if content_type is not None:
             request.add_header("Content-Type", content_type)
+        if length is not None:
+            request.add_header("Content-Length", str(length))
         try:
             with _OPENER.open(request, timeout=self._timeout) as response:
                 data = response.read()
@@ -90,25 +100,18 @@ class _Refused(Exception):  # noqa: N818 - internal signal carrying the 400 body
         self.body = body
 
 
-def _multipart(
-    boundary: str, fields: dict[str, str], filename: str, data: bytes
-) -> tuple[bytes, str]:
-    parts: list[bytes] = []
-    for name, value in fields.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
-            f"{value}\r\n".encode()
-        )
+def _multipart_frame(boundary: str, fields: dict[str, str], filename: str) -> tuple[bytes, bytes]:
+    parts = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+        for name, value in fields.items()
+    ]
     kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     safe_name = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
     parts.append(
         f'--{boundary}\r\nContent-Disposition: form-data; name="image"; '
-        f'filename="{safe_name}"\r\nContent-Type: {kind}\r\n\r\n'.encode()
-        + data
-        + b"\r\n"
+        f'filename="{safe_name}"\r\nContent-Type: {kind}\r\n\r\n'
     )
-    parts.append(f"--{boundary}--\r\n".encode())
-    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+    return "".join(parts).encode(), f"\r\n--{boundary}--\r\n".encode()
 
 
 def _refusal_sentence(body: bytes) -> str:

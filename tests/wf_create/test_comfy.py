@@ -38,6 +38,16 @@ def test_upload_returns_the_stored_name(fake_comfy, tmp_path):
     assert upload["fields"] == {"subfolder": "wf_create", "overwrite": "true"}
 
 
+def test_upload_streams_a_file_larger_than_one_chunk(fake_comfy, tmp_path):
+    image = tmp_path / "large.png"
+    data = bytes(range(256)) * 10_000
+    image.write_bytes(data)
+
+    ComfyClient(fake_comfy.port).upload_image(image)
+
+    assert fake_comfy.uploads[0]["data"] == data
+
+
 def test_upload_without_subfolder_returns_the_bare_name(fake_comfy, tmp_path, monkeypatch):
     image = tmp_path / "shark.png"
     image.write_bytes(b"png")
