@@ -1,0 +1,16 @@
+import bpy
+
+from .cancel_install import WF_CREATE_OT_cancel_install
+from .detect_profile import WF_CREATE_OT_detect_profile
+from .install_engine import WF_CREATE_OT_install_engine
+from .start_engine import WF_CREATE_OT_start_engine
+from .stop_engine import WF_CREATE_OT_stop_engine
+
+classes = (
+    WF_CREATE_OT_detect_profile,
+    WF_CREATE_OT_install_engine,
+    WF_CREATE_OT_cancel_install,
+    WF_CREATE_OT_start_engine,
+    WF_CREATE_OT_stop_engine,
+)
+register, unregister = bpy.utils.register_classes_factory(classes)

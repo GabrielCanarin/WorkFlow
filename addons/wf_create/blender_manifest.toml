@@ -1,0 +1,27 @@
+schema_version = "1.0.0"
+
+id = "wf_create"
+version = "0.1.0"
+name = "WorkFlow Create 3D"
+tagline = "Stage 2: turn an image into a textured 3D model"
+maintainer = "Gabriel Canarin Salazar"
+type = "add-on"
+website = "https://github.com/GabrielCanarin/WorkFlow."
+
+tags = ["3D View", "Import-Export"]
+
+blender_version_min = "5.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Gabriel Canarin Salazar"]
+
+[permissions]
+files = "Install the local AI engine and save generated models"
+network = "Download the AI engine and models"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/.git/",
+  "/*.zip",
+]
