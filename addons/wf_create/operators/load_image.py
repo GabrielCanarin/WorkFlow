@@ -4,7 +4,8 @@ import bpy
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 
-from ..canvas.cards import WF_CreateNodeImage
+from ..canvas.cards import LOAD_IMAGE_ID, WF_CreateNodeImage
+from ..canvas.tree import find_card
 from ..core.sources import FILE_FILTER, is_supported
 
 
@@ -14,7 +15,7 @@ def _context_card(context: bpy.types.Context) -> bpy.types.Node | None:
 
 
 class WF_CREATE_OT_load_image(bpy.types.Operator, ImportHelper):
-    bl_idname = "wf_create.load_image"
+    bl_idname = LOAD_IMAGE_ID
     bl_label = "Load Image"
     bl_description = "Load an image file on the Image card"
     bl_options = {"REGISTER", "UNDO"}
@@ -48,6 +49,4 @@ class WF_CREATE_OT_load_image(bpy.types.Operator, ImportHelper):
     def _card(self, context: bpy.types.Context) -> bpy.types.Node | None:
         if not self.node_name:
             return _context_card(context)
-        tree = context.blend_data.node_groups.get(self.tree_name)
-        node = tree.nodes.get(self.node_name) if tree is not None else None
-        return node if isinstance(node, WF_CreateNodeImage) else None
+        return find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodeImage)
