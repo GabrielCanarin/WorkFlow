@@ -1,0 +1,88 @@
+# Pinned engine: every file downloads without login and is verified by size and SHA-256.
+# Source archives pinned by commit (codeload URL ending in 40 hex) may leave size = 0 and sha256 = "".
+
+[engine]
+python = "3.13"
+torch_index = "https://download.pytorch.org/whl/cu130"
+torch_packages = ["torch==2.11.0", "torchvision", "torchaudio"]
+
+[uv.windows-x86_64]
+url = "https://files.pythonhosted.org/packages/c6/3b/0c1e2fe29bb0d87f6ba80b278c70f1d6b773646b548c56e8c99c5e48ac4c/uv-0.13.15-py3-none-win_amd64.whl"
+size = 16156297
+sha256 = "6183584b554ee33119f58fde4fb7b30bbabc31515a8b4f6bcc7933dc9810c97b"
+license = "MIT OR Apache-2.0"
+target = "downloads/uv-0.13.15-windows-x86_64.whl"
+
+[uv.linux-x86_64]
+url = "https://files.pythonhosted.org/packages/3c/02/3b4eb5ec9e7fa1dc7d195a09e46dbc828ba671f728d7fe257ae6ec77c7b5/uv-0.13.15-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+size = 18220893
+sha256 = "58264a947daa2a6da71cd7d63542c0cb3369e70aec905fa13d936d7c67c93b28"
+license = "MIT OR Apache-2.0"
+target = "downloads/uv-0.13.15-linux-x86_64.whl"
+
+[comfyui]
+url = "https://codeload.github.com/Comfy-Org/ComfyUI/zip/96489a738aa2b10cf8505d63348543d5d9e0595a"
+size = 0
+sha256 = ""
+license = "GPL-3.0"
+target = "downloads/ComfyUI-v0.48.0.zip"
+
+[[models]]
+id = "birefnet"
+url = "https://huggingface.co/Comfy-Org/BiRefNet/resolve/884af709e9b795d89dafbf97f29c8d6a2386f5c6/background_removal/birefnet.safetensors"
+size = 444473596
+sha256 = "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"
+license = "MIT"
+target = "ComfyUI/models/background_removal/birefnet.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "pixal3d"
+url = "https://huggingface.co/Comfy-Org/Pixal3D/resolve/18e1dedea2294d98e81a74897e6e760fb268ac07/diffusion_models/pixal3d_bf16.safetensors"
+size = 10999317704
+sha256 = "5f3cd67b7ff9104d810754bcd89e47a6c2393e41f8c0a808d0dead37802d85fe"
+license = "MIT"
+target = "ComfyUI/models/diffusion_models/pixal3d_bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "trellis2_shape_vae"
+url = "https://huggingface.co/Comfy-Org/Pixal3D/resolve/18e1dedea2294d98e81a74897e6e760fb268ac07/vae/trellis_2_shape_vae_bf16.safetensors"
+size = 1095844024
+sha256 = "de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4"
+license = "MIT"
+target = "ComfyUI/models/vae/trellis_2_shape_vae_bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "trellis2_texture_vae"
+url = "https://huggingface.co/Comfy-Org/Pixal3D/resolve/18e1dedea2294d98e81a74897e6e760fb268ac07/vae/trellis_2_texture_vae_bf16.safetensors"
+size = 948461364
+sha256 = "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e"
+license = "MIT"
+target = "ComfyUI/models/vae/trellis_2_texture_vae_bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "dino_v3"
+url = "https://huggingface.co/Comfy-Org/Pixal3D/resolve/18e1dedea2294d98e81a74897e6e760fb268ac07/clip_vision/dino_v3_L_naf_fp32.safetensors"
+size = 1215214176
+sha256 = "4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f"
+license = "MIT"
+target = "ComfyUI/models/clip_vision/dino_v3_L_naf_fp32.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "moge2"
+url = "https://huggingface.co/Comfy-Org/MoGe/resolve/1484985258ba7ef45c314144fcf0e90924ffbf44/geometry_estimation/moge_2_vitl_normal_fp16.safetensors"
+size = 661859924
+sha256 = "cb1a692d03235671e959e81360d7b4d9f44aefadb1f852d6ca6aa17799d5e31f"
+license = "MIT"
+target = "ComfyUI/models/geometry_estimation/moge_2_vitl_normal_fp16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"

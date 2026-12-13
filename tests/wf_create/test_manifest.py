@@ -1,0 +1,226 @@
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+
+from wf_create.core.manifest import (
+    ManifestError,
+    RemoteFile,
+    Tier,
+    bytes_needed,
+    files_for,
+    load_manifest,
+)
+from wf_create.core.profiles import Profile
+
+SHIPPED_MANIFEST = Path(__file__).parents[2] / "addons" / "wf_create" / "engine.toml"
+ALLOWED_HOSTS = {"files.pythonhosted.org", "codeload.github.com", "huggingface.co"}
+HASH_A = "a" * 64
+HASH_B = "b" * 64
+COMMIT = "c" * 40
+
+BASE = f"""
+[engine]
+python = "3.13"
+torch_index = "https://example.org/whl/cu130"
+torch_packages = ["torch==2.11.0", "torchvision"]
+
+[uv.windows-x86_64]
+url = "https://files.pythonhosted.org/uv-win.whl"
+size = 100
+sha256 = "{HASH_A}"
+license = "MIT"
+target = "downloads/uv-win.whl"
+
+[uv.linux-x86_64]
+url = "https://files.pythonhosted.org/uv-linux.whl"
+size = 200
+sha256 = "{HASH_A}"
+license = "MIT"
+target = "downloads/uv-linux.whl"
+
+[comfyui]
+url = "https://codeload.github.com/Comfy-Org/ComfyUI/zip/{COMMIT}"
+size = 0
+sha256 = ""
+license = "GPL-3.0"
+target = "downloads/ComfyUI.zip"
+
+[[nodes]]
+id = "node-a"
+url = "https://codeload.github.com/owner/node-a/zip/{COMMIT}"
+size = 0
+sha256 = ""
+license = "MIT"
+target = "downloads/node-a.zip"
+requirements = true
+"""
+
+MODEL = """
+[[models]]
+id = "{id}"
+url = "{url}"
+size = {size}
+sha256 = "{sha256}"
+license = "MIT"
+target = "{target}"
+profiles = {profiles}
+tier = "{tier}"
+"""
+
+
+def model(**overrides: str | int) -> str:
+    fields = {
+        "id": "m",
+        "url": "https://huggingface.co/x/resolve/rev/m.safetensors",
+        "size": 10,
+        "sha256": HASH_B,
+        "target": "ComfyUI/models/m.safetensors",
+        "profiles": '["LIGHT", "STANDARD", "STRONG"]',
+        "tier": "CORE",
+        **overrides,
+    }
+    fields["target"] = str(fields["target"]).replace("\\", "\\\\")
+    return MODEL.format(**fields)
+
+
+def test_load_manifest_reads_every_section():
+    text = (
+        BASE + model(id="core-model") + model(id="extra-model", tier="EXTRA", profiles='["STRONG"]')
+    )
+
+    manifest = load_manifest(text)
+
+    assert manifest.python == "3.13"
+    assert manifest.torch_index == "https://example.org/whl/cu130"
+    assert manifest.torch_packages == ("torch==2.11.0", "torchvision")
+    assert set(manifest.uv) == {"windows-x86_64", "linux-x86_64"}
+    assert manifest.uv["linux-x86_64"].size == 200
+    assert manifest.comfyui.target == "downloads/ComfyUI.zip"
+    assert [node.id for node in manifest.nodes] == ["node-a"]
+    assert manifest.nodes[0].requirements is True
+    assert manifest.nodes[0].archive.target == "downloads/node-a.zip"
+    assert [item.id for item in manifest.models] == ["core-model", "extra-model"]
+    assert manifest.models[1].profiles == frozenset({Profile.STRONG})
+    assert manifest.models[1].tier is Tier.EXTRA
+
+
+def test_load_manifest_accepts_commit_pinned_source_without_hash():
+    manifest = load_manifest(BASE)
+
+    assert manifest.comfyui.size == 0
+    assert manifest.comfyui.sha256 == ""
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        ("zip/" + COMMIT, "zip/main"),
+        ("zip/" + COMMIT, "zip/" + "c" * 39),
+    ],
+)
+def test_load_manifest_rejects_missing_hash_outside_commit_pinned_sources(replacement):
+    text = BASE.replace(*replacement)
+
+    with pytest.raises(ManifestError, match=r"comfyui|node-a"):
+        load_manifest(text)
+
+
+def test_load_manifest_rejects_model_without_hash_or_size():
+    with pytest.raises(ManifestError, match="m"):
+        load_manifest(BASE + model(size=0, sha256=""))
+
+    with pytest.raises(ManifestError, match="sha256"):
+        load_manifest(BASE + model(sha256=""))
+
+
+def test_load_manifest_rejects_http_urls():
+    text = BASE + model(url="http://huggingface.co/x/resolve/rev/m.safetensors")
+
+    with pytest.raises(ManifestError, match="https"):
+        load_manifest(text)
+
+
+@pytest.mark.parametrize("sha256", ["abc", "A" * 64, "g" * 64, "a" * 63])
+def test_load_manifest_rejects_bad_sha256(sha256):
+    with pytest.raises(ManifestError, match="sha256"):
+        load_manifest(BASE + model(sha256=sha256))
+
+
+@pytest.mark.parametrize("target", ["../x", "/x", "ComfyUI/../../x", "C:\\x", "..\\x"])
+def test_load_manifest_rejects_target_outside_engine_root(target):
+    with pytest.raises(ManifestError, match="target"):
+        load_manifest(BASE + model(target=target))
+
+
+def test_load_manifest_rejects_unknown_profile():
+    with pytest.raises(ManifestError, match="profile"):
+        load_manifest(BASE + model(profiles='["LIGHT", "HUGE"]'))
+
+
+def test_load_manifest_rejects_missing_section():
+    with pytest.raises(ManifestError, match="comfyui"):
+        load_manifest(BASE.split("[comfyui]", maxsplit=1)[0])
+
+
+def test_files_for_light_skips_standard_only_models():
+    text = (
+        BASE
+        + model(id="everyone")
+        + model(
+            id="standard-only", profiles='["STANDARD", "STRONG"]', target="ComfyUI/models/s.bin"
+        )
+    )
+    manifest = load_manifest(text)
+
+    light = [file.id for file in files_for(manifest, Profile.LIGHT, "windows-x86_64")]
+    standard = [file.id for file in files_for(manifest, Profile.STANDARD, "windows-x86_64")]
+
+    assert light == ["uv-windows-x86_64", "comfyui", "node-a", "everyone"]
+    assert standard == [*light, "standard-only"]
+
+
+def test_files_for_lists_core_tier_before_extra_tier():
+    text = (
+        BASE
+        + model(id="extra", tier="EXTRA", target="ComfyUI/models/e.bin")
+        + model(id="core", tier="CORE", target="ComfyUI/models/c.bin")
+    )
+    manifest = load_manifest(text)
+
+    ids = [file.id for file in files_for(manifest, Profile.STRONG, "linux-x86_64")]
+
+    assert ids == ["uv-linux-x86_64", "comfyui", "node-a", "core", "extra"]
+
+
+def test_files_for_unknown_platform_raises():
+    manifest = load_manifest(BASE)
+
+    with pytest.raises(ManifestError, match="darwin"):
+        files_for(manifest, Profile.LIGHT, "darwin-arm64")
+
+
+def remote(id: str, size: int, target: str) -> RemoteFile:
+    return RemoteFile(id, "https://x/y", size, HASH_A, "MIT", target, frozenset(Profile), Tier.CORE)
+
+
+def test_bytes_needed_subtracts_partial_downloads():
+    files = [remote("a", 100, "a.bin"), remote("b", 50, "b.bin"), remote("c", 0, "c.zip")]
+
+    needed = bytes_needed(files, {"a.bin": 40, "b.bin": 80, "other": 5})
+
+    assert needed == 60
+
+
+def test_shipped_engine_manifest_is_valid_and_has_standard_models():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+
+    files = files_for(manifest, Profile.STANDARD, "windows-x86_64")
+
+    hosts = {urlparse(file.url).hostname for file in files}
+    assert hosts <= ALLOWED_HOSTS
+    assert {"birefnet", "pixal3d"} <= {
+        file.id for file in manifest.models if Profile.STANDARD in file.profiles
+    }
+    assert {file.id for file in files} >= {"uv-windows-x86_64", "comfyui", "birefnet", "pixal3d"}
+    assert all(file.license for file in files)
