@@ -42,20 +42,21 @@ def test_uv_commands_install_python_then_venv_then_torch_then_comfyui() -> None:
 
     commands = uv_commands(paths, MANIFEST)
 
-    assert [command[1:3] for command in commands] == [
+    assert list(commands) == ["python", "venv", "torch", "comfyui-requirements"]
+    assert [command[1:3] for command in commands.values()] == [
         ["python", "install"],
         ["venv", str(paths.venv)],
         ["pip", "install"],
         ["pip", "install"],
     ]
-    assert all(command[0] == str(paths.uv) for command in commands)
-    assert str(paths.comfyui / "requirements.txt") in commands[3]
+    assert all(command[0] == str(paths.uv) for command in commands.values())
+    assert str(paths.comfyui / "requirements.txt") in commands["comfyui-requirements"]
 
 
 def test_uv_commands_use_the_manifest_torch_index() -> None:
     commands = uv_commands(make_paths(), MANIFEST)
 
-    torch_command = commands[2]
+    torch_command = commands["torch"]
     assert "https://example.org/whl/cu130" in torch_command
     assert {"torch==2.11.0", "torchvision", "torchaudio"} <= set(torch_command)
 
@@ -63,7 +64,7 @@ def test_uv_commands_use_the_manifest_torch_index() -> None:
 def test_uv_commands_keep_torch_pinned_when_installing_comfyui_requirements() -> None:
     commands = uv_commands(make_paths(), MANIFEST)
 
-    requirements_command = commands[3]
+    requirements_command = commands["comfyui-requirements"]
     assert "https://example.org/whl/cu130" in requirements_command
     assert {"torch==2.11.0", "torchvision", "torchaudio"} <= set(requirements_command)
 
@@ -73,10 +74,12 @@ def test_uv_commands_target_the_managed_interpreter_only() -> None:
 
     commands = uv_commands(paths, MANIFEST)
 
-    assert commands[0][commands[0].index("--install-dir") + 1] == str(paths.python_dir)
-    for command in commands[2:]:
+    python, venv = commands["python"], commands["venv"]
+    assert python[python.index("--install-dir") + 1] == str(paths.python_dir)
+    for name in ("torch", "comfyui-requirements"):
+        command = commands[name]
         assert command[command.index("--python") + 1] == str(paths.venv_python)
-    assert commands[1][commands[1].index("--python") + 1] == "3.13"
+    assert venv[venv.index("--python") + 1] == "3.13"
 
 
 def test_node_requirements_command_installs_into_the_venv() -> None:
@@ -154,14 +157,14 @@ def test_uv_environment_keeps_managed_pythons_inside_the_engine_folder() -> None
 
 
 def test_uv_python_install_skips_shims_and_registry_entries() -> None:
-    command = uv_commands(make_paths(), MANIFEST)[0]
+    command = uv_commands(make_paths(), MANIFEST)["python"]
 
     assert "--no-bin" in command
     assert "--no-registry" in command
 
 
 def test_uv_venv_accepts_an_existing_folder() -> None:
-    command = uv_commands(make_paths(), MANIFEST)[1]
+    command = uv_commands(make_paths(), MANIFEST)["venv"]
 
     assert "--allow-existing" in command
 

@@ -40,7 +40,6 @@ from .processes import clean_environment, kill_tree, process_options
 Runner = Callable[[list[str], Path, dict[str, str], Cancelled], None]
 
 _POLL_SECONDS = 0.25
-_COMMAND_INDEX = {"python": 0, "venv": 1, "torch": 2, "comfyui-requirements": 3}
 
 
 @dataclass(frozen=True)
@@ -48,7 +47,7 @@ class _Context:
     manifest: EngineManifest
     paths: EnginePaths
     platform: str
-    commands: list[list[str]]
+    commands: dict[str, list[str]]
     run: Runner
     cancelled: Cancelled
 
@@ -174,8 +173,8 @@ def _run_step(step: Step, context: _Context, progress: Callable[[float], None]) 
     manifest, paths = context.manifest, context.paths
     cancelled = context.cancelled
     kind, _, name = step.id.partition(":")
-    if step.id in _COMMAND_INDEX:
-        _run_uv(context.commands[_COMMAND_INDEX[step.id]], context)
+    if step.id in context.commands:
+        _run_uv(context.commands[step.id], context)
     elif step.id == "uv":
         wheel = _fetch(manifest.uv[context.platform], paths, progress, cancelled)
         extract_file(wheel, _uv_member(wheel, paths.uv.name), paths.uv)
