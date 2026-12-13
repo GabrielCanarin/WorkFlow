@@ -91,3 +91,26 @@ def test_refresh_engine_stores_the_status_for_the_panel(registered):
 
     assert settings.engine_status == EngineStatus.NOT_INSTALLED.value
     assert not settings.update_available
+
+
+def test_the_automatic_check_survives_loading_the_startup_file(registered):
+    bpy.ops.wm.read_homefile(use_empty=True)
+
+    assert bpy.app.timers.is_registered(detection.detect_once)
+
+
+def test_loading_a_file_schedules_the_check_again(registered):
+    if bpy.app.timers.is_registered(detection.detect_once):
+        bpy.app.timers.unregister(detection.detect_once)
+
+    bpy.ops.wm.read_homefile(use_empty=True)
+
+    assert bpy.app.timers.is_registered(detection.detect_once)
+    assert detection.on_file_loaded in bpy.app.handlers.load_post
+
+
+def test_unregister_removes_the_file_load_hook(registered):
+    wf_create.unregister()
+
+    assert detection.on_file_loaded not in bpy.app.handlers.load_post
+    wf_create.register()
