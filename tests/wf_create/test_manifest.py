@@ -86,7 +86,14 @@ def model(**overrides: str | int) -> str:
 
 def test_load_manifest_reads_every_section():
     text = (
-        BASE + model(id="core-model") + model(id="extra-model", tier="EXTRA", profiles='["STRONG"]')
+        BASE
+        + model(id="core-model")
+        + model(
+            id="extra-model",
+            target="ComfyUI/models/extra.safetensors",
+            tier="EXTRA",
+            profiles='["STRONG"]',
+        )
     )
 
     manifest = load_manifest(text)
@@ -127,7 +134,7 @@ def test_load_manifest_rejects_missing_hash_outside_commit_pinned_sources(replac
 
 
 def test_load_manifest_rejects_model_without_hash_or_size():
-    with pytest.raises(ManifestError, match="m"):
+    with pytest.raises(ManifestError, match="size must be positive"):
         load_manifest(BASE + model(size=0, sha256=""))
 
     with pytest.raises(ManifestError, match="sha256"):
@@ -224,3 +231,23 @@ def test_shipped_engine_manifest_is_valid_and_has_standard_models():
     }
     assert {file.id for file in files} >= {"uv-windows-x86_64", "comfyui", "birefnet", "pixal3d"}
     assert all(file.license for file in files)
+    assert manifest.nodes == ()
+    assert len(manifest.models) == 6
+    assert all(m.tier is Tier.CORE and m.profiles == frozenset(Profile) for m in manifest.models)
+    assert {urlparse(f.url).hostname for f in manifest.uv.values()} == {"files.pythonhosted.org"}
+
+
+def test_load_manifest_rejects_torch_packages_that_are_not_a_list():
+    text = BASE.replace(
+        'torch_packages = ["torch==2.11.0", "torchvision"]', 'torch_packages = "torch"'
+    )
+
+    with pytest.raises(ManifestError, match="torch_packages"):
+        load_manifest(text)
+
+
+def test_load_manifest_rejects_duplicate_targets():
+    text = BASE + model() + model(id="m2")
+
+    with pytest.raises(ManifestError, match="target"):
+        load_manifest(text)

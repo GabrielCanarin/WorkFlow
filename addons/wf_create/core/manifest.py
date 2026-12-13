@@ -61,20 +61,22 @@ def load_manifest(text: str) -> EngineManifest:
         engine = data["engine"]
         uv_section = data["uv"]
         comfyui_section = data["comfyui"]
-        return EngineManifest(
+        manifest = EngineManifest(
             uv={
                 platform: _remote_file(f"uv-{platform}", entry, all_profiles=True)
                 for platform, entry in uv_section.items()
             },
             python=_text(engine, "python", "engine"),
             torch_index=_https(_text(engine, "torch_index", "engine"), "engine"),
-            torch_packages=tuple(engine["torch_packages"]),
+            torch_packages=_text_list(engine, "torch_packages", "engine"),
             comfyui=_remote_file("comfyui", comfyui_section, all_profiles=True),
             nodes=tuple(_node(entry) for entry in data.get("nodes", [])),
             models=tuple(_remote_file(None, entry) for entry in data.get("models", [])),
         )
     except KeyError as error:
         raise ManifestError(f"Engine manifest is missing the key {error}.") from error
+    _check_unique_targets(manifest)
+    return manifest
 
 
 def files_for(manifest: EngineManifest, profile: Profile, platform: str) -> list[RemoteFile]:
@@ -132,6 +134,25 @@ def _check_integrity(file_id: str, url: str, size: object, sha256: object) -> No
         raise ManifestError(
             f"{file_id}: sha256 must be 64 lowercase hex characters, got {sha256!r}."
         )
+
+
+def _text_list(section: dict, key: str, owner: str) -> tuple[str, ...]:
+    value = section[key]
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
+        raise ManifestError(f"{owner}: {key} must be a non-empty list of text, got {value!r}.")
+    return tuple(value)
+
+
+def _check_unique_targets(manifest: EngineManifest) -> None:
+    files = [*manifest.uv.values(), manifest.comfyui]
+    files += [node.archive for node in manifest.nodes] + list(manifest.models)
+    seen: dict[str, str] = {}
+    for file in files:
+        if file.target in seen and seen[file.target] != file.id:
+            raise ManifestError(
+                f"{file.id}: target {file.target!r} is also used by {seen[file.target]}."
+            )
+        seen[file.target] = file.id
 
 
 def _https(url: str, owner: str) -> str:
