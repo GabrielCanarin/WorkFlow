@@ -19,7 +19,6 @@ from ..canvas.cards import (
 from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
-from ..core.scale import subject_fraction, subject_height
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import (
     MeshPlacement,
@@ -27,15 +26,7 @@ from ..services.importer import (
     discard_imported,
     place_mesh,
 )
-from ..services.subject import has_transparency, subject_rows
-
-
-@dataclass(frozen=True)
-class _Source:
-    path: Path
-    reference: str | None
-    reference_height: float | None
-    typed_height: float
+from ..services.subject import has_transparency
 
 
 @dataclass(frozen=True)
@@ -44,7 +35,7 @@ class _Pending:
     tree: str
     node: str
     scene: str
-    source: _Source
+    placement: MeshPlacement
     run: state.GenerationRun
 
 
@@ -75,12 +66,6 @@ def _image_card(card: bpy.types.Node) -> bpy.types.Node:
     return image
 
 
-def _source(image: bpy.types.Node) -> _Source:
-    path, reference_height, typed = image_source(image)
-    reference = image.reference.name if reference_height is not None else None
-    return _Source(path, reference, reference_height, typed)
-
-
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
     # A missing file is reported by the engine checks with a clearer message.
     if not image.remove_background or not path.is_file():
@@ -88,19 +73,9 @@ def _removes_background(image: bpy.types.Node, path: Path) -> bool:
     return not has_transparency(path)
 
 
-def _location(scene: bpy.types.Scene, reference: str | None) -> tuple[float, float, float]:
-    obj = bpy.data.objects.get(reference) if reference else None
-    if obj is None:
-        return tuple(scene.cursor.location)
-    x, y, _ = obj.matrix_world.translation
-    return x, y, 0.0
-
-
-def _target_height(source: _Source, mask: Path) -> float:
-    if source.reference_height is None:
-        return subject_height(None, 1.0, source.typed_height)
-    fraction = subject_fraction(*subject_rows(mask))
-    return subject_height(source.reference_height, fraction, source.typed_height)
+def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> MeshPlacement:
+    x, y, _ = context.scene.cursor.location
+    return MeshPlacement(path, card.height, (x, y, 0.0))
 
 
 def _import_mesh(
@@ -109,10 +84,6 @@ def _import_mesh(
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
-    source = pending.source
-    placement = MeshPlacement(
-        source.path, _target_height(source, result.mask), _location(scene, source.reference)
-    )
     collections = set(context.blend_data.collections)
     try:
         objects = import_glb(context, result.glb, scene)
@@ -121,7 +92,7 @@ def _import_mesh(
         discard_collections(
             [item for item in context.blend_data.collections if item not in collections]
         )
-    return place_mesh(objects, card, scene, placement)
+    return place_mesh(objects, card, scene, pending.placement)
 
 
 def finish_generation(pending: _Pending, finished: JobState) -> None:
@@ -166,26 +137,27 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             return {"CANCELLED"}
         try:
             image = _image_card(card)
-            source = _source(image)
+            path = image_source(image)
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex
             request = MeshRequest(
-                remove_background=_removes_background(image, source.path),
+                remove_background=_removes_background(image, path),
                 final_faces=card.final_faces,
                 seed=random.randrange(SEED_LIMIT),
                 prefix=f"wf_create/{token}/",
                 profile=profile,
             )
-            run, note = state.start_generation(request, source.path, profile, token)
+            run, note = state.start_generation(request, path, profile, token)
         except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
         card.run_token = token
         card.error = ""
-        pending = _Pending(token, card.id_data.name, card.name, context.scene.name, source, run)
+        placement = _placement(context, card, path)
+        pending = _Pending(token, card.id_data.name, card.name, context.scene.name, placement, run)
         completion.watch(functools.partial(finish_generation, pending))
         if note is not None:
             self.report({"WARNING"}, note)
-        self.report({"INFO"}, f"Generating a 3D model from {source.path.name}")
+        self.report({"INFO"}, f"Generating a 3D model from {path.name}")
         return {"FINISHED"}

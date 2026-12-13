@@ -44,9 +44,9 @@ On the reference machine (RTX 5070 12 GB, Windows 11), with every model already 
 Phase 2 of `wf_create` turns one image into an untextured mesh. Texture arrives in phase 3.
 
 1. With the engine installed, press Create 3D at the top of the WorkFlow panel. It opens the "Create 3D" workspace: the canvas on the left, the 3D view on the right. The canvas is saved in the `.blend`.
-2. On the Image card, pick a stage 1 reference from the scene, or load an image file and type the subject height in meters. Remove Background is on by default.
-3. On the 3D card, set Final Faces if needed (30,000 by default) and press Generate. The engine starts by itself when it is off; Blender stays usable and Cancel stops the run.
-4. The mesh lands in the `WF Create` collection, standing on the ground at the reference location, at the subject's real height. Each Generate adds a new mesh named after the image (`Shark`, then `Shark.001`...) and leaves the earlier ones untouched; show, hide or delete them in the outliner.
+2. On the Image card, load an image file with the folder button. Remove Background is on by default and is skipped when the image already has transparency.
+3. On the 3D card, set Final Faces if needed (30,000 by default) and Height (m), the real height of the subject (1.8 by default). Place the 3D cursor where the model should stand and press Generate. The engine starts by itself when it is off; Blender stays usable and Cancel stops the run.
+4. The mesh lands in the `WF Create` collection at the typed height, standing on the ground (z = 0) under the 3D cursor position from when Generate was pressed. Each Generate adds a new mesh named after the image (`Shark`, then `Shark.001`...) and leaves the earlier ones untouched; show, hide or delete them in the outliner.
 
 ## Next steps
 

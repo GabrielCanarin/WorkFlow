@@ -30,6 +30,8 @@
 - Cancel during a run must interrupt the engine, leave no half-imported object and let the next Generate start. Owned by Task 4 and Task 7.
 - The `.blend` must reopen with the canvas, its cards, settings and versions intact, without the engine running. Owned by Task 5.
 - Scale: a stage 1 reference of 1.8 m with the subject filling 50 % of the image height must give a 0.9 m mesh standing on the ground. Owned by Task 2 and Task 7.
+
+  > **Changed after review on a real PC:** the Image card is always a file, with no stage 1 reference and no height. "Height (m)" lives on the 3D card (default 1.8, above 0): a Height of 0.9 must give a 0.9 m mesh standing on the ground (z = 0) at the 3D cursor taken when Generate is pressed. Owned by Task 2 and Task 7.
 - Switching versions must leave exactly one version visible in viewport and render. Owned by Task 3 and Task 7.
 
 ---
@@ -50,6 +52,8 @@
 - [ ] **Step 5:** Commit `feat(wf_create): build the image to mesh graph`.
 
 ### Task 2: Scale and placement rules
+
+> **Changed after review on a real PC:** the mesh height is the 3D card's typed "Height (m)", so nothing is measured. `reference_height`, `subject_fraction`, `subject_height`, the full-size mask save (`MaskToImage` and its `SaveImage`, `Graph.mask_node`, `MeshResult.mask`), `services.subject.subject_rows`, `core.sources.ImageSource` and the `REFERENCE_STAGE` contract key no longer exist. Only `mesh_scale` remains in `core/scale.py`. The items below are kept as the original plan.
 
 **Files:**
 - Create: `addons/wf_create/core/scale.py`, `tests/wf_create/test_scale.py`

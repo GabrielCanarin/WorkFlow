@@ -5,7 +5,7 @@ from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 
 from ..canvas.cards import WF_CreateNodeImage
-from ..core.sources import FILE_FILTER, ImageSource, is_supported
+from ..core.sources import FILE_FILTER, is_supported
 
 
 def _context_card(context: bpy.types.Context) -> bpy.types.Node | None:
@@ -42,7 +42,6 @@ class WF_CREATE_OT_load_image(bpy.types.Operator, ImportHelper):
             return {"CANCELLED"}
 
         card.image_path = str(path)
-        card.source = ImageSource.FILE.value
         self.report({"INFO"}, f"Image loaded: {path.name}")
         return {"FINISHED"}
 

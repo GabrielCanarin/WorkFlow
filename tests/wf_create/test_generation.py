@@ -19,12 +19,10 @@ GRAPH = Graph(
         "2": {"class_type": "Shape", "inputs": {"image": ["1", 0]}},
         "3": {"class_type": "SaveGLB", "inputs": {"mesh": ["2", 0]}},
         "4": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}},
-        "5": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}},
     },
     weights={"2": (0.75, "Shaping"), "3": (0.25, "Saving")},
     mesh_node="3",
     crop_node="4",
-    mask_node="5",
 )
 
 
@@ -41,7 +39,6 @@ def finished(fake_comfy):
         "outputs": {
             "3": {"3d": [fake_comfy.write_output("wf_mesh_00001_.glb", b"glb", "meshes")]},
             "4": {"images": [fake_comfy.write_output("wf_crop_00001_.png")]},
-            "5": {"images": [fake_comfy.write_output("wf_mask_00001_.png")]},
         },
         "status": {"status_str": "success", "completed": True, "messages": []},
     }
@@ -91,7 +88,6 @@ def test_run_mesh_reports_weighted_progress_and_returns_the_files(fake_comfy, im
     assert result == MeshResult(
         glb=root / "meshes" / "wf_mesh_00001_.glb",
         crop=root / "wf_crop_00001_.png",
-        mask=root / "wf_mask_00001_.png",
     )
     assert reports == [
         (0.0, "Uploading the image"),

@@ -3,19 +3,9 @@ from pathlib import Path
 
 import bpy
 import bpy.utils.previews
-from bpy.props import (
-    BoolProperty,
-    EnumProperty,
-    FloatProperty,
-    IntProperty,
-    PointerProperty,
-    StringProperty,
-)
+from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
 from .. import state
-from ..core import contract
-from ..core.scale import reference_height
-from ..core.sources import ImageSource
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
 TREE_ID = "WF_CreateTree"
@@ -49,43 +39,14 @@ def thumbnail(path: str) -> int:
     return _previews[path].icon_id
 
 
-def is_reference(node: bpy.types.Node, obj: bpy.types.Object) -> bool:
-    return (
-        obj.type == "EMPTY"
-        and obj.empty_display_type == "IMAGE"
-        and obj.data is not None
-        and obj.get(contract.STAGE_KEY) == contract.REFERENCE_STAGE
-    )
-
-
-def _image_file(image: bpy.types.Image) -> Path:
-    return Path(bpy.path.abspath(image.filepath, library=image.library))
-
-
-def image_source(node: bpy.types.Node) -> tuple[Path, float | None, float]:
-    if node.source == ImageSource.FILE:
-        if not node.image_path:
-            raise ValueError("Load an image file on the Image card.")
-        return Path(bpy.path.abspath(node.image_path)), None, node.height
-
-    reference = node.reference
-    if reference is None or not is_reference(node, reference):
-        raise ValueError("Pick a stage 1 reference or load an image file on the Image card.")
-    image = reference.data
-    width, height = image.size
-    if width <= 0 or height <= 0:
-        raise ValueError(f"Could not read the reference image {image.filepath!r}.")
-    height_axis = reference.matrix_world.col[1].xyz.length
-    measured = reference_height(reference.empty_display_size, width / height, height_axis)
-    return _image_file(image), measured, node.height
+def image_source(node: bpy.types.Node) -> Path:
+    if not node.image_path:
+        raise ValueError("Load an image file on the Image card.")
+    return Path(bpy.path.abspath(node.image_path))
 
 
 def _preview_path(node: bpy.types.Node) -> str:
-    if node.source == ImageSource.FILE:
-        return bpy.path.abspath(node.image_path) if node.image_path else ""
-    if node.reference is None or node.reference.data is None:
-        return ""
-    return str(_image_file(node.reference.data))
+    return bpy.path.abspath(node.image_path) if node.image_path else ""
 
 
 def _operator(
@@ -111,21 +72,6 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
     bl_icon = "IMAGE_DATA"
     bl_width_default = 260
 
-    source: EnumProperty(
-        name="Source",
-        description="Use a stage 1 reference from the scene or load an image file",
-        items=(
-            (ImageSource.REFERENCE.value, "Reference", "A stage 1 reference in the scene"),
-            (ImageSource.FILE.value, "File", "An image file on disk"),
-        ),
-        default=ImageSource.REFERENCE.value,
-    )
-    reference: PointerProperty(
-        name="Reference",
-        description="Stage 1 reference whose image and real height are used",
-        type=bpy.types.Object,
-        poll=is_reference,
-    )
     image_path: StringProperty(
         name="Image",
         description="Image file to turn into a 3D model",
@@ -137,15 +83,6 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         description="Cut the subject out first; skipped when the image already has transparency",
         default=True,
     )
-    height: FloatProperty(
-        name="Height (m)",
-        description="Real height of the subject, used when there is no stage 1 reference",
-        default=1.8,
-        min=0.01,
-        soft_max=20.0,
-        subtype="DISTANCE",
-        unit="LENGTH",
-    )
 
     def init(self, context: bpy.types.Context) -> None:
         self.outputs.new(WF_CreateSocketImage.bl_idname, "Image")
@@ -154,23 +91,17 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         icon = thumbnail(_preview_path(self))
         if icon:
             layout.template_icon(icon_value=icon, scale=_THUMBNAIL_SCALE)
-        layout.row(align=True).prop(self, "source", expand=True)
-        if self.source == ImageSource.REFERENCE:
-            layout.prop(self, "reference", text="")
-        else:
-            row = layout.row(align=True)
-            row.prop(self, "image_path", text="")
-            _operator(
-                row,
-                LOAD_IMAGE_ID,
-                "",
-                "FILEBROWSER",
-                tree_name=self.id_data.name,
-                node_name=self.name,
-            )
+        row = layout.row(align=True)
+        row.prop(self, "image_path", text="")
+        _operator(
+            row,
+            LOAD_IMAGE_ID,
+            "",
+            "FILEBROWSER",
+            tree_name=self.id_data.name,
+            node_name=self.name,
+        )
         layout.prop(self, "remove_background")
-        if self.source == ImageSource.FILE:
-            layout.prop(self, "height")
 
 
 class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
@@ -187,6 +118,15 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         max=300_000,
         step=1_000,
     )
+    height: FloatProperty(
+        name="Height (m)",
+        description="Real height of the generated mesh, standing on the ground at the 3D cursor",
+        default=1.8,
+        min=0.01,
+        soft_max=20.0,
+        subtype="DISTANCE",
+        unit="LENGTH",
+    )
     run_token: StringProperty(
         name="Run token",
         description="Names the generation this card started; empty when none is running",
@@ -200,6 +140,7 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "final_faces")
+        layout.prop(self, "height")
         job = state.job.snapshot() if state.job is not None else None
         if state.generation_running(self.run_token):
             layout.progress(factor=job.progress, type="BAR", text=job.message)

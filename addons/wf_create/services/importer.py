@@ -1,5 +1,5 @@
 # Turns the objects the glTF importer created into one new mesh object of a 3D card: joined with
-# bmesh, scaled to the subject height, standing on the ground, marked with the contract. Earlier
+# bmesh, scaled to the 3D card height, standing on the ground, marked with the contract. Earlier
 # meshes are left alone; the user shows, hides or deletes them in the outliner.
 from dataclasses import dataclass
 from pathlib import Path

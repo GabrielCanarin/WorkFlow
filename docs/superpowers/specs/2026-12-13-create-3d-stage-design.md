@@ -52,7 +52,7 @@ The flow has six steps, each one a card on the canvas.
 | 3 | Variations (complete) | Only when wired | Klein 9B completes the hidden areas in Faithful mode; 4 variations by default, the user picks one. "Create anew" is optional |
 | 4 | Views | Only when wired | Uses views the user uploaded; Qwen 2511 generates back and sides only on request |
 | 5 | 3D | Yes | Pixal3D base mesh, automatic refiner, decimation to the profile's face count |
-| 6 | Texture and scene | Yes | UltraTex paints albedo and metallic/roughness, bakes to UV, imports the mesh with a PBR material at the reference scale |
+| 6 | Texture and scene | Yes | UltraTex paints albedo and metallic/roughness, bakes to UV, imports the mesh with a PBR material at the 3D card height |
 
 ## Automatic choices
 
@@ -159,12 +159,12 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 2. Pha
 | Entry point | A "Create 3D" button in the `WorkFlow` sidebar tab switches to a "Create 3D" workspace, created on first use: the canvas on the left and a 3D viewport on the right |
 | Canvas base | A custom Blender node tree (`WF_CreateTree`) with custom sockets and node classes, like the previous add-on's canvas. Cards are nodes, wires are links. One tree per `.blend`, saved with it |
 | Cards in phase 2 | Image and 3D, created and wired on first open. Texture arrives in phase 3; Parts, Variations and Views in phase 5 |
-| Image card | Picks a stage 1 reference from the scene or loads a new image file. Shows the thumbnail, "Remove background" (on by default, skipped when the image already has transparency) and, only for a new image, "Height (m)" |
-| Scale | From the stage 1 reference: its real height and the subject's bounding box in the cleaned image give the mesh height. Without a reference, the Height field is the subject height. The mesh stands on the ground at the reference location |
-| 3D card | Shows "Final faces" (default from Final use, PC game 30k), a Generate button (or progress with Cancel while a run is going) and the last error |
+| Image card | Always an image file: the file path with a load button, its thumbnail and "Remove background" (on by default, skipped when the image already has transparency). It does not pick a stage 1 reference and has no height |
+| Scale | The 3D card's "Height (m)" is the real height of the mesh. The generated mesh is scaled to that height and stands on the ground (z = 0) at the 3D cursor location taken when Generate is pressed. The size lives only on the 3D card because later phases put Parts and Views cards between Image and 3D |
+| 3D card | Shows "Final faces" (default from Final use, PC game 30k), "Height (m)" under it (default 1.8, above 0), a Generate button (or progress with Cancel while a run is going) and the last error |
 | Generated meshes | Each Generate adds a new mesh to `WF Create` and leaves the earlier ones untouched; the user shows, hides or deletes meshes in the outliner. The add-on does not track versions. The mesh is named after the image; Blender's own `.001` suffix handles repeats |
 | Engine | Starts by itself when Generate is pressed and the engine is off (the panel has no Start button). Generate is locked with a short reason while the core models are not ready |
-| Graph | Built in `core/` as ComfyUI API JSON: load image, BiRefNet when needed, Pixal3D conditioning, TRELLIS.2 shape stage, shape decode, simplify to the face target, save GLB. Node and input names are checked against a captured `/object_info` of the pinned engine in tests |
+| Graph | Built in `core/` as ComfyUI API JSON: load image, BiRefNet when needed (otherwise the inverted image alpha is the subject mask), crop to the subject and save the crop for the thumbnail, Pixal3D conditioning, TRELLIS.2 shape stage, shape decode, simplify to the face target, save GLB. No mask is saved, since the height is typed and not measured. Node and input names are checked against a captured `/object_info` of the pinned engine in tests |
 | Run | A worker thread uploads the image, queues the graph, follows progress and fetches the GLB; Cancel interrupts the prompt and deletes it from the queue. Blender stays responsive; only the main thread imports the result, and only into the card that holds the run's token, so a run never lands in another `.blend` |
 | Import | glTF import on the main thread, then the contract: collection `WF Create`, `wf_stage = "create"`, `wf_source_image`, plus the card that made it |
 | Files | Results are written under the engine output folder, one subfolder per run. Meshes live in the `.blend` after import, so the file does not depend on that folder |

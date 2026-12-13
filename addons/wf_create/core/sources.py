@@ -1,12 +1,5 @@
-# Where the Image card takes its picture from, and which files the engine can read.
-from enum import StrEnum
+# Which image files the engine can read.
 from pathlib import Path
-
-
-class ImageSource(StrEnum):
-    REFERENCE = "REFERENCE"
-    FILE = "FILE"
-
 
 SUPPORTED_EXTENSIONS = frozenset(
     {".bmp", ".jpeg", ".jpg", ".png", ".tga", ".tif", ".tiff", ".webp"}

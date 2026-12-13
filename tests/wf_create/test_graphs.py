@@ -55,16 +55,11 @@ def test_graph_without_background_removal_uses_the_inverted_image_alpha():
 
 
 @pytest.mark.parametrize("remove_background", [True, False])
-def test_graph_saves_the_full_size_subject_mask(remove_background):
-    graph = image_to_mesh(request(prefix="run/", remove_background=remove_background))
+def test_graph_saves_only_the_crop_and_the_mesh(remove_background):
+    graph = image_to_mesh(request(remove_background=remove_background))
 
-    saved = graph.nodes[graph.mask_node]
-    to_image = graph.nodes[saved["inputs"]["images"][0]]
-    crop_mask = only(graph.nodes, "ImageCropToMask")["inputs"]["masks"]
-    assert saved["class_type"] == "SaveImage"
-    assert saved["inputs"]["filename_prefix"] == "run/mask"
-    assert to_image["class_type"] == "MaskToImage"
-    assert to_image["inputs"]["mask"] == crop_mask
+    saved = {node["inputs"]["filename_prefix"] for node in nodes_of(graph.nodes, "SaveImage")}
+    assert saved == {"wf_create/run_1/crop"}
 
 
 def test_graph_with_background_removal_crops_with_the_removed_mask():

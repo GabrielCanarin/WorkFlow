@@ -257,17 +257,6 @@
    }
   }
  },
- "MaskToImage": {
-  "optional": {},
-  "output": [
-   "IMAGE"
-  ],
-  "required": {
-   "mask": {
-    "type": "MASK"
-   }
-  }
- },
  "MoGeGeometryToFOV": {
   "optional": {},
   "output": [

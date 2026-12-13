@@ -1,5 +1,4 @@
-# Reads the images of a run: whether the input already has transparency, and how many rows the
-# subject spans in the full-size mask the engine saved.
+# Reads whether the input image of a run already has transparency.
 from pathlib import Path
 
 import bpy
@@ -12,15 +11,6 @@ _CHANNELS = 4
 def has_transparency(path: Path) -> bool:
     pixels = _pixels(path)
     return bool((pixels[:, :, 3] < _THRESHOLD).any())
-
-
-def subject_rows(path: Path) -> tuple[int, int]:
-    pixels = _pixels(path)
-    red = pixels[:, :, 0]
-    rows = numpy.flatnonzero((red > _THRESHOLD).any(axis=1))
-    if rows.size == 0:
-        raise ValueError(f"The subject mask is empty: {path}.")
-    return int(rows[-1] - rows[0]) + 1, pixels.shape[0]
 
 
 def _pixels(path: Path) -> numpy.ndarray:
