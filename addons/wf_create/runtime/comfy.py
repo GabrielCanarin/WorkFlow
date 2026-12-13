@@ -1,5 +1,5 @@
 # HTTP client for the private ComfyUI: upload the input image, queue a graph, read its
-# history and interrupt it. Every request goes through the proxy-free engine opener.
+# history, and interrupt or unqueue it. Every request goes through the proxy-free engine opener.
 import json
 import mimetypes
 import urllib.error
@@ -49,8 +49,11 @@ class ComfyClient:
         entry = reply.get(prompt_id)
         return entry if isinstance(entry, dict) else None
 
-    def interrupt(self) -> None:
-        self._json("/interrupt", b"{}", "application/json")
+    def interrupt(self, prompt_id: str) -> None:
+        self._json("/interrupt", json.dumps({"prompt_id": prompt_id}).encode(), "application/json")
+
+    def delete_queued(self, prompt_id: str) -> None:
+        self._json("/queue", json.dumps({"delete": [prompt_id]}).encode(), "application/json")
 
     def _json(
         self,
@@ -66,9 +69,10 @@ class ComfyClient:
             with _OPENER.open(request, timeout=self._timeout) as response:
                 data = response.read()
         except urllib.error.HTTPError as error:
-            if refusals and error.code == _BAD_REQUEST:
-                raise _Refused(error.read()) from error
-            raise EngineError(f"The engine answered {error.code} to {path}.") from error
+            with error:
+                if refusals and error.code == _BAD_REQUEST:
+                    raise _Refused(error.read()) from error
+                raise EngineError(f"The engine answered {error.code} to {path}.") from error
         except (urllib.error.URLError, OSError) as error:
             raise EngineError(f"The engine did not answer {path}: {error}") from error
         try:

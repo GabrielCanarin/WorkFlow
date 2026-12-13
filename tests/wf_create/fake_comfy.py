@@ -74,6 +74,8 @@ class FakeComfy:
         self.prompts: list[dict] = []
         self.client_ids: list[str] = []
         self.interrupts = 0
+        self.interrupted: list[dict] = []
+        self.deleted: list[str] = []
         self.history_requests = 0
         self.pongs: list[bytes] = []
         self.unmasked_client_frames = 0
@@ -210,6 +212,10 @@ class FakeComfy:
                     self._reply(200, fake._upload(self.headers["Content-Type"], body))
                 elif self.path == "/interrupt":
                     fake.interrupts += 1
+                    fake.interrupted.append(json.loads(body or b"{}"))
+                    self._reply(200, {})
+                elif self.path == "/queue":
+                    fake.deleted.extend(json.loads(body).get("delete", []))
                     self._reply(200, {})
                 else:
                     self.send_error(404)

@@ -177,7 +177,8 @@ def test_run_mesh_interrupts_on_cancel(fake_comfy, image):
     with pytest.raises(GenerationCancelled):
         run(fake_comfy, image, reports, cancelled=lambda: (0.0, "Shaping") in reports)
 
-    assert fake_comfy.interrupts == 1
+    assert fake_comfy.interrupted == [{"prompt_id": PROMPT_ID}]
+    assert fake_comfy.deleted == [PROMPT_ID]
     assert time.monotonic() - started < 2.0
 
 

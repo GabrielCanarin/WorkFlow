@@ -93,10 +93,16 @@ def test_history_returns_the_entry_when_finished(fake_comfy):
     assert client.history(PROMPT_ID) == entry
 
 
-def test_interrupt_posts_to_the_engine(fake_comfy):
-    ComfyClient(fake_comfy.port).interrupt()
+def test_interrupt_names_the_prompt(fake_comfy):
+    ComfyClient(fake_comfy.port).interrupt(PROMPT_ID)
 
-    assert fake_comfy.interrupts == 1
+    assert fake_comfy.interrupted == [{"prompt_id": PROMPT_ID}]
+
+
+def test_delete_queued_drops_the_prompt_from_the_queue(fake_comfy):
+    ComfyClient(fake_comfy.port).delete_queued(PROMPT_ID)
+
+    assert fake_comfy.deleted == [PROMPT_ID]
 
 
 def test_client_raises_engine_error_when_the_engine_is_down():

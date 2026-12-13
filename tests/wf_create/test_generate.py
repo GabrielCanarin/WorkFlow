@@ -14,7 +14,8 @@ from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
 from wf_create.operators.generate import WF_CREATE_OT_generate
 from wf_create.operators.versions import WF_CREATE_OT_pick_version
-from wf_create.runtime.generation import OUT_OF_MEMORY
+from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
+from wf_create.runtime.jobs import Outcome
 
 pytestmark = pytest.mark.blender
 
@@ -164,6 +165,30 @@ def test_cancel_interrupts_and_imports_nothing(canvas, engine, fake_comfy, tmp_p
     assert len(mesh.versions) == 0
     assert (mesh.status, mesh.error) == ("", "")
     assert not state.job_running()
+
+
+def test_a_cancel_once_the_engine_finished_imports_nothing(
+    canvas, engine, fake_comfy, monkeypatch, tmp_path
+):
+    serve_result(fake_comfy, tmp_path, range(5, 15))
+    folder = fake_comfy.output_root / "wf_create" / "run"
+    result = MeshResult(
+        folder / "mesh_00001_.glb", folder / "crop_00001_.png", folder / "mask_00001_.png"
+    )
+
+    def finished_then_cancelled(*arguments: object, **options: object) -> MeshResult:
+        state.job.cancel()
+        return result
+
+    monkeypatch.setattr(state, "run_mesh", finished_then_cancelled)
+    _, mesh = canvas
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    assert state.job.snapshot().outcome is Outcome.CANCELLED
+    assert not created_versions()
+    assert mesh.error == ""
 
 
 def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tmp_path):
