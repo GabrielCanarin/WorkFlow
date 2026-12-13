@@ -31,12 +31,18 @@ def find_card(
 
 
 def paste_card(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
-    cards = [node for node in tree.nodes if isinstance(node, WF_CreateNodeImage)]
+    # The active Image card, else the first selected one, else the first one.
     active = tree.nodes.active
     if isinstance(active, WF_CreateNodeImage):
         return active
-    selected = next((card for card in cards if card.select), None)
-    return selected or next(iter(cards), None)
+    first = None
+    for node in tree.nodes:
+        if not isinstance(node, WF_CreateNodeImage):
+            continue
+        if node.select:
+            return node
+        first = first or node
+    return first
 
 
 def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:

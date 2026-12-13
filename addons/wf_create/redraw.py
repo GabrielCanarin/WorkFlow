@@ -18,6 +18,8 @@ def redraw_all() -> None:
             continue
         for area in window.screen.areas:
             wanted = _REGIONS.get(area.type)
+            if wanted is None:
+                continue
             for region in area.regions:
                 if region.type == wanted:
                     region.tag_redraw()
