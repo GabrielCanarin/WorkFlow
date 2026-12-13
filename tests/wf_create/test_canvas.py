@@ -2,7 +2,9 @@ import math
 from pathlib import Path
 
 import bpy
+import bpy.utils.previews
 import pytest
+from bpy.utils.previews import ImagePreviewCollection
 
 import wf_create
 from wf_create.canvas import cards
@@ -223,15 +225,26 @@ def test_load_image_rejects_an_unsupported_file(canvas_file, tmp_path):
     assert image.image_path == ""
 
 
-def test_preview_collection_is_freed_on_unregister(registered, make_image):
-    cards.thumbnail(str(make_image("witch", 32, 32)))
-    assert cards.previews_loaded()
+def test_preview_collection_is_freed_on_unregister(registered, make_image, monkeypatch):
+    path = str(make_image("witch", 32, 32))
+    freed: list[list[str]] = []
+    remove = bpy.utils.previews.remove
+
+    def spy(collection: ImagePreviewCollection) -> None:
+        freed.append(list(collection))
+        remove(collection)
+
+    monkeypatch.setattr(bpy.utils.previews, "remove", spy)
+    cards.thumbnail(path)
 
     wf_create.unregister()
     try:
-        assert not cards.previews_loaded()
+        after = cards.thumbnail(path)
     finally:
         wf_create.register()
+
+    assert freed == [[path]]
+    assert after == 0
 
 
 class LayoutDouble:
@@ -321,12 +334,21 @@ def test_mesh_card_disables_generate_while_another_job_runs(canvas_file, running
     assert not [call for call in layout.calls if call[0] == "progress"]
 
 
-def test_image_card_loads_the_thumbnail_of_its_reference(canvas_file, make_image):
+def test_image_card_loads_the_thumbnail_of_its_reference(canvas_file, make_image, monkeypatch):
+    path = make_image("shark", 32, 32)
     image, _ = cards_of(ensure_canvas(canvas_file))
-    image.reference = stage_one_reference(make_image("shark", 32, 32), 2.0)
+    image.reference = stage_one_reference(path, 2.0)
+    loaded: list[str] = []
+    load = ImagePreviewCollection.load
+
+    def spy(collection: ImagePreviewCollection, name: str, *arguments: object) -> object:
+        loaded.append(name)
+        return load(collection, name, *arguments)
+
+    monkeypatch.setattr(ImagePreviewCollection, "load", spy)
     layout = LayoutDouble()
 
     image.draw_buttons(bpy.context, layout)
 
-    assert cards.previews_loaded()
+    assert loaded == [str(path)]
     assert ("prop", "height") not in layout.calls

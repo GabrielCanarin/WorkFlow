@@ -11,7 +11,6 @@ OBJECT_INFO = json.loads((Path(__file__).parent / "data" / "object_info.json").r
 
 def request(**changes) -> MeshRequest:
     values = {
-        "image": "shark.png",
         "remove_background": True,
         "final_faces": 30_000,
         "seed": 7,
@@ -122,10 +121,10 @@ def test_graph_saves_glb_and_crop_with_the_prefix():
     assert crop["inputs"]["images"] == [node_id(graph.nodes, "ImageCropToMask"), 0]
 
 
-def test_graph_loads_the_uploaded_image():
-    graph = image_to_mesh(request(image="uploaded/shark.png"))
+def test_graph_leaves_the_image_name_to_the_upload():
+    graph = image_to_mesh(request())
 
-    assert only(graph.nodes, "LoadImage")["inputs"]["image"] == "uploaded/shark.png"
+    assert only(graph.nodes, "LoadImage")["inputs"]["image"] == ""
 
 
 @pytest.mark.parametrize("profile", list(Profile))
@@ -151,11 +150,6 @@ def test_weights_give_the_strong_upsample_more_time():
 def test_mesh_request_rejects_non_positive_faces(final_faces):
     with pytest.raises(ValueError, match=str(final_faces)):
         request(final_faces=final_faces)
-
-
-def test_mesh_request_rejects_an_empty_image_name():
-    with pytest.raises(ValueError, match="image"):
-        request(image="")
 
 
 def test_check_graph_reports_unknown_class():

@@ -26,7 +26,6 @@ type Link = list[str | int]
 
 @dataclass(frozen=True)
 class MeshRequest:
-    image: str
     remove_background: bool
     final_faces: int
     seed: int
@@ -34,8 +33,6 @@ class MeshRequest:
     profile: Profile
 
     def __post_init__(self) -> None:
-        if not self.image:
-            raise ValueError(f"The image name must not be empty, got {self.image!r}.")
         if self.final_faces <= 0:
             raise ValueError(f"Final faces must be positive, got {self.final_faces}.")
 
@@ -68,7 +65,8 @@ class _Builder:
 
 def image_to_mesh(request: MeshRequest) -> Graph:
     builder = _Builder()
-    image = builder.add("LoadImage", {"image": request.image})
+    # The engine names the uploaded image; the run fills it in before queueing the graph.
+    image = builder.add("LoadImage", {"image": ""})
     mask = _subject_mask(builder, image, request.remove_background)
     crop = builder.add(
         "ImageCropToMask",

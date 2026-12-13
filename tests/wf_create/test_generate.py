@@ -44,7 +44,7 @@ def engine(registered, monkeypatch, fake_comfy):
 
 
 def serve_result(fake_comfy, mask_rows: range) -> None:
-    request = MeshRequest("shark.png", True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
+    request = MeshRequest(True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
     graph = image_to_mesh(request)
     folder = fake_comfy.output_root / "wf_create" / "run"
     folder.mkdir(parents=True)
@@ -236,7 +236,7 @@ def test_start_generation_returns_the_note_about_vanished_reused_models(
 ):
     serve_result(fake_comfy, range(5, 15))
     monkeypatch.setattr(state.installer, "validate_reused", lambda paths: ["birefnet"])
-    request = MeshRequest("shark.png", True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
+    request = MeshRequest(True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
 
     run, note = state.start_generation(request, tmp_path / "shark.png", Profile.LIGHT, "a" * 32)
     state.job.join(10)
