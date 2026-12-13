@@ -63,7 +63,7 @@ class WF_CREATE_OT_paste_image(bpy.types.Operator):
             self.report({"WARNING"}, NO_IMAGE)
             return {"CANCELLED"}
 
-        target = pasted_image_path(state.engine_root(), uuid.uuid4().hex)
+        target = pasted_image_path(state.engine_root(), f"pasted_{uuid.uuid4().hex[:8]}")
         try:
             path = save_pasted_image(image, target)
         except (OSError, RuntimeError) as error:
