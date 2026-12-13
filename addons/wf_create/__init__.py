@@ -1,4 +1,4 @@
-from . import detection, operators, preferences, properties, state, ui
+from . import completion, detection, operators, preferences, properties, state, ui
 
 _modules = (preferences, properties, operators, ui, detection)
 
@@ -11,6 +11,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    completion.unregister()
     state.close_session()
     for module in reversed(_modules):
         module.unregister()

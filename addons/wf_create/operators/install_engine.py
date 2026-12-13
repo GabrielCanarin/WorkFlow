@@ -1,11 +1,9 @@
 import functools
 import shutil
-from collections.abc import Callable
 
 import bpy
 
-from .. import detection, preferences, properties, state
-from ..core.engine_cli import EnginePaths
+from .. import completion, detection, preferences, properties, state
 from ..core.install_plan import BYTES_PER_GB, ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import CORE_TIERS, EngineManifest, files_for
 from ..core.profiles import Profile
@@ -13,26 +11,6 @@ from ..core.requirements import Level, install_allowed
 from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
-from .job_modal import JobModal
-
-_POLL_SECONDS = 0.5
-
-
-def _schedule(callback: Callable[[], float | None]) -> None:
-    bpy.app.timers.register(callback, first_interval=_POLL_SECONDS)
-
-
-def _publish_background(paths: EnginePaths) -> float | None:
-    # The worker never touches bpy or the live objects: the queue is built here, on the main thread.
-    if state.job is None:
-        return None
-    snapshot = state.job.snapshot()
-    if snapshot.running:
-        return _POLL_SECONDS
-    detection.refresh_engine(bpy.context)
-    if snapshot.error is None and snapshot.message == "Done":
-        state.start_background(paths)
-    return None
 
 
 def _check_requirements(context: bpy.types.Context) -> None:
@@ -88,12 +66,10 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
     return manifest, profile, platform
 
 
-class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
+class WF_CREATE_OT_install_engine(bpy.types.Operator):
     bl_idname = "wf_create.install_engine"
     bl_label = "Install Engine"
     bl_description = "Download and install the local AI engine and its core models"
-
-    done_message = "Engine installed"
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
@@ -106,11 +82,6 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         return {"FINISHED"} if self._start(context) else {"CANCELLED"}
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        if not self._start(context):
-            return {"CANCELLED"}
-        return self.begin_modal(context)
 
     def _start(self, context: bpy.types.Context) -> bool:
         try:
@@ -133,5 +104,5 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
         if not state.job.start(work, abort=run.stop):
             self.report({"ERROR"}, "Another engine task is already running.")
             return False
-        _schedule(functools.partial(_publish_background, paths))
+        completion.watch(functools.partial(state.start_background, paths))
         return True
