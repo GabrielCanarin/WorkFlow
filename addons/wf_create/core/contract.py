@@ -4,3 +4,5 @@ SOURCE_IMAGE_KEY = "wf_source_image"
 
 STAGE = "create"
 COLLECTION_NAME = "WF Create"
+
+REFERENCE_STAGE = "reference"

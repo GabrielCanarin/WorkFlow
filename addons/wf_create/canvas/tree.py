@@ -1,0 +1,38 @@
+# The Create 3D canvas: one node tree per .blend, made of cards wired together.
+import bpy
+
+from .cards import TREE_ID, WF_CreateNodeImage, WF_CreateNodeMesh
+
+CANVAS_NAME = "Create 3D"
+_IMAGE_LOCATION = (-340.0, 0.0)
+_MESH_LOCATION = (60.0, 0.0)
+
+
+class WF_CreateTree(bpy.types.NodeTree):
+    bl_idname = TREE_ID
+    bl_label = "Create 3D"
+    bl_description = "Canvas of the Create 3D stage: from an image to a 3D model"
+    bl_icon = "MESH_MONKEY"
+
+
+def find_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree | None:
+    return next((tree for tree in blend_data.node_groups if tree.bl_idname == TREE_ID), None)
+
+
+def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
+    existing = find_canvas(blend_data)
+    if existing is not None:
+        return existing
+
+    tree = blend_data.node_groups.new(CANVAS_NAME, TREE_ID)
+    # The canvas may be shown by no editor at save time; the fake user keeps it in the file.
+    tree.use_fake_user = True
+    image = tree.nodes.new(WF_CreateNodeImage.bl_idname)
+    image.location = _IMAGE_LOCATION
+    mesh = tree.nodes.new(WF_CreateNodeMesh.bl_idname)
+    mesh.location = _MESH_LOCATION
+    tree.links.new(image.outputs[0], mesh.inputs[0])
+    return tree
+
+
+classes = (WF_CreateTree,)
