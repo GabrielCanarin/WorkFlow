@@ -468,20 +468,17 @@ def test_generate_refines_with_the_judged_refiner(  # noqa: PLR0913, PLR0917 - f
     assert mesh.error == ""
     [generated] = created_meshes()
     assert generated["wf_refiner"] == refiner
-    assert mesh.last_refiner == refiner
     assert mesh.last_mesh == generated
     assert generated.dimensions.z == pytest.approx(1.0)
 
 
-def test_generate_without_refine_clears_the_last_refiner(canvas, engine, fake_comfy):
+def test_generate_without_refine_marks_no_refiner(canvas, engine, fake_comfy):
     serve_result(fake_comfy)
     _, mesh = canvas
-    mesh.last_refiner = "hi3d"
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
     [generated] = created_meshes()
     assert "wf_refiner" not in generated
-    assert mesh.last_refiner == ""
     assert len(fake_comfy.prompts) == 1

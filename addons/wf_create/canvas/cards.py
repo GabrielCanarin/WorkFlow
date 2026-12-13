@@ -13,7 +13,7 @@ from bpy.props import (
 )
 
 from .. import state
-from ..core.refine import Refiner
+from ..core.refine import REFINER_KEY, Refiner
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
@@ -189,10 +189,6 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         description="The newest mesh this card made, which the Texture card paints",
         type=bpy.types.Object,
     )
-    last_refiner: StringProperty(
-        name="Last Refiner",
-        description="The refiner of this card's newest mesh, empty when it was not refined",
-    )
 
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
@@ -203,8 +199,9 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         if not self.refine:
             layout.prop(self, "final_faces")
         layout.prop(self, "target_height")
-        if self.last_refiner in Refiner:
-            layout.label(text=f"Refined with {Refiner(self.last_refiner).label}", icon="MODIFIER")
+        refiner = self.last_mesh.get(REFINER_KEY) if self.last_mesh is not None else None
+        if refiner in Refiner:
+            layout.label(text=f"Refined with {Refiner(refiner).label}", icon="MODIFIER")
         self.draw_run(layout, GENERATE_ID)
 
 

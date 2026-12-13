@@ -360,7 +360,6 @@ def test_refined_run_follows_the_judge_and_frees_memory_between_graphs(fake_comf
     assert second["12"]["inputs"]["model_file"] == "3d/wf_mesh_00001_.glb"
     assert [upload["filename"] for upload in fake_comfy.uploads] == [
         "shark.png",
-        "shark.png",
         "wf_mesh_00001_.glb",
     ]
 

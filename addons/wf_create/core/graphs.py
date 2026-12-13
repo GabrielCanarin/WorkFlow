@@ -125,7 +125,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     )
     if request.refine:
         judge = _judge(builder, crop) if uses_judge(request.profile) else None
-        glb = _save_mesh(builder, [clean, 0], request.prefix)
+        glb = save_mesh(builder, [clean, 0], request.prefix)
         return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge)
 
     decimate = builder.add(
@@ -138,13 +138,13 @@ def image_to_mesh(request: MeshRequest) -> Graph:
         2,
         "Simplifying the mesh",
     )
-    glb = _save_mesh(builder, [decimate, 0], request.prefix)
+    glb = save_mesh(builder, [decimate, 0], request.prefix)
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
 
 
-def _save_mesh(builder: GraphBuilder, mesh: Link, prefix: str) -> str:
+def save_mesh(builder: GraphBuilder, mesh: Link, prefix: str, name: str = "mesh") -> str:
     return builder.add(
-        "SaveGLB", {"mesh": mesh, "filename_prefix": f"{prefix}mesh"}, 1, "Saving the mesh"
+        "SaveGLB", {"mesh": mesh, "filename_prefix": f"{prefix}{name}"}, 1, "Saving the mesh"
     )
 
 
@@ -210,7 +210,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     empty = builder.add("EmptyTrellis2LatentStructure", {"batch_size": 1})
     structure_sampler = builder.add(
         "KSampler",
-        _sampler(
+        sampler(
             structure_model,
             request.seed + _STRUCTURE_SEED_OFFSET,
             _STRUCTURE_STEPS,
@@ -232,7 +232,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     )
     shape_sampler = builder.add(
         "KSampler",
-        _sampler(shape_model, request.seed, _SHAPE_STEPS, "normal", _stage_outputs(shape_stage)),
+        sampler(shape_model, request.seed, _SHAPE_STEPS, "normal", stage_outputs(shape_stage)),
         12,
         "Sculpting the shape",
     )
@@ -252,7 +252,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     )
     upsample_sampler = builder.add(
         "KSampler",
-        _sampler(shape_model, request.seed, _UPSAMPLE_STEPS, "simple", _stage_outputs(upsample)),
+        sampler(shape_model, request.seed, _UPSAMPLE_STEPS, "simple", stage_outputs(upsample)),
         16 if resolution > LONG_UPSAMPLE_ABOVE else 10,
         "Refining the shape",
     )
@@ -310,11 +310,11 @@ def _guided_models(builder: GraphBuilder, unet: str) -> tuple[Link, Link]:
     return [structure_model, 0], [shape_model, 0]
 
 
-def _stage_outputs(stage: str) -> tuple[Link, Link, Link]:
+def stage_outputs(stage: str) -> tuple[Link, Link, Link]:
     return [stage, 0], [stage, 1], [stage, 2]
 
 
-def _sampler(
+def sampler(
     model: Link, seed: int, steps: int, scheduler: str, guidance: tuple[Link, Link, Link]
 ) -> dict:
     positive, negative, latent = guidance

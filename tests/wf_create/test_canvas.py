@@ -274,14 +274,17 @@ def test_mesh_card_without_refine_draws_the_final_faces_over_the_height(canvas_f
 @pytest.mark.parametrize(
     ("refiner", "label"), [("hi3d", "Refined with Hi3D"), ("direct3d", "Refined with Direct3D")]
 )
-def test_mesh_card_names_the_refiner_of_its_last_run(canvas_file, monkeypatch, refiner, label):
-    calls = draw_mesh_card(canvas_file, monkeypatch, last_refiner=refiner)
+def test_mesh_card_names_the_refiner_of_its_last_mesh(canvas_file, monkeypatch, refiner, label):
+    mesh = bpy.data.objects.new("Refined", bpy.data.meshes.new("Refined"))
+    mesh["wf_refiner"] = refiner
+    calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
 
     assert ("label", label) in calls
 
 
-def test_mesh_card_names_no_refiner_before_a_refined_run(canvas_file, monkeypatch):
-    calls = draw_mesh_card(canvas_file, monkeypatch)
+def test_mesh_card_names_no_refiner_for_an_unrefined_mesh(canvas_file, monkeypatch):
+    mesh = bpy.data.objects.new("Draft", bpy.data.meshes.new("Draft"))
+    calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
 
     assert not any(kind == "label" and "Refined" in str(text) for kind, text in calls)
 

@@ -21,6 +21,7 @@ from wf_create.core.refine import (
         ("", Refiner.HI3D),
         ("I am not sure", Refiner.HI3D),
         ("HARDWARE", Refiner.HI3D),
+        (None, Refiner.HI3D),
     ],
 )
 def test_parse_verdict_counts_anything_but_hard_as_organic(text, refiner):
