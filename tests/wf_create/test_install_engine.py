@@ -1,5 +1,6 @@
 import shutil
 import threading
+import time
 from collections import namedtuple
 from dataclasses import replace
 from pathlib import Path
@@ -7,7 +8,8 @@ from pathlib import Path
 import bpy
 import pytest
 
-from wf_create import preferences, state
+import wf_create
+from wf_create import completion, preferences, state
 from wf_create.core.install_plan import ENGINE_HEADROOM_BYTES, install_steps
 from wf_create.core.manifest import CORE_TIERS, Tier
 from wf_create.core.profiles import Gpu, Profile
@@ -15,6 +17,7 @@ from wf_create.core.requirements import Machine
 from wf_create.operators import install_engine
 from wf_create.runtime import discover, installer, machine
 from wf_create.runtime.background import QueueState
+from wf_create.runtime.files import DownloadCancelled
 from wf_create.runtime.install_state import update_state
 
 Usage = namedtuple("Usage", "total used free")
@@ -184,7 +187,6 @@ def fake_install(monkeypatch, calls, fail=False):
         lambda context: (manifest, Profile.LIGHT, "linux-x86_64"),
     )
     monkeypatch.setattr(discover, "machine_roots", lambda extra: [])
-    monkeypatch.setattr(install_engine, "_schedule", calls.append)
 
     def install(*arguments):
         calls.append(arguments[7])
@@ -237,8 +239,7 @@ def test_install_engine_installs_the_core_tier_and_leaves_the_queue_to_the_main_
     assert calls[0] is not None
     assert [call for call in calls if call == CORE_TIERS]
     assert state.background is None
-    assert len(calls) == 2
-    assert callable(calls[1])
+    assert len(calls) == 1
 
 
 def test_install_engine_starts_the_queue_on_the_main_thread_once_the_job_is_done(
@@ -267,9 +268,8 @@ def test_install_engine_starts_the_queue_on_the_main_thread_once_the_job_is_done
     bpy.ops.wf_create.install_engine()
     finished_core_state()
     state.job.join(5)
-    publish = calls[-1]
 
-    assert publish() is None
+    assert completion.poll() is None
 
     assert QueueDouble.started == [(threading.main_thread().name, real_engine_paths())]
     assert set(worker_threads) == {threading.main_thread().name}
@@ -284,13 +284,11 @@ def test_the_publisher_waits_while_the_install_still_runs(registered, monkeypatc
     )
 
     bpy.ops.wf_create.install_engine()
-    publish = calls[-1] if callable(calls[-1]) else None
-    assert publish is not None
-    interval = publish()
+    interval = completion.poll()
     release.set()
     state.job.join(5)
 
-    assert interval == install_engine._POLL_SECONDS
+    assert interval == completion._POLL_SECONDS
 
 
 def test_install_engine_does_not_start_the_background_queue_when_the_install_fails(
@@ -303,7 +301,7 @@ def test_install_engine_does_not_start_the_background_queue_when_the_install_fai
 
     bpy.ops.wf_create.install_engine()
     state.job.join(5)
-    calls[-1]()
+    completion.poll()
 
     assert calls[0] == CORE_TIERS
     assert state.job.snapshot().error == "boom"
@@ -334,3 +332,71 @@ def test_install_engine_measures_the_disk_of_the_engine_root(registered, monkeyp
 
     assert seen == [registered]
     assert not registered.exists()
+
+
+def test_the_install_completion_survives_opening_a_file_during_the_install(registered, monkeypatch):
+    calls = []
+    QueueDouble.started = []
+    release = threading.Event()
+    fake_install(monkeypatch, calls)
+    manifest = state.load_engine_manifest()
+    extra = replace(
+        manifest.models[0], id="extra", target="ComfyUI/models/extra.bin", tier=Tier.EXTRA
+    )
+    monkeypatch.setattr(
+        state, "load_engine_manifest", lambda: replace(manifest, models=(*manifest.models, extra))
+    )
+    monkeypatch.setattr(state, "BackgroundDownloads", QueueDouble)
+    monkeypatch.setattr(installer, "install", lambda *arguments: release.wait(5))
+    bpy.ops.wf_create.install_engine()
+
+    bpy.ops.wm.read_homefile(use_empty=True)
+    finished_core_state()
+    release.set()
+    state.job.join(5)
+
+    assert bpy.app.timers.is_registered(completion.poll)
+    assert completion.poll() is None
+    assert [thread for thread, _ in QueueDouble.started] == [threading.main_thread().name]
+
+
+def test_unregister_removes_the_completion_timer(registered, monkeypatch):
+    calls = []
+    fake_install(monkeypatch, calls)
+    bpy.ops.wf_create.install_engine()
+    state.job.join(5)
+    assert bpy.app.timers.is_registered(completion.poll)
+
+    wf_create.unregister()
+
+    assert not bpy.app.timers.is_registered(completion.poll)
+    wf_create.register()
+
+
+def test_the_cancel_button_stops_the_running_install(registered, monkeypatch):
+    seen = []
+    started = threading.Event()
+    fake_install(monkeypatch, [])
+
+    def install(*arguments):
+        started.set()
+        cancelled = arguments[6]
+        while not cancelled():
+            time.sleep(0.01)
+        seen.append("stopped")
+        raise DownloadCancelled("cancelled")
+
+    monkeypatch.setattr(installer, "install", install)
+    bpy.ops.wf_create.install_engine()
+    started.wait(5)
+
+    bpy.ops.wf_create.cancel_install()
+    state.job.join(5)
+
+    assert seen == ["stopped"]
+    assert state.job.snapshot().message == "Cancelled"
+
+
+def test_the_install_operator_is_execute_only_so_blender_can_autosave(registered):
+    assert "invoke" not in vars(install_engine.WF_CREATE_OT_install_engine)
+    assert "modal" not in vars(install_engine.WF_CREATE_OT_install_engine)

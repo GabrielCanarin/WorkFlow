@@ -32,10 +32,22 @@ def test_the_tick_redraws_only_the_ui_regions_of_the_3d_viewport(monkeypatch):
     assert interval == redraw.INTERVAL_SECONDS
 
 
+def test_the_tick_redraws_while_an_install_job_runs(monkeypatch):
+    ui = Region("UI")
+    monkeypatch.setattr(redraw, "_windows", lambda: [window(("VIEW_3D", [ui]))])
+    monkeypatch.setattr(state, "background", None)
+    monkeypatch.setattr(state, "job_running", lambda: True)
+
+    redraw.tick()
+
+    assert ui.redraws == 1
+
+
 def test_the_tick_leaves_the_screen_alone_when_nothing_downloads(monkeypatch):
     ui = Region("UI")
     monkeypatch.setattr(redraw, "_windows", lambda: [window(("VIEW_3D", [ui]))])
     monkeypatch.setattr(state, "background", None)
+    monkeypatch.setattr(state, "job_running", lambda: False)
 
     redraw.tick()
 

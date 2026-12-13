@@ -2,7 +2,7 @@ from pathlib import Path
 
 import bpy
 
-from .. import state
+from .. import completion, state
 from ..core.engine_cli import EnginePaths
 from ..core.install_plan import EngineStatus, reused_paths
 from ..core.manifest import EngineManifest
@@ -11,7 +11,6 @@ from ..core.profiles import Profile
 from ..runtime import installer
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
-from .job_modal import JobModal
 
 _NOT_READY = {
     EngineStatus.NOT_INSTALLED: "The engine is not installed yet. Install it first.",
@@ -19,12 +18,10 @@ _NOT_READY = {
 }
 
 
-class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
+class WF_CREATE_OT_start_engine(bpy.types.Operator):
     bl_idname = "wf_create.start_engine"
     bl_label = "Start Engine"
     bl_description = "Start the local AI engine on this computer"
-
-    done_message = "Engine running"
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
@@ -32,11 +29,6 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         return {"FINISHED"} if self._start(context) else {"CANCELLED"}
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        if not self._start(context):
-            return {"CANCELLED"}
-        return self.begin_modal(context)
 
     def _start(self, context: bpy.types.Context) -> bool:
         paths = state.engine_paths()
@@ -80,6 +72,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
         if not state.job.start(work):
             self.report({"ERROR"}, "Another engine task is already running.")
             return False
+        completion.watch()
         return True
 
 

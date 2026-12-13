@@ -23,7 +23,7 @@ def redraw_all() -> None:
 
 
 def tick() -> float:
-    if state.background is not None and state.background.alive():
+    if state.job_running() or state.background_alive():
         redraw_all()
     return INTERVAL_SECONDS
 
