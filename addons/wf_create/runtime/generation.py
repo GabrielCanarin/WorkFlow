@@ -225,9 +225,12 @@ class _Run:
             )
 
     def _interrupt(self) -> None:
-        # The run is being abandoned either way; a failed interrupt must not hide why.
+        # The run is being abandoned either way; a failed interrupt must not hide why. A prompt
+        # still waiting in the queue is not interrupted, so it is deleted from the queue too.
         with contextlib.suppress(EngineError):
-            self._client.interrupt()
+            self._client.interrupt(self._prompt_id)
+        with contextlib.suppress(EngineError):
+            self._client.delete_queued(self._prompt_id)
 
 
 def _node_id(node: object) -> str | None:

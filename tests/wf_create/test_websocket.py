@@ -1,7 +1,12 @@
+import base64
+import hashlib
+import re
+import socket
 import struct
+import threading
 
 import pytest
-from fake_comfy import BINARY, CONTINUATION, PING, TEXT, event, frame
+from fake_comfy import BINARY, CONTINUATION, GUID, PING, TEXT, event, frame
 
 from wf_create.runtime.websocket import (
     FrameParser,
@@ -142,3 +147,38 @@ def test_progress_socket_skips_text_that_is_not_json(fake_comfy):
     socket.close()
 
     assert [item["type"] for item in seen] == ["status", "executing"]
+
+
+def serve_one_handshake(listener: socket.socket, extra: bytes, closed: threading.Event) -> None:
+    connection, _ = listener.accept()
+    with connection:
+        connection.settimeout(5.0)
+        request = b""
+        while b"\r\n\r\n" not in request:
+            request += connection.recv(4096)
+        key = re.search(rb"Sec-WebSocket-Key: (\S+)", request)[1]
+        accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
+        connection.sendall(
+            b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: "
+            + accept
+            + b"\r\n\r\n"
+            + extra
+        )
+        if connection.recv(1) == b"":
+            closed.set()
+
+
+def test_progress_socket_closes_the_connection_when_the_first_frame_is_broken():
+    closed = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        server = threading.Thread(
+            target=serve_one_handshake, args=(listener, b"\xf1\x00", closed), daemon=True
+        )
+        server.start()
+
+        with pytest.raises(WebSocketError, match="reserved") as raised:
+            ProgressSocket.connect(listener.getsockname()[1], "client-a")
+
+        assert closed.wait(5.0)
+        assert raised.value is not None
+        server.join(5.0)

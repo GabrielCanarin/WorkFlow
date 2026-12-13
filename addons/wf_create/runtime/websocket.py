@@ -141,11 +141,11 @@ class ProgressSocket:
             connection.sendall(request.encode())
             head, rest = _read_head(connection)
             _check_handshake(head, key)
+            progress = cls(connection)
+            progress._receive(rest)
         except OSError:
             connection.close()
             raise
-        progress = cls(connection)
-        progress._receive(rest)
         return progress
 
     def events(self, timeout: float) -> Iterator[dict]:

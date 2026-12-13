@@ -34,7 +34,7 @@ from .runtime.background import BackgroundDownloads
 from .runtime.comfy import ComfyClient
 from .runtime.engine import EngineError, EngineSession
 from .runtime.fetch import Cancelled
-from .runtime.generation import MeshResult, run_mesh
+from .runtime.generation import GenerationCancelled, MeshResult, run_mesh
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, Report
 
@@ -259,7 +259,11 @@ def start_generation(request: MeshRequest, image: Path, profile: Profile) -> Gen
         if not engine.running():
             report(0.0, "Starting the engine")
         port = engine.start(cancelled)
-        run.result = run_mesh(ComfyClient(port), graph, image, output_root, report, cancelled)
+        result = run_mesh(ComfyClient(port), graph, image, output_root, report, cancelled)
+        # A cancel that arrives while the files are fetched still means nothing is imported.
+        if cancelled():
+            raise GenerationCancelled("Generation cancelled.")
+        run.result = result
 
     if not job.start(work):
         raise RuntimeError(_BUSY)
