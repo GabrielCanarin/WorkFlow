@@ -5,6 +5,7 @@ import pytest
 
 import wf_create
 from wf_create import state
+from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import (
     InstallState,
     dump_state,
@@ -199,3 +200,13 @@ def test_stop_engine_stops_the_running_session(registered, monkeypatch):
 
     assert result == {"FINISHED"}
     assert not fake.started
+
+
+def test_engine_command_creates_the_folders_comfyui_requires(tmp_path):
+    paths = EnginePaths(tmp_path / "engine")
+
+    state._session_command(paths)(8188)
+
+    assert paths.input.is_dir()
+    assert paths.output.is_dir()
+    assert paths.user.is_dir()

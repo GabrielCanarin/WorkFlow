@@ -199,6 +199,8 @@ def resume_background() -> bool:
 
 def _session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
     def command(port: int) -> list[str]:
+        for folder in (paths.input, paths.output, paths.user):
+            folder.mkdir(parents=True, exist_ok=True)
         extra_models = session.extra_models if session is not None else None
         arguments = comfy_arguments(paths, port, extra_models)
         return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
