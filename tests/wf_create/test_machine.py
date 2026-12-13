@@ -48,12 +48,12 @@ def test_windows_10_keeps_its_release_below_build_22000(monkeypatch):
     assert machine.os_release() == ("Windows", "10")
 
 
-def test_list_drives_returns_free_space():
+def test_list_drives_returns_distinct_existing_roots():
     drives = machine.list_drives()
 
     assert drives
-    assert all(isinstance(path, Path) and free > 0 for path, free in drives)
-    assert len({path for path, _ in drives}) == len(drives)
+    assert all(isinstance(path, Path) and path.exists() for path in drives)
+    assert len(set(drives)) == len(drives)
 
 
 def test_nearest_existing_stops_at_the_filesystem_root(monkeypatch):
@@ -67,17 +67,3 @@ def test_nearest_existing_stops_at_the_filesystem_root(monkeypatch):
     monkeypatch.setattr(Path, "exists", never_exists)
 
     assert machine.nearest_existing(Path("/a/b")) == Path("/")
-
-
-def test_list_drives_skips_a_drive_that_cannot_be_read(monkeypatch):
-    real_usage = machine.shutil.disk_usage
-
-    def usage(path):
-        if Path(path) == Path("/"):
-            raise OSError("not ready")
-        return real_usage(path)
-
-    monkeypatch.setattr(machine, "_posix_roots", lambda: [Path("/"), Path("/tmp")])
-    monkeypatch.setattr(machine.shutil, "disk_usage", usage)
-
-    assert [root for root, _ in machine.list_drives()] == [Path("/tmp")]

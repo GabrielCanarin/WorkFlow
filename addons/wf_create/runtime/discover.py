@@ -34,7 +34,7 @@ def known_roots(home: Path, appdata: Path | None, drives: tuple[Path, ...] = ())
 
 def machine_roots(extra: list[Path]) -> list[Path]:
     appdata = os.environ.get("APPDATA")
-    drives = tuple(root for root, _ in machine.list_drives()) if os.name == "nt" else ()
+    drives = tuple(machine.list_drives()) if os.name == "nt" else ()
     known = known_roots(Path.home(), Path(appdata) if appdata else None, drives)
     return list(dict.fromkeys([*extra, *known]))
 
