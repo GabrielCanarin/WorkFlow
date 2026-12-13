@@ -122,7 +122,7 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
     target_height: FloatProperty(
         name="Height (m)",
         description="Real height of the generated mesh, standing on the ground at the 3D cursor",
-        default=1.8,
+        default=1.0,
         min=0.01,
         soft_max=20.0,
         subtype="DISTANCE",
