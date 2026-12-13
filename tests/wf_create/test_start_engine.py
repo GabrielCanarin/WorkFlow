@@ -15,6 +15,7 @@ from wf_create.core.install_plan import (
 )
 from wf_create.core.manifest import CORE_TIERS
 from wf_create.core.profiles import Profile
+from wf_create.operators.start_engine import WF_CREATE_OT_start_engine
 
 
 def install_fake_engine(root: Path, finished: bool = True) -> None:
@@ -188,3 +189,26 @@ def test_engine_command_creates_the_folders_comfyui_requires(tmp_path):
     assert paths.input.is_dir()
     assert paths.output.is_dir()
     assert paths.user.is_dir()
+
+
+def test_launch_engine_starts_the_engine_job_without_the_operator(registered, monkeypatch):
+    install_fake_engine(registered)
+    fake = FakeSession()
+    monkeypatch.setattr(state, "session", fake)
+
+    note = state.launch_engine(Profile.LIGHT)
+    state.job.join(5)
+
+    assert note is None
+    assert fake.started
+
+
+def test_launch_engine_refuses_an_engine_that_is_not_installed(registered):
+    with pytest.raises(RuntimeError, match="not installed"):
+        state.launch_engine(Profile.LIGHT)
+
+    assert not state.job_running()
+
+
+def test_the_start_operator_is_a_thin_internal_wrapper(registered):
+    assert WF_CREATE_OT_start_engine.bl_options == {"INTERNAL"}

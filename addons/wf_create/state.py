@@ -21,16 +21,19 @@ from .core.install_plan import (
     reused_paths,
 )
 from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
+from .core.model_match import extra_model_paths_yaml
 from .core.profiles import Profile
 from .core.updates import (
     engine_pins,
     plan_update,
     stale_steps,
 )
+from .runtime import installer
 from .runtime.background import BackgroundDownloads
 from .runtime.engine import EngineError, EngineSession
+from .runtime.fetch import Cancelled
 from .runtime.install_state import read_state
-from .runtime.jobs import Job
+from .runtime.jobs import Job, Report
 
 session: EngineSession | None = None
 job: Job | None = None
@@ -164,6 +167,60 @@ def session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
         return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
 
     return command
+
+
+_NOT_READY = {
+    EngineStatus.NOT_INSTALLED: "The engine is not installed yet. Install it first.",
+    EngineStatus.PARTIAL: "The engine install is not finished. Resume the install first.",
+}
+
+
+def _write_extra_models(paths: EnginePaths, manifest: EngineManifest) -> Path | None:
+    reused = reused_paths(read_state(paths))
+    text = extra_model_paths_yaml(reused, {model.id: model.target for model in manifest.models})
+    if not text:
+        paths.extra_paths_file.unlink(missing_ok=True)
+        return None
+    paths.extra_paths_file.write_text(text, encoding="utf-8")
+    return paths.extra_paths_file
+
+
+def launch_engine(profile: Profile) -> str | None:
+    # Returns a note for the user when reused model files vanished but the install is still whole.
+    paths = engine_paths()
+    dropped = installer.validate_reused(paths)
+    status = engine_status_for(profile)
+    manifest = load_engine_manifest()
+
+    note = None
+    if dropped:
+        names = ", ".join(dropped)
+        if status is not EngineStatus.INSTALLED:
+            raise RuntimeError(
+                f"Model files you already had are gone or changed ({names}). "
+                "Run Resume Install to download them."
+            )
+        note = (
+            f"Model files you already had are gone or changed ({names}); "
+            "they will be downloaded on the next install."
+        )
+    if status is not EngineStatus.INSTALLED:
+        raise RuntimeError(_NOT_READY[status])
+
+    try:
+        session.extra_models = _write_extra_models(paths, manifest)
+    except OSError as error:
+        raise RuntimeError(f"Could not write the model folder list: {error}") from error
+
+    engine = session
+
+    def work(report: Report, cancelled: Cancelled) -> None:
+        report(0.0, "Starting the engine")
+        engine.start(cancelled)
+
+    if not job.start(work):
+        raise RuntimeError("Another engine task is already running.")
+    return note
 
 
 def open_session() -> None:
