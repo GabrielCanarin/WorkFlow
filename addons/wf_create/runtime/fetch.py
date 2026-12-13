@@ -1,4 +1,5 @@
 # Resumable verified downloads and safe zip extraction (standard library only).
+import hashlib
 import http.client
 import os
 import shutil
@@ -10,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from ..core.downloads import Action, plan_download, safe_member
 from ..core.manifest import RemoteFile
-from .files import Cancelled, DownloadCancelled, replace_file, sha256_file
+from .files import Cancelled, DownloadCancelled, hash_into, replace_file, sha256_file
 
 Progress = Callable[[int, int], None]
 
@@ -48,9 +49,11 @@ def download(
         offset = 0
 
     if not pinned or offset < file.size:
-        _transfer(file, partial, offset, progress, cancelled, timeout)
+        digest = _transfer(file, partial, offset, progress, cancelled, timeout)
+    else:
+        digest = sha256_file(partial, cancelled)
     if pinned:
-        _verify(file, partial, cancelled)
+        _verify(file, partial, digest)
     replace_file(partial, target)
     return target
 
@@ -109,11 +112,11 @@ def _size(path: Path) -> int | None:
     return path.stat().st_size if path.is_file() else None
 
 
-def _verify(file: RemoteFile, partial: Path, cancelled: Cancelled) -> None:
+def _verify(file: RemoteFile, partial: Path, digest: str) -> None:
     size = partial.stat().st_size
     if size < file.size:
         raise DownloadError(f"{file.id}: download ended at {size} of {file.size} bytes.")
-    if size > file.size or sha256_file(partial, cancelled) != file.sha256:
+    if size > file.size or digest != file.sha256:
         partial.unlink()
         raise DownloadError(
             f"{file.id}: SHA-256 or size does not match the manifest for {file.url}."
@@ -127,13 +130,17 @@ def _transfer(  # noqa: PLR0913, PLR0917 - one download's file, partial, offset 
     progress: Progress,
     cancelled: Cancelled,
     timeout: float,
-) -> None:
+) -> str:
+    digest = hashlib.sha256()
+    if offset:
+        hash_into(digest.update, partial, cancelled)
     headers = {"Range": f"bytes={offset}-"} if offset else {}
     request = urllib.request.Request(file.url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             if offset and response.status != 206:
                 offset = 0
+                digest = hashlib.sha256()
             length = response.headers.get("Content-Length")
             total = file.size or offset + int(length or 0)
             with partial.open("ab" if offset else "wb") as output:
@@ -145,12 +152,14 @@ def _transfer(  # noqa: PLR0913, PLR0917 - one download's file, partial, offset 
                     if not chunk:
                         break
                     output.write(chunk)
+                    digest.update(chunk)
                     done += len(chunk)
                     progress(done, total)
             if length is not None and done - offset < int(length):
                 raise DownloadError(
                     f"{file.id}: download ended early at {done - offset} of {length} bytes."
                 )
+        return digest.hexdigest()
     except urllib.error.HTTPError as error:
         if error.code == 416:
             partial.unlink(missing_ok=True)

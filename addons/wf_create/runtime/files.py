@@ -38,19 +38,28 @@ def write_text_atomic(path: Path, text: str) -> None:
     replace_file(temporary, path)
 
 
-def sha256_file(
-    path: Path, cancelled: Cancelled, on_bytes: Callable[[int], None] | None = None
-) -> str:
-    digest = hashlib.sha256()
+def hash_into(
+    update: Callable[[bytes], object],
+    path: Path,
+    cancelled: Cancelled,
+    on_bytes: Callable[[int], None] | None = None,
+) -> None:
     done = 0
     with path.open("rb") as stream:
         while chunk := stream.read(_CHUNK):
             if cancelled():
                 raise DownloadCancelled(f"{path.name}: hashing cancelled.")
-            digest.update(chunk)
+            update(chunk)
             done += len(chunk)
             if on_bytes is not None:
                 on_bytes(done)
+
+
+def sha256_file(
+    path: Path, cancelled: Cancelled, on_bytes: Callable[[int], None] | None = None
+) -> str:
+    digest = hashlib.sha256()
+    hash_into(digest.update, path, cancelled, on_bytes)
     return digest.hexdigest()
 
 
