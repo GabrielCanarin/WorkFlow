@@ -13,8 +13,6 @@ from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
 from wf_create.core.updates import (
     UpdatePlan,
-    adopt_manifest_hashes,
-    adopt_pins,
     engine_pins,
     owned_paths,
     plan_update,
@@ -136,42 +134,6 @@ def test_owned_paths_never_leaves_the_root(tmp_path, target):
     assert owned_paths({target: OLD}, tmp_path) == []
 
 
-def test_adopt_manifest_hashes_fills_unknown_hashes_when_the_size_matches():
-    current = model("shape")
-    unknown = {current.target: "", "ComfyUI/models/vae/gone.bin": ""}
-    sizes = {current.target: current.size, "ComfyUI/models/vae/gone.bin": 5}
-
-    adopted = adopt_manifest_hashes(unknown, manifest_of(current), sizes)
-
-    assert adopted == {current.target: current.sha256, "ComfyUI/models/vae/gone.bin": ""}
-
-
-def test_adopt_manifest_hashes_leaves_a_file_of_another_size_unknown():
-    current = model("shape")
-
-    adopted = adopt_manifest_hashes({current.target: ""}, manifest_of(current), {current.target: 7})
-
-    assert adopted == {current.target: ""}
-
-
-def test_adopt_manifest_hashes_keeps_known_hashes():
-    current = model("shape")
-
-    adopted = adopt_manifest_hashes(
-        {current.target: OLD}, manifest_of(current), {current.target: current.size}
-    )
-
-    assert adopted == {current.target: OLD}
-
-
-def test_load_state_migrates_the_list_of_downloaded_targets_to_unknown_hashes():
-    text = json.dumps(
-        {"version": 2, "done": ["uv"], "reused": {}, "downloaded": ["a/b.bin"], "profile": "LIGHT"}
-    )
-
-    assert load_state(text).downloaded == {"a/b.bin": ""}
-
-
 def test_state_round_trips_downloaded_hashes_and_pins():
     state = record_download(InstallState(frozenset({"uv"}), pins={"python": "3.13"}), "a/b", OLD)
 
@@ -235,16 +197,6 @@ def test_reconcile_pins_unfinishes_the_changed_steps_and_keeps_the_rest():
 
     assert reconciled.done == {"uv", "python", "venv", "comfyui"}
     assert reconciled.pins == old
-
-
-def test_reconcile_pins_adopts_the_shipped_pins_of_finished_steps_without_a_record():
-    shipped = engine_pins(manifest_of(), "linux-x86_64")
-    state = InstallState(frozenset({"uv", "python"}))
-
-    reconciled = reconcile_pins(state, shipped)
-
-    assert reconciled.done == {"uv", "python"}
-    assert reconciled.pins == {"uv": shipped["uv"], "python": shipped["python"]}
 
 
 @pytest.fixture
@@ -439,17 +391,3 @@ def test_update_total_counts_the_bytes_of_the_files_to_replace(created, paths, f
     queue = make(created, paths, UpdatePlan(download=(file,)))
 
     assert queue.snapshot().total_bytes == file.size
-
-
-def test_adopt_pins_records_pins_without_unfinishing_any_step():
-    old = engine_pins(manifest_of(), "linux-x86_64")
-    new = engine_pins(manifest_of(torch="torch==2.12.0"), "linux-x86_64")
-    done = frozenset({"uv", "python", "venv", "torch", "comfyui"})
-    state = InstallState(done, pins={"python": old["python"], "torch": old["torch"]})
-
-    adopted = adopt_pins(state, new)
-
-    assert adopted.done == done
-    assert adopted.pins["torch"] == old["torch"]
-    assert adopted.pins["uv"] == new["uv"]
-    assert adopted.pins["comfyui"] == new["comfyui"]

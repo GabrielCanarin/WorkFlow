@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from wf_create.core.install_plan import (
     ENGINE_HEADROOM_BYTES,
     EngineStatus,
@@ -114,25 +116,20 @@ def test_state_remembers_the_profile_it_was_installed_for():
 
 
 def test_load_state_without_a_profile_leaves_it_empty():
-    text = json.dumps({"version": 2, "done": ["uv"], "reused": {}, "downloaded": []})
+    text = json.dumps({"version": 3, "done": ["uv"], "reused": {}, "downloaded": {}})
 
     assert load_state(text) == InstallState(frozenset({"uv"}))
 
 
 def test_load_state_with_a_profile_that_is_not_text_starts_over():
-    text = json.dumps({"version": 2, "done": ["uv"], "reused": {}, "downloaded": [], "profile": 3})
+    text = json.dumps({"version": 3, "done": ["uv"], "reused": {}, "downloaded": {}, "profile": 3})
 
     assert load_state(text) == InstallState()
 
 
-def test_load_state_of_the_first_version_keeps_its_finished_steps():
-    text = json.dumps({"version": 1, "done": ["uv", "python"]})
-
-    assert load_state(text) == InstallState(frozenset({"uv", "python"}))
-
-
-def test_load_state_of_unknown_version_starts_over():
-    text = json.dumps({"version": 99, "done": ["uv"]})
+@pytest.mark.parametrize("version", [1, 2, 99])
+def test_load_state_of_another_version_starts_over(version):
+    text = json.dumps({"version": version, "done": ["uv"], "reused": {}, "downloaded": {}})
 
     assert load_state(text) == InstallState()
 
@@ -142,7 +139,7 @@ def test_load_state_of_damaged_text_starts_over():
 
 
 def test_load_state_with_a_malformed_reused_map_starts_over():
-    text = json.dumps({"version": 2, "done": ["uv"], "reused": ["x"], "downloaded": []})
+    text = json.dumps({"version": 3, "done": ["uv"], "reused": ["x"], "downloaded": {}})
 
     assert load_state(text) == InstallState()
 

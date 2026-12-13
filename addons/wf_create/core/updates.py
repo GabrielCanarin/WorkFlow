@@ -52,18 +52,6 @@ def owned_paths(downloaded: dict[str, str], root: Path) -> list[Path]:
     return [root / target for target in sorted(downloaded) if _safe(target)]
 
 
-def adopt_manifest_hashes(
-    downloaded: dict[str, str], manifest: EngineManifest, sizes: dict[str, int]
-) -> dict[str, str]:
-    shipped = {model.target: model for model in manifest.models}
-    adopted = dict(downloaded)
-    for target, digest in downloaded.items():
-        model = shipped.get(target)
-        if not digest and model is not None and sizes.get(target) == model.size:
-            adopted[target] = model.sha256
-    return adopted
-
-
 def engine_pins(manifest: EngineManifest, platform: str) -> dict[str, str]:
     pins = {
         "python": manifest.python,
@@ -85,17 +73,8 @@ def stale_steps(shipped: dict[str, str], recorded: dict[str, str]) -> frozenset[
     return frozenset(steps)
 
 
-def adopt_pins(state: InstallState, shipped: dict[str, str]) -> InstallState:
-    # A state written before pins existed adopts the shipped ones for the steps it finished.
-    adopted = {key: value for key, value in shipped.items() if key not in state.pins}
-    return replace(
-        state, pins={**state.pins, **{k: v for k, v in adopted.items() if k in state.done}}
-    )
-
-
 def reconcile_pins(state: InstallState, shipped: dict[str, str]) -> InstallState:
-    adopted = adopt_pins(state, shipped)
-    return replace(adopted, done=state.done - stale_steps(shipped, state.pins))
+    return replace(state, done=state.done - stale_steps(shipped, state.pins))
 
 
 def _steps_of(key: str) -> tuple[str, ...]:

@@ -17,15 +17,13 @@ from .core.install_plan import EngineStatus, InstallState, engine_status, instal
 from .core.manifest import EngineManifest, ManifestError, Tier, load_manifest
 from .core.profiles import Profile
 from .core.updates import (
-    adopt_manifest_hashes,
-    adopt_pins,
     engine_pins,
     plan_update,
     stale_steps,
 )
 from .runtime.background import BackgroundDownloads
 from .runtime.engine import EngineError, EngineSession
-from .runtime.install_state import read_state, update_state
+from .runtime.install_state import read_state
 from .runtime.jobs import Job
 
 session: EngineSession | None = None
@@ -145,39 +143,11 @@ def prepare_background(paths: EnginePaths) -> bool:
     return True
 
 
-def refresh_state() -> None:
-    # Writes the state file, so it only runs with online access on.
-    paths = engine_paths()
-    if not paths.state_file.is_file():
-        return
-    try:
-        manifest = load_engine_manifest()
-        stored = read_state(paths)
-    except (ManifestError, OSError, ValueError):
-        return
-
-    pins = engine_pins(manifest, platform_name())
-    sizes = {
-        target: (paths.root / target).stat().st_size
-        for target, digest in stored.downloaded.items()
-        if not digest and (paths.root / target).is_file()
-    }
-
-    def change(current: InstallState) -> InstallState:
-        adopted = adopt_manifest_hashes(current.downloaded, manifest, sizes)
-        return adopt_pins(replace(current, downloaded=adopted), pins)
-
-    if change(stored) != stored:
-        update_state(paths, change)
-
-
 def start_background(paths: EnginePaths) -> bool:
     return prepare_background(paths) and background.start()
 
 
 def resume_background() -> bool:
-    if online():
-        refresh_state()
     if not prepare_background(engine_paths()) or not online():
         return False
     return background.start()
