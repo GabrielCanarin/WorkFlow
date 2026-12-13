@@ -3,8 +3,8 @@ import contextlib
 import os
 import stat
 from collections.abc import Callable, Collection, Iterator
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePath, PureWindowsPath
 
 from ..core.engine_cli import EnginePaths
 from ..core.install_plan import InstallState
@@ -32,6 +32,11 @@ def remove_engine(
         raise ValueError(f"Refusing to remove the engine root {root}: it is not a folder of ours.")
     if not root.is_dir():
         return RemovalReport(kept=tuple(sorted(stored.reused.values())))
+
+    if os.name == "nt":
+        # uv's cache nests deeper than MAX_PATH; the \\?\ form lets Windows delete it.
+        root = Path(extended_path(PureWindowsPath(root.absolute())))
+        paths = replace(paths, root=root)
 
     removed: list[str] = []
     real_root = Path(os.path.realpath(root))
@@ -62,6 +67,13 @@ def remove_engine(
     _prune_empty(root, root, forget)
     kept = _kept(root, stored)
     return RemovalReport(tuple(sorted(removed)), tuple(sorted(kept)))
+
+
+def extended_path(path: PurePath) -> PurePath:
+    text = str(path)
+    if text.startswith("\\\\?\\"):
+        return path
+    return type(path)("\\\\?\\" + text)
 
 
 def summary(report: RemovalReport) -> str:
