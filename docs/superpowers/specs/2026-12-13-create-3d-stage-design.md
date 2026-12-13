@@ -2,6 +2,7 @@
 
 - **Status:** Approved by the maintainer on 2026-12-13 (development plan reviewed in the project thread)
 - **Plan for phase 1:** `docs/superpowers/plans/2026-12-13-create-3d-phase-1-engine-installer.md`
+- **Plan for phase 2:** `docs/superpowers/plans/2026-12-13-create-3d-phase-2-image-to-mesh.md`
 - **Engine decision:** `docs/decisions/0007-managed-comfyui-engine.md`
 
 This is a plan. Nothing described here exists in the code until the matching phase is merged.
@@ -51,7 +52,7 @@ The flow has six steps, each one a card on the canvas.
 | 3 | Variations (complete) | Only when wired | Klein 9B completes the hidden areas in Faithful mode; 4 variations by default, the user picks one. "Create anew" is optional |
 | 4 | Views | Only when wired | Uses views the user uploaded; Qwen 2511 generates back and sides only on request |
 | 5 | 3D | Yes | Pixal3D base mesh, automatic refiner, decimation to the profile's face count |
-| 6 | Texture and scene | Yes | UltraTex paints albedo and metallic/roughness, bakes to UV, imports the mesh with a PBR material at the reference scale |
+| 6 | Texture and scene | Yes | UltraTex paints albedo and metallic/roughness, bakes to UV, imports the mesh with a PBR material at the 3D card height |
 
 ## Automatic choices
 
@@ -120,7 +121,7 @@ One canvas, in the style of a design board: the whole flow as cards linked by wi
 - Models: a manifest lists public URL, size, SHA-256 and license of every file. Downloads resume and are verified. An existing ComfyUI model folder can be read, never changed.
 - Graphs: built in code and sent through the ComfyUI API; results come back through the engine output folder.
 - Disk: about 85 GB for Standard or Strong, about 40 GB for Light, shown before downloading.
-- Contract: output in the `WF Create` collection with `wf_stage = "create"` and `wf_source_image`.
+- Contract: output in the `High Poly` collection (the high-poly source for later stages, which find it through `wf_stage`) with `wf_stage = "create"` and `wf_source_image`.
 - Tests: pytest and ruff in CI for `core/` and `runtime/`. On the GPU, a fixed set (shark, car, lantern, witch, dress) runs on the maintainer's PC on every model or graph change and produces a comparison board.
 
 ## Phase 1 decisions (engine and installer)
@@ -148,6 +149,30 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 1.
 | System | Windows 10 or 11, 64-bit | Windows 11 |
 
 Only the RTX 5070 12 GB with 32 GB RAM was measured; the minimum values are estimates until a test on an 8 GB card.
+
+## Phase 2 decisions (image to basic 3D)
+
+Decided with the maintainer on 2026-12-13, in the brainstorming for phase 2. Phase 2 builds the first version of the canvas, so the stage is usable end to end before texture.
+
+| Topic | Decision |
+|---|---|
+| Entry point | A "Create 3D" button in the `WorkFlow` sidebar tab switches to a "Create 3D" workspace, created on first use: the canvas on the left and a 3D viewport on the right |
+| Canvas base | A custom Blender node tree (`WF_CreateTree`) with custom sockets and node classes, like the previous add-on's canvas. Cards are nodes, wires are links. One tree per `.blend`, saved with it |
+| Cards in phase 2 | Image and 3D, created and wired on first open. Texture arrives in phase 3; Parts, Variations and Views in phase 5 |
+| Image card | Always an image file: the file path with a load button, its thumbnail and "Remove background" (on by default, skipped when the image already has transparency). It does not pick a stage 1 reference and has no height |
+| Paste image | Ctrl+V with the mouse over the canvas pastes the image from the system clipboard on the active Image card, or the first Image card when none is active. The image is saved as a PNG in a `Pasted` folder beside the engine folder (`%LOCALAPPDATA%\WorkFlow\Pasted`), outside the `.blend`, and the card points to it; the temporary image datablock is removed. Without an image on the clipboard it warns and changes nothing. The shortcut only applies on the canvas, so Blender's node paste keeps working in other node editors. The card shows a one-line hint |
+| Scale | The 3D card's "Height (m)" is the real height of the mesh. The generated mesh is scaled to that height and stands on the ground (z = 0) at the 3D cursor location taken when Generate is pressed. The size lives only on the 3D card because later phases put Parts and Views cards between Image and 3D |
+| 3D card | Shows "Final faces" (default from Final use, PC game 30k), "Height (m)" under it (default 1.0, above 0; always typed by the user, never estimated), a Generate button (or progress with Cancel while a run is going) and the last error |
+| Generated meshes | Each Generate adds a new mesh to the `High Poly` collection and leaves the earlier ones untouched; the user shows, hides or deletes meshes in the outliner. The add-on does not track versions. The mesh is named after the image; Blender's own `.001` suffix handles repeats |
+| Engine | Starts in the background as soon as the Create 3D canvas opens, so it is usually ready before Generate; Generate also starts it when it is off, and a run waits for a start already under way (the panel has no Start button). Generate is locked with a short reason while the core models are not ready |
+| Speed | The samplers use 8, 12 and 8 steps (structure, shape, upsample) instead of the template's 12, 20 and 12: on a real PC the meshes matched and a run went from about 29 s to 22 s. About 75 % of a run is sampling |
+| Graph | Built in `core/` as ComfyUI API JSON: load image, BiRefNet when needed (otherwise the inverted image alpha is the subject mask), crop to the subject and save the crop for the thumbnail, Pixal3D conditioning, TRELLIS.2 shape stage, shape decode, simplify to the face target, save GLB. No mask is saved, since the height is typed and not measured. Node and input names are checked against a captured `/object_info` of the pinned engine in tests |
+| Run | A worker thread uploads the image, queues the graph, follows progress and fetches the GLB; Cancel interrupts the prompt and deletes it from the queue. Blender stays responsive; only the main thread imports the result, and only into the card that holds the run's token, so a run never lands in another `.blend` |
+| Import | glTF import on the main thread, then the contract: collection `High Poly` (not `WF Create`: these meshes are the high-poly source for later stages, which find them through `wf_stage`, not the collection name; an existing `WF Create` collection is left alone), `wf_stage = "create"`, `wf_source_image`, plus the card that made it |
+| Files | Results are written under the engine output folder, one subfolder per run. Meshes live in the `.blend` after import, so the file does not depend on that folder |
+| Errors | Shown on the card in one plain line with an action, for example out of video memory or engine not ready |
+
+Out of phase 2: texture, refinement, judge, parts, variations, views, Run all, time estimates, branches and pt-BR text.
 
 ## Delivery phases
 

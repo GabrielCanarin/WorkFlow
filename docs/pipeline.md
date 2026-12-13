@@ -7,7 +7,7 @@ The goal of the collection is to take an **image** to an **engine-ready asset**.
 | # | Extension | Receives | Delivers | Status |
 |---|---|---|---|---|
 | 1 | `wf_reference` | Image file | Sized image empty in the `WF Reference` collection | Implemented |
-| 2 | `wf_create` | Reference from stage 1 | Textured 3D model | Phase 1 done: engine installer (no generation yet) |
+| 2 | `wf_create` | Image file | Textured 3D model | Phase 2 done: canvas, image to untextured mesh at real scale (texture in phase 3) |
 | 3 | Cleanup and retopology | Base mesh | Optimized mesh | Planned |
 | 4 | UV and textures | Optimized mesh | Mesh with UVs and materials | Planned |
 | 5 | Export | Final mesh | File for the engine | Planned (engine to be defined) |
@@ -22,7 +22,7 @@ Stages do not import each other. They meet inside the `.blend` through these rul
 |---|---|---|
 | Stage mark on every object produced | `obj["wf_stage"] = "<stage>"` | `core/contract.py` → `STAGE_KEY`, `STAGE` |
 | Source image, when there is one | `obj["wf_source_image"] = <path>` | `core/contract.py` → `SOURCE_IMAGE_KEY` |
-| Output collection | `WF <Stage>` (e.g. `WF Reference`) | `core/contract.py` → `COLLECTION_NAME` |
+| Output collection | `WF <Stage>` (e.g. `WF Reference`); stage 2 uses `High Poly`, see below | `core/contract.py` → `COLLECTION_NAME` |
 
 How a stage finds its input:
 
@@ -31,6 +31,10 @@ How a stage finds its input:
 3. It never relies on object names, which the user may change.
 
 A stage **may** accept unmarked objects (a hand-made model, for example), as long as it treats that as valid input and tests the case.
+
+Stage 2 (`wf_create`) is the one exception to the collection name: its output collection is `High Poly`, because its meshes are the high-poly source for the later stages. Later stages find those meshes through `wf_stage == "create"`, never through the collection name. Files that already have a `WF Create` collection keep it untouched; new meshes go to `High Poly`.
+
+Stage 2 also marks each generated mesh with `obj["wf_card"]` (the canvas card that made it). This key is local to `wf_create` and later stages must not depend on it.
 
 ## Changing the contract
 

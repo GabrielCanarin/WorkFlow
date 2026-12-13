@@ -4,15 +4,15 @@ from collections.abc import Callable
 import bpy
 
 from . import detection, state
-from .runtime.jobs import Outcome
+from .runtime.jobs import JobState
 
 _POLL_SECONDS = 0.5
 
-# The step to run on the main thread once the job succeeds (ADR 0007).
-_follow_up: Callable[[], object] | None = None
+# The step to run on the main thread once the job ends, whatever its outcome (ADR 0007).
+_follow_up: Callable[[JobState], object] | None = None
 
 
-def watch(follow_up: Callable[[], object] | None = None) -> None:
+def watch(follow_up: Callable[[JobState], object] | None = None) -> None:
     global _follow_up  # noqa: PLW0603 - the pending follow-up of ADR 0007
     _follow_up = follow_up
     if not bpy.app.timers.is_registered(poll):
@@ -30,8 +30,8 @@ def poll() -> float | None:
 
     follow_up, _follow_up = _follow_up, None
     detection.refresh_engine(bpy.context)
-    if follow_up is not None and snapshot.outcome is Outcome.DONE:
-        follow_up()
+    if follow_up is not None:
+        follow_up(snapshot)
     return None
 
 

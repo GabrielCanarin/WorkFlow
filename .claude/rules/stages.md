@@ -40,7 +40,7 @@ tests/wf_<stage>/
 
 - A stage **never** imports another stage. The link is the `.blend` file.
 - Every object produced gets `obj["wf_stage"] = "<stage>"` and, when there is one, `obj["wf_source_image"]`.
-- Output goes to the `WF <Stage>` collection (e.g. `WF Reference`).
+- Output goes to the `WF <Stage>` collection (e.g. `WF Reference`). Stage 2 is the exception: its meshes go to `High Poly` (see `docs/pipeline.md`).
 - The next stage finds its input by the previous stage's `wf_stage`, never by object name.
 - The keys live in each stage's `core/contract.py`; `tests/test_contract.py` makes sure they all use the same values.
 - Changing the contract is a breaking change: ADR, update `docs/pipeline.md` and bump the major `version` of every affected stage.

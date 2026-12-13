@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from fake_comfy import FakeComfy
 
 import wf_create
 from wf_create import state
@@ -84,3 +85,12 @@ def file_server(monkeypatch):
     httpd.shutdown()
     httpd.server_close()
     thread.join()
+
+
+@pytest.fixture
+def fake_comfy(tmp_path) -> Iterator[FakeComfy]:
+    fake = FakeComfy(tmp_path / "output")
+    fake.output_root.mkdir()
+    fake.start()
+    yield fake
+    fake.stop()
