@@ -351,7 +351,7 @@ def test_generate_scales_to_the_3d_card_height_on_the_ground_at_the_cursor(
 ):
     serve_result(fake_comfy)
     _, mesh = canvas
-    mesh.height = 0.9
+    mesh.target_height = 0.9
     bpy.context.scene.cursor.location = (4.0, 5.0, 1.0)
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
@@ -375,7 +375,7 @@ def test_generate_places_the_mesh_at_the_cursor_of_when_it_was_pressed(
     bpy.ops.wf_create.generate(node_name=mesh.name)
 
     bpy.context.scene.cursor.location = (-7.0, -7.0, 0.0)
-    mesh.height = 3.0
+    mesh.target_height = 3.0
     release.set()
     finish_job()
 
