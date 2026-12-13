@@ -3,17 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import InstallState, finish_step, record_download
 from wf_create.runtime import install_state
 from wf_create.runtime.install_state import read_state, update_state
-
-
-@pytest.fixture
-def paths(tmp_path) -> EnginePaths:
-    root = tmp_path / "engine"
-    root.mkdir()
-    return EnginePaths(root)
 
 
 def test_read_state_without_a_file_is_empty(paths):

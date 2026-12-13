@@ -155,7 +155,7 @@ def resume_background() -> bool:
     return background.start()
 
 
-def _session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
+def session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
     def command(port: int) -> list[str]:
         for folder in (paths.input, paths.output, paths.user):
             folder.mkdir(parents=True, exist_ok=True)
@@ -169,7 +169,7 @@ def _session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
 def open_session() -> None:
     global session, job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
-    session = EngineSession(_session_command(paths), paths.comfyui, paths.log)
+    session = EngineSession(session_command(paths), paths.comfyui, paths.log)
     job = Job()
     atexit.register(session.stop)
     atexit.register(job.abort)

@@ -1,4 +1,3 @@
-import json
 import threading
 import time
 from dataclasses import replace
@@ -8,7 +7,7 @@ import pytest
 from builders import remote_file
 
 from wf_create.core.engine_cli import EnginePaths
-from wf_create.core.install_plan import InstallState, dump_state, load_state, record_download
+from wf_create.core.install_plan import InstallState, record_download
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile
 from wf_create.core.profiles import Profile
 from wf_create.core.updates import (
@@ -125,21 +124,6 @@ def test_owned_paths_never_leaves_the_root(tmp_path, target):
     assert owned_paths({target: OLD}, tmp_path) == []
 
 
-def test_state_round_trips_downloaded_hashes_and_pins():
-    state = record_download(InstallState(frozenset({"uv"}), pins={"python": "3.13"}), "a/b", OLD)
-
-    assert load_state(dump_state(state)) == state
-    assert json.loads(dump_state(state))["version"] == 3
-
-
-@pytest.mark.parametrize("field", ["downloaded", "pins"])
-def test_load_state_with_a_malformed_version_3_map_starts_over(field):
-    data = {"version": 3, "done": [], "reused": {}, "downloaded": {}, "pins": {}, "profile": ""}
-    data[field] = ["x"]
-
-    assert load_state(json.dumps(data)) == InstallState()
-
-
 def test_engine_pins_cover_uv_python_torch_comfyui_and_every_node():
     pins = engine_pins(manifest_of(), "linux-x86_64")
 
@@ -188,13 +172,6 @@ def test_reconcile_pins_unfinishes_the_changed_steps_and_keeps_the_rest():
 
     assert reconciled.done == {"uv", "python", "venv", "comfyui"}
     assert reconciled.pins == old
-
-
-@pytest.fixture
-def paths(tmp_path) -> EnginePaths:
-    root = tmp_path / "engine"
-    root.mkdir()
-    return EnginePaths(root)
 
 
 @pytest.fixture

@@ -26,13 +26,6 @@ def wait_idle(queue: BackgroundDownloads, timeout: float = 10.0) -> None:
 
 
 @pytest.fixture
-def paths(tmp_path) -> EnginePaths:
-    root = tmp_path / "engine"
-    root.mkdir()
-    return EnginePaths(root)
-
-
-@pytest.fixture
 def created():
     queues: list[BackgroundDownloads] = []
     yield queues

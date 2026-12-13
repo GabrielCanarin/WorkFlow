@@ -1,9 +1,9 @@
+import json
 from pathlib import Path
 
 import bpy
 import pytest
 
-import wf_create
 from wf_create import state
 from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import (
@@ -15,16 +15,6 @@ from wf_create.core.install_plan import (
 )
 from wf_create.core.manifest import CORE_TIERS
 from wf_create.core.profiles import Profile
-from wf_create.runtime import discover
-
-
-@pytest.fixture
-def registered(tmp_path, monkeypatch):
-    root = tmp_path / "engine"
-    monkeypatch.setattr(state, "engine_root", lambda: root)
-    wf_create.register()
-    yield root
-    wf_create.unregister()
 
 
 def install_fake_engine(root: Path, finished: bool = True) -> None:
@@ -45,9 +35,11 @@ def reuse_model(model_id: str, path: Path) -> None:
     model = next(model for model in manifest.models if model.id == model_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x" * 10)
-    entries = discover._load_cache(paths.hash_cache)
+    cache = paths.hash_cache
+    entries = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else {}
     entries[str(path)] = {"size": 10, "mtime_ns": path.stat().st_mtime_ns, "sha256": model.sha256}
-    discover._save_cache(paths.hash_cache, entries)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(entries), encoding="utf-8")
     current = load_state(paths.state_file.read_text(encoding="utf-8"))
     paths.state_file.write_text(dump_state(reuse_file(current, model_id, str(path))))
 
@@ -97,7 +89,7 @@ def test_engine_command_passes_the_extra_models_file_set_on_the_session(register
     paths = state.engine_paths()
     state.session.extra_models = paths.extra_paths_file
 
-    command = state.session._command(8123)
+    command = state.session_command(paths)(8123)
 
     assert command[command.index("--extra-model-paths-config") + 1] == str(paths.extra_paths_file)
 
@@ -180,7 +172,7 @@ def test_engine_command_uses_the_venv_python_and_listens_locally(registered):
     install_fake_engine(registered)
     paths = state.engine_paths()
 
-    command = state.session._command(8123)
+    command = state.session_command(paths)(8123)
 
     assert command[:2] == [str(paths.venv_python), str(paths.comfyui / "main.py")]
     assert command[command.index("--listen") + 1] == "127.0.0.1"
@@ -191,7 +183,7 @@ def test_engine_command_uses_the_venv_python_and_listens_locally(registered):
 def test_engine_command_creates_the_folders_comfyui_requires(tmp_path):
     paths = EnginePaths(tmp_path / "engine")
 
-    state._session_command(paths)(8188)
+    state.session_command(paths)(8188)
 
     assert paths.input.is_dir()
     assert paths.output.is_dir()

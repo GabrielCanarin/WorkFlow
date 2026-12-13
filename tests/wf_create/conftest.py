@@ -1,8 +1,36 @@
 import contextlib
 import threading
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
+
+import wf_create
+from wf_create import state
+from wf_create.core.engine_cli import EnginePaths
+
+
+@pytest.fixture(autouse=True)
+def engine_home(tmp_path, monkeypatch) -> Path:
+    home = tmp_path / "data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home))
+    return home
+
+
+@pytest.fixture
+def registered() -> Iterator[Path]:
+    wf_create.register()
+    yield state.engine_root()
+    wf_create.unregister()
+
+
+@pytest.fixture
+def paths() -> EnginePaths:
+    engine = state.engine_paths()
+    engine.root.mkdir(parents=True)
+    return engine
 
 
 class FileServer:

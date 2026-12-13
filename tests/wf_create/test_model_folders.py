@@ -8,13 +8,11 @@ from wf_create import preferences
 
 
 @pytest.fixture
-def registered():
-    wf_create.register()
+def registered(registered):
     created = bpy.context.preferences.addons.new()
     created.module = wf_create.__name__
     yield
     bpy.context.preferences.addons.remove(created)
-    wf_create.unregister()
 
 
 def test_model_folders_are_added_and_removed_in_the_preferences(registered):
