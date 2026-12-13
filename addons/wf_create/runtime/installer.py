@@ -122,10 +122,6 @@ class SubprocessRunner:
             return code
 
 
-def subprocess_runner(log: Path) -> SubprocessRunner:
-    return SubprocessRunner(log)
-
-
 def _describe(command: list[str]) -> str:
     words = [word for word in command[1:] if word.isalpha()][:2]
     return " ".join(["uv", *words])

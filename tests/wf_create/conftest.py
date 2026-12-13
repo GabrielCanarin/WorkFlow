@@ -4,15 +4,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-import wf_create
-
-
-@pytest.fixture(scope="session")
-def addon():
-    wf_create.register()
-    yield wf_create
-    wf_create.unregister()
-
 
 class FileServer:
     def __init__(self) -> None:

@@ -88,29 +88,12 @@ def test_prioritize_can_put_an_extra_file_before_the_core_files():
     assert ids_in_order(queue) == ["extra", "core"]
 
 
-def test_remaining_bytes_for_selected_files():
-    queue = DownloadQueue([remote("a", 10), remote("b", 20), remote("c", 40)])
-
-    assert queue.remaining_bytes() == 70
-    assert queue.remaining_bytes(["b", "c"]) == 60
-    assert queue.remaining_bytes(["missing"]) == 0
-
-
-def test_remaining_bytes_drops_finished_files():
-    queue = DownloadQueue([remote("a", 10), remote("b", 20)])
-
-    queue.done("a")
-
-    assert queue.remaining_bytes() == 20
-    assert queue.remaining_bytes(["a"]) == 0
-
-
 def test_done_of_an_unknown_file_changes_nothing():
     queue = DownloadQueue([remote("a", 10)])
 
     queue.done("missing")
 
-    assert queue.remaining_bytes() == 10
+    assert queue.next().id == "a"
 
 
 ENGINE_STEPS = frozenset(

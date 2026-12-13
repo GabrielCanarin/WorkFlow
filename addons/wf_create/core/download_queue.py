@@ -21,13 +21,6 @@ class DownloadQueue:
     def done(self, file_id: str) -> None:
         self._finished.add(file_id)
 
-    def remaining_bytes(self, ids: list[str] | None = None) -> int:
-        return sum(
-            file.size
-            for file in self._files
-            if file.id not in self._finished and (ids is None or file.id in ids)
-        )
-
 
 def core_ready(manifest: EngineManifest, profile: Profile, done: frozenset[str]) -> bool:
     if not manifest.uv:
