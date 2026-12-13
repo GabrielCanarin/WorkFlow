@@ -293,9 +293,7 @@ def test_machine_roots_probe_only_the_drives_the_machine_reported(tmp_path, monk
         return []
 
     monkeypatch.setattr(discover, "known_roots", known)
-    monkeypatch.setattr(
-        discover.machine, "list_drives", lambda: [(Path("C:/"), 1), (Path("D:/"), 1)]
-    )
+    monkeypatch.setattr(discover.machine, "list_drives", lambda: [Path("C:/"), Path("D:/")])
 
     discover.machine_roots([])
 
