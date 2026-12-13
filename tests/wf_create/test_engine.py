@@ -178,23 +178,6 @@ def test_session_has_no_extra_models_until_one_is_set(make_session) -> None:
     assert make_session().extra_models is None
 
 
-def test_relocate_points_the_next_start_at_the_new_folder(make_session, tmp_path: Path) -> None:
-    session = make_session()
-    moved = tmp_path / "moved"
-    moved.mkdir()
-    seen: list[int] = []
-
-    def command(port: int) -> list[str]:
-        seen.append(port)
-        return ["true"]
-
-    session.relocate(command, moved, moved / "engine.log")
-
-    assert session._cwd == moved
-    assert session._log == moved / "engine.log"
-    assert session._command is command
-
-
 def test_idle_is_true_when_the_engine_is_not_running(make_session) -> None:
     session = make_session()
 

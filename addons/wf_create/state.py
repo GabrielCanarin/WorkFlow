@@ -194,13 +194,6 @@ def _session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
     return command
 
 
-def bind_session() -> None:
-    if session is None:
-        return
-    paths = engine_paths()
-    session.relocate(_session_command(paths), paths.comfyui, paths.log)
-
-
 def open_session() -> None:
     global session, job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
