@@ -2,11 +2,12 @@ from pathlib import Path
 
 import bpy
 
-from .. import detection, state
+from .. import state
 from ..core.engine_cli import EnginePaths
 from ..core.install_plan import EngineStatus
 from ..core.manifest import EngineManifest
 from ..core.model_match import extra_model_paths_yaml
+from ..core.profiles import Profile
 from ..runtime import installer
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
@@ -45,7 +46,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
         paths = state.engine_paths()
         try:
             dropped = installer.validate_reused(paths)
-            status = state.engine_status_for(detection.apply_detection(context))
+            status = state.engine_status_for(Profile(context.window_manager.wf_create.profile))
             manifest = state.load_engine_manifest()
         except (ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))

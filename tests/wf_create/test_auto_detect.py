@@ -73,8 +73,8 @@ def test_the_automatic_check_without_a_gpu_picks_light(registered, monkeypatch):
 def test_detecting_again_replaces_the_previous_findings(registered, monkeypatch):
     monkeypatch.setattr(machine, "describe_machine", lambda folder: weak_machine())
 
-    detection.apply_detection(bpy.context)
-    detection.apply_detection(bpy.context)
+    detection.check_machine(bpy.context)
+    detection.check_machine(bpy.context)
 
     assert len(bpy.context.window_manager.wf_create.findings) == 5
 
@@ -110,3 +110,14 @@ def test_unregister_removes_the_file_load_hook(registered):
 
     assert detection.on_file_loaded not in bpy.app.handlers.load_post
     wf_create.register()
+
+
+def test_checking_the_machine_does_not_estimate_the_download_until_asked(registered, monkeypatch):
+    monkeypatch.setattr(machine, "describe_machine", lambda folder: weak_machine())
+    settings = bpy.context.window_manager.wf_create
+
+    profile = detection.check_machine(bpy.context)
+
+    assert settings.download_gb == 0.0
+    detection.estimate_download(bpy.context, profile)
+    assert settings.download_gb > 0.0
