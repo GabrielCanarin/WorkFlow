@@ -4,6 +4,7 @@ from collections.abc import Callable
 import bpy
 
 from . import detection, state
+from .runtime.jobs import Outcome
 
 _POLL_SECONDS = 0.5
 
@@ -29,7 +30,7 @@ def poll() -> float | None:
 
     follow_up, _follow_up = _follow_up, None
     detection.refresh_engine(bpy.context)
-    if follow_up is not None and snapshot.error is None and snapshot.message == "Done":
+    if follow_up is not None and snapshot.outcome is Outcome.DONE:
         follow_up()
     return None
 

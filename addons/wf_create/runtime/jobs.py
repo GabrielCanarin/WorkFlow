@@ -2,10 +2,18 @@
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum, auto
 
 from .files import Cancelled
 
 Report = Callable[[float, str], None]
+
+
+class Outcome(Enum):
+    PENDING = auto()
+    DONE = auto()
+    CANCELLED = auto()
+    FAILED = auto()
 
 
 @dataclass(frozen=True)
@@ -14,6 +22,7 @@ class JobState:
     progress: float = 0.0
     message: str = ""
     error: str | None = None
+    outcome: Outcome = Outcome.PENDING
 
 
 class Job:
@@ -76,8 +85,8 @@ class Job:
             self._abort = None
             progress = self._state.progress
             if cancel.is_set() and error is not None:
-                self._state = JobState(False, progress, "Cancelled", None)
+                self._state = JobState(False, progress, "Cancelled", None, Outcome.CANCELLED)
             elif error is not None:
-                self._state = JobState(False, progress, "Failed", error)
+                self._state = JobState(False, progress, "Failed", error, Outcome.FAILED)
             else:
-                self._state = JobState(False, 1.0, "Done", None)
+                self._state = JobState(False, 1.0, "Done", None, Outcome.DONE)
