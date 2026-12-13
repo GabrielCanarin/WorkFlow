@@ -27,9 +27,8 @@ class WF_CREATE_OT_resume_downloads(bpy.types.Operator):
     def poll(cls, context: bpy.types.Context) -> bool:
         return (
             state.background is not None
-            and state.job is not None
             and not state.background_running()
-            and not state.job.snapshot().running
+            and not state.job_running()
         )
 
     def execute(self, context: bpy.types.Context) -> set[str]:

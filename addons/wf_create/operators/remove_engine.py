@@ -16,7 +16,7 @@ class WF_CREATE_OT_remove_engine(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return state.job is not None and not state.job.snapshot().running
+        return state.job is not None and not state.job_running()
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         return context.window_manager.invoke_confirm(self, event)

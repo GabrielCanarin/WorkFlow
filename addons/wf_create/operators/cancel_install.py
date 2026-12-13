@@ -10,7 +10,7 @@ class WF_CREATE_OT_cancel_install(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return state.job is not None and state.job.snapshot().running
+        return state.job_running()
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         state.job.cancel()

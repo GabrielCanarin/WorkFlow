@@ -106,9 +106,8 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         return (
-            state.job is not None
-            and state.session is not None
-            and not state.job.snapshot().running
+            state.session is not None
+            and not state.job_running()
             and not state.session.running()
             and not state.background_running()
         )

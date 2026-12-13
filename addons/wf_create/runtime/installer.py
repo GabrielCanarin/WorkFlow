@@ -34,10 +34,10 @@ from .fetch import (
     extract_file,
 )
 from .install_state import read_state, update_state
+from .jobs import Report
 from .processes import clean_environment, kill_tree, process_options
 
 Runner = Callable[[list[str], Path, dict[str, str], Cancelled], None]
-Report = Callable[[float, str], None]
 
 _POLL_SECONDS = 0.25
 _COMMAND_INDEX = {"python": 0, "venv": 1, "torch": 2, "comfyui-requirements": 3}
