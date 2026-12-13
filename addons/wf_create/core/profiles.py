@@ -35,14 +35,10 @@ def parse_nvidia_smi(text: str) -> list[Gpu]:
     return gpus
 
 
-def pick_profile(gpus: list[Gpu]) -> tuple[Profile, str]:
+def pick_profile(gpus: list[Gpu]) -> Profile:
     if not gpus:
-        return Profile.LIGHT, "No NVIDIA GPU found (untested GPU): Light"
-
-    gpu = max(gpus, key=lambda candidate: candidate.vram_mib)
-    profile = _profile_for(gpu.vram_mib)
-    gigabytes = round(gpu.vram_mib / _MIB_PER_GB)
-    return profile, f"{gpu.name}, {gigabytes} GB: {profile.value.capitalize()}"
+        return Profile.LIGHT
+    return _profile_for(max(gpu.vram_mib for gpu in gpus))
 
 
 def _profile_for(vram_mib: int) -> Profile:
