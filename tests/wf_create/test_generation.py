@@ -172,14 +172,13 @@ def test_run_mesh_interrupts_on_cancel(fake_comfy, image):
     fake_comfy.after_script = "hold"
     fake_comfy.script = [event("executing", node="2", prompt_id=PROMPT_ID)]
     reports: list[tuple[float, str]] = []
-    started = time.monotonic()
 
     with pytest.raises(GenerationCancelled):
         run(fake_comfy, image, reports, cancelled=lambda: (0.0, "Shaping") in reports)
 
     assert fake_comfy.interrupted == [{"prompt_id": PROMPT_ID}]
     assert fake_comfy.deleted == [PROMPT_ID]
-    assert time.monotonic() - started < 2.0
+    assert fake_comfy.history_requests == 0
 
 
 def test_run_mesh_interrupts_on_cancel_while_polling(fake_comfy, image):
@@ -192,11 +191,13 @@ def test_run_mesh_interrupts_on_cancel_while_polling(fake_comfy, image):
             fake_comfy,
             image,
             cancelled=lambda: fake_comfy.history_requests >= 1,
-            poll_seconds=5.0,
+            poll_seconds=60.0,
         )
 
     assert fake_comfy.interrupts == 1
-    assert time.monotonic() - started < 1.5
+    assert fake_comfy.history_requests == 1
+    # Far below the poll interval: the cancel is seen while waiting, not after it.
+    assert time.monotonic() - started < 30.0
 
 
 def test_run_mesh_cancelled_before_queueing_sends_nothing(fake_comfy, image):
