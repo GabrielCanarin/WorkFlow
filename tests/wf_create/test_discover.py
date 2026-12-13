@@ -136,13 +136,13 @@ def test_scan_uses_the_cache_and_does_not_rehash(tmp_path, monkeypatch):
     put(tmp_path / "models")
     cache = tmp_path / "hashes.json"
     calls: list[Path] = []
-    original = discover._sha256
+    original = discover.sha256_file
 
     def counting(path, *arguments):
         calls.append(path)
         return original(path, *arguments)
 
-    monkeypatch.setattr(discover, "_sha256", counting)
+    monkeypatch.setattr(discover, "sha256_file", counting)
 
     first = scan([tmp_path / "models"], [wanted()], cache, never)
     second = scan([tmp_path / "models"], [wanted()], cache, never)
@@ -158,9 +158,9 @@ def test_scan_rehashes_a_file_whose_mtime_changed(tmp_path, monkeypatch):
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
     calls: list[Path] = []
-    original = discover._sha256
+    original = discover.sha256_file
     monkeypatch.setattr(
-        discover, "_sha256", lambda path, *rest: (calls.append(path), original(path, *rest))[1]
+        discover, "sha256_file", lambda path, *rest: (calls.append(path), original(path, *rest))[1]
     )
 
     scan([tmp_path / "models"], [wanted()], cache, never)
@@ -171,7 +171,7 @@ def test_scan_rehashes_a_file_whose_mtime_changed(tmp_path, monkeypatch):
 def test_scan_does_not_hash_files_that_only_share_the_name(tmp_path, monkeypatch):
     put(tmp_path / "models", b"short")
     monkeypatch.setattr(
-        discover, "_sha256", lambda *arguments: pytest.fail("hashed a non-candidate")
+        discover, "sha256_file", lambda *arguments: pytest.fail("hashed a non-candidate")
     )
 
     assert scan([tmp_path / "models"], [wanted()], tmp_path / "hashes.json", never) == {}
@@ -252,14 +252,14 @@ def test_machine_roots_put_the_users_folders_first_and_drop_duplicates(tmp_path,
 def test_scan_skips_a_candidate_it_cannot_read(tmp_path, monkeypatch):
     locked = put(tmp_path / "locked")
     real = put(tmp_path / "real")
-    original = discover._sha256
+    original = discover.sha256_file
 
-    def guarded(path, on_bytes, cancelled):
+    def guarded(path, cancelled, on_bytes):
         if path == locked:
             raise PermissionError("in use")
-        return original(path, on_bytes, cancelled)
+        return original(path, cancelled, on_bytes)
 
-    monkeypatch.setattr(discover, "_sha256", guarded)
+    monkeypatch.setattr(discover, "sha256_file", guarded)
 
     found = scan([tmp_path / "locked", tmp_path / "real"], [wanted()], tmp_path / "h.json", never)
 
@@ -303,7 +303,7 @@ def test_machine_roots_probe_only_the_drives_the_machine_reported(tmp_path, monk
 def test_likely_present_matches_name_and_size_without_hashing(tmp_path, monkeypatch):
     put(tmp_path / "a")
     put(tmp_path / "b", data=DATA + b"!", name="other.safetensors")
-    monkeypatch.setattr(discover, "_sha256", lambda *args: pytest.fail("hashed"))
+    monkeypatch.setattr(discover, "sha256_file", lambda *args: pytest.fail("hashed"))
 
     present = discover.likely_present([tmp_path / "a", tmp_path / "b"], [wanted()])
 

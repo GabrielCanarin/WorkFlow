@@ -1,6 +1,5 @@
 # Finds model files the user already has: known ComfyUI folders, hashing only name+size matches.
 # Files found here are only ever opened for reading.
-import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -9,12 +8,10 @@ from pathlib import Path
 from ..core.manifest import RemoteFile
 from ..core.model_match import Found, candidates
 from . import machine
-from .fetch import Cancelled, DownloadCancelled
-from .files import replace_file
+from .files import Cancelled, DownloadCancelled, sha256_file, write_text_atomic
 
 Progress = Callable[[float], None]
 
-_CHUNK = 8 * 1024**2
 _BASE_KEYS = ("basePath", "base_path")
 
 
@@ -161,22 +158,10 @@ def _digest(
     ):
         on_bytes(item.size)
         return entry["sha256"]
-    digest = _sha256(item.path, on_bytes, cancelled)
+    digest = sha256_file(item.path, cancelled, on_bytes)
     entries[str(item.path)] = {"size": item.size, "mtime_ns": item.mtime_ns, "sha256": digest}
     _save_cache(cache, entries)
     return digest
-
-
-def _sha256(path: Path, on_bytes: Callable[[int], None], cancelled: Cancelled) -> str:
-    digest = hashlib.sha256()
-    done = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(_CHUNK):
-            _check(cancelled)
-            digest.update(chunk)
-            done += len(chunk)
-            on_bytes(done)
-    return digest.hexdigest()
 
 
 def _check(cancelled: Cancelled) -> None:
@@ -195,8 +180,6 @@ def _load_cache(cache: Path) -> dict[str, object]:
 def _save_cache(cache: Path, entries: dict[str, object]) -> None:
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        temporary = cache.with_name(cache.name + ".tmp")
-        temporary.write_text(json.dumps(entries), encoding="utf-8")
-        replace_file(temporary, cache)
+        write_text_atomic(cache, json.dumps(entries))
     except OSError:
         return
