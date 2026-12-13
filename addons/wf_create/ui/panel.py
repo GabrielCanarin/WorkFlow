@@ -54,6 +54,8 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
         elif status is EngineStatus.INSTALLED:
             layout.operator(WF_CREATE_OT_start_engine.bl_idname, icon="PLAY")
         update = state.engine_update_available()
+        if update and status is EngineStatus.INSTALLED:
+            layout.label(text="Engine update available", icon="INFO")
         text = install_button_text(status, update)
         if text is not None and not running:
             row = layout.row()
@@ -133,7 +135,7 @@ def install_enabled(findings: list[Finding], accepted: bool) -> bool:
 
 def install_button_text(status: EngineStatus, update: bool = False) -> str | None:
     if status is EngineStatus.INSTALLED:
-        return None
+        return "Update Engine" if update else None
     if status is EngineStatus.PARTIAL:
         return "Engine update available \N{EM DASH} Resume Install" if update else "Resume Install"
     return "Install Engine"

@@ -198,7 +198,7 @@ def test_start_background_rebuilds_the_queue_from_the_stored_state(engine, unreg
     wf_create.register()
     write_state(ENGINE_STEPS | {"model:core_model", "model:extra_a"})
 
-    started = state.start_background()
+    started = state.start_background(state.engine_paths())
 
     assert started
     assert [file.id for file in state.background.files] == ["extra_b"]
@@ -209,7 +209,7 @@ def test_start_background_returns_false_when_nothing_is_left(engine, unregister_
     wf_create.register()
     write_state(ENGINE_STEPS | {"model:core_model", "model:extra_a", "model:extra_b"})
 
-    assert not state.start_background()
+    assert not state.start_background(state.engine_paths())
     assert state.background is None
 
 
@@ -260,7 +260,9 @@ def test_register_does_not_update_models_when_online_access_is_off(
     assert state.engine_paths().state_file.read_bytes() == before
 
 
-def test_register_marks_the_steps_of_a_changed_engine_pin_as_unfinished(engine, unregister_after):
+def test_register_keeps_a_working_engine_startable_when_an_engine_pin_changed(
+    engine, unregister_after
+):
     pins = engine_pins(replace(MANIFEST, torch_packages=("torch==1.0",)), "linux-x86_64")
     done = ENGINE_STEPS | {"model:core_model"}
     write_state(done, pins=pins)
@@ -268,8 +270,8 @@ def test_register_marks_the_steps_of_a_changed_engine_pin_as_unfinished(engine, 
     wf_create.register()
 
     stored = read_state(state.engine_paths())
-    assert stored.done == done - {"torch", "comfyui-requirements"}
-    assert state.background is None
+    assert stored.done == done
+    assert state.engine_status_for(Profile.LIGHT) is EngineStatus.INSTALLED
     assert state.engine_update_available()
 
 
@@ -285,8 +287,8 @@ def test_an_engine_pin_change_is_reported_but_nothing_is_written_offline(
 
     assert state.engine_paths().state_file.read_bytes() == before
     assert state.engine_update_available()
-    assert state.engine_status_for(Profile.LIGHT) is EngineStatus.PARTIAL
-    assert state.background is None
+    assert state.engine_status_for(Profile.LIGHT) is EngineStatus.INSTALLED
+    assert state.background.started == 0
 
 
 def test_no_engine_update_is_reported_when_the_pins_match(engine):
@@ -339,6 +341,6 @@ def test_a_background_object_whose_thread_is_alive_is_never_replaced(engine, unr
     first.running = False
     first.thread_alive = True
 
-    assert state.prepare_background()
+    assert state.prepare_background(state.engine_paths())
 
     assert state.background is first

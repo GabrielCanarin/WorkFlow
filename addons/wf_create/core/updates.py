@@ -6,7 +6,7 @@ from .install_plan import InstallState
 from .manifest import EngineManifest, RemoteFile
 from .profiles import Profile
 
-# Pins that moved invalidate these steps; they are re-run by "Resume Install", never hot-swapped.
+# Pins that moved invalidate these steps; "Update Engine" re-runs them, never a hot swap.
 _PIN_STEPS = {
     "uv": ("uv",),
     "python": ("python", "venv", "torch", "comfyui-requirements"),
@@ -85,11 +85,17 @@ def stale_steps(shipped: dict[str, str], recorded: dict[str, str]) -> frozenset[
     return frozenset(steps)
 
 
-def reconcile_pins(state: InstallState, shipped: dict[str, str]) -> InstallState:
+def adopt_pins(state: InstallState, shipped: dict[str, str]) -> InstallState:
     # A state written before pins existed adopts the shipped ones for the steps it finished.
     adopted = {key: value for key, value in shipped.items() if key not in state.pins}
-    pins = {**state.pins, **{k: v for k, v in adopted.items() if k in state.done}}
-    return replace(state, done=state.done - stale_steps(shipped, state.pins), pins=pins)
+    return replace(
+        state, pins={**state.pins, **{k: v for k, v in adopted.items() if k in state.done}}
+    )
+
+
+def reconcile_pins(state: InstallState, shipped: dict[str, str]) -> InstallState:
+    adopted = adopt_pins(state, shipped)
+    return replace(adopted, done=state.done - stale_steps(shipped, state.pins))
 
 
 def _steps_of(key: str) -> tuple[str, ...]:

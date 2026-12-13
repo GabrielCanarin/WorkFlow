@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import bpy
@@ -71,7 +72,17 @@ def engine_folder(context: bpy.types.Context) -> Path | None:
     preferences = addon_preferences(context)
     if preferences is None or not preferences.engine_folder:
         return None
-    return Path(bpy.path.abspath(preferences.engine_folder))
+    return Path(bpy.path.abspath(os.path.expanduser(preferences.engine_folder)))  # noqa: PTH111
+
+
+def engine_folder_problem(context: bpy.types.Context) -> str | None:
+    chosen = engine_folder(context)
+    if chosen is None or chosen.is_absolute():
+        return None
+    return (
+        f'The engine folder must be an absolute path (for example "D:\\Models"), got "{chosen}". '
+        "Nothing was downloaded."
+    )
 
 
 def extra_model_folders(context: bpy.types.Context) -> list[Path]:

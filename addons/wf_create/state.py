@@ -1,6 +1,7 @@
 # The two live objects of the stage: the engine process and the single background job (ADR 0007).
 import atexit
 import contextlib
+import functools
 import os
 import sys
 from collections.abc import Callable
@@ -17,9 +18,9 @@ from .core.manifest import EngineManifest, ManifestError, Tier, load_manifest
 from .core.profiles import Profile
 from .core.updates import (
     adopt_manifest_hashes,
+    adopt_pins,
     engine_pins,
     plan_update,
-    reconcile_pins,
     stale_steps,
 )
 from .runtime.background import BackgroundDownloads
@@ -43,8 +44,14 @@ def platform_name() -> str:
     return ""
 
 
-def load_engine_manifest() -> EngineManifest:
+@functools.cache
+def _shipped_manifest() -> EngineManifest:
     return load_manifest((Path(__file__).parent / "engine.toml").read_text(encoding="utf-8"))
+
+
+def load_engine_manifest() -> EngineManifest:
+    # The panel asks on every redraw; the file shipped with the extension never changes.
+    return _shipped_manifest()
 
 
 ENGINE_SUBFOLDER = "WorkFlowEngine"
@@ -60,7 +67,7 @@ def default_engine_root() -> Path:
 
 def engine_root() -> Path:
     chosen = preferences.engine_folder(bpy.context)
-    if chosen is None:
+    if chosen is None or not chosen.is_absolute():
         return default_engine_root()
     return chosen / ENGINE_SUBFOLDER
 
@@ -75,14 +82,9 @@ def engine_status_for(profile: Profile) -> EngineStatus:
         return EngineStatus.NOT_INSTALLED
     paths = engine_paths()
     manifest = load_engine_manifest()
-    done = _reconciled(manifest, read_state(paths)).done
+    done = read_state(paths).done
     remaining = install_steps(manifest, profile, platform, done, CORE_TIERS)
     return engine_status(remaining, done)
-
-
-def _reconciled(manifest: EngineManifest, stored: InstallState) -> InstallState:
-    # Read-only view: steps whose pin moved count as unfinished even before anything is written.
-    return reconcile_pins(stored, engine_pins(manifest, platform_name()))
 
 
 def engine_update_available() -> bool:
@@ -128,20 +130,19 @@ def _stored_profile(stored: InstallState) -> Profile | None:
         return None
 
 
-def prepare_background() -> bool:
+def prepare_background(paths: EnginePaths) -> bool:
+    # Main thread only: it publishes the live object, and the caller captured the paths.
     global background  # noqa: PLW0603 - the live object of ADR 0007
     if background_running() or background_alive():
         return True
 
     background = None
-    paths = engine_paths()
     try:
         stored = read_state(paths)
         profile = _stored_profile(stored)
         manifest = load_engine_manifest()
     except (ManifestError, OSError, ValueError):
         return False
-    stored = _reconciled(manifest, stored)
     if profile is None or not core_ready(manifest, profile, stored.done):
         return False
 
@@ -178,20 +179,20 @@ def refresh_state() -> None:
 
     def change(current: InstallState) -> InstallState:
         adopted = adopt_manifest_hashes(current.downloaded, manifest, sizes)
-        return reconcile_pins(replace(current, downloaded=adopted), pins)
+        return adopt_pins(replace(current, downloaded=adopted), pins)
 
     if change(stored) != stored:
         update_state(paths, change)
 
 
-def start_background() -> bool:
-    return prepare_background() and background.start()
+def start_background(paths: EnginePaths) -> bool:
+    return prepare_background(paths) and background.start()
 
 
 def resume_background() -> bool:
     if online():
         refresh_state()
-    if not prepare_background() or not online():
+    if not prepare_background(engine_paths()) or not online():
         return False
     return background.start()
 
@@ -223,7 +224,7 @@ def open_session() -> None:
 
 
 def close_session() -> None:
-    global session, job, background  # noqa: PLW0603 - the live objects of ADR 0007  # noqa: PLW0603 - the live object of ADR 0007
+    global session, job, background  # noqa: PLW0603 - the live objects of ADR 0007
     stop_background()
     background = None
     atexit.unregister(stop_background)

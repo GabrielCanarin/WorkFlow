@@ -1,8 +1,11 @@
+import functools
 import shutil
+from collections.abc import Callable
 
 import bpy
 
 from .. import preferences, properties, state
+from ..core.engine_cli import EnginePaths
 from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import EngineManifest, files_for
 from ..core.profiles import Profile
@@ -15,6 +18,7 @@ from .detect_profile import apply_detection
 from .job_modal import JobModal
 
 _BYTES_PER_GB = 1024**3
+_POLL_SECONDS = 0.5
 
 
 def _online() -> bool:
@@ -23,6 +27,22 @@ def _online() -> bool:
 
 def _platform() -> str:
     return state.platform_name()
+
+
+def _schedule(callback: Callable[[], float | None]) -> None:
+    bpy.app.timers.register(callback, first_interval=_POLL_SECONDS)
+
+
+def _publish_background(paths: EnginePaths) -> float | None:
+    # The worker never touches bpy or the live objects: the queue is built here, on the main thread.
+    if state.job is None:
+        return None
+    snapshot = state.job.snapshot()
+    if snapshot.running:
+        return _POLL_SECONDS
+    if snapshot.error is None and snapshot.message == "Done":
+        state.start_background(paths)
+    return None
 
 
 def _check_requirements(context: bpy.types.Context) -> None:
@@ -62,6 +82,9 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
         raise RuntimeError(
             "Allow Online Access in Preferences > System > Network to install the engine."
         )
+    problem = preferences.engine_folder_problem(context)
+    if problem is not None:
+        raise RuntimeError(problem)
     platform = _platform()
     if not platform:
         raise RuntimeError("This platform is not supported: the engine runs on Windows and Linux.")
@@ -120,9 +143,9 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
             installer.install(
                 manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS, roots
             )
-            state.start_background()
 
         if not state.job.start(work, abort=run.stop):
             self.report({"ERROR"}, "Another engine task is already running.")
             return False
+        _schedule(functools.partial(_publish_background, paths))
         return True
