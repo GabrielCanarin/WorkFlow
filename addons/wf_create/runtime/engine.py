@@ -64,16 +64,17 @@ class EngineSession:
         with self._state:
             return self._process is not None and self._process.poll() is None
 
-    def alive(self) -> bool:
+    def idle(self) -> bool:
         with self._state:
-            process, port = self._process, self.port
-        if process is None or port is None or process.poll() is not None:
-            return False
+            port = self.port
+        if not self.running() or port is None:
+            return True
         try:
-            self._request(port, "/system_stats")
-        except (urllib.error.URLError, OSError, ValueError):
+            queue = json.loads(self._request(port, "/queue"))
+            return not queue["queue_running"] and not queue["queue_pending"]
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+            # An engine that cannot say it is idle is treated as busy.
             return False
-        return True
 
     def free_memory(self) -> None:
         with self._state:

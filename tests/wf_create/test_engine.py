@@ -52,7 +52,8 @@ def test_start_waits_until_engine_answers(make_session) -> None:
     port = session.start(lambda: False)
 
     assert port == session.port
-    assert session.alive()
+    assert session.running()
+    assert session.idle()
 
 
 def test_start_twice_reuses_the_running_engine(make_session) -> None:
@@ -87,7 +88,7 @@ def test_stop_kills_engine_and_its_children(make_session, tmp_path: Path) -> Non
     assert pid_gone(child)
     assert pid_gone(engine)
     assert session.port is None
-    assert not session.alive()
+    assert not session.running()
 
 
 def test_stop_twice_is_safe(make_session) -> None:
@@ -176,3 +177,35 @@ def test_stop_during_start_reports_a_cancelled_start(make_session) -> None:
 
 def test_session_has_no_extra_models_until_one_is_set(make_session) -> None:
     assert make_session().extra_models is None
+
+
+def test_idle_is_true_when_the_engine_is_not_running(make_session) -> None:
+    session = make_session()
+
+    assert session.idle()
+
+
+def test_idle_is_true_when_the_running_engine_has_an_empty_queue(make_session) -> None:
+    session = make_session()
+    session.start(lambda: False)
+
+    assert session.idle()
+
+
+@pytest.mark.parametrize(
+    "queue",
+    [
+        '{"queue_running": [[0, "a"]], "queue_pending": []}',
+        '{"queue_running": [], "queue_pending": [[1, "b"]]}',
+        "not json",
+        '{"queue_running": []}',
+    ],
+)
+def test_idle_is_false_while_a_prompt_runs_waits_or_the_answer_is_unreadable(
+    make_session, tmp_path: Path, queue: str
+) -> None:
+    session = make_session()
+    session.start(lambda: False)
+    (tmp_path / "queue.json").write_text(queue)
+
+    assert not session.idle()

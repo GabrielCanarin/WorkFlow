@@ -11,17 +11,25 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from builders import remote_file
 
-from wf_create.core.engine_cli import EnginePaths, uv_environment
-from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
+from wf_create.core.engine_cli import uv_environment
+from wf_create.core.manifest import CORE_TIERS, CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
+from wf_create.core.updates import engine_pins
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
-from wf_create.runtime.gpu import query_gpus
-from wf_create.runtime.installer import install, subprocess_runner
+from wf_create.runtime.installer import (
+    InstallRequest,
+    SubprocessRunner,
+    install,
+    read_state,
+    validate_reused,
+)
 
 PLATFORM = "linux-x86_64"
 UV_BYTES = b"#!uv-binary"
 MODEL_BYTES = b"model-weights" * 1000
+MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
 
 
 def zip_bytes(entries: dict[str, bytes]) -> bytes:
@@ -33,16 +41,7 @@ def zip_bytes(entries: dict[str, bytes]) -> bytes:
 
 
 def remote(file_id: str, url: str, target: str, data: bytes, pinned: bool = True) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url=url,
-        size=len(data) if pinned else 0,
-        sha256=hashlib.sha256(data).hexdigest() if pinned else "",
-        license="MIT",
-        target=target,
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
-    )
+    return remote_file(file_id, data, url=url, target=target, pinned=pinned)
 
 
 class Recorder:
@@ -97,21 +96,19 @@ def manifest(file_server) -> EngineManifest:
     )
 
 
-@pytest.fixture
-def paths(tmp_path) -> EnginePaths:
-    return EnginePaths(tmp_path / "engine")
-
-
 def never() -> bool:
     return False
 
 
-def run_install(manifest, paths, run, reports=None, cancelled=never) -> None:
+def run_install(manifest, paths, run, reports=None, **options) -> None:
     def report(fraction: float, label: str) -> None:
         if reports is not None:
             reports.append((fraction, label))
 
-    install(manifest, Profile.LIGHT, paths, PLATFORM, run, report, cancelled)
+    request = InstallRequest(
+        manifest, Profile.LIGHT, paths, PLATFORM, roots=tuple(options.get("roots", ()))
+    )
+    install(request, run, report, options.get("cancelled", never))
 
 
 def test_install_runs_uv_commands_in_order(manifest, paths):
@@ -232,7 +229,7 @@ def test_install_creates_the_log_folder(manifest, paths):
 
 def test_subprocess_runner_appends_output_to_the_log(tmp_path):
     log = tmp_path / "logs" / "engine.log"
-    run = subprocess_runner(log)
+    run = SubprocessRunner(log)
     command = [
         sys.executable,
         "-c",
@@ -250,7 +247,7 @@ def test_subprocess_runner_appends_output_to_the_log(tmp_path):
 
 def test_subprocess_runner_failure_names_the_command_and_the_log(tmp_path):
     log = tmp_path / "engine.log"
-    run = subprocess_runner(log)
+    run = SubprocessRunner(log)
     script = tmp_path / "uv.py"
     script.write_text("raise SystemExit(3)")
 
@@ -264,7 +261,7 @@ def test_subprocess_runner_strips_python_variables_from_the_environment(tmp_path
     log = tmp_path / "engine.log"
     code = "import os;print('seen', os.environ.get('PYTHONPATH'), os.environ.get('PYTHONHOME'))"
 
-    subprocess_runner(log)([sys.executable, "-c", code], tmp_path, {}, never)
+    SubprocessRunner(log)([sys.executable, "-c", code], tmp_path, {}, never)
 
     assert "seen None None" in log.read_text()
 
@@ -306,7 +303,7 @@ def wait_for_pids(marker: Path) -> list[int]:
 def test_subprocess_runner_kills_the_process_tree_when_cancelled(tmp_path):
     marker = tmp_path / "pids"
     flag = threading.Event()
-    run = subprocess_runner(tmp_path / "engine.log")
+    run = SubprocessRunner(tmp_path / "engine.log")
     errors: list[BaseException] = []
 
     def work() -> None:
@@ -328,7 +325,7 @@ def test_subprocess_runner_kills_the_process_tree_when_cancelled(tmp_path):
 
 def test_subprocess_runner_stop_kills_a_running_command(tmp_path):
     marker = tmp_path / "pids"
-    run = subprocess_runner(tmp_path / "engine.log")
+    run = SubprocessRunner(tmp_path / "engine.log")
     errors: list[BaseException] = []
 
     def work() -> None:
@@ -349,40 +346,11 @@ def test_subprocess_runner_stop_kills_a_running_command(tmp_path):
 
 
 def test_subprocess_runner_refuses_to_start_after_stop(tmp_path):
-    run = subprocess_runner(tmp_path / "engine.log")
+    run = SubprocessRunner(tmp_path / "engine.log")
     run.stop()
 
     with pytest.raises(DownloadCancelled):
         run([sys.executable, "-c", "pass"], tmp_path, {}, never)
-
-
-def test_query_gpus_returns_empty_without_nvidia_smi(monkeypatch):
-    monkeypatch.setenv("PATH", "")
-
-    assert query_gpus() == []
-
-
-def test_query_gpus_parses_the_query_output():
-    seen: list[list[str]] = []
-
-    def run_text(command: list[str]) -> str:
-        seen.append(command)
-        return "NVIDIA GeForce RTX 4090, 24564, 581.15\n"
-
-    gpus = query_gpus(run_text)
-
-    assert [(gpu.name, gpu.vram_mib, gpu.driver) for gpu in gpus] == [
-        ("NVIDIA GeForce RTX 4090", 24564, "581.15")
-    ]
-    assert seen[0][0] == "nvidia-smi"
-
-
-@pytest.mark.parametrize("error", [FileNotFoundError(), TimeoutError(), OSError("x")])
-def test_query_gpus_returns_empty_when_the_query_fails(error):
-    def run_text(command: list[str]) -> str:
-        raise error
-
-    assert query_gpus(run_text) == []
 
 
 def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_server):
@@ -393,16 +361,8 @@ def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_
     extra = replace(extra, tier=Tier.EXTRA)
     manifest = replace(manifest, models=(*manifest.models, extra))
 
-    install(
-        manifest,
-        Profile.LIGHT,
-        paths,
-        PLATFORM,
-        Recorder(),
-        lambda fraction, label: None,
-        never,
-        frozenset({Tier.CORE}),
-    )
+    request = InstallRequest(manifest, Profile.LIGHT, paths, PLATFORM, CORE_TIERS)
+    install(request, Recorder(), lambda fraction, label: None, never)
 
     assert not (paths.root / "downloads" / "extra.bin").exists()
     assert (paths.models / "vae" / "model.bin").exists()
@@ -424,3 +384,143 @@ def test_install_deletes_a_damaged_downloaded_archive_so_the_next_run_fetches_it
     assert not archive.exists()
     run_install(manifest, paths, Recorder())
     assert (paths.comfyui / "main.py").exists()
+
+
+def own_copy(tmp_path: Path, data: bytes = MODEL_BYTES) -> Path:
+    path = tmp_path / "mine" / "models" / "vae" / "model.bin"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_install_skips_downloads_for_reused_files_and_never_writes_to_them(
+    manifest, paths, file_server, tmp_path
+):
+    mine = own_copy(tmp_path)
+    mine.chmod(0o444)
+    mine.parent.chmod(0o555)
+    before = (mine.read_bytes(), mine.stat().st_mtime_ns, mine.stat().st_ino)
+    listing = sorted(path.name for path in mine.parent.iterdir())
+    manifest = replace(
+        manifest, models=(replace(manifest.models[0], url=file_server.base + "/never.bin"),)
+    )
+
+    try:
+        run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+    finally:
+        mine.parent.chmod(0o755)
+        mine.chmod(0o644)
+
+    state = read_state(paths)
+    assert (mine.read_bytes(), mine.stat().st_mtime_ns, mine.stat().st_ino) == before
+    assert sorted(path.name for path in mine.parent.iterdir()) == listing
+    assert not (paths.models / "vae" / "model.bin").exists()
+    assert state.reused == {"model": str(mine)}
+    assert "model:model" in state.done
+
+
+def test_install_does_not_request_a_model_it_reuses(manifest, paths, file_server, tmp_path):
+    own_copy(tmp_path)
+    file_server.routes.pop("/model.bin")
+
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+
+    assert read_state(paths).reused
+
+
+def test_install_records_the_models_it_downloads_but_not_the_reused_ones(manifest, paths, tmp_path):
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "nothing-here"])
+
+    state = read_state(paths)
+    assert state.downloaded == {"ComfyUI/models/vae/model.bin": MODEL_SHA}
+    assert state.reused == {}
+
+
+def test_install_records_the_pins_of_the_steps_it_finishes(manifest, paths):
+    run_install(manifest, paths, Recorder())
+
+    assert read_state(paths).pins == engine_pins(manifest, PLATFORM)
+
+
+def test_install_runs_again_only_the_steps_behind_a_changed_pin(manifest, paths):
+    run_install(manifest, paths, Recorder())
+    newer = replace(manifest, torch_packages=("torch==9.9.9",))
+    recorder = Recorder()
+
+    run_install(newer, paths, recorder)
+
+    assert [call[0][1:3] for call in recorder.calls] == [["pip", "install"], ["pip", "install"]]
+    assert read_state(paths).pins == engine_pins(newer, PLATFORM)
+
+
+def test_install_reports_that_it_is_looking_for_existing_models(manifest, paths, tmp_path):
+    own_copy(tmp_path)
+    reports: list[tuple[float, str]] = []
+
+    run_install(manifest, paths, Recorder(), reports, roots=[tmp_path / "mine"])
+
+    assert reports[0][1] == "Looking for models you already have"
+
+
+def test_install_stops_a_scan_that_is_cancelled_and_downloads_nothing(
+    manifest, paths, file_server, tmp_path
+):
+    own_copy(tmp_path)
+    reports: list[tuple[float, str]] = []
+
+    with pytest.raises(DownloadCancelled):
+        run_install(
+            manifest,
+            paths,
+            Recorder(),
+            reports,
+            cancelled=lambda: bool(reports),
+            roots=[tmp_path / "mine"],
+        )
+
+    assert file_server.requests == []
+    assert read_state(paths).reused == {}
+
+
+def test_install_downloads_a_model_whose_reused_file_changed(
+    manifest, paths, file_server, tmp_path
+):
+    mine = own_copy(tmp_path)
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+    mine.write_bytes(b"edited")
+
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+
+    state = read_state(paths)
+    assert state.reused == {}
+    assert (paths.models / "vae" / "model.bin").read_bytes() == MODEL_BYTES
+    assert state.downloaded == {"ComfyUI/models/vae/model.bin": MODEL_SHA}
+    assert mine.read_bytes() == b"edited"
+
+
+def test_validate_reused_drops_vanished_files_and_unfinishes_their_steps(manifest, paths, tmp_path):
+    mine = own_copy(tmp_path)
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+    mine.unlink()
+
+    dropped = validate_reused(paths)
+
+    state = read_state(paths)
+    assert dropped == ["model"]
+    assert state.reused == {}
+    assert "model:model" not in state.done
+    assert "uv" in state.done
+
+
+def test_validate_reused_keeps_untouched_files(manifest, paths, tmp_path):
+    own_copy(tmp_path)
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+
+    assert validate_reused(paths) == []
+    assert "model" in read_state(paths).reused
+
+
+def test_install_records_the_profile_it_installed_for(manifest, paths):
+    run_install(manifest, paths, Recorder())
+
+    assert read_state(paths).profile == Profile.LIGHT.value

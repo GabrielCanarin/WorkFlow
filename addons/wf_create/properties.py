@@ -1,8 +1,25 @@
 # Machine detection lives on the WindowManager so it is never saved into the .blend file.
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatProperty,
+    PointerProperty,
+    StringProperty,
+)
 
+from .core.install_plan import EngineStatus
 from .core.profiles import Profile
+from .core.requirements import Finding, Level
+
+
+class WF_CREATE_PG_finding(bpy.types.PropertyGroup):
+    item: StringProperty(name="Item")
+    found: StringProperty(name="Found")
+    minimum: StringProperty(name="Minimum")
+    recommended: StringProperty(name="Recommended")
+    level: StringProperty(name="Level", default=Level.OK.value)
 
 
 class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
@@ -12,22 +29,28 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         items=tuple((profile.value, profile.value.capitalize(), "") for profile in Profile),
         default=Profile.LIGHT.value,
     )
-    profile_reason: StringProperty(
-        name="Reason",
-        description="Why this profile was chosen",
-        default="",
-    )
-    gpu_found: BoolProperty(
-        name="NVIDIA GPU Found",
-        description="Whether nvidia-smi reported a GPU the last time it was checked",
-        default=False,
-    )
-    disk_needed_gb: FloatProperty(
-        name="Disk Needed",
-        description="Disk space the install needs for this profile, in GB",
+    download_gb: FloatProperty(
+        name="Download Size",
+        description="About how much the install downloads for this profile, in GB",
         default=0.0,
         min=0.0,
         unit="NONE",
+    )
+    engine_status: StringProperty(
+        name="Engine Status",
+        description="Install state of the engine, refreshed outside the panel redraw",
+        default=EngineStatus.NOT_INSTALLED.value,
+    )
+    update_available: BoolProperty(
+        name="Update Available",
+        description="Whether the shipped engine pins differ from the installed ones",
+        default=False,
+    )
+    findings: CollectionProperty(type=WF_CREATE_PG_finding)
+    accept_below_minimum: BoolProperty(
+        name="I understand it may not work",
+        description="Install even though this machine is below the minimum requirements",
+        default=False,
     )
     detected: BoolProperty(
         name="Detected",
@@ -36,7 +59,25 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
 
 
-classes = (WF_CREATE_PG_settings,)
+def store_findings(settings: bpy.types.PropertyGroup, findings: list[Finding]) -> None:
+    settings.findings.clear()
+    for finding in findings:
+        entry = settings.findings.add()
+        entry.item = finding.item
+        entry.found = finding.found
+        entry.minimum = finding.minimum
+        entry.recommended = finding.recommended
+        entry.level = finding.level.value
+
+
+def stored_findings(settings: bpy.types.PropertyGroup) -> list[Finding]:
+    return [
+        Finding(entry.item, entry.found, entry.minimum, entry.recommended, Level(entry.level))
+        for entry in settings.findings
+    ]
+
+
+classes = (WF_CREATE_PG_finding, WF_CREATE_PG_settings)
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 

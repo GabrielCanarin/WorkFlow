@@ -1,6 +1,6 @@
 import threading
 
-from wf_create.runtime.jobs import Job
+from wf_create.runtime.jobs import Job, Outcome
 
 
 def test_job_reports_progress_and_finishes():
@@ -88,6 +88,7 @@ def test_job_cancel_after_the_work_finished_does_not_mask_success():
 
     state = job.snapshot()
     assert state.message == "Done"
+    assert state.outcome is Outcome.DONE
     assert state.error is None
 
 
@@ -102,6 +103,7 @@ def test_job_cancel_with_a_raised_error_reports_cancelled():
     job.join(5)
 
     assert job.snapshot().message == "Cancelled"
+    assert job.snapshot().outcome is Outcome.CANCELLED
 
 
 def test_job_abort_cancels_and_runs_the_abort_hook():
@@ -121,3 +123,24 @@ def test_job_abort_cancels_and_runs_the_abort_hook():
 
     assert aborted == [True]
     assert not job.snapshot().running
+
+
+def test_job_outcome_is_pending_while_running_and_failed_after_an_error():
+    job = Job()
+    release = threading.Event()
+    job.start(lambda report, cancelled: release.wait(5))
+
+    running = job.snapshot().outcome
+    release.set()
+    job.join(5)
+    assert running is Outcome.PENDING
+    assert job.snapshot().outcome is Outcome.DONE
+
+    def broken(report, cancelled) -> None:
+        raise RuntimeError("boom")
+
+    job.start(broken)
+    job.join(5)
+
+    assert job.snapshot().outcome is Outcome.FAILED
+    assert job.snapshot().error == "boom"

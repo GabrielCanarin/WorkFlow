@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 import pytest
 
 from wf_create.core.manifest import (
+    CORE_TIERS,
     ManifestError,
     RemoteFile,
     Tier,
@@ -261,6 +262,6 @@ def test_files_for_core_tiers_only_skips_extra_models():
     )
     manifest = load_manifest(text)
 
-    files = files_for(manifest, Profile.STRONG, "linux-x86_64", frozenset({Tier.CORE}))
+    files = files_for(manifest, Profile.STRONG, "linux-x86_64", CORE_TIERS)
 
     assert [file.id for file in files] == ["uv-linux-x86_64", "comfyui", "node-a", "core"]

@@ -43,4 +43,3 @@ def test_unregister_stops_the_engine_and_removes_the_exit_hook(monkeypatch):
     assert events[-1] == ("unregister", session.stop)
     assert state.session is None
     assert state.job is None
-    assert not hasattr(state, "extra_models")

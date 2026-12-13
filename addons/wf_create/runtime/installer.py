@@ -3,14 +3,27 @@ import subprocess
 import threading
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
 from ..core.engine_cli import EnginePaths, node_requirements_command, uv_commands, uv_environment
-from ..core.install_plan import Step, dump_state, install_steps, load_state
+from ..core.install_plan import (
+    InstallState,
+    Step,
+    drop_reused,
+    finish_step,
+    install_steps,
+    model_step,
+    record_download,
+    record_pins,
+    reuse_file,
+    reused_paths,
+)
 from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
+from ..core.updates import engine_pins, reconcile_pins
+from . import discover
 from .fetch import (
     Cancelled,
     DamagedArchiveError,
@@ -20,13 +33,13 @@ from .fetch import (
     extract,
     extract_file,
 )
+from .install_state import read_state, update_state
+from .jobs import Report
 from .processes import clean_environment, kill_tree, process_options
 
 Runner = Callable[[list[str], Path, dict[str, str], Cancelled], None]
-Report = Callable[[float, str], None]
 
 _POLL_SECONDS = 0.25
-_COMMAND_INDEX = {"python": 0, "venv": 1, "torch": 2, "comfyui-requirements": 3}
 
 
 @dataclass(frozen=True)
@@ -34,9 +47,19 @@ class _Context:
     manifest: EngineManifest
     paths: EnginePaths
     platform: str
-    commands: list[list[str]]
+    commands: dict[str, list[str]]
     run: Runner
     cancelled: Cancelled
+
+
+@dataclass(frozen=True)
+class InstallRequest:
+    manifest: EngineManifest
+    profile: Profile
+    paths: EnginePaths
+    platform: str
+    tiers: frozenset[Tier] = frozenset(Tier)
+    roots: tuple[Path, ...] = ()
 
 
 class CommandError(RuntimeError):
@@ -110,29 +133,23 @@ class SubprocessRunner:
             return code
 
 
-def subprocess_runner(log: Path) -> SubprocessRunner:
-    return SubprocessRunner(log)
-
-
 def _describe(command: list[str]) -> str:
     words = [word for word in command[1:] if word.isalpha()][:2]
     return " ".join(["uv", *words])
 
 
-def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
-    manifest: EngineManifest,
-    profile: Profile,
-    paths: EnginePaths,
-    platform: str,
-    run: Runner,
-    report: Report,
-    cancelled: Cancelled,
-    tiers: frozenset[Tier] = frozenset(Tier),
-) -> None:
+def install(request: InstallRequest, run: Runner, report: Report, cancelled: Cancelled) -> None:
+    manifest, profile, paths = request.manifest, request.profile, request.paths
+    platform, tiers = request.platform, request.tiers
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.log.parent.mkdir(parents=True, exist_ok=True)
-    done = _read_state(paths)
-    steps = install_steps(manifest, profile, platform, done, tiers)
+    validate_reused(paths)
+    pins = engine_pins(manifest, platform)
+    update_state(
+        paths, lambda current: reconcile_pins(replace(current, profile=profile.value), pins)
+    )
+    current = _reuse_models(request, report, cancelled)
+    steps = install_steps(manifest, profile, platform, current.done, tiers)
     total = sum(step.weight for step in steps)
     context = _Context(manifest, paths, platform, uv_commands(paths, manifest), run, cancelled)
     finished = 0.0
@@ -147,8 +164,7 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
         step_progress(0.0)
         _run_step(step, context, step_progress)
         finished += step.weight
-        done = done | {step.id}
-        _write_state(paths, done)
+        update_state(paths, lambda current, step=step: _finished(current, step, manifest, pins))
         step_progress(1.0)
 
     if not steps:
@@ -159,8 +175,8 @@ def _run_step(step: Step, context: _Context, progress: Callable[[float], None]) 
     manifest, paths = context.manifest, context.paths
     cancelled = context.cancelled
     kind, _, name = step.id.partition(":")
-    if step.id in _COMMAND_INDEX:
-        _run_uv(context.commands[_COMMAND_INDEX[step.id]], context)
+    if step.id in context.commands:
+        _run_uv(context.commands[step.id], context)
     elif step.id == "uv":
         wheel = _fetch(manifest.uv[context.platform], paths, progress, cancelled)
         extract_file(wheel, _uv_member(wheel, paths.uv.name), paths.uv)
@@ -221,13 +237,55 @@ def _uv_member(wheel: Path, executable: str) -> str:
     return matches[0]
 
 
-def _read_state(paths: EnginePaths) -> frozenset[str]:
-    if not paths.state_file.is_file():
-        return frozenset()
-    return load_state(paths.state_file.read_text(encoding="utf-8"))
+def validate_reused(paths: EnginePaths) -> list[str]:
+    stored = read_state(paths)
+    valid = discover.still_valid(reused_paths(stored), paths.hash_cache)
+    gone = frozenset(stored.reused) - frozenset(valid)
+    if gone:
+        update_state(paths, lambda current: drop_reused(current, gone))
+    return sorted(gone)
 
 
-def _write_state(paths: EnginePaths, done: frozenset[str]) -> None:
-    temporary = paths.state_file.with_name(paths.state_file.name + ".tmp")
-    temporary.write_text(dump_state(done), encoding="utf-8")
-    temporary.replace(paths.state_file)
+def _reuse_models(request: InstallRequest, report: Report, cancelled: Cancelled) -> InstallState:
+    manifest, profile, paths = request.manifest, request.profile, request.paths
+    roots = list(request.roots)
+    current = read_state(paths)
+    wanted = [
+        model
+        for model in manifest.models
+        if profile in model.profiles
+        and model.tier in request.tiers
+        and model_step(model.id) not in current.done
+    ]
+    if not wanted or not roots:
+        return current
+
+    label = "Looking for models you already have"
+    report(0.0, label)
+
+    def on_progress(part: float) -> None:
+        report(0.0, f"{label} ({part:.0%})")
+
+    found = discover.scan(roots, wanted, paths.hash_cache, cancelled, on_progress, paths.root)
+    if not found:
+        return current
+
+    def reuse_found(stored: InstallState) -> InstallState:
+        for file_id, path in found.items():
+            stored = reuse_file(stored, file_id, str(path))
+        return stored
+
+    return update_state(paths, reuse_found)
+
+
+def _finished(
+    state: InstallState, step: Step, manifest: EngineManifest, pins: dict[str, str]
+) -> InstallState:
+    state = finish_step(state, step.id)
+    if step.id in pins:
+        state = record_pins(state, {step.id: pins[step.id]})
+    kind, _, name = step.id.partition(":")
+    if kind == "model":
+        model = next(model for model in manifest.models if model.id == name)
+        state = record_download(state, model.target, model.sha256)
+    return state
