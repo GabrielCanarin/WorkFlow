@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import zipfile
 from pathlib import Path
 
@@ -227,7 +228,7 @@ def test_subprocess_runner_appends_output_to_the_log(tmp_path):
     log = tmp_path / "logs" / "engine.log"
     run = subprocess_runner(log)
     command = [
-        "python3",
+        sys.executable,
         "-c",
         "import os,sys;print('out', os.environ['WF_X']);print('err',file=sys.stderr)",
     ]
@@ -245,7 +246,7 @@ def test_subprocess_runner_raises_when_the_command_fails(tmp_path):
     run = subprocess_runner(tmp_path / "engine.log")
 
     with pytest.raises(Exception, match="exit status 3"):
-        run(["python3", "-c", "raise SystemExit(3)"], tmp_path, {})
+        run([sys.executable, "-c", "raise SystemExit(3)"], tmp_path, {})
 
 
 def test_query_gpus_returns_empty_without_nvidia_smi(monkeypatch):

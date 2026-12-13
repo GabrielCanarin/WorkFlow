@@ -300,3 +300,15 @@ def test_extract_file_missing_member_raises(tmp_path):
 
     with pytest.raises(DownloadError, match="scripts/uv"):
         extract_file(archive, "scripts/uv", tmp_path / "uv_out")
+
+
+def test_download_keeps_a_changed_final_file_until_the_new_one_is_verified(file_server, tmp_path):
+    url = file_server.base + "/missing.bin"
+    target = tmp_path / "models" / "m.bin"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"x" * len(PAYLOAD))
+
+    with pytest.raises(DownloadError):
+        download(make_file(PAYLOAD, url), tmp_path, ignore, never)
+
+    assert target.read_bytes() == b"x" * len(PAYLOAD)
