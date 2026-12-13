@@ -1,21 +1,13 @@
 from pathlib import Path, PureWindowsPath
 
-from wf_create.core.manifest import RemoteFile, Tier
+from builders import remote_file
+
+from wf_create.core.manifest import RemoteFile
 from wf_create.core.model_match import Found, candidates, extra_model_paths_yaml, model_kind
-from wf_create.core.profiles import Profile
 
 
 def wanted(file_id: str, target: str, size: int) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url="https://example.org/file",
-        size=size,
-        sha256="0" * 64,
-        license="MIT",
-        target=target,
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
-    )
+    return remote_file(file_id, target=target, size=size, sha256="0" * 64)
 
 
 def found(path: str, size: int) -> Found:

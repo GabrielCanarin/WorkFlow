@@ -1,3 +1,5 @@
+from builders import remote_file
+
 from wf_create.core.download_queue import DownloadQueue, core_ready, queued_files
 from wf_create.core.install_plan import InstallState, finish_step, reuse_file
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
@@ -7,16 +9,7 @@ HASH = "a" * 64
 
 
 def remote(file_id: str, size: int = 100, tier: Tier = Tier.CORE, profiles=frozenset(Profile)):
-    return RemoteFile(
-        id=file_id,
-        url=f"https://example.org/{file_id}",
-        size=size,
-        sha256=HASH,
-        license="MIT",
-        target=f"ComfyUI/models/vae/{file_id}.bin",
-        profiles=profiles,
-        tier=tier,
-    )
+    return remote_file(file_id, size=size, tier=tier, profiles=profiles)
 
 
 def make_manifest(*models: RemoteFile) -> EngineManifest:

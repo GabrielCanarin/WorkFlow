@@ -1,13 +1,12 @@
-import hashlib
 import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from builders import remote_file
 
-from wf_create.core.manifest import RemoteFile, Tier
-from wf_create.core.profiles import Profile
+from wf_create.core.manifest import RemoteFile
 from wf_create.runtime import discover
 from wf_create.runtime.discover import known_roots, scan, still_valid
 from wf_create.runtime.fetch import DownloadCancelled
@@ -16,15 +15,8 @@ DATA = b"model-weights" * 100
 
 
 def wanted(file_id: str = "vae", name: str = "vae.safetensors", data: bytes = DATA) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url="https://example.org/file",
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        license="MIT",
-        target=f"ComfyUI/models/vae/{name}",
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
+    return remote_file(
+        file_id, data, url="https://example.org/file", target=f"ComfyUI/models/vae/{name}"
     )
 
 

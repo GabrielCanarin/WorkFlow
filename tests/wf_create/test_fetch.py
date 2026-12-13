@@ -5,9 +5,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from builders import remote_file
 
-from wf_create.core.manifest import RemoteFile, Tier
-from wf_create.core.profiles import Profile
+from wf_create.core.manifest import RemoteFile
 from wf_create.runtime.fetch import (
     DownloadCancelled,
     DownloadError,
@@ -22,16 +22,7 @@ PAYLOAD = bytes(range(256)) * 12288
 def make_file(
     data: bytes, url: str, target: str = "models/m.bin", hashed: bool = True
 ) -> RemoteFile:
-    return RemoteFile(
-        id="m",
-        url=url,
-        size=len(data) if hashed else 0,
-        sha256=hashlib.sha256(data).hexdigest() if hashed else "",
-        license="MIT",
-        target=target,
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
-    )
+    return remote_file("m", data, url=url, target=target, pinned=hashed)
 
 
 def never() -> bool:

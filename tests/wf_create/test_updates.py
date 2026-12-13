@@ -1,4 +1,3 @@
-import hashlib
 import json
 import threading
 import time
@@ -6,10 +5,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from builders import remote_file
 
 from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import InstallState, dump_state, load_state, record_download
-from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
+from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile
 from wf_create.core.profiles import Profile
 from wf_create.core.updates import (
     UpdatePlan,
@@ -29,16 +29,7 @@ NEW = "2" * 64
 
 
 def model(file_id: str, sha256: str = NEW, target: str | None = None, **fields) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url=f"https://example.org/{file_id}",
-        size=100,
-        sha256=sha256,
-        license="MIT",
-        target=target or f"ComfyUI/models/vae/{file_id}.bin",
-        profiles=fields.get("profiles", frozenset(Profile)),
-        tier=Tier.CORE,
-    )
+    return remote_file(file_id, sha256=sha256, target=target, **fields)
 
 
 def manifest_of(*models: RemoteFile, python: str = "3.13", torch: str = "torch==2.11.0"):
@@ -216,16 +207,7 @@ def created():
 
 
 def served(file_server, name: str, data: bytes, target: str | None = None) -> RemoteFile:
-    return RemoteFile(
-        id=name,
-        url=file_server.add(f"/{name}.bin", data),
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        license="MIT",
-        target=target or f"ComfyUI/models/vae/{name}.bin",
-        profiles=frozenset(Profile),
-        tier=Tier.CORE,
-    )
+    return remote_file(name, data, url=file_server.add(f"/{name}.bin", data), target=target)
 
 
 def make(created, paths, plan, idle=lambda: True, fetch=download) -> BackgroundDownloads:

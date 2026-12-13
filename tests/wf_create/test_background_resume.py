@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import bpy
 import pytest
+from builders import remote_file
 
 import wf_create
 from wf_create import state
@@ -20,16 +21,7 @@ ENGINE_STEPS = frozenset(
 
 
 def remote(file_id: str, tier: Tier = Tier.CORE) -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url=f"https://example.org/{file_id}",
-        size=2 * 1024**3,
-        sha256=HASH,
-        license="MIT",
-        target=f"ComfyUI/models/vae/{file_id}.bin",
-        profiles=frozenset(Profile),
-        tier=tier,
-    )
+    return remote_file(file_id, size=2 * 1024**3, tier=tier)
 
 
 MANIFEST = EngineManifest(

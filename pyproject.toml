@@ -18,7 +18,7 @@ package = false
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
-pythonpath = ["addons"]
+pythonpath = ["addons", "tests/wf_create"]
 addopts = ["--strict-markers", "--import-mode=importlib"]
 markers = [
   "blender: needs the bpy module and a clean Blender session",

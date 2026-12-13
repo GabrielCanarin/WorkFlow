@@ -1,15 +1,14 @@
-import hashlib
 import threading
 import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from builders import extra_file
 
 from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import InstallState, reuse_file
-from wf_create.core.manifest import RemoteFile, Tier
-from wf_create.core.profiles import Profile
+from wf_create.core.manifest import RemoteFile
 from wf_create.runtime.background import BackgroundDownloads
 from wf_create.runtime.fetch import DownloadCancelled, download
 from wf_create.runtime.install_state import read_state, update_state
@@ -17,17 +16,7 @@ from wf_create.runtime.install_state import read_state, update_state
 THREAD_NAME = "wf_create-background-downloads"
 
 
-def remote(file_id: str, data: bytes, url: str = "") -> RemoteFile:
-    return RemoteFile(
-        id=file_id,
-        url=url,
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        license="MIT",
-        target=f"ComfyUI/models/vae/{file_id}.bin",
-        profiles=frozenset(Profile),
-        tier=Tier.EXTRA,
-    )
+remote = extra_file
 
 
 @pytest.fixture
@@ -53,7 +42,7 @@ def make(created, files, paths, fetch=download) -> BackgroundDownloads:
 
 
 def serve(file_server, name: str, data: bytes) -> RemoteFile:
-    return remote(name, data, file_server.add(f"/{name}.bin", data))
+    return remote(name, data, url=file_server.add(f"/{name}.bin", data))
 
 
 def wait_idle(queue: BackgroundDownloads, timeout: float = 10.0) -> None:
@@ -221,7 +210,7 @@ def test_background_downloads_start_again_after_stop_continues_the_queue(created
 
 
 def test_background_downloads_report_a_failed_download_and_stop(created, paths, file_server):
-    missing = remote("a", b"alpha" * 10, file_server.base + "/missing.bin")
+    missing = remote("a", b"alpha" * 10, url=file_server.base + "/missing.bin")
     later = serve(file_server, "b", b"bravo" * 10)
     queue = make(created, [missing, later], paths)
 
