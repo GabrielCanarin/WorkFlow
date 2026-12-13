@@ -1,7 +1,7 @@
 import importlib
 import os
 import stat
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import bpy
 import pytest
@@ -12,7 +12,7 @@ from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import InstallState, dump_state
 from wf_create.operators.remove_engine import WF_CREATE_OT_remove_engine
 from wf_create.runtime.background import QueueState
-from wf_create.runtime.removal import RemovalReport, remove_engine, summary
+from wf_create.runtime.removal import RemovalReport, extended_path, remove_engine, summary
 
 OWNED = "ComfyUI/models/vae/owned.bin"
 STRANGER = "ComfyUI/models/vae/stranger.bin"
@@ -429,3 +429,10 @@ def test_remove_engine_refuses_while_the_downloads_are_still_stopping(registered
 
     assert (registered.root / "venv").exists()
     assert state.background is not None
+
+
+def test_windows_removal_uses_extended_length_paths():
+    long = extended_path(PureWindowsPath(r"C:\Users\me\AppData\Local\WorkFlow\Engine"))
+
+    assert str(long) == "\\\\?\\C:\\Users\\me\\AppData\\Local\\WorkFlow\\Engine"
+    assert extended_path(long) == long
