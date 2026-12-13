@@ -2,7 +2,8 @@ import bpy
 import pytest
 from blend_builders import save_image
 
-from wf_create.services.subject import has_transparency
+from wf_create.services import transparency
+from wf_create.services.transparency import has_transparency
 
 pytestmark = pytest.mark.blender
 
@@ -25,3 +26,13 @@ def test_has_transparency_reads_the_alpha_of_the_file(scene, tmp_path, backgroun
 
     assert transparent is expected
     assert not bpy.data.images
+
+
+@pytest.mark.parametrize("name", ["photo.jpg", "photo.png"])
+def test_has_transparency_never_loads_an_image_whose_header_rules_alpha_out(
+    scene, tmp_path, monkeypatch, name
+):
+    path = save_image(tmp_path / name, 8, 8)
+    monkeypatch.setattr(transparency, "bpy", None)
+
+    assert has_transparency(path) is False

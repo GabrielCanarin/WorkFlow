@@ -26,7 +26,7 @@ from ..services.importer import (
     discard_imported,
     place_mesh,
 )
-from ..services.subject import has_transparency
+from ..services.transparency import has_transparency
 
 
 @dataclass(frozen=True)
