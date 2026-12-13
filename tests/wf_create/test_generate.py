@@ -290,6 +290,53 @@ def test_generate_measures_a_rotated_and_scaled_reference_along_its_image_height
     assert version.dimensions.z == pytest.approx(1.8)
 
 
+def queued_classes(fake_comfy) -> set[str]:
+    return {node["class_type"] for node in fake_comfy.prompts[0]["prompt"].values()}
+
+
+def test_generate_skips_background_removal_for_a_transparent_image(
+    canvas, engine, fake_comfy, tmp_path
+):
+    serve_result(fake_comfy, range(5, 15))
+    image, mesh = canvas
+    image.source = "FILE"
+    image.image_path = str(save_image(tmp_path / "cutout.png", 10, 20, range(5, 15), 0.0))
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    assert "RemoveBackground" not in queued_classes(fake_comfy)
+    assert "InvertMask" in queued_classes(fake_comfy)
+
+
+@pytest.mark.parametrize("background_alpha", [None, 1.0])
+def test_generate_removes_the_background_of_an_opaque_image(
+    canvas, engine, fake_comfy, tmp_path, background_alpha
+):
+    serve_result(fake_comfy, range(5, 15))
+    image, mesh = canvas
+    image.source = "FILE"
+    image.image_path = str(
+        save_image(tmp_path / "photo.png", 10, 20, range(5, 15), background_alpha)
+    )
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    assert "RemoveBackground" in queued_classes(fake_comfy)
+
+
+def test_generate_keeps_the_background_when_the_card_says_so(canvas, engine, fake_comfy):
+    serve_result(fake_comfy, range(5, 15))
+    image, mesh = canvas
+    image.remove_background = False
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    assert "RemoveBackground" not in queued_classes(fake_comfy)
+
+
 def test_two_generations_use_different_seeds_and_add_versions(canvas, engine, fake_comfy, tmp_path):
     serve_result(fake_comfy, range(5, 15))
     _, mesh = canvas

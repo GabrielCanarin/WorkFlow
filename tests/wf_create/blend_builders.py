@@ -5,10 +5,18 @@ from pathlib import Path
 import bpy
 
 
-def save_image(path: Path, width: int, height: int, white_rows: Iterable[int] = range(0)) -> Path:
-    # white_rows count from the top of the picture, as an image viewer shows it.
-    image = bpy.data.images.new(path.stem, width, height)
-    pixels = [0.0, 0.0, 0.0, 1.0] * (width * height)
+def save_image(
+    path: Path,
+    width: int,
+    height: int,
+    white_rows: Iterable[int] = range(0),
+    background_alpha: float | None = None,
+) -> Path:
+    # white_rows count from the top of the picture, as an image viewer shows it. A background
+    # alpha saves an RGBA file whose other pixels have that alpha; without it the file is RGB.
+    alpha = background_alpha is not None
+    image = bpy.data.images.new(path.stem, width, height, alpha=alpha)
+    pixels = [0.0, 0.0, 0.0, background_alpha if alpha else 1.0] * (width * height)
     for row in white_rows:
         bottom_up = height - 1 - row
         start = bottom_up * width * 4

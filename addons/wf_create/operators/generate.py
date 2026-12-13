@@ -27,7 +27,7 @@ from ..services.importer import (
     discard_imported,
     place_version,
 )
-from ..services.subject import subject_rows
+from ..services.subject import has_transparency, subject_rows
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,13 @@ def _source(image: bpy.types.Node) -> _Source:
     path, reference_height, typed = image_source(image)
     reference = image.reference.name if reference_height is not None else None
     return _Source(path, reference, reference_height, typed)
+
+
+def _removes_background(image: bpy.types.Node, path: Path) -> bool:
+    # A missing file is reported by the engine checks with a clearer message.
+    if not image.remove_background or not path.is_file():
+        return image.remove_background
+    return not has_transparency(path)
 
 
 def _location(scene: bpy.types.Scene, reference: str | None) -> tuple[float, float, float]:
@@ -164,7 +171,7 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             token = uuid.uuid4().hex
             request = MeshRequest(
                 image=source.path.name,
-                remove_background=image.remove_background,
+                remove_background=_removes_background(image, source.path),
                 final_faces=card.final_faces,
                 seed=random.randrange(SEED_LIMIT),
                 prefix=f"wf_create/{token}/",
