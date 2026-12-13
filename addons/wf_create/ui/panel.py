@@ -1,10 +1,11 @@
 import bpy
 
-from .. import state
+from .. import preferences, properties, state
 from ..core.install_plan import EngineStatus
 from ..core.profiles import Profile
+from ..core.requirements import Finding, Level, install_allowed
 from ..operators.cancel_install import WF_CREATE_OT_cancel_install
-from ..operators.detect_profile import WF_CREATE_OT_detect_profile
+from ..operators.check_machine import WF_CREATE_OT_check_machine
 from ..operators.install_engine import WF_CREATE_OT_install_engine
 from ..operators.start_engine import WF_CREATE_OT_start_engine
 from ..operators.stop_engine import WF_CREATE_OT_stop_engine
@@ -45,17 +46,61 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
             layout.operator(WF_CREATE_OT_start_engine.bl_idname, icon="PLAY")
         text = install_button_text(status)
         if text is not None and not running:
-            layout.operator(WF_CREATE_OT_install_engine.bl_idname, text=text, icon="IMPORT")
+            row = layout.row()
+            row.enabled = install_enabled(
+                properties.stored_findings(settings), settings.accept_below_minimum
+            )
+            row.operator(WF_CREATE_OT_install_engine.bl_idname, text=text, icon="IMPORT")
+
+    def _draw_requirements(
+        self, layout: bpy.types.UILayout, settings: bpy.types.PropertyGroup
+    ) -> None:
+        findings = properties.stored_findings(settings)
+        box = layout.box()
+        box.label(text="Requirements")
+        for finding in findings:
+            hint = "" if finding.level is Level.OK else f" (needs {finding.minimum})"
+            box.label(
+                text=f"{finding.item}: {finding.found}{hint}",
+                icon=level_icon(finding.level),
+            )
+        if needs_acceptance(findings):
+            box.prop(settings, "accept_below_minimum")
+        box.operator(WF_CREATE_OT_check_machine.bl_idname, text="Check Again", icon="FILE_REFRESH")
+
+    def _draw_folder(self, layout: bpy.types.UILayout, settings: bpy.types.PropertyGroup) -> None:
+        box = layout.box()
+        entry = preferences.addon_preferences(bpy.context)
+        if entry is not None:
+            box.prop(entry, "engine_folder")
+        for drive in settings.drives:
+            box.label(text=f"{drive.path}: {drive.free_gb:.0f} GB free", icon="DISK_DRIVE")
 
     def _draw_machine(self, layout: bpy.types.UILayout, settings: bpy.types.PropertyGroup) -> None:
         if not settings.detected:
-            layout.operator(WF_CREATE_OT_detect_profile.bl_idname, icon="FILE_REFRESH")
+            layout.operator(WF_CREATE_OT_check_machine.bl_idname, icon="FILE_REFRESH")
             return
+        self._draw_requirements(layout, settings)
+        self._draw_folder(layout, settings)
         layout.label(text=f"Profile: {settings.profile.capitalize()}", icon="PREFERENCES")
         layout.label(text=settings.profile_reason)
         layout.label(text=f"Disk space needed: about {settings.disk_needed_gb:.0f} GB")
         if not settings.gpu_found:
             layout.label(text="No NVIDIA GPU found: untested GPU", icon="ERROR")
+
+
+def level_icon(level: Level) -> str:
+    return {Level.OK: "CHECKMARK", Level.BELOW_RECOMMENDED: "INFO", Level.BELOW_MINIMUM: "ERROR"}[
+        level
+    ]
+
+
+def needs_acceptance(findings: list[Finding]) -> bool:
+    return any(finding.level is Level.BELOW_MINIMUM for finding in findings)
+
+
+def install_enabled(findings: list[Finding], accepted: bool) -> bool:
+    return bool(findings) and install_allowed(findings, accepted)
 
 
 def install_button_text(status: EngineStatus) -> str | None:

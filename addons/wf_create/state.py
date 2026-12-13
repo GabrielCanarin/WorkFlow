@@ -2,10 +2,12 @@
 import atexit
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import bpy
 
+from . import preferences
 from .core.engine_cli import EnginePaths, comfy_arguments
 from .core.install_plan import EngineStatus, engine_status, install_steps, load_state
 from .core.manifest import EngineManifest, Tier, load_manifest
@@ -32,12 +34,22 @@ def load_engine_manifest() -> EngineManifest:
     return load_manifest((Path(__file__).parent / "engine.toml").read_text(encoding="utf-8"))
 
 
-def engine_root() -> Path:
+ENGINE_SUBFOLDER = "WorkFlowEngine"
+
+
+def default_engine_root() -> Path:
     try:
         return Path(bpy.utils.extension_path_user(__package__, path="engine", create=False))
     except ValueError:
         # Loaded as a plain add-on (development, headless tests): there is no extension folder.
         return Path(bpy.utils.user_resource("CONFIG")) / "wf_create" / "engine"
+
+
+def engine_root() -> Path:
+    chosen = preferences.engine_folder(bpy.context)
+    if chosen is None:
+        return default_engine_root()
+    return chosen / ENGINE_SUBFOLDER
 
 
 def engine_paths() -> EnginePaths:
@@ -56,15 +68,26 @@ def engine_status_for(profile: Profile) -> EngineStatus:
     return engine_status(remaining, done)
 
 
+def _session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
+    def command(port: int) -> list[str]:
+        extra_models = session.extra_models if session is not None else None
+        arguments = comfy_arguments(paths, port, extra_models)
+        return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
+
+    return command
+
+
+def bind_session() -> None:
+    if session is None:
+        return
+    paths = engine_paths()
+    session.relocate(_session_command(paths), paths.comfyui, paths.log)
+
+
 def open_session() -> None:
     global session, job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
-
-    def command(port: int) -> list[str]:
-        arguments = comfy_arguments(paths, port, engine.extra_models)
-        return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
-
-    engine = session = EngineSession(command, paths.comfyui, paths.log)
+    session = EngineSession(_session_command(paths), paths.comfyui, paths.log)
     job = Job()
     atexit.register(session.stop)
     atexit.register(job.abort)

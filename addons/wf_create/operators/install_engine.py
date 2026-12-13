@@ -1,13 +1,13 @@
 import shutil
-from pathlib import Path
 
 import bpy
 
-from .. import state
+from .. import properties, state
 from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import EngineManifest, files_for
 from ..core.profiles import Profile
-from ..runtime import installer
+from ..core.requirements import Level, install_allowed
+from ..runtime import installer, machine
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
 from ..state import CORE_TIERS
@@ -25,10 +25,16 @@ def _platform() -> str:
     return state.platform_name()
 
 
-def _nearest_existing(path: Path) -> Path:
-    while not path.exists() and path.parent != path:
-        path = path.parent
-    return path
+def _check_requirements(context: bpy.types.Context) -> None:
+    settings = context.window_manager.wf_create
+    findings = properties.stored_findings(settings)
+    if install_allowed(findings, settings.accept_below_minimum):
+        return
+    below = ", ".join(f.item for f in findings if f.level is Level.BELOW_MINIMUM)
+    raise RuntimeError(
+        f'This computer is below the minimum requirements ({below}). Tick "I understand it may '
+        'not work" to install anyway. Nothing was downloaded.'
+    )
 
 
 def _check_disk(manifest: EngineManifest, profile: Profile, platform: str) -> None:
@@ -40,7 +46,7 @@ def _check_disk(manifest: EngineManifest, profile: Profile, platform: str) -> No
         if (paths.root / file.target).is_file()
     }
     needed = required_bytes(files, present)
-    free = shutil.disk_usage(_nearest_existing(paths.root)).free
+    free = shutil.disk_usage(machine.nearest_existing(paths.root)).free
     if free >= needed:
         return
     raise RuntimeError(
@@ -64,6 +70,7 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
         raise RuntimeError("Stop the engine before installing.")
 
     profile = apply_detection(context)
+    _check_requirements(context)
     manifest = state.load_engine_manifest()
     _check_disk(manifest, profile, platform)
     return manifest, profile, platform

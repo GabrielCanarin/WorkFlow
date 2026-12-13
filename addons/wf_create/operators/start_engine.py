@@ -47,6 +47,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
             self.report({"ERROR"}, _NOT_READY[status])
             return False
 
+        state.bind_session()
         paths = state.engine_paths()
         folder = preferences.extra_models_folder(context)
         try:
