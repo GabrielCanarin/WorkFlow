@@ -555,3 +555,9 @@ def test_validate_reused_keeps_untouched_files(manifest, paths, tmp_path):
 
     assert validate_reused(paths) == []
     assert "model" in read_state(paths).reused
+
+
+def test_install_records_the_profile_it_installed_for(manifest, paths):
+    run_install(manifest, paths, Recorder())
+
+    assert read_state(paths).profile == Profile.LIGHT.value

@@ -1,0 +1,66 @@
+import threading
+
+import pytest
+
+from wf_create.core.engine_cli import EnginePaths
+from wf_create.core.install_plan import InstallState, finish_step, record_download
+from wf_create.runtime.install_state import read_state, update_state
+
+
+@pytest.fixture
+def paths(tmp_path) -> EnginePaths:
+    root = tmp_path / "engine"
+    root.mkdir()
+    return EnginePaths(root)
+
+
+def test_read_state_without_a_file_is_empty(paths):
+    assert read_state(paths) == InstallState()
+
+
+def test_update_state_writes_the_changed_state_and_returns_it(paths):
+    result = update_state(paths, lambda current: finish_step(current, "uv"))
+
+    assert result.done == frozenset({"uv"})
+    assert read_state(paths) == result
+    assert not paths.state_file.with_name(paths.state_file.name + ".tmp").exists()
+
+
+def test_update_state_builds_on_what_is_already_stored(paths):
+    update_state(paths, lambda current: finish_step(current, "uv"))
+
+    update_state(paths, lambda current: record_download(current, "downloads/a"))
+
+    stored = read_state(paths)
+    assert stored.done == frozenset({"uv"})
+    assert stored.downloaded == ("downloads/a",)
+
+
+def test_update_state_from_many_threads_loses_no_update(paths):
+    names = [f"step{index}" for index in range(40)]
+    start = threading.Event()
+
+    def add(name: str) -> None:
+        start.wait()
+        update_state(paths, lambda current: finish_step(current, name))
+
+    threads = [threading.Thread(target=add, args=(name,)) for name in names]
+    for thread in threads:
+        thread.start()
+    start.set()
+    for thread in threads:
+        thread.join()
+
+    assert read_state(paths).done == frozenset(names)
+
+
+def test_update_state_leaves_the_file_untouched_when_the_change_fails(paths):
+    update_state(paths, lambda current: finish_step(current, "uv"))
+
+    def broken(current: InstallState) -> InstallState:
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        update_state(paths, broken)
+
+    assert read_state(paths).done == frozenset({"uv"})

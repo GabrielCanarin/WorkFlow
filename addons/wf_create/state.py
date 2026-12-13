@@ -8,15 +8,19 @@ from pathlib import Path
 import bpy
 
 from . import preferences
+from .core.download_queue import core_ready, queued_files
 from .core.engine_cli import EnginePaths, comfy_arguments
-from .core.install_plan import EngineStatus, engine_status, install_steps, load_state
-from .core.manifest import EngineManifest, Tier, load_manifest
+from .core.install_plan import EngineStatus, InstallState, engine_status, install_steps
+from .core.manifest import EngineManifest, ManifestError, Tier, load_manifest
 from .core.profiles import Profile
+from .runtime.background import BackgroundDownloads
 from .runtime.engine import EngineSession
+from .runtime.install_state import read_state
 from .runtime.jobs import Job
 
 session: EngineSession | None = None
 job: Job | None = None
+background: BackgroundDownloads | None = None
 
 CORE_TIERS = frozenset({Tier.CORE})
 
@@ -61,11 +65,62 @@ def engine_status_for(profile: Profile) -> EngineStatus:
     if not platform:
         return EngineStatus.NOT_INSTALLED
     paths = engine_paths()
-    done = frozenset()
-    if paths.state_file.is_file():
-        done = load_state(paths.state_file.read_text(encoding="utf-8")).done
+    done = read_state(paths).done
     remaining = install_steps(load_engine_manifest(), profile, platform, done, CORE_TIERS)
     return engine_status(remaining, done)
+
+
+def online() -> bool:
+    return bpy.app.online_access
+
+
+def background_running() -> bool:
+    return background is not None and background.snapshot().running
+
+
+def stop_background() -> None:
+    if background is not None:
+        background.stop()
+
+
+def _stored_profile(stored: InstallState) -> Profile | None:
+    try:
+        return Profile(stored.profile)
+    except ValueError:
+        return None
+
+
+def prepare_background() -> bool:
+    global background  # noqa: PLW0603 - the live object of ADR 0007
+    if background_running():
+        return True
+
+    background = None
+    paths = engine_paths()
+    try:
+        stored = read_state(paths)
+        profile = _stored_profile(stored)
+        manifest = load_engine_manifest()
+    except (ManifestError, OSError, ValueError):
+        return False
+    if profile is None or not core_ready(manifest, profile, stored.done):
+        return False
+
+    files = queued_files(manifest, profile, stored.done)
+    if not files:
+        return False
+    background = BackgroundDownloads(files, paths)
+    return True
+
+
+def start_background() -> bool:
+    return prepare_background() and background.start()
+
+
+def resume_background() -> bool:
+    if not prepare_background() or not online():
+        return False
+    return background.start()
 
 
 def _session_command(paths: EnginePaths) -> Callable[[int], list[str]]:
@@ -91,10 +146,14 @@ def open_session() -> None:
     job = Job()
     atexit.register(session.stop)
     atexit.register(job.abort)
+    atexit.register(stop_background)
 
 
 def close_session() -> None:
-    global session, job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, background  # noqa: PLW0603 - the live objects of ADR 0007  # noqa: PLW0603 - the live object of ADR 0007
+    stop_background()
+    background = None
+    atexit.unregister(stop_background)
     if job is not None:
         job.abort()
         job.join(2.0)

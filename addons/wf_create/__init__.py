@@ -7,6 +7,7 @@ def register() -> None:
     for module in _modules:
         module.register()
     state.open_session()
+    state.resume_background()
 
 
 def unregister() -> None:

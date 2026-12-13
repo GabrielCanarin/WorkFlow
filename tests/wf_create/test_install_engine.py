@@ -8,10 +8,12 @@ import pytest
 import wf_create
 from wf_create import preferences, state
 from wf_create.core.install_plan import ENGINE_HEADROOM_BYTES
+from wf_create.core.manifest import Tier
 from wf_create.core.profiles import Gpu, Profile
 from wf_create.core.requirements import Machine
 from wf_create.operators import install_engine
-from wf_create.runtime import machine
+from wf_create.runtime import discover, installer, machine
+from wf_create.runtime.background import QueueState
 
 Usage = namedtuple("Usage", "total used free")
 
@@ -188,3 +190,63 @@ def test_the_default_folder_is_used_when_no_folder_is_chosen(monkeypatch, tmp_pa
     monkeypatch.setattr(state, "default_engine_root", lambda: tmp_path / "default")
 
     assert state.engine_root() == tmp_path / "default"
+
+
+class RunningBackground:
+    def snapshot(self):
+        return QueueState(running=True)
+
+    def stop(self) -> None:
+        return None
+
+
+def test_install_engine_refuses_to_run_while_background_downloads_run(registered, monkeypatch):
+    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "background", RunningBackground())
+
+    assert not install_engine.WF_CREATE_OT_install_engine.poll(bpy.context)
+    with pytest.raises(RuntimeError, match="Stop the background downloads before installing"):
+        install_engine._preflight(bpy.context)
+
+
+def fake_install(monkeypatch, calls, fail=False):
+    manifest = state.load_engine_manifest()
+    monkeypatch.setattr(
+        install_engine,
+        "_preflight",
+        lambda context: (manifest, Profile.LIGHT, "linux-x86_64"),
+    )
+    monkeypatch.setattr(discover, "machine_roots", lambda extra: [])
+
+    def install(*arguments):
+        calls.append(arguments[7])
+        if fail:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(installer, "install", install)
+    monkeypatch.setattr(state, "start_background", lambda: calls.append("background") or True)
+
+
+def test_install_engine_installs_the_core_tier_then_starts_the_background_queue(
+    registered, monkeypatch
+):
+    calls = []
+    fake_install(monkeypatch, calls)
+
+    bpy.ops.wf_create.install_engine()
+    state.job.join(5)
+
+    assert calls == [frozenset({Tier.CORE}), "background"]
+
+
+def test_install_engine_does_not_start_the_background_queue_when_the_install_fails(
+    registered, monkeypatch
+):
+    calls = []
+    fake_install(monkeypatch, calls, fail=True)
+
+    bpy.ops.wf_create.install_engine()
+    state.job.join(5)
+
+    assert calls == [frozenset({Tier.CORE})]
+    assert state.job.snapshot().error == "boom"

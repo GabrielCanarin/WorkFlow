@@ -1,5 +1,6 @@
 import bpy
 
+from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_stop_downloads
 from .cancel_install import WF_CREATE_OT_cancel_install
 from .check_machine import WF_CREATE_OT_check_machine
 from .detect_profile import WF_CREATE_OT_detect_profile
@@ -13,6 +14,8 @@ classes = (
     WF_CREATE_OT_detect_profile,
     WF_CREATE_OT_install_engine,
     WF_CREATE_OT_cancel_install,
+    WF_CREATE_OT_stop_downloads,
+    WF_CREATE_OT_resume_downloads,
     WF_CREATE_OT_start_engine,
     WF_CREATE_OT_stop_engine,
     WF_CREATE_OT_add_model_folder,
