@@ -1,8 +1,13 @@
+from pathlib import Path
+
 import bpy
 
-from .. import preferences, state
-from ..core.engine_cli import extra_model_paths_yaml
+from .. import state
+from ..core.engine_cli import EnginePaths
 from ..core.install_plan import EngineStatus
+from ..core.manifest import EngineManifest
+from ..core.model_match import extra_model_paths_yaml
+from ..runtime import installer
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
 from .detect_profile import apply_detection
@@ -38,25 +43,38 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
         return self.begin_modal(context)
 
     def _start(self, context: bpy.types.Context) -> bool:
+        paths = state.engine_paths()
         try:
+            dropped = installer.validate_reused(paths)
             status = state.engine_status_for(apply_detection(context))
+            manifest = state.load_engine_manifest()
         except (ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return False
+        if dropped:
+            names = ", ".join(dropped)
+            if status is not EngineStatus.INSTALLED:
+                self.report(
+                    {"ERROR"},
+                    f"Model files you already had are gone or changed ({names}). "
+                    "Run Resume Install to download them.",
+                )
+                return False
+            self.report(
+                {"INFO"},
+                f"Model files you already had are gone or changed ({names}); "
+                "they will be downloaded on the next install.",
+            )
         if status is not EngineStatus.INSTALLED:
             self.report({"ERROR"}, _NOT_READY[status])
             return False
 
         state.bind_session()
-        paths = state.engine_paths()
-        folder = preferences.extra_models_folder(context)
         try:
-            if folder is not None:
-                paths.extra_paths_file.write_text(extra_model_paths_yaml(folder), encoding="utf-8")
+            state.session.extra_models = _write_extra_models(paths, manifest)
         except OSError as error:
             self.report({"ERROR"}, f"Could not write the model folder list: {error}")
             return False
-        state.session.extra_models = paths.extra_paths_file if folder is not None else None
 
         session = state.session
 
@@ -68,3 +86,13 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
             self.report({"ERROR"}, "Another engine task is already running.")
             return False
         return True
+
+
+def _write_extra_models(paths: EnginePaths, manifest: EngineManifest) -> Path | None:
+    reused = {key: Path(value) for key, value in installer.read_state(paths).reused.items()}
+    text = extra_model_paths_yaml(reused, {model.id: model.target for model in manifest.models})
+    if not text:
+        paths.extra_paths_file.unlink(missing_ok=True)
+        return None
+    paths.extra_paths_file.write_text(text, encoding="utf-8")
+    return paths.extra_paths_file

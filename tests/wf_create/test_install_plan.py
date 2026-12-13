@@ -3,11 +3,16 @@ import json
 from wf_create.core.install_plan import (
     ENGINE_HEADROOM_BYTES,
     EngineStatus,
+    InstallState,
+    drop_reused,
     dump_state,
     engine_status,
+    finish_step,
     install_steps,
     load_state,
+    record_download,
     required_bytes,
+    reuse_file,
 )
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
@@ -90,22 +95,69 @@ def test_install_steps_have_labels_and_positive_weights():
 
 
 def test_state_round_trips_through_json():
-    done = frozenset({"uv", "model:light_model"})
+    state = InstallState(
+        frozenset({"uv", "model:light_model"}),
+        {"light_model": "/data/light.safetensors"},
+        ("ComfyUI/models/vae/other.safetensors",),
+    )
 
-    text = dump_state(done)
+    text = dump_state(state)
 
-    assert json.loads(text)["version"] == 1
-    assert load_state(text) == done
+    assert json.loads(text)["version"] == 2
+    assert load_state(text) == state
+
+
+def test_load_state_of_the_first_version_keeps_its_finished_steps():
+    text = json.dumps({"version": 1, "done": ["uv", "python"]})
+
+    assert load_state(text) == InstallState(frozenset({"uv", "python"}))
 
 
 def test_load_state_of_unknown_version_starts_over():
     text = json.dumps({"version": 99, "done": ["uv"]})
 
-    assert load_state(text) == frozenset()
+    assert load_state(text) == InstallState()
 
 
 def test_load_state_of_damaged_text_starts_over():
-    assert load_state("{not json") == frozenset()
+    assert load_state("{not json") == InstallState()
+
+
+def test_load_state_with_a_malformed_reused_map_starts_over():
+    text = json.dumps({"version": 2, "done": ["uv"], "reused": ["x"], "downloaded": []})
+
+    assert load_state(text) == InstallState()
+
+
+def test_reuse_file_finishes_the_model_step_and_records_the_path():
+    state = reuse_file(InstallState(), "light_model", "/data/light.safetensors")
+
+    assert state.done == {"model:light_model"}
+    assert state.reused == {"light_model": "/data/light.safetensors"}
+    assert state.downloaded == ()
+
+
+def test_reused_model_is_not_a_remaining_step():
+    state = reuse_file(InstallState(), "light_model", "/data/light.safetensors")
+
+    steps = install_steps(MANIFEST, Profile.LIGHT, PLATFORM, state.done)
+
+    assert "model:light_model" not in [step.id for step in steps]
+
+
+def test_drop_reused_unfinishes_the_step_and_forgets_the_path():
+    state = reuse_file(finish_step(InstallState(), "uv"), "light_model", "/data/a")
+
+    dropped = drop_reused(state, frozenset({"light_model"}))
+
+    assert dropped.done == {"uv"}
+    assert dropped.reused == {}
+
+
+def test_record_download_lists_each_target_once():
+    state = record_download(InstallState(), "downloads/a")
+
+    assert record_download(state, "downloads/a").downloaded == ("downloads/a",)
 
 
 def test_install_steps_core_tier_skips_extra_models():

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import CollectionProperty, EnumProperty, StringProperty
 
 from .core.profiles import Profile
 
@@ -12,6 +12,14 @@ _OVERRIDE_ITEMS = (
         for profile in Profile
     ),
 )
+
+
+class WF_CREATE_PG_model_folder(bpy.types.PropertyGroup):
+    path: StringProperty(
+        name="Folder",
+        description="A folder with ComfyUI models the engine may read in place",
+        subtype="DIR_PATH",
+    )
 
 
 class WF_CREATE_AP_preferences(bpy.types.AddonPreferences):
@@ -29,12 +37,7 @@ class WF_CREATE_AP_preferences(bpy.types.AddonPreferences):
         subtype="DIR_PATH",
         default="",
     )
-    extra_models_folder: StringProperty(
-        name="Extra Models Folder",
-        description="A folder with ComfyUI models the engine may read in place",
-        subtype="DIR_PATH",
-        default="",
-    )
+    extra_model_folders: CollectionProperty(type=WF_CREATE_PG_model_folder)
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -42,7 +45,14 @@ class WF_CREATE_AP_preferences(bpy.types.AddonPreferences):
         layout.use_property_decorate = False
         layout.prop(self, "profile_override")
         layout.prop(self, "engine_folder")
-        layout.prop(self, "extra_models_folder")
+        box = layout.box()
+        box.label(text="Extra folders to look for models")
+        for index, folder in enumerate(self.extra_model_folders):
+            row = box.row()
+            row.prop(folder, "path", text="")
+            remove = row.operator("wf_create.remove_model_folder", text="", icon="X")
+            remove.index = index
+        box.operator("wf_create.add_model_folder", icon="ADD")
 
 
 def addon_preferences(context: bpy.types.Context) -> WF_CREATE_AP_preferences | None:
@@ -64,12 +74,16 @@ def engine_folder(context: bpy.types.Context) -> Path | None:
     return Path(bpy.path.abspath(preferences.engine_folder))
 
 
-def extra_models_folder(context: bpy.types.Context) -> Path | None:
+def extra_model_folders(context: bpy.types.Context) -> list[Path]:
     preferences = addon_preferences(context)
-    if preferences is None or not preferences.extra_models_folder:
-        return None
-    return Path(bpy.path.abspath(preferences.extra_models_folder))
+    if preferences is None:
+        return []
+    return [
+        Path(bpy.path.abspath(entry.path))
+        for entry in preferences.extra_model_folders
+        if entry.path
+    ]
 
 
-classes = (WF_CREATE_AP_preferences,)
+classes = (WF_CREATE_PG_model_folder, WF_CREATE_AP_preferences)
 register, unregister = bpy.utils.register_classes_factory(classes)
