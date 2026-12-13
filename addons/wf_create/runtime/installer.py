@@ -12,7 +12,7 @@ from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
 from .fetch import (
     Cancelled,
-    DamagedArchive,
+    DamagedArchiveError,
     DownloadCancelled,
     DownloadError,
     download,
@@ -115,7 +115,7 @@ def _run_step(step: Step, context: _Context, progress: Callable[[float], None]) 
 def _extract_download(archive: Path, destination: Path) -> None:
     try:
         extract(archive, destination)
-    except DamagedArchive:
+    except DamagedArchiveError:
         # Commit-pinned archives have no checksum, so a kept damaged copy would be reused forever.
         archive.unlink(missing_ok=True)
         raise
