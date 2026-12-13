@@ -75,7 +75,7 @@ def _removes_background(image: bpy.types.Node, path: Path) -> bool:
 
 def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> MeshPlacement:
     x, y, _ = context.scene.cursor.location
-    return MeshPlacement(path, card.height, (x, y, 0.0))
+    return MeshPlacement(path, card.target_height, (x, y, 0.0))
 
 
 def _import_mesh(

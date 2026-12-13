@@ -50,7 +50,7 @@ def test_ensure_canvas_creates_image_wired_to_mesh(canvas_file):
     assert tree.links[0].from_node == image
     assert tree.links[0].to_node == mesh
     assert image.remove_background
-    assert mesh.height == pytest.approx(1.8)
+    assert mesh.target_height == pytest.approx(1.8)
     assert mesh.final_faces == 30_000
 
 
@@ -58,9 +58,7 @@ def test_image_card_is_a_file_without_reference_or_height(canvas_file):
     image, mesh = cards_of(ensure_canvas(canvas_file))
 
     image_names = {item.identifier for item in image.bl_rna.properties if item.is_runtime}
-    [mesh_height] = [
-        item for item in mesh.bl_rna.properties if item.is_runtime and item.identifier == "height"
-    ]
+    [mesh_height] = [item for item in mesh.bl_rna.properties if item.identifier == "target_height"]
 
     assert {"image_path", "remove_background"} <= image_names
     assert not image_names & {"source", "reference", "height"}
@@ -89,7 +87,7 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     image, mesh = cards_of(tree)
     image.image_path = str(path)
     image.remove_background = False
-    mesh.height = 2.5
+    mesh.target_height = 2.5
     mesh.final_faces = 12_000
     blend = tmp_path / "canvas.blend"
 
@@ -104,7 +102,7 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     assert len(tree.links) == 1
     assert Path(image.image_path) == path
     assert not image.remove_background
-    assert mesh.height == pytest.approx(2.5)
+    assert mesh.target_height == pytest.approx(2.5)
     assert mesh.final_faces == 12_000
 
 
@@ -133,7 +131,7 @@ def test_a_card_saved_with_the_old_reference_and_height_still_opens(
 
     image, mesh = cards_of(bpy.data.node_groups[CANVAS_NAME])
     assert cards.image_source(image) == path
-    assert mesh.height == pytest.approx(1.8)
+    assert mesh.target_height == pytest.approx(1.8)
 
 
 def test_image_source_rejects_a_card_without_an_image(canvas_file):
@@ -238,7 +236,7 @@ def test_mesh_card_draws_the_height_under_the_final_faces(canvas_file, monkeypat
     mesh.draw_buttons(bpy.context, layout)
 
     props = [name for kind, name in layout.calls if kind == "prop"]
-    assert props[:2] == ["final_faces", "height"]
+    assert props[:2] == ["final_faces", "target_height"]
 
 
 class RunningJob:

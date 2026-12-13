@@ -118,7 +118,7 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         max=300_000,
         step=1_000,
     )
-    height: FloatProperty(
+    target_height: FloatProperty(
         name="Height (m)",
         description="Real height of the generated mesh, standing on the ground at the 3D cursor",
         default=1.8,
@@ -140,7 +140,7 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "final_faces")
-        layout.prop(self, "height")
+        layout.prop(self, "target_height")
         job = state.job.snapshot() if state.job is not None else None
         if state.generation_running(self.run_token):
             layout.progress(factor=job.progress, type="BAR", text=job.message)
