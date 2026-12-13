@@ -1,15 +1,16 @@
-# The Image and 3D cards of the canvas. Drawing only reads values; the operators change them.
+# The Image, 3D and Texture cards. Drawing only reads values; the operators change them.
 from pathlib import Path
 
 import bpy
 import bpy.utils.previews
-from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 
 from .. import state
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
 TREE_ID = "WF_CreateTree"
 GENERATE_ID = "wf_create.generate"
+GENERATE_TEXTURE_ID = "wf_create.generate_texture"
 CANCEL_ID = "wf_create.cancel_generation"
 LOAD_IMAGE_ID = "wf_create.load_image"
 _THUMBNAIL_SCALE = 8.0
@@ -66,6 +67,42 @@ class CanvasCard:
         return tree.bl_idname == TREE_ID
 
 
+class RunningCard(CanvasCard):
+    run_token: StringProperty(
+        name="Run token",
+        description="Names the run this card started; empty when none is running",
+        default="",
+    )
+    error: StringProperty(name="Error", description="Why the last run failed", default="")
+
+    def draw_run(self, layout: bpy.types.UILayout, generate_id: str) -> None:
+        job = state.job.snapshot() if state.job is not None else None
+        if job is not None and job.running and self.run_token and job.tag == self.run_token:
+            layout.progress(factor=job.progress, type="BAR", text=job.message)
+            _operator(
+                layout,
+                CANCEL_ID,
+                "Cancel",
+                "CANCEL",
+                tree_name=self.id_data.name,
+                node_name=self.name,
+            )
+        else:
+            column = layout.column()
+            column.scale_y = 1.4
+            column.enabled = job is None or not job.running
+            _operator(
+                column,
+                generate_id,
+                "Generate",
+                "PLAY",
+                tree_name=self.id_data.name,
+                node_name=self.name,
+            )
+        if self.error:
+            layout.label(text=self.error, icon="ERROR")
+
+
 class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeImage"
     bl_label = "Image"
@@ -105,7 +142,7 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         layout.prop(self, "remove_background")
 
 
-class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
+class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeMesh"
     bl_label = "3D"
     bl_icon = "MESH_MONKEY"
@@ -128,12 +165,6 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         subtype="DISTANCE",
         unit="LENGTH",
     )
-    run_token: StringProperty(
-        name="Run token",
-        description="Names the generation this card started; empty when none is running",
-        default="",
-    )
-    error: StringProperty(name="Error", description="Why the last run failed", default="")
 
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
@@ -142,31 +173,47 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "final_faces")
         layout.prop(self, "target_height")
-        job = state.job.snapshot() if state.job is not None else None
-        if job is not None and job.running and self.run_token and job.tag == self.run_token:
-            layout.progress(factor=job.progress, type="BAR", text=job.message)
-            _operator(
-                layout,
-                CANCEL_ID,
-                "Cancel",
-                "CANCEL",
-                tree_name=self.id_data.name,
-                node_name=self.name,
-            )
-        else:
-            column = layout.column()
-            column.scale_y = 1.4
-            column.enabled = job is None or not job.running
-            _operator(
-                column,
-                GENERATE_ID,
-                "Generate",
-                "PLAY",
-                tree_name=self.id_data.name,
-                node_name=self.name,
-            )
-        if self.error:
-            layout.label(text=self.error, icon="ERROR")
+        self.draw_run(layout, GENERATE_ID)
 
 
-classes = (WF_CreateNodeImage, WF_CreateNodeMesh)
+class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
+    bl_idname = "WF_CreateNodeTexture"
+    bl_label = "Texture"
+    bl_icon = "TEXTURE"
+    bl_width_default = 240
+
+    size: EnumProperty(
+        name="Size",
+        description="Width and height of each texture map, in pixels",
+        items=(
+            ("1024", "1K", "1024 x 1024 pixels"),
+            ("2048", "2K", "2048 x 2048 pixels"),
+            ("4096", "4K", "4096 x 4096 pixels"),
+        ),
+        default="2048",
+    )
+    map_color: BoolProperty(name="Color", description="Paint the base color", default=True)
+    map_metal: BoolProperty(name="Metal", description="Paint where it is metal", default=True)
+    map_roughness: BoolProperty(
+        name="Roughness", description="Paint how rough or shiny it is", default=True
+    )
+    map_ao: BoolProperty(
+        name="AO", description="Bake ambient occlusion from the mesh shape", default=True
+    )
+
+    def init(self, context: bpy.types.Context) -> None:
+        self.inputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
+
+    def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        layout.prop(self, "size", expand=True)
+        row = layout.row(align=True)
+        row.prop(self, "map_color", toggle=True)
+        row.prop(self, "map_metal", toggle=True)
+        row = layout.row(align=True)
+        row.prop(self, "map_roughness", toggle=True)
+        row.prop(self, "map_ao", toggle=True)
+        layout.label(text="Paints the selected mesh", icon="RESTRICT_SELECT_OFF")
+        self.draw_run(layout, GENERATE_TEXTURE_ID)
+
+
+classes = (WF_CreateNodeImage, WF_CreateNodeMesh, WF_CreateNodeTexture)

@@ -2,7 +2,7 @@ import bpy
 from bpy.props import StringProperty
 
 from .. import state
-from ..canvas.cards import CANCEL_ID, WF_CreateNodeMesh
+from ..canvas.cards import CANCEL_ID, RunningCard
 from ..canvas.tree import find_card
 
 
@@ -19,7 +19,7 @@ class WF_CREATE_OT_cancel_generation(bpy.types.Operator):
         return state.job_running()
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        card = find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodeMesh)
+        card = find_card(context.blend_data, self.tree_name, self.node_name, RunningCard)
         if card is None or not state.generation_running(card.run_token):
             self.report({"ERROR"}, "No generation is running on this card.")
             return {"CANCELLED"}
