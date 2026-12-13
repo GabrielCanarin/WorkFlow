@@ -54,6 +54,13 @@ def download(file: RemoteFile, root: Path, progress: Progress, cancelled: Cancel
 
 
 def extract(archive: Path, destination: Path) -> None:
+    try:
+        _extract(archive, destination)
+    except (zipfile.BadZipFile, tarfile.TarError, EOFError) as error:
+        raise DownloadError(f"Archive {archive} is damaged: {error}") from error
+
+
+def _extract(archive: Path, destination: Path) -> None:
     name = archive.name.lower()
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive) as opened:
@@ -149,7 +156,8 @@ def _transfer(
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             if offset and response.status != 206:
                 offset = 0
-            total = file.size or offset + int(response.headers.get("Content-Length") or 0)
+            length = response.headers.get("Content-Length")
+            total = file.size or offset + int(length or 0)
             with partial.open("ab" if offset else "wb") as output:
                 done = offset
                 while True:
@@ -161,6 +169,10 @@ def _transfer(
                     output.write(chunk)
                     done += len(chunk)
                     progress(done, total)
+            if length is not None and done - offset < int(length):
+                raise DownloadError(
+                    f"{file.id}: download ended early at {done - offset} of {length} bytes."
+                )
     except urllib.error.HTTPError as error:
         if error.code == 416:
             partial.unlink(missing_ok=True)
