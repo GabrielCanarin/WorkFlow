@@ -38,7 +38,7 @@ def export_glb(path: Path, boxes: list[tuple[float, float, float]], parent: bool
         scene.collection.objects.link(root)
     for index, center in enumerate(boxes):
         mesh = bpy.data.meshes.new(f"box {index}")
-        vertices, faces = _box(center)
+        vertices, faces = box_geometry(center)
         mesh.from_pydata(vertices, [], faces)
         box = bpy.data.objects.new(f"box {index}", mesh)
         box.parent = root
@@ -54,7 +54,7 @@ def export_glb(path: Path, boxes: list[tuple[float, float, float]], parent: bool
     return path
 
 
-def _box(center: tuple[float, float, float]) -> tuple[list, list]:
+def box_geometry(center: tuple[float, float, float]) -> tuple[list, list]:
     x, y, z = center
     vertices = [
         (x + dx, y + dy, z + dz) for dx in (-0.5, 0.5) for dy in (-0.5, 0.5) for dz in (-1.0, 1.0)
