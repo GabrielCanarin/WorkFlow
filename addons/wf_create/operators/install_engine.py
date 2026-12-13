@@ -132,7 +132,7 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
 
         paths = state.engine_paths()
 
-        run = installer.subprocess_runner(paths.log)
+        run = installer.SubprocessRunner(paths.log)
         extra = preferences.extra_model_folders(context)
 
         def work(report: Report, cancelled: Cancelled) -> None:

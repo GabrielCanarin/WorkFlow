@@ -52,7 +52,8 @@ def test_start_waits_until_engine_answers(make_session) -> None:
     port = session.start(lambda: False)
 
     assert port == session.port
-    assert session.alive()
+    assert session.running()
+    assert session.idle()
 
 
 def test_start_twice_reuses_the_running_engine(make_session) -> None:
@@ -87,7 +88,7 @@ def test_stop_kills_engine_and_its_children(make_session, tmp_path: Path) -> Non
     assert pid_gone(child)
     assert pid_gone(engine)
     assert session.port is None
-    assert not session.alive()
+    assert not session.running()
 
 
 def test_stop_twice_is_safe(make_session) -> None:

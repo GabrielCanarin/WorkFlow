@@ -19,9 +19,9 @@ from wf_create.core.updates import engine_pins
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
 from wf_create.runtime.gpu import query_gpus
 from wf_create.runtime.installer import (
+    SubprocessRunner,
     install,
     read_state,
-    subprocess_runner,
     validate_reused,
 )
 
@@ -248,7 +248,7 @@ def test_install_creates_the_log_folder(manifest, paths):
 
 def test_subprocess_runner_appends_output_to_the_log(tmp_path):
     log = tmp_path / "logs" / "engine.log"
-    run = subprocess_runner(log)
+    run = SubprocessRunner(log)
     command = [
         sys.executable,
         "-c",
@@ -266,7 +266,7 @@ def test_subprocess_runner_appends_output_to_the_log(tmp_path):
 
 def test_subprocess_runner_failure_names_the_command_and_the_log(tmp_path):
     log = tmp_path / "engine.log"
-    run = subprocess_runner(log)
+    run = SubprocessRunner(log)
     script = tmp_path / "uv.py"
     script.write_text("raise SystemExit(3)")
 
@@ -280,7 +280,7 @@ def test_subprocess_runner_strips_python_variables_from_the_environment(tmp_path
     log = tmp_path / "engine.log"
     code = "import os;print('seen', os.environ.get('PYTHONPATH'), os.environ.get('PYTHONHOME'))"
 
-    subprocess_runner(log)([sys.executable, "-c", code], tmp_path, {}, never)
+    SubprocessRunner(log)([sys.executable, "-c", code], tmp_path, {}, never)
 
     assert "seen None None" in log.read_text()
 
@@ -322,7 +322,7 @@ def wait_for_pids(marker: Path) -> list[int]:
 def test_subprocess_runner_kills_the_process_tree_when_cancelled(tmp_path):
     marker = tmp_path / "pids"
     flag = threading.Event()
-    run = subprocess_runner(tmp_path / "engine.log")
+    run = SubprocessRunner(tmp_path / "engine.log")
     errors: list[BaseException] = []
 
     def work() -> None:
@@ -344,7 +344,7 @@ def test_subprocess_runner_kills_the_process_tree_when_cancelled(tmp_path):
 
 def test_subprocess_runner_stop_kills_a_running_command(tmp_path):
     marker = tmp_path / "pids"
-    run = subprocess_runner(tmp_path / "engine.log")
+    run = SubprocessRunner(tmp_path / "engine.log")
     errors: list[BaseException] = []
 
     def work() -> None:
@@ -365,7 +365,7 @@ def test_subprocess_runner_stop_kills_a_running_command(tmp_path):
 
 
 def test_subprocess_runner_refuses_to_start_after_stop(tmp_path):
-    run = subprocess_runner(tmp_path / "engine.log")
+    run = SubprocessRunner(tmp_path / "engine.log")
     run.stop()
 
     with pytest.raises(DownloadCancelled):

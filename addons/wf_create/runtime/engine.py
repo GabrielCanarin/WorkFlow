@@ -64,17 +64,6 @@ class EngineSession:
         with self._state:
             return self._process is not None and self._process.poll() is None
 
-    def alive(self) -> bool:
-        with self._state:
-            process, port = self._process, self.port
-        if process is None or port is None or process.poll() is not None:
-            return False
-        try:
-            self._request(port, "/system_stats")
-        except (urllib.error.URLError, OSError, ValueError):
-            return False
-        return True
-
     def idle(self) -> bool:
         with self._state:
             port = self.port
