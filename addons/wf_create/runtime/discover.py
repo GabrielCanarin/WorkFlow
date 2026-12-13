@@ -39,6 +39,11 @@ def machine_roots(extra: list[Path]) -> list[Path]:
     return list(dict.fromkeys([*extra, *known]))
 
 
+def likely_present(roots: list[Path], wanted: list[RemoteFile]) -> set[str]:
+    # Name and size only: a quick estimate for the panel, the install still checks SHA-256.
+    return set(candidates(wanted, _walk(roots, wanted, lambda: False, None)))
+
+
 def scan(  # noqa: PLR0913, PLR0917 - roots, wanted, cache, cancel and the two optional hooks
     roots: list[Path],
     wanted: list[RemoteFile],
