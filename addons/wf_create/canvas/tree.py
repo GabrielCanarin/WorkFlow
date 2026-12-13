@@ -30,6 +30,15 @@ def find_card(
     return node if isinstance(node, kind) else None
 
 
+def paste_card(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
+    cards = [node for node in tree.nodes if isinstance(node, WF_CreateNodeImage)]
+    active = tree.nodes.active
+    if isinstance(active, WF_CreateNodeImage):
+        return active
+    selected = next((card for card in cards if card.select), None)
+    return selected or next(iter(cards), None)
+
+
 def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
     existing = find_canvas(blend_data)
     if existing is not None:

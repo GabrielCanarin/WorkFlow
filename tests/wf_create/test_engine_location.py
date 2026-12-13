@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from wf_create.core.engine_location import default_engine_root
+from wf_create.core.engine_location import default_engine_root, pasted_image_path
 
 HOME = Path("/home/ana")
 
@@ -35,3 +35,11 @@ def test_default_engine_root_elsewhere_falls_back_to_local_share():
     root = default_engine_root(False, {}, HOME)
 
     assert root == HOME / ".local" / "share" / "WorkFlow" / "Engine"
+
+
+def test_pasted_image_path_sits_beside_the_engine_folder():
+    engine = Path("C:/Users/Ana/AppData/Local") / "WorkFlow" / "Engine"
+
+    path = pasted_image_path(engine, "1f2e")
+
+    assert path == Path("C:/Users/Ana/AppData/Local") / "WorkFlow" / "Pasted" / "1f2e.png"

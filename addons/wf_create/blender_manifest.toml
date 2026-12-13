@@ -18,6 +18,7 @@ copyright = ["2026 Gabriel Canarin Salazar"]
 [permissions]
 files = "Install the local AI engine and save generated models"
 network = "Download the AI engine and models"
+clipboard = "Paste a copied image on the canvas"
 
 [build]
 paths_exclude_pattern = [
