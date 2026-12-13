@@ -37,6 +37,7 @@ class TextureRequest:
     size: int
     seed: int
     prefix: str
+    unwrap: bool = True
 
     def __post_init__(self) -> None:
         if not self.maps:
@@ -50,7 +51,7 @@ class TextureGraph:
     nodes: dict[str, dict]
     weights: dict[str, tuple[float, str]]
     map_nodes: dict[MapKind, str]
-    mesh_node: str
+    mesh_node: str | None
 
 
 def texture_graph(request: TextureRequest) -> TextureGraph:
@@ -61,21 +62,24 @@ def texture_graph(request: TextureRequest) -> TextureGraph:
         {"model_file": "", "viewport_state": {}, "width": VIEW_SIZE, "height": VIEW_SIZE},
     )
     mesh = builder.add("Get3DComponents", {"model_3d": [loaded, 0]})
-    unwrapped = builder.add(
-        "UnwrapMesh",
-        {
-            "mesh": [mesh, 0],
-            "segmenter": "pec",
-            "resolution": request.size,
-            "padding": request.size // 512,
-            "weld_distance": 0.0,
-        },
-        1.0,
-        "Unwrapping the mesh",
-    )
-    saved_mesh = builder.add(
-        "SaveGLB", {"mesh": [unwrapped, 0], "filename_prefix": f"{request.prefix}_mesh"}
-    )
+    unwrapped, saved_mesh = mesh, None
+    # A mesh that already has a UV keeps it, so maps made earlier still line up with it.
+    if request.unwrap:
+        unwrapped = builder.add(
+            "UnwrapMesh",
+            {
+                "mesh": [mesh, 0],
+                "segmenter": "pec",
+                "resolution": request.size,
+                "padding": request.size // 512,
+                "weld_distance": 0.0,
+            },
+            1.0,
+            "Unwrapping the mesh",
+        )
+        saved_mesh = builder.add(
+            "SaveGLB", {"mesh": [unwrapped, 0], "filename_prefix": f"{request.prefix}_mesh"}
+        )
     map_nodes: dict[MapKind, str] = {}
     if request.maps & _PAINTED:
         map_nodes |= _painted_maps(builder, request, unwrapped)
