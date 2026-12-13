@@ -31,7 +31,6 @@ class GenerationCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
 class MeshResult:
     glb: Path
     crop: Path
-    mask: Path
 
 
 def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-only knobs for tests
@@ -270,7 +269,6 @@ def _result(entry: dict, graph: Graph, output_root: Path) -> MeshResult:
     return MeshResult(
         glb=find(graph.mesh_node, ("3d", "images"), "mesh"),
         crop=find(graph.crop_node, ("images",), "crop"),
-        mask=find(graph.mask_node, ("images",), "mask"),
     )
 
 

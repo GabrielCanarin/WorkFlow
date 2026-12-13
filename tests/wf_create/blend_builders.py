@@ -61,13 +61,3 @@ def _box(center: tuple[float, float, float]) -> tuple[list, list]:
     ]
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     return vertices, faces
-
-
-def stage_one_reference(path: Path, display_size: float) -> bpy.types.Object:
-    reference = bpy.data.objects.new("REF_shark", None)
-    reference.empty_display_type = "IMAGE"
-    reference.data = bpy.data.images.load(str(path))
-    reference.empty_display_size = display_size
-    reference["wf_stage"] = "reference"
-    bpy.context.scene.collection.objects.link(reference)
-    return reference

@@ -1,4 +1,3 @@
-import math
 from pathlib import Path
 
 import bpy
@@ -9,7 +8,6 @@ from bpy.utils.previews import ImagePreviewCollection
 import wf_create
 from wf_create.canvas import cards
 from wf_create.canvas.tree import CANVAS_NAME, ensure_canvas
-from wf_create.core.scale import reference_height
 from wf_create.runtime.jobs import JobState
 
 pytestmark = pytest.mark.blender
@@ -35,16 +33,6 @@ def make_image(tmp_path):
     return make
 
 
-def stage_one_reference(path: Path, display_size: float) -> bpy.types.Object:
-    reference = bpy.data.objects.new("REF_shark", None)
-    reference.empty_display_type = "IMAGE"
-    reference.data = bpy.data.images.load(str(path))
-    reference.empty_display_size = display_size
-    reference["wf_stage"] = "reference"
-    bpy.context.scene.collection.objects.link(reference)
-    return reference
-
-
 def cards_of(tree: bpy.types.NodeTree) -> tuple[bpy.types.Node, bpy.types.Node]:
     image = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeImage")
     mesh = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
@@ -62,8 +50,21 @@ def test_ensure_canvas_creates_image_wired_to_mesh(canvas_file):
     assert tree.links[0].from_node == image
     assert tree.links[0].to_node == mesh
     assert image.remove_background
-    assert image.height == pytest.approx(1.8)
+    assert mesh.height == pytest.approx(1.8)
     assert mesh.final_faces == 30_000
+
+
+def test_image_card_is_a_file_without_reference_or_height(canvas_file):
+    image, mesh = cards_of(ensure_canvas(canvas_file))
+
+    image_names = {item.identifier for item in image.bl_rna.properties if item.is_runtime}
+    [mesh_height] = [
+        item for item in mesh.bl_rna.properties if item.is_runtime and item.identifier == "height"
+    ]
+
+    assert {"image_path", "remove_background"} <= image_names
+    assert not image_names & {"source", "reference", "height"}
+    assert mesh_height.hard_min > 0
 
 
 def test_ensure_canvas_keeps_an_existing_tree(canvas_file):
@@ -84,12 +85,11 @@ def test_ensure_canvas_keeps_an_existing_tree(canvas_file):
 
 def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     path = make_image("shark", 64, 128)
-    reference = stage_one_reference(path, 2.0)
     tree = ensure_canvas(canvas_file)
     image, mesh = cards_of(tree)
-    image.reference = reference
+    image.image_path = str(path)
     image.remove_background = False
-    image.height = 2.5
+    mesh.height = 2.5
     mesh.final_faces = 12_000
     blend = tmp_path / "canvas.blend"
 
@@ -102,91 +102,44 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     tree = bpy.data.node_groups[CANVAS_NAME]
     image, mesh = cards_of(tree)
     assert len(tree.links) == 1
-    assert image.reference.name == "REF_shark"
+    assert Path(image.image_path) == path
     assert not image.remove_background
-    assert image.height == pytest.approx(2.5)
+    assert mesh.height == pytest.approx(2.5)
     assert mesh.final_faces == 12_000
 
 
-def test_reference_poll_accepts_only_stage_one_empties(canvas_file, make_image):
-    reference = stage_one_reference(make_image("shark", 64, 64), 2.0)
-    plain = bpy.data.objects.new("Plain", None)
-    unmarked = bpy.data.objects.new("Unmarked", None)
-    unmarked.empty_display_type = "IMAGE"
-    unmarked.data = reference.data
-    mesh = bpy.data.objects.new("Mesh", bpy.data.meshes.new("Mesh"))
-    mesh["wf_stage"] = "reference"
-    no_image = bpy.data.objects.new("No image", None)
-    no_image.empty_display_type = "IMAGE"
-    no_image["wf_stage"] = "reference"
-    image, _ = cards_of(ensure_canvas(canvas_file))
-
-    accepted = [
-        obj.name
-        for obj in (reference, plain, unmarked, mesh, no_image)
-        if cards.is_reference(image, obj)
-    ]
-
-    assert accepted == ["REF_shark"]
-
-
-def test_image_source_reads_the_reference_height(canvas_file, make_image):
-    path = make_image("shark", 200, 100)
-    reference = stage_one_reference(path, 3.0)
-    reference.scale.y = 2.0
-    bpy.context.view_layer.update()
-    image, _ = cards_of(ensure_canvas(canvas_file))
-    image.reference = reference
-    image.height = 1.2
-
-    source = cards.image_source(image)
-
-    assert source == (path, pytest.approx(reference_height(3.0, 2.0, 2.0)), pytest.approx(1.2))
-    assert source[1] == pytest.approx(3.0)
-
-
-def test_image_source_measures_a_front_reference_along_its_image_height(canvas_file, make_image):
-    reference = stage_one_reference(make_image("shark", 100, 200), 1.8)
-    reference.rotation_euler = (math.pi / 2, 0.0, 0.0)
-    reference.scale = (3.0, 2.0, 5.0)
-    bpy.context.view_layer.update()
-    image, _ = cards_of(ensure_canvas(canvas_file))
-    image.reference = reference
-
-    _, height, _ = cards.image_source(image)
-
-    assert height == pytest.approx(3.6)
-
-
-def test_image_source_includes_the_scale_of_the_reference_parent(canvas_file, make_image):
-    reference = stage_one_reference(make_image("shark", 100, 200), 1.8)
-    reference.rotation_euler = (math.pi / 2, 0.0, 0.0)
-    parent = bpy.data.objects.new("rig", None)
-    bpy.context.scene.collection.objects.link(parent)
-    parent.scale = (1.0, 1.0, 1.5)
-    reference.parent = parent
-    bpy.context.view_layer.update()
-    image, _ = cards_of(ensure_canvas(canvas_file))
-    image.reference = reference
-
-    _, height, _ = cards.image_source(image)
-
-    assert height == pytest.approx(2.7)
-
-
-def test_image_source_reads_a_loaded_file_without_reference(canvas_file, make_image):
+def test_image_source_reads_the_loaded_file(canvas_file, make_image):
     path = make_image("car", 64, 64)
     image, _ = cards_of(ensure_canvas(canvas_file))
-    image.source = "FILE"
     image.image_path = str(path)
 
-    assert cards.image_source(image) == (path, None, pytest.approx(1.8))
+    assert cards.image_source(image) == path
+
+
+def test_a_card_saved_with_the_old_reference_and_height_still_opens(
+    canvas_file, tmp_path, make_image
+):
+    path = make_image("shark", 64, 64)
+    image, mesh = cards_of(ensure_canvas(canvas_file))
+    image.image_path = str(path)
+    image["source"] = 0
+    image["reference"] = bpy.data.objects.new("REF_shark", None)
+    image["height"] = 2.5
+    blend = tmp_path / "old.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend), copy=False)
+    bpy.ops.wm.read_homefile(use_empty=True)
+
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+
+    image, mesh = cards_of(bpy.data.node_groups[CANVAS_NAME])
+    assert cards.image_source(image) == path
+    assert mesh.height == pytest.approx(1.8)
 
 
 def test_image_source_rejects_a_card_without_an_image(canvas_file):
     image, _ = cards_of(ensure_canvas(canvas_file))
 
-    with pytest.raises(ValueError, match="Pick a stage 1 reference"):
+    with pytest.raises(ValueError, match="Load an image file"):
         cards.image_source(image)
 
 
@@ -200,7 +153,6 @@ def test_load_image_sets_the_file_on_the_card(canvas_file, make_image):
     )
 
     assert result == {"FINISHED"}
-    assert image.source == "FILE"
     assert Path(image.image_path) == path
 
 
@@ -213,7 +165,6 @@ def test_load_image_rejects_an_unsupported_file(canvas_file, tmp_path):
     with pytest.raises(RuntimeError, match="Unsupported image type"):
         bpy.ops.wf_create.load_image(filepath=str(text), tree_name=tree.name, node_name=image.name)
 
-    assert image.source == "REFERENCE"
     assert image.image_path == ""
 
 
@@ -279,6 +230,17 @@ def test_mesh_card_draws_generate_without_an_engine_job(canvas_file, monkeypatch
     assert ("label", mesh.error) in layout.calls
 
 
+def test_mesh_card_draws_the_height_under_the_final_faces(canvas_file, monkeypatch):
+    _, mesh = cards_of(ensure_canvas(canvas_file))
+    monkeypatch.setattr(cards.state, "job", None)
+    layout = LayoutDouble()
+
+    mesh.draw_buttons(bpy.context, layout)
+
+    props = [name for kind, name in layout.calls if kind == "prop"]
+    assert props[:2] == ["final_faces", "height"]
+
+
 class RunningJob:
     def __init__(self, tag: str | None) -> None:
         self.tag = tag
@@ -326,10 +288,10 @@ def test_mesh_card_disables_generate_while_another_job_runs(canvas_file, running
     assert not [call for call in layout.calls if call[0] == "progress"]
 
 
-def test_image_card_loads_the_thumbnail_of_its_reference(canvas_file, make_image, monkeypatch):
+def test_image_card_loads_the_thumbnail_of_its_file(canvas_file, make_image, monkeypatch):
     path = make_image("shark", 32, 32)
     image, _ = cards_of(ensure_canvas(canvas_file))
-    image.reference = stage_one_reference(path, 2.0)
+    image.image_path = str(path)
     loaded: list[str] = []
     load = ImagePreviewCollection.load
 
@@ -343,4 +305,5 @@ def test_image_card_loads_the_thumbnail_of_its_reference(canvas_file, make_image
     image.draw_buttons(bpy.context, layout)
 
     assert loaded == [str(path)]
+    assert ("prop", "image_path") in layout.calls
     assert ("prop", "height") not in layout.calls
