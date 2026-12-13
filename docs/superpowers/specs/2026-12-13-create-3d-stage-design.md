@@ -129,11 +129,13 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 1.
 
 | Topic | Decision |
 |---|---|
-| Install folder | Asked on first install. The dialog suggests the extension's user folder, lists every drive with its free space and shows how much the profile needs |
+| Install folder | Automatic, nothing to choose: `%LOCALAPPDATA%\WorkFlow\Engine` on Windows (`~/AppData/Local/WorkFlow/Engine` if the variable is missing), `$XDG_DATA_HOME/WorkFlow/Engine` or `~/.local/share/WorkFlow/Engine` elsewhere. The disk check uses the nearest existing parent of that folder |
+| Machine check | Runs once by itself after the extension loads (a one-shot timer, never inside the panel redraw) and again before every install |
+| Panel | Plain status only: Checking your computer, Not installed (Install button with the download size), Installing with progress and Cancel, Paused with Resume, Ready, background model downloads with a small Pause or Resume, Engine update available with Update, and one-line errors. Requirements show only when something is not OK. Starting and stopping the engine have no buttons; the engine starts on demand |
 | Download order | The core set (engine plus the Image, 3D and Texture models) downloads first and unlocks the stage. The rest keeps downloading in the background until done. A card wired to a model that is not there yet moves it to the front of the queue and shows what is left. Downloads resume after Blender restarts |
 | Models already on the machine | Before downloading, the extension looks in common places (ComfyUI Desktop, ComfyUI portable, `Documents/ComfyUI`) and in folders the user adds. A file matches by name and size, then SHA-256. Matches are used in place, read-only, never copied. If a used file disappears later, it is queued for download again |
 | Updates | A new extension version that changes models or nodes updates them in the background. Old files are deleted only after the new ones are downloaded and verified, and only while the engine is idle. Only files the extension downloaded are ever deleted |
-| Remove | Preferences have "Remove engine and models", with confirmation; it deletes only what the extension installed |
+| Remove | The extension preferences have "Remove engine and models", with confirmation; it deletes only what the extension installed |
 | Minimum requirements | Shown before installing. Below minimum, the install button stays locked until the user ticks "I understand it may not work" |
 | Install method | `uv` installs a private Python with PyTorch CUDA, ComfyUI and pinned custom nodes (ADR 0007) |
 
@@ -142,7 +144,7 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 1.
 | GPU | NVIDIA with 8 GB | NVIDIA with 12 GB or more |
 | NVIDIA driver | 580 or newer (CUDA 13) | latest |
 | RAM | 16 GB | 32 GB |
-| Free disk in the chosen folder | 40 GB | 100 GB |
+| Free disk where the engine is installed | 40 GB | 100 GB |
 | System | Windows 10 or 11, 64-bit | Windows 11 |
 
 Only the RTX 5070 12 GB with 32 GB RAM was measured; the minimum values are estimates until a test on an 8 GB card.

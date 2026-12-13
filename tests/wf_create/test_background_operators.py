@@ -6,7 +6,6 @@ import pytest
 import wf_create
 from wf_create import state
 from wf_create.runtime.background import QueueState
-from wf_create.ui.panel import background_text
 
 GB = 1024**3
 
@@ -92,21 +91,3 @@ def test_resume_downloads_is_unavailable_while_a_job_runs(registered, monkeypatc
     state.job.join(5)
 
     assert not available
-
-
-def test_background_text_shows_the_gigabytes_left_while_downloading():
-    snapshot = QueueState(running=True, done_bytes=GB, total_bytes=4 * GB)
-
-    assert background_text(snapshot) == "Downloading in the background: 3.0 GB left"
-
-
-def test_background_text_says_paused_when_stopped_with_files_left():
-    snapshot = QueueState(running=False, done_bytes=GB, total_bytes=4 * GB)
-
-    assert background_text(snapshot) == "Background downloads paused: 3.0 GB left"
-
-
-def test_background_text_is_empty_when_everything_is_downloaded():
-    snapshot = QueueState(running=False, done_bytes=4 * GB, total_bytes=4 * GB)
-
-    assert background_text(snapshot) is None

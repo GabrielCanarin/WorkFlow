@@ -10,9 +10,9 @@ from pathlib import Path
 
 import bpy
 
-from . import preferences
 from .core.download_queue import core_ready, queued_files
 from .core.engine_cli import EnginePaths, comfy_arguments
+from .core.engine_location import default_engine_root
 from .core.install_plan import EngineStatus, InstallState, engine_status, install_steps
 from .core.manifest import EngineManifest, ManifestError, Tier, load_manifest
 from .core.profiles import Profile
@@ -54,22 +54,8 @@ def load_engine_manifest() -> EngineManifest:
     return _shipped_manifest()
 
 
-ENGINE_SUBFOLDER = "WorkFlowEngine"
-
-
-def default_engine_root() -> Path:
-    try:
-        return Path(bpy.utils.extension_path_user(__package__, path="engine", create=False))
-    except ValueError:
-        # Loaded as a plain add-on (development, headless tests): there is no extension folder.
-        return Path(bpy.utils.user_resource("CONFIG")) / "wf_create" / "engine"
-
-
 def engine_root() -> Path:
-    chosen = preferences.engine_folder(bpy.context)
-    if chosen is None or not chosen.is_absolute():
-        return default_engine_root()
-    return chosen / ENGINE_SUBFOLDER
+    return default_engine_root(os.name == "nt", os.environ, Path.home())
 
 
 def engine_paths() -> EnginePaths:

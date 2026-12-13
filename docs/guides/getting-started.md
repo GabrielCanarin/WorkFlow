@@ -32,9 +32,10 @@ All green means the environment is ready. `uv sync` downloads `bpy` (a few hundr
 `wf_create` runs a private ComfyUI engine on the user's machine (ADR 0007). It needs Windows 10 or 11 64-bit with an NVIDIA GPU (8 GB minimum, 12 GB recommended) and online access enabled in Blender.
 
 1. Build and install `dist/wf_create-<version>.zip` as above, then open the WorkFlow tab in the 3D View sidebar.
-2. Optional: in the extension preferences, pick the engine folder (the engine goes into `<folder>/WorkFlowEngine`) and add folders that already hold ComfyUI models. ComfyUI Desktop, the portable build and `Documents/ComfyUI*` are found automatically.
-3. Press Check Machine, then Install Engine. Models found on the machine are used in place and never copied or deleted. The install resumes from where it stopped if Blender closes or the user cancels.
-4. Press Start Engine. The engine binds to `127.0.0.1` and stops with Blender.
+2. Wait a moment: the panel checks the computer by itself. If something is below the requirements it lists each problem, and below the minimum you tick "I understand it may not work" to go on.
+3. Press Install AI engine. The engine goes into `%LOCALAPPDATA%\WorkFlow\Engine` (`~/.local/share/WorkFlow/Engine` on Linux); there is no folder to pick. Models found on the machine (ComfyUI Desktop, the portable build, `Documents/ComfyUI*`) are used in place and never copied or deleted. The install resumes from where it stopped if Blender closes or the user cancels (the panel then shows Paused and a Resume button). Extra models keep downloading in the background and can be paused from the panel.
+4. There is no Start button: the engine starts when a stage needs it, binds to `127.0.0.1` and stops with Blender.
+5. Optional: in the extension preferences, add folders that already hold ComfyUI models, or press Remove Engine to delete everything the extension installed (models found elsewhere and your own files are kept).
 
 On the reference machine (RTX 5070 12 GB, Windows 11), with every model already present in a ComfyUI Desktop install, the install took about 8 minutes and downloaded about 2.5 GB (Python, PyTorch cu130 and the ComfyUI requirements).
 
