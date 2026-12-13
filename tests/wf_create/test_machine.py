@@ -67,3 +67,17 @@ def test_nearest_existing_stops_at_the_filesystem_root(monkeypatch):
     monkeypatch.setattr(Path, "exists", never_exists)
 
     assert machine.nearest_existing(Path("/a/b")) == Path("/")
+
+
+def test_list_drives_skips_a_drive_that_cannot_be_read(monkeypatch):
+    real_usage = machine.shutil.disk_usage
+
+    def usage(path):
+        if Path(path) == Path("/"):
+            raise OSError("not ready")
+        return real_usage(path)
+
+    monkeypatch.setattr(machine, "_posix_roots", lambda: [Path("/"), Path("/tmp")])
+    monkeypatch.setattr(machine.shutil, "disk_usage", usage)
+
+    assert [root for root, _ in machine.list_drives()] == [Path("/tmp")]
