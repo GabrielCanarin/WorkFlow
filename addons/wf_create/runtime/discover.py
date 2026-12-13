@@ -62,7 +62,10 @@ def scan(  # noqa: PLR0913, PLR0917 - roots, wanted, cache, cancel and the two o
                 if progress is not None:
                     progress((base + count) / total)
 
-            digest = _digest(option, entries, cache, on_bytes, cancelled)
+            try:
+                digest = _digest(option, entries, cache, on_bytes, cancelled)
+            except OSError:
+                continue
             done += option.size
             if digest == expected[file_id]:
                 reused[file_id] = option.path
