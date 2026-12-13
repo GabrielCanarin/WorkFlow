@@ -8,6 +8,7 @@ import wf_create
 from wf_create.canvas import cards
 from wf_create.canvas.tree import CANVAS_NAME, ensure_canvas
 from wf_create.core.scale import reference_height
+from wf_create.runtime.jobs import JobState
 
 pytestmark = pytest.mark.blender
 
@@ -271,6 +272,53 @@ def test_mesh_card_draws_generate_without_an_engine_job(canvas_file, monkeypatch
 
     assert ("operator", "wf_create.generate") in layout.calls
     assert ("label", mesh.error) in layout.calls
+
+
+class RunningJob:
+    def __init__(self, tag: str | None) -> None:
+        self.tag = tag
+
+    def snapshot(self) -> JobState:
+        return JobState(running=True, progress=0.4, message="Shaping", tag=self.tag)
+
+
+@pytest.fixture
+def running_job(canvas_file):
+    # Restored before the stage unregisters, which aborts the real job.
+    real = cards.state.job
+
+    def run(tag: str | None) -> None:
+        cards.state.job = RunningJob(tag)
+
+    yield run
+    cards.state.job = real
+
+
+def test_mesh_card_draws_progress_and_cancel_for_its_own_generation(canvas_file, running_job):
+    _, mesh = cards_of(ensure_canvas(canvas_file))
+    mesh.run_token = "a" * 32
+    running_job("a" * 32)
+    layout = LayoutDouble()
+
+    mesh.draw_buttons(bpy.context, layout)
+
+    assert ("progress", "Shaping") in layout.calls
+    assert ("operator", "wf_create.cancel_generation") in layout.calls
+    assert ("operator", "wf_create.generate") not in layout.calls
+
+
+@pytest.mark.parametrize("tag", [None, "b" * 32])
+def test_mesh_card_disables_generate_while_another_job_runs(canvas_file, running_job, tag):
+    _, mesh = cards_of(ensure_canvas(canvas_file))
+    mesh.run_token = "a" * 32
+    running_job(tag)
+    layout = LayoutDouble()
+
+    mesh.draw_buttons(bpy.context, layout)
+
+    assert ("operator", "wf_create.generate") in layout.calls
+    assert not layout.enabled
+    assert not [call for call in layout.calls if call[0] == "progress"]
 
 
 def test_image_card_loads_the_thumbnail_of_its_reference(canvas_file, make_image):

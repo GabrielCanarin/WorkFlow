@@ -9,7 +9,6 @@ from engine_doubles import FakeSession, install_fake_engine
 from fake_comfy import PROMPT_ID, event
 
 from wf_create import completion, state
-from wf_create.canvas.cards import STATUS_RUNNING
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
@@ -44,7 +43,7 @@ def engine(registered, monkeypatch, fake_comfy):
     return session
 
 
-def serve_result(fake_comfy, tmp_path, mask_rows: range) -> None:
+def serve_result(fake_comfy, mask_rows: range) -> None:
     request = MeshRequest("shark.png", True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
     graph = image_to_mesh(request)
     folder = fake_comfy.output_root / "wf_create" / "run"
@@ -84,7 +83,7 @@ def test_generate_refuses_when_core_models_are_missing(canvas, registered):
         bpy.ops.wf_create.generate(node_name=mesh.name)
 
     assert not state.job_running()
-    assert mesh.status == ""
+    assert mesh.run_token == ""
 
 
 def test_generate_refuses_when_the_engine_is_not_installed(canvas):
@@ -118,7 +117,7 @@ def test_generate_refuses_a_card_without_an_image_card(canvas, engine):
     assert not state.job_running()
 
 
-def test_generate_starts_one_job_and_locks_the_button(canvas, registered, monkeypatch):
+def test_generate_starts_one_job_and_refuses_a_second(canvas, registered, monkeypatch):
     install_fake_engine(registered)
     release = threading.Event()
     monkeypatch.setattr(state, "session", FakeSession(release=release))
@@ -128,7 +127,7 @@ def test_generate_starts_one_job_and_locks_the_button(canvas, registered, monkey
     with pytest.raises(RuntimeError, match="already running"):
         bpy.ops.wf_create.generate(node_name=mesh.name)
     running = state.job_running()
-    bpy.ops.wf_create.cancel_generation()
+    bpy.ops.wf_create.cancel_generation(node_name=mesh.name)
     finish_job()
 
     assert first == {"FINISHED"}
@@ -136,42 +135,82 @@ def test_generate_starts_one_job_and_locks_the_button(canvas, registered, monkey
     assert not created_versions()
 
 
-def test_generate_marks_the_card_as_running(canvas, registered, monkeypatch):
+def test_generate_marks_the_card_with_a_run_token(canvas, registered, monkeypatch):
     install_fake_engine(registered)
     release = threading.Event()
     monkeypatch.setattr(state, "session", FakeSession(release=release))
     _, mesh = canvas
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
-    status = mesh.status
+    token = mesh.run_token
+    running = state.generation_running(token)
     state.job.cancel()
     finish_job()
 
-    assert status == STATUS_RUNNING
-    assert mesh.status == ""
+    assert re.fullmatch(r"[0-9a-f]{32}", token)
+    assert running
+    assert mesh.run_token == ""
+
+
+def test_a_generation_never_imports_into_another_file(canvas, engine, fake_comfy, monkeypatch):
+    serve_result(fake_comfy, range(5, 15))
+    release = threading.Event()
+    monkeypatch.setattr(state, "session", FakeSession(port=fake_comfy.port, release=release))
+    _, mesh = canvas
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+
+    bpy.ops.wm.read_homefile(use_empty=True)
+    other = next(
+        node for node in ensure_canvas(bpy.data).nodes if node.bl_idname == "WF_CreateNodeMesh"
+    )
+    release.set()
+    finish_job()
+
+    assert state.job.snapshot().outcome is Outcome.DONE
+    assert not created_versions()
+    assert len(other.versions) == 0
+
+
+def test_cancel_generation_leaves_a_job_that_is_not_the_cards_generation(canvas):
+    _, mesh = canvas
+    mesh.run_token = "0" * 32
+    release = threading.Event()
+    seen: list[bool] = []
+
+    def install(report, cancelled) -> None:
+        release.wait(5)
+        seen.append(cancelled())
+
+    state.job.start(install)
+    with pytest.raises(RuntimeError, match="No generation"):
+        bpy.ops.wf_create.cancel_generation(node_name=mesh.name)
+    release.set()
+    state.job.join(5)
+
+    assert seen == [False]
 
 
 def test_cancel_interrupts_and_imports_nothing(canvas, engine, fake_comfy, tmp_path):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     fake_comfy.after_script = "wait"
     _, mesh = canvas
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
     assert fake_comfy.queued.wait(10)
-    bpy.ops.wf_create.cancel_generation()
+    bpy.ops.wf_create.cancel_generation(node_name=mesh.name)
     finish_job()
 
     assert fake_comfy.interrupts >= 1
     assert not created_versions()
     assert len(mesh.versions) == 0
-    assert (mesh.status, mesh.error) == ("", "")
+    assert (mesh.run_token, mesh.error) == ("", "")
     assert not state.job_running()
 
 
 def test_a_cancel_once_the_engine_finished_imports_nothing(
     canvas, engine, fake_comfy, monkeypatch, tmp_path
 ):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     folder = fake_comfy.output_root / "wf_create" / "run"
     result = MeshResult(
         folder / "mesh_00001_.glb", folder / "crop_00001_.png", folder / "mask_00001_.png"
@@ -192,8 +231,22 @@ def test_a_cancel_once_the_engine_finished_imports_nothing(
     assert mesh.error == ""
 
 
+def test_start_generation_returns_the_note_about_vanished_reused_models(
+    canvas, engine, fake_comfy, monkeypatch, tmp_path
+):
+    serve_result(fake_comfy, range(5, 15))
+    monkeypatch.setattr(state.installer, "validate_reused", lambda paths: ["birefnet"])
+    request = MeshRequest("shark.png", True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
+
+    run, note = state.start_generation(request, tmp_path / "shark.png", Profile.LIGHT, "a" * 32)
+    state.job.join(10)
+
+    assert "birefnet" in note
+    assert run.result is not None
+
+
 def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tmp_path):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     image, mesh = canvas
 
     result = bpy.ops.wf_create.generate(node_name=mesh.name)
@@ -209,7 +262,7 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
     assert tuple(version.location) == pytest.approx((2.0, 3.0, 0.0))
     assert version["wf_source_image"] == str(tmp_path / "shark.png")
     assert [entry.object for entry in mesh.versions] == [version]
-    assert (mesh.chosen, mesh.status, mesh.error) == (1, "", "")
+    assert (mesh.chosen, mesh.run_token, mesh.error) == (1, "", "")
     prompt = fake_comfy.prompts[0]["prompt"]
     prefixes = {
         node["inputs"]["filename_prefix"]
@@ -224,7 +277,7 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
 def test_generate_measures_a_rotated_and_scaled_reference_along_its_image_height(
     canvas, engine, fake_comfy, tmp_path
 ):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     image, mesh = canvas
     image.reference.rotation_euler = (math.pi / 2, 0.0, 0.0)
     image.reference.scale = (4.0, 2.0, 0.5)
@@ -238,7 +291,7 @@ def test_generate_measures_a_rotated_and_scaled_reference_along_its_image_height
 
 
 def test_two_generations_use_different_seeds_and_add_versions(canvas, engine, fake_comfy, tmp_path):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     _, mesh = canvas
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
@@ -258,7 +311,7 @@ def test_two_generations_use_different_seeds_and_add_versions(canvas, engine, fa
 def test_generate_without_reference_uses_the_typed_height_at_the_cursor(
     canvas, engine, fake_comfy, tmp_path
 ):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     image, mesh = canvas
     image.source = "FILE"
     image.image_path = str(tmp_path / "shark.png")
@@ -290,12 +343,12 @@ def test_generate_puts_the_engine_failure_on_the_card(canvas, engine, fake_comfy
     finish_job()
 
     assert mesh.error == OUT_OF_MEMORY
-    assert mesh.status == ""
+    assert mesh.run_token == ""
     assert not created_versions()
 
 
 def test_generate_puts_an_empty_mask_on_the_card(canvas, engine, fake_comfy, tmp_path):
-    serve_result(fake_comfy, tmp_path, range(0))
+    serve_result(fake_comfy, range(0))
     _, mesh = canvas
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
@@ -307,7 +360,7 @@ def test_generate_puts_an_empty_mask_on_the_card(canvas, engine, fake_comfy, tmp
 
 
 def test_pick_version_leaves_one_visible(canvas, engine, fake_comfy, tmp_path):
-    serve_result(fake_comfy, tmp_path, range(5, 15))
+    serve_result(fake_comfy, range(5, 15))
     _, mesh = canvas
     for _ in range(3):
         bpy.ops.wf_create.generate(node_name=mesh.name)

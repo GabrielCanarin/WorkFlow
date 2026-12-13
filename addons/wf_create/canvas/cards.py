@@ -20,7 +20,6 @@ from ..core.sources import ImageSource
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
 TREE_ID = "WF_CreateTree"
-STATUS_RUNNING = "RUNNING"
 GENERATE_ID = "wf_create.generate"
 CANCEL_ID = "wf_create.cancel_generation"
 PICK_VERSION_ID = "wf_create.pick_version"
@@ -208,7 +207,11 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         default=0,
         min=0,
     )
-    status: StringProperty(name="Status", description="What the card is doing", default="")
+    run_token: StringProperty(
+        name="Run token",
+        description="Names the generation this card started; empty when none is running",
+        default="",
+    )
     error: StringProperty(name="Error", description="Why the last run failed", default="")
 
     def init(self, context: bpy.types.Context) -> None:
@@ -218,9 +221,16 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "final_faces")
         job = state.job.snapshot() if state.job is not None else None
-        if job is not None and job.running and self.status == STATUS_RUNNING:
+        if state.generation_running(self.run_token):
             layout.progress(factor=job.progress, type="BAR", text=job.message)
-            _operator(layout, CANCEL_ID, "Cancel", "CANCEL")
+            _operator(
+                layout,
+                CANCEL_ID,
+                "Cancel",
+                "CANCEL",
+                tree_name=self.id_data.name,
+                node_name=self.name,
+            )
         else:
             column = layout.column()
             column.scale_y = 1.4
