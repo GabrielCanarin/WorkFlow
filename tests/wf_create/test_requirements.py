@@ -48,7 +48,7 @@ def test_check_returns_the_items_in_order():
         ({"release": "10"}, "System", Level.BELOW_RECOMMENDED),
         ({"release": "8.1"}, "System", Level.BELOW_MINIMUM),
         ({"is_64bit": False}, "System", Level.BELOW_MINIMUM),
-        ({"system": "Linux", "release": "6.8"}, "System", Level.BELOW_RECOMMENDED),
+        ({"system": "Linux", "release": "6.8"}, "System", Level.BELOW_MINIMUM),
     ],
 )
 def test_check_marks_each_item_against_minimum_and_recommended(change, item, expected):
