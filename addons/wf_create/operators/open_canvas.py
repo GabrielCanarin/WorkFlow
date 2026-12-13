@@ -19,16 +19,31 @@ def _window_region(area: bpy.types.Area) -> bpy.types.Region | None:
 
 def _create_workspace(context: bpy.types.Context, tree: bpy.types.NodeTree) -> bpy.types.WorkSpace:
     window = context.window
+    if _largest_viewport(window.screen) is None:
+        raise RuntimeError("the current workspace has no 3D viewport to split")
     before = set(context.blend_data.workspaces)
     with context.temp_override(window=window, workspace=window.workspace):
         bpy.ops.workspace.duplicate()
     workspace = next(item for item in context.blend_data.workspaces if item not in before)
+    try:
+        _show_canvas(context, window, workspace.screens[0], tree)
+    except RuntimeError:
+        # The copy is ours and half built; its screen goes with it.
+        context.blend_data.batch_remove(ids=[workspace, *workspace.screens])
+        raise
     workspace.name = WORKSPACE_NAME
+    return workspace
 
-    screen = workspace.screens[0]
+
+def _show_canvas(
+    context: bpy.types.Context,
+    window: bpy.types.Window,
+    screen: bpy.types.Screen,
+    tree: bpy.types.NodeTree,
+) -> None:
     viewport = _largest_viewport(screen)
     if viewport is None:
-        raise RuntimeError("the current workspace has no 3D viewport to split")
+        raise RuntimeError("the copied workspace has no 3D viewport to split")
     areas = set(screen.areas)
     with context.temp_override(window=window, screen=screen, area=viewport):
         bpy.ops.screen.area_split(direction="VERTICAL", factor=_CANVAS_FACTOR)
@@ -41,7 +56,6 @@ def _create_workspace(context: bpy.types.Context, tree: bpy.types.NodeTree) -> b
     space.tree_type = TREE_ID
     space.node_tree = tree
     space.show_region_ui = False
-    return workspace
 
 
 def frame_canvas() -> None:

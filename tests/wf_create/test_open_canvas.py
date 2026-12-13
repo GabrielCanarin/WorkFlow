@@ -2,6 +2,7 @@ import bpy
 import pytest
 
 from wf_create.canvas.tree import CANVAS_NAME, TREE_ID
+from wf_create.operators import open_canvas
 from wf_create.operators.open_canvas import WORKSPACE_NAME, frame_canvas
 
 pytestmark = pytest.mark.blender
@@ -71,3 +72,34 @@ def test_open_canvas_hides_the_canvas_sidebar(canvas_file):
 
 def test_frame_canvas_without_a_window_does_nothing(canvas_file):
     assert frame_canvas() is None
+
+
+def test_open_canvas_without_a_viewport_leaves_the_workspaces_alone(canvas_file):
+    for area in bpy.context.window.screen.areas:
+        area.type = "TEXT_EDITOR"
+    workspaces = {workspace.name for workspace in bpy.data.workspaces}
+    screens = len(bpy.data.screens)
+
+    result = bpy.ops.wf_create.open_canvas()
+
+    assert result == {"FINISHED"}
+    assert {workspace.name for workspace in bpy.data.workspaces} == workspaces
+    assert len(bpy.data.screens) == screens
+    assert len(canvas_trees()) == 1
+
+
+def test_open_canvas_removes_the_copy_when_the_canvas_cannot_be_shown(canvas_file, monkeypatch):
+    def broken(*arguments: object) -> None:
+        raise RuntimeError("the split failed")
+
+    monkeypatch.setattr(open_canvas, "_show_canvas", broken)
+    workspaces = {workspace.name for workspace in bpy.data.workspaces}
+    screens = len(bpy.data.screens)
+    active = bpy.context.window.workspace.name
+
+    result = bpy.ops.wf_create.open_canvas()
+
+    assert result == {"FINISHED"}
+    assert {workspace.name for workspace in bpy.data.workspaces} == workspaces
+    assert len(bpy.data.screens) == screens
+    assert bpy.context.window.workspace.name == active
