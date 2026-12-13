@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -149,3 +150,25 @@ def test_running_is_true_only_while_the_process_lives(make_session) -> None:
 
     session.stop()
     assert not session.running()
+
+
+def test_stop_during_start_reports_a_cancelled_start(make_session) -> None:
+    session = make_session(delay=5.0)
+    errors: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            session.start(lambda: False)
+        except EngineError as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=start)
+    worker.start()
+    deadline = time.monotonic() + 5
+    while not session.running() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    session.stop()
+    worker.join(10)
+
+    assert not worker.is_alive()
+    assert str(errors[0]) == "Engine start cancelled."

@@ -75,3 +75,49 @@ def test_job_can_start_again_after_finishing():
 
     assert job.start(lambda report, cancelled: None)
     job.join(5)
+
+
+def test_job_cancel_after_the_work_finished_does_not_mask_success():
+    job = Job()
+
+    def work(report, cancelled) -> None:
+        job.cancel()
+
+    job.start(work)
+    job.join(5)
+
+    state = job.snapshot()
+    assert state.message == "Done"
+    assert state.error is None
+
+
+def test_job_cancel_with_a_raised_error_reports_cancelled():
+    job = Job()
+
+    def work(report, cancelled) -> None:
+        job.cancel()
+        raise RuntimeError("stopped")
+
+    job.start(work)
+    job.join(5)
+
+    assert job.snapshot().message == "Cancelled"
+
+
+def test_job_abort_cancels_and_runs_the_abort_hook():
+    job = Job()
+    entered = threading.Event()
+    aborted: list[bool] = []
+
+    def work(report, cancelled) -> None:
+        entered.set()
+        while not cancelled():
+            threading.Event().wait(0.01)
+
+    job.start(work, abort=lambda: aborted.append(True))
+    entered.wait(5)
+    job.abort()
+    job.join(5)
+
+    assert aborted == [True]
+    assert not job.snapshot().running

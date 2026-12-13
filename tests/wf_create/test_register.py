@@ -32,10 +32,13 @@ def test_unregister_stops_the_engine_and_removes_the_exit_hook(monkeypatch):
 
     wf_create.register()
     session = state.session
+    job = state.job
     wf_create.unregister()
 
     assert events[0] == ("register", session.stop)
+    assert ("register", job.abort) in events
     assert ("stop", None) in events
+    assert ("unregister", job.abort) in events
     assert events[-1] == ("unregister", session.stop)
     assert state.session is None
     assert state.job is None

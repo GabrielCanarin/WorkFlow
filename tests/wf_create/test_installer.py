@@ -3,7 +3,10 @@ import io
 import json
 import os
 import sys
+import threading
+import time
 import zipfile
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -47,7 +50,9 @@ class Recorder:
         self.calls: list[tuple[list[str], Path, dict[str, str]]] = []
         self.fail_on = fail_on
 
-    def __call__(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+    def __call__(
+        self, command: list[str], cwd: Path, env: dict[str, str], cancelled: Callable[[], bool]
+    ) -> None:
         self.calls.append((command, cwd, env))
         if self.fail_on and self.fail_on in command:
             raise RuntimeError("boom")
@@ -234,8 +239,8 @@ def test_subprocess_runner_appends_output_to_the_log(tmp_path):
         "import os,sys;print('out', os.environ['WF_X']);print('err',file=sys.stderr)",
     ]
 
-    run(command, tmp_path, {"WF_X": "1"})
-    run(command, tmp_path, {"WF_X": "2"})
+    run(command, tmp_path, {"WF_X": "1"}, never)
+    run(command, tmp_path, {"WF_X": "2"}, never)
 
     text = log.read_text()
     assert text.count("out") == 2
@@ -243,11 +248,112 @@ def test_subprocess_runner_appends_output_to_the_log(tmp_path):
     assert text.count("err") == 2
 
 
-def test_subprocess_runner_raises_when_the_command_fails(tmp_path):
-    run = subprocess_runner(tmp_path / "engine.log")
+def test_subprocess_runner_failure_names_the_command_and_the_log(tmp_path):
+    log = tmp_path / "engine.log"
+    run = subprocess_runner(log)
+    script = tmp_path / "uv.py"
+    script.write_text("raise SystemExit(3)")
 
-    with pytest.raises(Exception, match="exit status 3"):
-        run([sys.executable, "-c", "raise SystemExit(3)"], tmp_path, {})
+    with pytest.raises(RuntimeError, match=r"uv pip install.*exit code 3.*engine\.log"):
+        run([sys.executable, str(script), "pip", "install", "torch"], tmp_path, {}, never)
+
+
+def test_subprocess_runner_strips_python_variables_from_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "/blender/site")
+    monkeypatch.setenv("PYTHONHOME", "/blender/home")
+    log = tmp_path / "engine.log"
+    code = "import os;print('seen', os.environ.get('PYTHONPATH'), os.environ.get('PYTHONHOME'))"
+
+    subprocess_runner(log)([sys.executable, "-c", code], tmp_path, {}, never)
+
+    assert "seen None None" in log.read_text()
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return stat != "Z"
+
+
+def wait_gone(pid: int) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if not alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+SLEEPER = (
+    "import subprocess,sys,time,os;"
+    "c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+    "open(sys.argv[1],'w').write(str(os.getpid())+' '+str(c.pid));time.sleep(60)"
+)
+
+
+def wait_for_pids(marker: Path) -> list[int]:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if marker.exists() and marker.read_text().count(" ") == 1:
+            return [int(part) for part in marker.read_text().split()]
+        time.sleep(0.05)
+    raise AssertionError("the command never started")
+
+
+def test_subprocess_runner_kills_the_process_tree_when_cancelled(tmp_path):
+    marker = tmp_path / "pids"
+    flag = threading.Event()
+    run = subprocess_runner(tmp_path / "engine.log")
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            run([sys.executable, "-c", SLEEPER, str(marker)], tmp_path, {}, flag.is_set)
+        except BaseException as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    pids = wait_for_pids(marker)
+    flag.set()
+    worker.join(10)
+
+    assert not worker.is_alive()
+    assert isinstance(errors[0], DownloadCancelled)
+    assert all(wait_gone(pid) for pid in pids)
+
+
+def test_subprocess_runner_stop_kills_a_running_command(tmp_path):
+    marker = tmp_path / "pids"
+    run = subprocess_runner(tmp_path / "engine.log")
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            run([sys.executable, "-c", SLEEPER, str(marker)], tmp_path, {}, never)
+        except BaseException as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    pids = wait_for_pids(marker)
+    run.stop()
+    worker.join(10)
+
+    assert not worker.is_alive()
+    assert isinstance(errors[0], DownloadCancelled)
+    assert all(wait_gone(pid) for pid in pids)
+
+
+def test_subprocess_runner_refuses_to_start_after_stop(tmp_path):
+    run = subprocess_runner(tmp_path / "engine.log")
+    run.stop()
+
+    with pytest.raises(DownloadCancelled):
+        run([sys.executable, "-c", "pass"], tmp_path, {}, never)
 
 
 def test_query_gpus_returns_empty_without_nvidia_smi(monkeypatch):
