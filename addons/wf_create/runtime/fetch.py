@@ -39,7 +39,6 @@ def download(file: RemoteFile, root: Path, progress: Progress, cancelled: Cancel
     if action is Action.SKIP:
         if not pinned or _sha256(target) == file.sha256:
             return target
-        target.unlink()
         action, offset = plan_download(None, _size(partial), file.size)
     if action is Action.RESTART:
         partial.unlink(missing_ok=True)
