@@ -68,3 +68,14 @@ def test_the_redraw_timer_lives_between_register_and_unregister():
 
     assert registered
     assert not bpy.app.timers.is_registered(redraw.tick)
+
+
+def test_the_tick_redraws_the_canvas_cards_while_a_job_runs(monkeypatch):
+    canvas, header = Region("WINDOW"), Region("HEADER")
+    monkeypatch.setattr(redraw, "_windows", lambda: [window(("NODE_EDITOR", [canvas, header]))])
+    monkeypatch.setattr(state, "background", None)
+    monkeypatch.setattr(state, "job_running", lambda: True)
+
+    redraw.tick()
+
+    assert (canvas.redraws, header.redraws) == (1, 0)

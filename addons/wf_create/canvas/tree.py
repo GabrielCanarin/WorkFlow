@@ -19,6 +19,17 @@ def find_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree | None:
     return next((tree for tree in blend_data.node_groups if tree.bl_idname == TREE_ID), None)
 
 
+def find_card(
+    blend_data: bpy.types.BlendData, tree_name: str, node_name: str, kind: type
+) -> bpy.types.Node | None:
+    # Buttons pass names, never datablocks: an undo may free the tree between draw and click.
+    tree = blend_data.node_groups.get(tree_name) if tree_name else find_canvas(blend_data)
+    if tree is None or tree.bl_idname != TREE_ID:
+        return None
+    node = tree.nodes.get(node_name)
+    return node if isinstance(node, kind) else None
+
+
 def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
     existing = find_canvas(blend_data)
     if existing is not None:

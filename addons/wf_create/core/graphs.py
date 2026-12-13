@@ -10,6 +10,8 @@ LONG_UPSAMPLE_ABOVE = 1024
 _RESOLUTIONS = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1536}
 _REMESH = {Profile.LIGHT: 512, Profile.STANDARD: 768, Profile.STRONG: 1024}
 _STRUCTURE_SEED_OFFSET = 14
+# Seeds stay below the signed 32-bit range once the structure offset is added.
+SEED_LIMIT = 2**31 - _STRUCTURE_SEED_OFFSET
 _SAMPLER = {"cfg": 7.5, "sampler_name": "euler", "denoise": 1.0}
 _LITERAL_TYPES: dict[str, tuple[type, ...]] = {
     "INT": (int,),

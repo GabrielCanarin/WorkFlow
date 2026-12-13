@@ -224,7 +224,14 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
             column = layout.column()
             column.scale_y = 1.4
             column.enabled = job is None or not job.running
-            _operator(column, GENERATE_ID, "Generate", "PLAY", node_name=self.name)
+            _operator(
+                column,
+                GENERATE_ID,
+                "Generate",
+                "PLAY",
+                tree_name=self.id_data.name,
+                node_name=self.name,
+            )
         if self.versions:
             row = layout.row(align=True)
             for entry in self.versions:
@@ -232,6 +239,7 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
                     PICK_VERSION_ID, text=f"v{entry.version}", depress=entry.version == self.chosen
                 )
                 if properties is not None:
+                    properties.tree_name = self.id_data.name
                     properties.node_name = self.name
                     properties.version = entry.version
         if self.error:
