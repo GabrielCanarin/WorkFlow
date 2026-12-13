@@ -57,11 +57,9 @@ def test_the_automatic_check_stores_findings_and_profile(registered, monkeypatch
     assert [finding.item for finding in findings] == ["GPU", "Driver", "RAM", "Disk", "System"]
     assert findings[2].level is Level.BELOW_RECOMMENDED
     assert settings.profile == "STRONG"
-    assert "RTX 4090" in settings.profile_reason
-    assert settings.gpu_found
 
 
-def test_the_automatic_check_without_a_gpu_picks_light_and_says_why(registered, monkeypatch):
+def test_the_automatic_check_without_a_gpu_picks_light(registered, monkeypatch):
     bare = replace(weak_machine(), gpus=())
     monkeypatch.setattr(machine, "describe_machine", lambda folder: bare)
 
@@ -69,8 +67,6 @@ def test_the_automatic_check_without_a_gpu_picks_light_and_says_why(registered, 
 
     settings = bpy.context.window_manager.wf_create
     assert settings.profile == "LIGHT"
-    assert not settings.gpu_found
-    assert "untested GPU" in settings.profile_reason
     assert properties.stored_findings(settings)[0].level is Level.BELOW_MINIMUM
 
 

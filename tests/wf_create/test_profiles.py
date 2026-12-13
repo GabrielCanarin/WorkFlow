@@ -32,30 +32,14 @@ def test_parse_nvidia_smi_ignores_blank_and_malformed_lines():
 def test_pick_profile_uses_vram_thresholds(vram_mib, expected):
     gpus = [Gpu("NVIDIA GeForce RTX", vram_mib, "581.57")]
 
-    profile, _ = pick_profile(gpus)
-
-    assert profile is expected
-
-
-def test_pick_profile_reason_names_the_gpu_and_rounded_gigabytes():
-    gpus = [Gpu("NVIDIA GeForce RTX 5070", 12227, "581.57")]
-
-    _, reason = pick_profile(gpus)
-
-    assert reason == "NVIDIA GeForce RTX 5070, 12 GB: Standard"
+    assert pick_profile(gpus) is expected
 
 
 def test_pick_profile_uses_the_largest_gpu():
     gpus = [Gpu("Small", 8192, "581.57"), Gpu("Big", 24564, "581.57")]
 
-    profile, reason = pick_profile(gpus)
-
-    assert profile is Profile.STRONG
-    assert reason.startswith("Big")
+    assert pick_profile(gpus) is Profile.STRONG
 
 
-def test_pick_profile_without_nvidia_is_light_and_says_untested():
-    profile, reason = pick_profile([])
-
-    assert profile is Profile.LIGHT
-    assert "untested" in reason
+def test_pick_profile_without_nvidia_is_light():
+    assert pick_profile([]) is Profile.LIGHT

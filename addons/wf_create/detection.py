@@ -34,16 +34,10 @@ def _download_gb(profile: Profile, context: bpy.types.Context) -> float:
 
 def apply_detection(context: bpy.types.Context) -> Profile:
     described = machine.describe_machine(state.engine_root())
-    gpus = list(described.gpus)
-    profile, reason = pick_profile(gpus)
-    override = preferences.profile_override(context)
-    if override is not None:
-        profile, reason = override, f"{reason}; forced to {override.value.capitalize()}"
+    profile = preferences.profile_override(context) or pick_profile(list(described.gpus))
 
     settings = context.window_manager.wf_create
     settings.profile = profile.value
-    settings.profile_reason = reason
-    settings.gpu_found = bool(gpus)
     properties.store_findings(settings, check(described))
     settings.download_gb = _download_gb(profile, context)
     settings.detected = True

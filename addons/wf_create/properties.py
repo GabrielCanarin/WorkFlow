@@ -29,16 +29,6 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         items=tuple((profile.value, profile.value.capitalize(), "") for profile in Profile),
         default=Profile.LIGHT.value,
     )
-    profile_reason: StringProperty(
-        name="Reason",
-        description="Why this profile was chosen",
-        default="",
-    )
-    gpu_found: BoolProperty(
-        name="NVIDIA GPU Found",
-        description="Whether nvidia-smi reported a GPU the last time it was checked",
-        default=False,
-    )
     download_gb: FloatProperty(
         name="Download Size",
         description="About how much the install downloads for this profile, in GB",
