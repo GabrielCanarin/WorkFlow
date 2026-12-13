@@ -13,6 +13,7 @@ from ..core.texture_graph import MapKind
 
 GLTF_OUTPUT_GROUP = "glTF Material Output"
 OCCLUSION_SOCKET = "Occlusion"
+OWNER_KEY = "wf_texture"
 _NON_COLOR = frozenset({MapKind.METAL, MapKind.ROUGHNESS, MapKind.AO})
 _BSDF_INPUTS = {
     MapKind.COLOR: "Base Color",
@@ -21,12 +22,11 @@ _BSDF_INPUTS = {
 }
 
 
-def export_copy(
-    obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph, scene: bpy.types.Scene
-) -> tuple[bpy.types.Object, Vector]:
-    # The copy holds the evaluated mesh in the object's own space, centred on its bounds and
-    # without materials, so the cameras of the painting graph frame it and the swap maps back.
-    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+def export_copy(obj: bpy.types.Object, scene: bpy.types.Scene) -> tuple[bpy.types.Object, Vector]:
+    # The copy holds the base mesh, before modifiers, in the object's own space, centred on its
+    # bounds and without materials: the painting cameras frame it, the swap maps back, and the
+    # modifiers still run once on the painted mesh.
+    mesh = obj.data.copy()
     if not mesh.vertices:
         bpy.data.meshes.remove(mesh)
         raise ValueError(f"{obj.name} has no geometry to paint.")
@@ -71,7 +71,7 @@ def store_maps(
         if folder is not None:
             path = folder / name
             shutil.copyfile(source, path)
-        images[kind] = _loaded(name, path, blend_path)
+        images[kind] = _loaded(_owner(object_name, kind), name, path, blend_path)
         if kind in _NON_COLOR:
             images[kind].colorspace_settings.name = "Non-Color"
     return images
@@ -107,19 +107,25 @@ def build_material(
 
 def earlier_maps(object_name: str, skip: frozenset[MapKind]) -> dict[MapKind, bpy.types.Image]:
     # Maps an earlier run made for this object, still valid while the mesh keeps its UV.
-    found = {
-        kind: bpy.data.images.get(map_file_name(object_name, kind))
-        for kind in MapKind
-        if kind not in skip
-    }
+    found = {kind: _owned_image(_owner(object_name, kind)) for kind in MapKind if kind not in skip}
     return {kind: image for kind, image in found.items() if image is not None}
 
 
-def _loaded(name: str, path: Path, blend_path: str) -> bpy.types.Image:
-    image = bpy.data.images.get(name)
+def _owner(object_name: str, kind: MapKind) -> str:
+    return f"{object_name}|{kind}"
+
+
+def _owned_image(owner: str) -> bpy.types.Image | None:
+    # Found by a key, not by name: image names are cut at 63 bytes and can clash.
+    return next((image for image in bpy.data.images if image.get(OWNER_KEY) == owner), None)
+
+
+def _loaded(owner: str, name: str, path: Path, blend_path: str) -> bpy.types.Image:
+    image = _owned_image(owner)
     if image is None:
         image = bpy.data.images.load(str(path))
         image.name = name
+        image[OWNER_KEY] = owner
     else:
         if image.packed_file is not None:
             image.unpack(method="REMOVE")

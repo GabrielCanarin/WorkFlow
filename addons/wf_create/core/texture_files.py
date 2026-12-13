@@ -1,5 +1,7 @@
 # Where a mesh's texture files go and what they are called: textures/<object>/T_<object>_<Map>.png
-# beside the .blend, following the usual engine naming.
+# beside the .blend, following the usual engine naming. A name that had to be changed to be path
+# safe gets a short hash of the real name, so two objects never share files.
+import hashlib
 import re
 from pathlib import Path
 
@@ -7,6 +9,7 @@ from .texture_graph import MapKind
 
 TEXTURE_DIRECTORY = "textures"
 _FALLBACK = "Model"
+_MAX_LENGTH = 40
 _UNSAFE = re.compile(r"[^A-Za-z0-9-]+")
 _SUFFIXES = {
     MapKind.COLOR: "BaseColor",
@@ -17,7 +20,11 @@ _SUFFIXES = {
 
 
 def safe_name(object_name: str) -> str:
-    return _UNSAFE.sub("_", object_name).strip("_") or _FALLBACK
+    safe = _UNSAFE.sub("_", object_name).strip("_")[:_MAX_LENGTH].strip("_")
+    if safe and safe == object_name:
+        return safe
+    digest = hashlib.sha1(object_name.encode("utf-8")).hexdigest()[:6]
+    return f"{safe or _FALLBACK}_{digest}"
 
 
 def map_file_name(object_name: str, kind: MapKind) -> str:
