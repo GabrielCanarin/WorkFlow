@@ -232,9 +232,8 @@ def test_shipped_engine_manifest_is_valid_and_has_standard_models():
     }
     assert {file.id for file in files} >= {"uv-windows-x86_64", "comfyui", "birefnet", "pixal3d"}
     assert all(file.license for file in files)
-    assert manifest.nodes == ()
-    assert len(manifest.models) == 12
-    assert all(m.tier is Tier.CORE and m.profiles == frozenset(Profile) for m in manifest.models)
+    assert [node.id for node in manifest.nodes] == ["ComfyUI-Hi3D"]
+    assert all(model.tier is Tier.CORE for model in manifest.models)
     assert {urlparse(f.url).hostname for f in manifest.uv.values()} == {"files.pythonhosted.org"}
 
 
@@ -284,3 +283,40 @@ def test_shipped_engine_manifest_pins_the_ultratex_models():
     assert all(model.tier is Tier.CORE for model in ultratex.values())
     assert all(model.profiles == frozenset(Profile) for model in ultratex.values())
     assert all(model.license == "FLUX Non-Commercial" for model in ultratex.values())
+
+
+REFINE_PROFILES = {
+    "hi3d_transformer_512": frozenset(Profile),
+    "hi3d_transformer_512_config": frozenset(Profile),
+    "hi3d_vae": frozenset(Profile),
+    "hi3d_vae_config": frozenset(Profile),
+    "dinov2_large": frozenset(Profile),
+    "clip_vit_large": frozenset(Profile),
+    "hi3d_transformer_1024": frozenset({Profile.STRONG}),
+    "hi3d_transformer_1024_config": frozenset({Profile.STRONG}),
+    "direct3d_1024": frozenset({Profile.STANDARD, Profile.STRONG}),
+    "direct3d_1536": frozenset({Profile.STANDARD, Profile.STRONG}),
+    "dinov3_vit_h": frozenset({Profile.STANDARD, Profile.STRONG}),
+    "judge_qwen3vl_4b": frozenset({Profile.STANDARD, Profile.STRONG}),
+}
+
+
+def test_shipped_engine_manifest_pins_the_refinement_models_per_profile():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+
+    refine = {model.id: model for model in manifest.models if model.id in REFINE_PROFILES}
+
+    assert {model_id: model.profiles for model_id, model in refine.items()} == REFINE_PROFILES
+    revisions = [model.url.split("/")[6] for model in refine.values()]
+    assert all("/resolve/" in model.url for model in refine.values())
+    assert all(len(revision) == 40 for revision in revisions)
+    assert all(model.tier is Tier.CORE for model in refine.values())
+
+
+def test_shipped_engine_manifest_installs_hi3d_with_its_requirements():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+
+    [node] = manifest.nodes
+
+    assert node.requirements
+    assert node.archive.url.endswith("/zip/dc7addcca2c15f7a792a5b4073d48176a558810d")
