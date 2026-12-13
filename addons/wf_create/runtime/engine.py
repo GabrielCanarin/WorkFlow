@@ -16,7 +16,7 @@ from .processes import clean_environment, kill_tree, process_options
 _POLL_SECONDS = 0.25
 _REQUEST_TIMEOUT_SECONDS = 5
 # Engine traffic is local; a system proxy would send it away from 127.0.0.1.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class EngineError(RuntimeError):
@@ -163,5 +163,5 @@ class EngineSession:
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body)
         if body is not None:
             request.add_header("Content-Type", "application/json")
-        with _OPENER.open(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        with LOCAL_OPENER.open(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             return response.read()

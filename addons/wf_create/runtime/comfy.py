@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import quote
 
-from .engine import _OPENER, EngineError
+from .engine import LOCAL_OPENER, EngineError
 
 UPLOAD_SUBFOLDER = "wf_create"
 _BAD_REQUEST = 400
@@ -76,7 +76,7 @@ class ComfyClient:
         if length is not None:
             request.add_header("Content-Length", str(length))
         try:
-            with _OPENER.open(request, timeout=self._timeout) as response:
+            with LOCAL_OPENER.open(request, timeout=self._timeout) as response:
                 data = response.read()
         except urllib.error.HTTPError as error:
             with error:
