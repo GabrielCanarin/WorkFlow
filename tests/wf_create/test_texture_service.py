@@ -11,6 +11,7 @@ from wf_create.services.texture import (
     GLTF_OUTPUT_GROUP,
     build_material,
     discard_copy,
+    earlier_maps,
     export_copy,
     store_maps,
     swap_mesh,
@@ -53,7 +54,7 @@ def test_export_copy_centres_the_mesh_without_materials(scene):
     obj = box(scene, "Car", (1.0, 2.0, 0.0), (3.0, 6.0, 2.0))
     obj.data.materials.append(bpy.data.materials.new("Paint"))
 
-    copy, centre = export_copy(obj, bpy.context.evaluated_depsgraph_get(), scene)
+    copy, centre = export_copy(obj, scene)
 
     corners = positions(copy.data)
     assert tuple(centre) == pytest.approx((2.0, 4.0, 1.0))
@@ -88,7 +89,7 @@ def test_store_maps_packs_images_when_the_blend_was_never_saved(scene, maps):
 
     assert set(images) == set(MapKind)
     assert all(image.packed_file is not None for image in images.values())
-    assert images[MapKind.COLOR].name == "T_Car_001_BaseColor.png"
+    assert images[MapKind.COLOR].name == "T_Car_001_9b6f08_BaseColor.png"
     assert images[MapKind.COLOR].colorspace_settings.name == "sRGB"
     assert images[MapKind.ROUGHNESS].colorspace_settings.name == "Non-Color"
 
@@ -138,3 +139,22 @@ def test_build_material_sends_ao_to_the_gltf_occlusion_not_the_shading(scene, ma
     assert group.inputs["Occlusion"].links[0].from_node.image == images[MapKind.AO]
     assert len([node for node in nodes if node.bl_idname == "ShaderNodeTexImage"]) == 4
     assert len(bpy.data.materials) == 1
+
+
+def test_export_copy_takes_the_mesh_before_its_modifiers(scene):
+    obj = box(scene, "Car", (0.0, 0.0, 0.0), (2.0, 2.0, 2.0))
+    obj.modifiers.new("Smooth", "SUBSURF")
+
+    copy, _ = export_copy(obj, scene)
+
+    assert len(copy.data.vertices) == len(obj.data.vertices)
+    discard_copy(copy)
+
+
+def test_earlier_maps_are_found_for_a_long_object_name(scene, maps):
+    name = "A very long object name that goes past the image name limit.001"
+
+    store_maps(maps, name, "")
+
+    assert set(earlier_maps(name, frozenset())) == set(MapKind)
+    assert not earlier_maps("Other", frozenset())

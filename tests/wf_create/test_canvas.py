@@ -81,6 +81,7 @@ def test_ensure_canvas_adds_a_texture_card_to_an_older_canvas_once(canvas_file):
     tree = ensure_canvas(canvas_file)
     _, mesh = cards_of(tree)
     tree.nodes.remove(texture_of(tree))
+    del tree["wf_texture_card_added"]
     mesh.location = (100.0, 50.0)
 
     ensure_canvas(canvas_file)
@@ -90,6 +91,15 @@ def test_ensure_canvas_adds_a_texture_card_to_an_older_canvas_once(canvas_file):
     assert len(tree.nodes) == 3
     assert [link.from_node for link in texture.inputs[0].links] == [mesh]
     assert tuple(texture.location) == pytest.approx((440.0, 50.0))
+
+
+def test_a_texture_card_the_user_deleted_stays_deleted(canvas_file):
+    tree = ensure_canvas(canvas_file)
+    tree.nodes.remove(texture_of(tree))
+
+    ensure_canvas(canvas_file)
+
+    assert len(tree.nodes) == 2
 
 
 def test_texture_card_defaults_make_every_map_at_2k(canvas_file):

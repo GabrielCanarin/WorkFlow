@@ -196,3 +196,61 @@ def test_a_mesh_with_a_uv_keeps_it_and_its_earlier_maps(canvas, engine, fake_com
     bsdf = material.node_tree.nodes["Principled BSDF"]
     assert bsdf.inputs["Base Color"].links[0].from_node.image.name == "T_Car_BaseColor.png"
     assert canvas.error == ""
+
+
+def test_a_shared_mesh_without_uv_is_refused(canvas, engine, target):
+    twin = bpy.data.objects.new("Twin", target.data)
+    bpy.context.scene.collection.objects.link(twin)
+
+    with pytest.raises(RuntimeError, match="single user"):
+        bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+
+    assert not state.job_running()
+
+
+def test_a_mesh_in_edit_mode_is_refused(canvas, engine, target):
+    bpy.ops.object.mode_set(mode="EDIT")
+
+    with pytest.raises(RuntimeError, match="Edit Mode"):
+        bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert not state.job_running()
+
+
+def test_a_mesh_put_in_edit_mode_during_the_run_is_left_alone(
+    canvas, fake_comfy, registered, monkeypatch, target
+):
+    install_fake_engine(registered)
+    release = threading.Event()
+    monkeypatch.setattr(state, "session", FakeSession(port=fake_comfy.port, release=release))
+    fake_comfy.output_root = state.engine_paths().output
+    fake_comfy.output_root.mkdir(parents=True, exist_ok=True)
+    serve_texture(fake_comfy)
+    mesh = target.data
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    bpy.ops.object.mode_set(mode="EDIT")
+    release.set()
+    finish_job()
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    assert "Edit Mode" in canvas.error
+    assert target.data == mesh
+    assert not bpy.data.images
+
+
+def test_a_refused_start_leaves_no_exported_mesh(canvas, registered, monkeypatch, target):
+    install_fake_engine(registered)
+    monkeypatch.setattr(state, "session", FakeSession())
+
+    def not_ready(*args):
+        raise RuntimeError("The engine is not ready.")
+
+    monkeypatch.setattr(state, "start_texture", not_ready)
+
+    with pytest.raises(RuntimeError, match="not ready"):
+        bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+
+    exports = state.engine_paths().output / "wf_create"
+    assert not exports.exists() or not any(exports.iterdir())

@@ -2,6 +2,7 @@
 # and when the job ends swap in the unwrapped mesh and build its material on the main thread.
 import functools
 import random
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ from ..canvas.cards import (
     WF_CreateNodeMesh,
     WF_CreateNodeTexture,
     image_source,
+    texture_blocked,
 )
 from ..canvas.tree import find_card
 from ..core import contract
@@ -49,23 +51,6 @@ class _Pending:
     run: state.TextureRun
 
 
-def _maps(card: bpy.types.Node) -> frozenset[MapKind]:
-    ticked = {
-        MapKind.COLOR: card.map_color,
-        MapKind.METAL: card.map_metal,
-        MapKind.ROUGHNESS: card.map_roughness,
-        MapKind.AO: card.map_ao,
-    }
-    return frozenset(kind for kind, on in ticked.items() if on)
-
-
-def _target(context: bpy.types.Context) -> bpy.types.Object:
-    obj = context.active_object
-    if obj is None or obj.type != "MESH" or not obj.select_get():
-        raise ValueError("Select the mesh to paint in the scene.")
-    return obj
-
-
 def _upstream_image(card: bpy.types.Node) -> Path:
     links = card.inputs[0].links if card.inputs else ()
     mesh = links[0].from_node if links else None
@@ -87,7 +72,7 @@ def export_mesh(
     context: bpy.types.Context, obj: bpy.types.Object, path: Path
 ) -> tuple[float, float, float]:
     # The glTF exporter exists only as an operator; it works on the selection, which is restored.
-    copy, centre = export_copy(obj, context.evaluated_depsgraph_get(), context.scene)
+    copy, centre = export_copy(obj, context.scene)
     view_layer = context.view_layer
     selected = list(context.selected_objects)
     active = view_layer.objects.active
@@ -144,13 +129,14 @@ def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending)
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
-    scene = context.blend_data.scenes.get(pending.scene) or context.scene
-    unwrapped = _unwrapped_mesh(context, result.glb, scene) if result.glb is not None else None
+    if obj.mode != "OBJECT":
+        raise RuntimeError(f"{obj.name} was in Edit Mode; leave it and generate again.")
     images = store_maps(result.maps, obj.name, context.blend_data.filepath)
-    if unwrapped is None:
+    if result.glb is None:
         images = earlier_maps(obj.name, frozenset(images)) | images
     else:
-        swap_mesh(obj, unwrapped, Vector(pending.centre))
+        scene = context.blend_data.scenes.get(pending.scene) or context.scene
+        swap_mesh(obj, _unwrapped_mesh(context, result.glb, scene), Vector(pending.centre))
     build_material(obj, images)
 
 
@@ -197,11 +183,13 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
         if card is None:
             self.report({"ERROR"}, "Pick a Texture card on the Create 3D canvas first.")
             return {"CANCELLED"}
+        mesh_file = None
         try:
-            maps = _maps(card)
-            if not maps:
-                raise ValueError("Tick at least one map to make.")
-            obj = _target(context)
+            reason = texture_blocked(context, card)
+            if reason is not None:
+                raise ValueError(reason)
+            maps = card.maps()
+            obj = context.active_object
             image = _painting_image(obj, card) if maps & _PAINTED else None
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex
@@ -218,6 +206,8 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
             centre = export_mesh(context, obj, mesh_file)
             run, note = state.start_texture(request, mesh_file, image, profile, token)
         except (RuntimeError, ValueError, OSError) as error:
+            if mesh_file is not None:
+                shutil.rmtree(mesh_file.parent, ignore_errors=True)
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 

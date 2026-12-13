@@ -46,6 +46,9 @@ def paste_card(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
     return first
 
 
+_TEXTURE_CARD_ADDED = "wf_texture_card_added"
+
+
 def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
     tree = find_canvas(blend_data)
     if tree is None:
@@ -62,7 +65,11 @@ def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
 
 
 def _ensure_texture_card(tree: bpy.types.NodeTree) -> None:
-    # Canvases saved before the Texture card existed gain one after their first 3D card.
+    # Canvases saved before the Texture card existed gain one after their first 3D card, once,
+    # so a card the user deleted stays deleted.
+    if tree.get(_TEXTURE_CARD_ADDED):
+        return
+    tree[_TEXTURE_CARD_ADDED] = True
     if any(isinstance(node, WF_CreateNodeTexture) for node in tree.nodes):
         return
     mesh = next((node for node in tree.nodes if isinstance(node, WF_CreateNodeMesh)), None)

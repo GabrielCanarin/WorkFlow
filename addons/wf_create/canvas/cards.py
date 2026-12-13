@@ -6,6 +6,7 @@ import bpy.utils.previews
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 
 from .. import state
+from ..core.texture_graph import MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
 TREE_ID = "WF_CreateTree"
@@ -75,7 +76,9 @@ class RunningCard(CanvasCard):
     )
     error: StringProperty(name="Error", description="Why the last run failed", default="")
 
-    def draw_run(self, layout: bpy.types.UILayout, generate_id: str) -> None:
+    def draw_run(
+        self, layout: bpy.types.UILayout, generate_id: str, blocked: str | None = None
+    ) -> None:
         job = state.job.snapshot() if state.job is not None else None
         if job is not None and job.running and self.run_token and job.tag == self.run_token:
             layout.progress(factor=job.progress, type="BAR", text=job.message)
@@ -90,7 +93,7 @@ class RunningCard(CanvasCard):
         else:
             column = layout.column()
             column.scale_y = 1.4
-            column.enabled = job is None or not job.running
+            column.enabled = (job is None or not job.running) and blocked is None
             _operator(
                 column,
                 generate_id,
@@ -99,6 +102,8 @@ class RunningCard(CanvasCard):
                 tree_name=self.id_data.name,
                 node_name=self.name,
             )
+        if blocked is not None:
+            layout.label(text=blocked, icon="INFO")
         if self.error:
             layout.label(text=self.error, icon="ERROR")
 
@@ -204,6 +209,15 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
 
+    def maps(self) -> frozenset[MapKind]:
+        ticked = {
+            MapKind.COLOR: self.map_color,
+            MapKind.METAL: self.map_metal,
+            MapKind.ROUGHNESS: self.map_roughness,
+            MapKind.AO: self.map_ao,
+        }
+        return frozenset(kind for kind, on in ticked.items() if on)
+
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "size", expand=True)
         row = layout.row(align=True)
@@ -213,7 +227,20 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
         row.prop(self, "map_roughness", toggle=True)
         row.prop(self, "map_ao", toggle=True)
         layout.label(text="Paints the selected mesh", icon="RESTRICT_SELECT_OFF")
-        self.draw_run(layout, GENERATE_TEXTURE_ID)
+        self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(context, self))
+
+
+def texture_blocked(context: bpy.types.Context, card: WF_CreateNodeTexture) -> str | None:
+    if not card.maps():
+        return "Tick at least one map to make."
+    obj = context.active_object
+    if obj is None or obj.type != "MESH" or not obj.select_get():
+        return "Select the mesh to paint in the scene."
+    if obj.mode != "OBJECT":
+        return "Leave Edit Mode to paint the mesh."
+    if not obj.data.uv_layers and obj.data.users > 1:
+        return "The mesh is shared with other objects; make it single user to paint it."
+    return None
 
 
 classes = (WF_CreateNodeImage, WF_CreateNodeMesh, WF_CreateNodeTexture)
