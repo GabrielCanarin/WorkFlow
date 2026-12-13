@@ -50,7 +50,7 @@ def test_place_mesh_scales_and_stands_on_the_ground(card, scene, tmp_path):
 def test_place_mesh_sets_the_contract(card, scene, tmp_path):
     generated = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
 
-    collection = bpy.data.collections["WF Create"]
+    collection = bpy.data.collections["High Poly"]
     assert generated.name == "Great White Shark"
     assert generated["wf_stage"] == "create"
     assert generated["wf_source_image"] == str(tmp_path / "great_white-shark.png")
@@ -58,6 +58,19 @@ def test_place_mesh_sets_the_contract(card, scene, tmp_path):
     assert generated["wf_card"] == card.name
     assert list(generated.users_collection) == [collection]
     assert collection.name in scene.collection.children
+
+
+def test_place_mesh_leaves_an_existing_wf_create_collection_alone(card, scene, tmp_path):
+    legacy = bpy.data.collections.new("WF Create")
+    scene.collection.children.link(legacy)
+    old_mesh = bpy.data.objects.new("Old Shark", bpy.data.meshes.new("Old Shark"))
+    legacy.objects.link(old_mesh)
+
+    generated = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
+
+    assert [item.name for item in generated.users_collection] == ["High Poly"]
+    assert list(legacy.objects) == [old_mesh]
+    assert legacy.name in scene.collection.children
 
 
 def test_place_mesh_joins_several_meshes_and_keeps_no_imported_leftovers(card, scene, tmp_path):
@@ -73,7 +86,7 @@ def test_place_mesh_joins_several_meshes_and_keeps_no_imported_leftovers(card, s
     low, high = world_bounds(generated)
     assert high[2] - low[2] == pytest.approx(0.9)
     assert high[0] - low[0] == pytest.approx(4.0 * 0.45)
-    assert list(bpy.data.collections) == [bpy.data.collections["WF Create"]]
+    assert list(bpy.data.collections) == [bpy.data.collections["High Poly"]]
 
 
 def test_a_second_mesh_leaves_the_first_one_visible_and_unchanged(card, scene, tmp_path):
@@ -88,7 +101,7 @@ def test_a_second_mesh_leaves_the_first_one_visible_and_unchanged(card, scene, t
     assert tuple(first.location) == pytest.approx((7.0, 8.0, 0.0))
     assert (first.hide_viewport, first.hide_render) == (False, False)
     assert (second.hide_viewport, second.hide_render) == (False, False)
-    assert {obj.name for obj in bpy.data.collections["WF Create"].objects} == {
+    assert {obj.name for obj in bpy.data.collections["High Poly"].objects} == {
         "My Shark",
         "Great White Shark",
     }

@@ -121,7 +121,7 @@ One canvas, in the style of a design board: the whole flow as cards linked by wi
 - Models: a manifest lists public URL, size, SHA-256 and license of every file. Downloads resume and are verified. An existing ComfyUI model folder can be read, never changed.
 - Graphs: built in code and sent through the ComfyUI API; results come back through the engine output folder.
 - Disk: about 85 GB for Standard or Strong, about 40 GB for Light, shown before downloading.
-- Contract: output in the `WF Create` collection with `wf_stage = "create"` and `wf_source_image`.
+- Contract: output in the `High Poly` collection (the high-poly source for later stages, which find it through `wf_stage`) with `wf_stage = "create"` and `wf_source_image`.
 - Tests: pytest and ruff in CI for `core/` and `runtime/`. On the GPU, a fixed set (shark, car, lantern, witch, dress) runs on the maintainer's PC on every model or graph change and produces a comparison board.
 
 ## Phase 1 decisions (engine and installer)
@@ -162,11 +162,11 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 2. Pha
 | Image card | Always an image file: the file path with a load button, its thumbnail and "Remove background" (on by default, skipped when the image already has transparency). It does not pick a stage 1 reference and has no height |
 | Scale | The 3D card's "Height (m)" is the real height of the mesh. The generated mesh is scaled to that height and stands on the ground (z = 0) at the 3D cursor location taken when Generate is pressed. The size lives only on the 3D card because later phases put Parts and Views cards between Image and 3D |
 | 3D card | Shows "Final faces" (default from Final use, PC game 30k), "Height (m)" under it (default 1.8, above 0), a Generate button (or progress with Cancel while a run is going) and the last error |
-| Generated meshes | Each Generate adds a new mesh to `WF Create` and leaves the earlier ones untouched; the user shows, hides or deletes meshes in the outliner. The add-on does not track versions. The mesh is named after the image; Blender's own `.001` suffix handles repeats |
+| Generated meshes | Each Generate adds a new mesh to the `High Poly` collection and leaves the earlier ones untouched; the user shows, hides or deletes meshes in the outliner. The add-on does not track versions. The mesh is named after the image; Blender's own `.001` suffix handles repeats |
 | Engine | Starts by itself when Generate is pressed and the engine is off (the panel has no Start button). Generate is locked with a short reason while the core models are not ready |
 | Graph | Built in `core/` as ComfyUI API JSON: load image, BiRefNet when needed (otherwise the inverted image alpha is the subject mask), crop to the subject and save the crop for the thumbnail, Pixal3D conditioning, TRELLIS.2 shape stage, shape decode, simplify to the face target, save GLB. No mask is saved, since the height is typed and not measured. Node and input names are checked against a captured `/object_info` of the pinned engine in tests |
 | Run | A worker thread uploads the image, queues the graph, follows progress and fetches the GLB; Cancel interrupts the prompt and deletes it from the queue. Blender stays responsive; only the main thread imports the result, and only into the card that holds the run's token, so a run never lands in another `.blend` |
-| Import | glTF import on the main thread, then the contract: collection `WF Create`, `wf_stage = "create"`, `wf_source_image`, plus the card that made it |
+| Import | glTF import on the main thread, then the contract: collection `High Poly` (not `WF Create`: these meshes are the high-poly source for later stages, which find them through `wf_stage`, not the collection name; an existing `WF Create` collection is left alone), `wf_stage = "create"`, `wf_source_image`, plus the card that made it |
 | Files | Results are written under the engine output folder, one subfolder per run. Meshes live in the `.blend` after import, so the file does not depend on that folder |
 | Errors | Shown on the card in one plain line with an action, for example out of video memory or engine not ready |
 
