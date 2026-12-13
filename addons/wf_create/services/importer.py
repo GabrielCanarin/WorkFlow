@@ -61,13 +61,14 @@ def place_mesh(
 
 
 def discard_imported(objects: list[bpy.types.Object]) -> None:
-    # Only for objects the importer just created: their data goes too once nothing else uses it.
-    data = [obj.data for obj in objects if obj.data is not None]
+    # Only for objects the importer just created: their meshes go too once nothing else uses them.
+    # A set, since glTF instancing lets several objects share one mesh.
+    meshes = {obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh)}
     for obj in objects:
         bpy.data.objects.remove(obj)
-    for datablock in data:
-        if datablock.users == 0 and isinstance(datablock, bpy.types.Mesh):
-            bpy.data.meshes.remove(datablock)
+    for mesh in meshes:
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
 
 
 def discard_collections(collections: list[bpy.types.Collection]) -> None:

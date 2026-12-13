@@ -1,7 +1,7 @@
 import bpy
 import numpy
 import pytest
-from blend_builders import export_glb
+from blend_builders import box_geometry, export_glb
 
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.operators.generate import import_glb
@@ -87,6 +87,24 @@ def test_place_mesh_joins_several_meshes_and_keeps_no_imported_leftovers(card, s
     assert high[2] - low[2] == pytest.approx(0.9)
     assert high[0] - low[0] == pytest.approx(4.0 * 0.45)
     assert list(bpy.data.collections) == [bpy.data.collections["High Poly"]]
+
+
+def test_place_mesh_joins_objects_that_share_one_mesh(card, scene, tmp_path):
+    shared = bpy.data.meshes.new("shared")
+    vertices, faces = box_geometry((0.0, 0.0, 1.0))
+    shared.from_pydata(vertices, [], faces)
+    objects = [bpy.data.objects.new(f"copy {index}", shared) for index in range(2)]
+    objects[1].location = (3.0, 0.0, 0.0)
+    for obj in objects:
+        scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    placement = MeshPlacement(tmp_path / "shark.png", 0.9, (0.0, 0.0, 0.0))
+
+    generated = place_mesh(objects, card, scene, placement)
+
+    assert len(generated.data.polygons) == 12
+    assert {mesh.name for mesh in bpy.data.meshes} == {generated.data.name}
+    assert {obj.name for obj in bpy.data.objects} == {generated.name}
 
 
 def test_a_second_mesh_leaves_the_first_one_visible_and_unchanged(card, scene, tmp_path):
