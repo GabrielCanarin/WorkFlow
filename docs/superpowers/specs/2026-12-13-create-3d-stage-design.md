@@ -1,0 +1,171 @@
+# Create 3D stage (`wf_create`) design
+
+- **Status:** Approved by the maintainer on 2026-12-13 (development plan reviewed in the project thread)
+- **Plan for phase 1:** `docs/superpowers/plans/2026-12-13-create-3d-phase-1-engine-installer.md`
+- **Engine decision:** `docs/decisions/0007-managed-comfyui-engine.md`
+
+This is a plan. Nothing described here exists in the code until the matching phase is merged.
+
+## Goal
+
+Stage 2 of the collection takes one image to a textured 3D model with PBR materials, using only local AI models that download without an account. On an RTX 5070 with 12 GB, one part takes about 3.5 minutes without refinement and about 9.5 minutes with Hi3D refinement (measured in the maintainer's tests).
+
+## Principles
+
+| Principle | What it means for the code |
+|---|---|
+| Ready to use | The extension installs a hidden ComfyUI engine and the models by itself. No account, token or license click on any website. |
+| Faithful by default | The "Faithful" mode is the default: AI completes only what the crop hides and keeps what is visible. |
+| Automatic by default | The extension picks refiner, profile and texture engine. Every automatic choice shows its reason and can be overridden. |
+| One image is enough | One image is required. Extra views (side, back, top) are optional. |
+| See before running | Before running, the user sees the flow, the models and the estimated time and disk. |
+| Clean memory | The engine unloads models before every heavy step. |
+| Support | Only NVIDIA is promised. AMD and Mac are shown as untested. |
+| Public, non-commercial | Non-commercial model licenses (FLUX.2 Klein 9B, UltraTex) are acceptable. |
+
+## Models
+
+Every model below downloads directly, without an account. Times were measured on the RTX 5070 12 GB.
+
+| Step | Default model | Automatic fallback | Measured time | License |
+|---|---|---|---|---|
+| Remove background | BiRefNet (Comfy-Org) | none | seconds | MIT |
+| Split parts | Native `SAM3_Detect` + `CPT_IsolatePart` | none | about 6 s per image | SAM (Meta), to check |
+| Complete part and variations | FLUX.2 Klein 9B base int8 + distillation LoRA, 4 steps | Klein 4B on weak GPUs (about 5 s) | 7 to 14 s per image | FLUX Non-Commercial (4B: Apache 2.0) |
+| Extra views | Qwen-Image-Edit 2511 int8 + Lightning 4 steps + angles LoRA | none | about 25 s per view | Apache 2.0 (angles LoRA to check) |
+| Base mesh | Pixal3D (TRELLIS.2 nodes) | none | about 63 s | to check |
+| Organic refinement | Hi3D fp8, 1024, 300k faces | Hi3D 512 on weak GPUs | plus 6 min | own license, to read |
+| Hard-surface refinement | Direct3D-V3 (Comfy-Org weights) + decimation | none | to measure | MIT |
+| Texture | UltraTex 9B (albedo + metallic/roughness) | TRELLIS.2 texture on weak GPUs | 13 to 27 s | FLUX Non-Commercial (TRELLIS: MIT) |
+
+Discarded in the tests: VecShape, Qwen 4-bit (nunchaku), the gated Klein 9B distilled model, Klein 9B base at 28 steps, Klein 4B for textures, the research-only Qwen-Image UltraTex, Hunyuan3D-Paint (regional restriction) and four generated views as mesh input.
+
+## Flow
+
+The flow has six steps, each one a card on the canvas.
+
+| # | Card | Always present | Output |
+|---|---|---|---|
+| 1 | Image | Yes | Clean image (BiRefNet when there is no alpha) and detected type: character, object, vehicle or animal |
+| 2 | Parts | Only when wired | One crop per part, found by name or click with SAM3. Vehicles are generated whole and split later on the mesh |
+| 3 | Variations (complete) | Only when wired | Klein 9B completes the hidden areas in Faithful mode; 4 variations by default, the user picks one. "Create anew" is optional |
+| 4 | Views | Only when wired | Uses views the user uploaded; Qwen 2511 generates back and sides only on request |
+| 5 | 3D | Yes | Pixal3D base mesh, automatic refiner, decimation to the profile's face count |
+| 6 | Texture and scene | Yes | UltraTex paints albedo and metallic/roughness, bakes to UV, imports the mesh with a PBR material at the reference scale |
+
+## Automatic choices
+
+| Decision | How it decides | Default on 12 GB |
+|---|---|---|
+| Refiner | Qwen3-VL judge per part: metal, glass, wood and machines are hard; cloth, skin, hair and creatures are organic; simple parts get none. When unsure, measure the Pixal3D mesh (flat area and sharp edges count as hard). The Type control is a hint for the judge | Hi3D fp8 1024 or Direct3D |
+| Part model | VRAM below 10 GB uses Klein 4B | Klein 9B + LoRA |
+| Texture | VRAM below 10 GB uses TRELLIS.2 | UltraTex 9B |
+| Views | Uses uploaded views; never generates views on its own | Chosen image only |
+| Remove background | On when the image has no transparency | On |
+| Decimate | Always after Direct3D; after Hi3D when above the face limit | By profile |
+| Free memory | Before every heavy step | On |
+| Profile | Reads the GPU and VRAM on first run | Standard |
+
+Below 10 GB, Hi3D runs at 512 and Direct3D is skipped with a warning when it does not fit. Each part card shows the choice and the reason ("Direct3D: metal and glass") with a menu to override it. The exact "hard" threshold comes out of phase 4 tests.
+
+## User parameters
+
+Top bar, valid for the whole flow: Quality (Light, Standard, Strong; detected from the GPU), Fidelity (Faithful, Create anew; Faithful), Type (Auto, Character, Clothing, Object, Vehicle, Animal; Auto), Final use (Mobile game, PC game, Render; PC game).
+
+| Card | Parameter | Range | Default |
+|---|---|---|---|
+| Image | Extra views | 0 to 3 images | 0 |
+| Image | Remove background | on, off | on |
+| Parts | Parts | names or clicks | none (whole piece) |
+| Variations | Variations | 1 to 8 | 4 |
+| Variations | Extra prompt | free text | empty |
+| Variations | Seed | number or random | random, lockable |
+| Views | Generate views with AI | back, sides | off |
+| 3D | Refiner | Auto, Hi3D, Direct3D, None | Auto |
+| 3D | Final faces | 5k to 300k | by final use (PC game: 30k) |
+| Texture | Engine | Auto, UltraTex, TRELLIS.2 | Auto |
+| Texture | Size | 1K, 2K, 4K | 2K |
+| Texture | Metallic and roughness | on, off | on |
+
+| Profile | VRAM | Parts | Refinement | Texture |
+|---|---|---|---|---|
+| Light | below 10 GB | Klein 4B | Hi3D 512 | TRELLIS.2 |
+| Standard | 10 to below 16 GB | Klein 9B + LoRA | Hi3D fp8 1024 (300k faces) or Direct3D | UltraTex 9B |
+| Strong | 16 GB or more | Klein 9B + LoRA | Hi3D 1024 full or Direct3D | UltraTex 9B |
+
+Only Standard was measured. Light and Strong need tests on other GPUs before promising times. Every value has a "reset to default" button.
+
+## UI
+
+One canvas, in the style of a design board: the whole flow as cards linked by wires, built on the card canvas of the maintainer's previous add-on.
+
+- A "Create 3D" button in the `WorkFlow` sidebar tab opens the canvas.
+- Image, 3D and Texture cards are always present; Parts, Variations and Views appear when the user drags a wire to them. Dropping a wire on empty space opens "Add and connect".
+- Each card shows the result thumbnail, the model used, automatic choices with their reason and the estimated time. Clicking a card opens its settings; the top bar stays visible.
+- Dropping an image on the canvas creates an Image card; dropping one on an existing Image card adds an extra view.
+- Variations sit side by side; the chosen one is highlighted, the others are dimmed. Each part becomes its own branch with its own refiner. Duplicating a card creates a branch to compare settings side by side.
+- "Run all" runs the flow; "Redo" on a card runs it and its dependents. Before running, the canvas shows time and disk estimates. A running card shows progress and remaining time; cancel works and Blender stays responsive. A changed card and its dependents are marked out of date.
+- First run: shows disk space, downloads engine and models with per-file progress, resumes after a dropped connection, shows the detected GPU and warns on non-NVIDIA cards.
+- Errors appear on the failing card in plain language with an action ("Out of video memory. Try the Light profile?").
+- The canvas is saved in the `.blend` with images, meshes and parameters.
+- UI text is English, with pt-BR through Blender's translation system.
+- Advanced mode (later): same canvas with more options, such as swapping a card's model.
+
+## Architecture
+
+- Extension `addons/wf_create/`, following the existing layers and contract.
+- `core/` (no `bpy`): graph builders, decision rules, engine manifest, profiles, install plan. Tested with pytest.
+- `runtime/` (no `bpy`): the operating-system edge for the engine (downloads, processes, HTTP to the engine). See ADR 0007.
+- Engine: ComfyUI installed by the extension in the extension's user data folder, started on a free port the first time it is needed and stopped with Blender. Custom nodes are pinned to fixed commits in a manifest.
+- Models: a manifest lists public URL, size, SHA-256 and license of every file. Downloads resume and are verified. An existing ComfyUI model folder can be read, never changed.
+- Graphs: built in code and sent through the ComfyUI API; results come back through the engine output folder.
+- Disk: about 85 GB for Standard or Strong, about 40 GB for Light, shown before downloading.
+- Contract: output in the `WF Create` collection with `wf_stage = "create"` and `wf_source_image`.
+- Tests: pytest and ruff in CI for `core/` and `runtime/`. On the GPU, a fixed set (shark, car, lantern, witch, dress) runs on the maintainer's PC on every model or graph change and produces a comparison board.
+
+## Phase 1 decisions (engine and installer)
+
+Decided with the maintainer on 2026-12-13, in the brainstorming for phase 1.
+
+| Topic | Decision |
+|---|---|
+| Install folder | Asked on first install. The dialog suggests the extension's user folder, lists every drive with its free space and shows how much the profile needs |
+| Download order | The core set (engine plus the Image, 3D and Texture models) downloads first and unlocks the stage. The rest keeps downloading in the background until done. A card wired to a model that is not there yet moves it to the front of the queue and shows what is left. Downloads resume after Blender restarts |
+| Models already on the machine | Before downloading, the extension looks in common places (ComfyUI Desktop, ComfyUI portable, `Documents/ComfyUI`) and in folders the user adds. A file matches by name and size, then SHA-256. Matches are used in place, read-only, never copied. If a used file disappears later, it is queued for download again |
+| Updates | A new extension version that changes models or nodes updates them in the background. Old files are deleted only after the new ones are downloaded and verified, and only while the engine is idle. Only files the extension downloaded are ever deleted |
+| Remove | Preferences have "Remove engine and models", with confirmation; it deletes only what the extension installed |
+| Minimum requirements | Shown before installing. Below minimum, the install button stays locked until the user ticks "I understand it may not work" |
+| Install method | `uv` installs a private Python with PyTorch CUDA, ComfyUI and pinned custom nodes (ADR 0007) |
+
+| Requirement | Minimum (locks install) | Recommended |
+|---|---|---|
+| GPU | NVIDIA with 8 GB | NVIDIA with 12 GB or more |
+| NVIDIA driver | 580 or newer (CUDA 13) | latest |
+| RAM | 16 GB | 32 GB |
+| Free disk in the chosen folder | 40 GB | 100 GB |
+| System | Windows 10 or 11, 64-bit | Windows 11 |
+
+Only the RTX 5070 12 GB with 32 GB RAM was measured; the minimum values are estimates until a test on an 8 GB card.
+
+## Delivery phases
+
+Each phase ships in its own pull requests and closes only when it meets its done criterion.
+
+| # | Phase | Done when |
+|---|---|---|
+| 1 | Engine and installer: install ComfyUI, download models from the manifest, start and stop the engine with Blender, detect the profile | Installs from scratch on the maintainer's PC without login, resumes a cut download and stops the engine when Blender quits |
+| 2 | Image to basic 3D: one image, background removal, Pixal3D, decimation, import at the right scale | The 4 test images become meshes in under 2 min each |
+| 3 | Texture: UltraTex with PBR bake, TRELLIS.2 as automatic fallback | The car comes out black and the lantern with its brass, as in the tests |
+| 4 | Automatic refinement: judge per part, Hi3D and Direct3D, decimation and memory release | The judge gets hard and organic right on the test set and nothing freezes on 12 GB |
+| 5 | Split and complete: SAM3, Klein 9B + LoRA in Faithful mode, variations and choice, optional Qwen views | Dress, hat, chain and wheel score 8 or more, as in the tests |
+| 6 | Canvas, history and release: canvas with branches, estimates, Run all, Redo per card, history, pt-BR translation | Someone who never used it installs and generates a textured model without help |
+
+## Risks and open items
+
+- Licenses to check: Hi3D, Pixal3D, SAM3 and the Qwen angles LoRA; whether FLUX Non-Commercial limits use of generated images and meshes.
+- Only the RTX 5070 12 GB was measured.
+- PyTorch with CUDA 13 covers RTX 50 cards; coverage of older cards is unknown.
+- Hi3D inherits a Pixal3D defect in the dress slit; it must be handled before refinement.
+- Joining separated parts back on the body has no solution yet.
+- The "hard" threshold comes from phase 4 tests.
+- Target engine is not defined yet; it changes face counts and texture formats.

@@ -10,3 +10,4 @@ Every decision that changes the structure, a tool or the contract between stages
 | `0004-blender-5-2-lts-minimum.md` | Blender 5.2 LTS as the minimum version | Accepted |
 | `0005-english-for-code-and-docs.md` | Code and documentation in English, README also in Portuguese | Accepted |
 | `0006-superpowers-plugin.md` | Superpowers plugin for the development workflow | Accepted |
+| `0007-managed-comfyui-engine.md` | Managed ComfyUI engine for the Create 3D stage | Proposed |
