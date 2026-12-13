@@ -8,6 +8,7 @@ import pytest
 from builders import remote_file
 
 from wf_create.core.manifest import RemoteFile
+from wf_create.runtime import fetch
 from wf_create.runtime.fetch import (
     DownloadCancelled,
     DownloadError,
@@ -78,6 +79,27 @@ def test_download_restarts_when_server_ignores_range(file_server, tmp_path):
     path = download(file, tmp_path, ignore, never)
 
     assert file_server.requests[-1]["Range"] == "bytes=1000-"
+    assert path.read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize(
+    ("prefix", "honor_range"),
+    [(0, True), (1000, True), (1000, False)],
+    ids=["fresh", "resume", "restart"],
+)
+def test_download_hashes_while_it_writes_and_never_rereads_the_finished_file(
+    file_server, tmp_path, monkeypatch, prefix, honor_range
+):
+    url = file_server.add("/m.bin", PAYLOAD, honor_range=honor_range)
+    file = make_file(PAYLOAD, url)
+    part = tmp_path / "models" / "m.bin.part"
+    part.parent.mkdir(parents=True)
+    if prefix:
+        part.write_bytes(PAYLOAD[:prefix])
+    monkeypatch.setattr(fetch, "sha256_file", lambda *arguments: pytest.fail("hashed twice"))
+
+    path = download(file, tmp_path, ignore, never)
+
     assert path.read_bytes() == PAYLOAD
 
 
