@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..core.engine_cli import EnginePaths, node_requirements_command, uv_commands, uv_environment
 from ..core.install_plan import Step, dump_state, install_steps, load_state
-from ..core.manifest import EngineManifest, RemoteFile
+from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
 from .fetch import Cancelled, DownloadCancelled, DownloadError, download, extract, extract_file
 
@@ -54,11 +54,12 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
     run: Runner,
     report: Report,
     cancelled: Cancelled,
+    tiers: frozenset[Tier] = frozenset(Tier),
 ) -> None:
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.log.parent.mkdir(parents=True, exist_ok=True)
     done = _read_state(paths)
-    steps = install_steps(manifest, profile, platform, done)
+    steps = install_steps(manifest, profile, platform, done, tiers)
     total = sum(step.weight for step in steps)
     context = _Context(manifest, paths, platform, uv_commands(paths, manifest), run, cancelled)
     finished = 0.0

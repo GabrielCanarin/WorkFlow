@@ -1,0 +1,70 @@
+# One background job at a time; the worker never touches bpy, the UI reads snapshots.
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+
+Report = Callable[[float, str], None]
+Cancelled = Callable[[], bool]
+
+
+@dataclass(frozen=True)
+class JobState:
+    running: bool = False
+    progress: float = 0.0
+    message: str = ""
+    error: str | None = None
+
+
+class Job:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._state = JobState()
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self, work: Callable[[Report, Cancelled], None]) -> bool:
+        with self._lock:
+            if self._state.running:
+                return False
+            self._cancel = threading.Event()
+            self._state = JobState(running=True)
+            thread = threading.Thread(target=self._run, args=(work, self._cancel), daemon=True)
+            self._thread = thread
+        thread.start()
+        return True
+
+    def snapshot(self) -> JobState:
+        with self._lock:
+            return self._state
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancel.set()
+
+    def join(self, timeout: float) -> None:
+        with self._lock:
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def _run(self, work: Callable[[Report, Cancelled], None], cancel: threading.Event) -> None:
+        def report(progress: float, message: str) -> None:
+            with self._lock:
+                self._state = JobState(True, progress, message)
+
+        try:
+            work(report, cancel.is_set)
+        except Exception as error:  # any worker failure becomes the job error
+            self._finish(cancel, str(error))
+        else:
+            self._finish(cancel, None)
+
+    def _finish(self, cancel: threading.Event, error: str | None) -> None:
+        with self._lock:
+            progress = self._state.progress
+            if cancel.is_set():
+                self._state = JobState(False, progress, "Cancelled", None)
+            elif error is not None:
+                self._state = JobState(False, progress, "Failed", error)
+            else:
+                self._state = JobState(False, 1.0, "Done", None)

@@ -1,0 +1,105 @@
+import shutil
+from pathlib import Path
+
+import bpy
+
+from .. import state
+from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
+from ..core.manifest import EngineManifest, files_for
+from ..core.profiles import Profile
+from ..runtime import installer
+from ..runtime.jobs import Cancelled, Report
+from .detect_profile import CORE_TIERS, apply_detection
+from .job_modal import JobModal
+
+_BYTES_PER_GB = 1024**3
+
+
+def _online() -> bool:
+    return bpy.app.online_access
+
+
+def _platform() -> str:
+    return state.platform_name()
+
+
+def _nearest_existing(path: Path) -> Path:
+    while not path.exists():
+        path = path.parent
+    return path
+
+
+def _check_disk(manifest: EngineManifest, profile: Profile, platform: str) -> None:
+    paths = state.engine_paths()
+    files = files_for(manifest, profile, platform, CORE_TIERS)
+    present = {
+        file.target: (paths.root / file.target).stat().st_size
+        for file in files
+        if (paths.root / file.target).is_file()
+    }
+    needed = required_bytes(files, present)
+    free = shutil.disk_usage(_nearest_existing(paths.root)).free
+    if free >= needed:
+        return
+    raise RuntimeError(
+        f"Not enough disk space for the {profile.value.capitalize()} profile: "
+        f"{needed / _BYTES_PER_GB:.0f} GB needed "
+        f"(downloads plus {ENGINE_HEADROOM_BYTES / _BYTES_PER_GB:.0f} GB for the Python "
+        f"environment), {free / _BYTES_PER_GB:.1f} GB free. Nothing was downloaded."
+    )
+
+
+def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str]:
+    if not _online():
+        raise RuntimeError(
+            "Allow Online Access in Preferences > System > Network to install the engine."
+        )
+    platform = _platform()
+    if not platform:
+        raise RuntimeError("This platform is not supported: the engine runs on Windows and Linux.")
+
+    settings = context.scene.wf_create
+    profile = Profile(settings.profile) if settings.detected else apply_detection(context)
+    manifest = state.load_engine_manifest()
+    _check_disk(manifest, profile, platform)
+    return manifest, profile, platform
+
+
+class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
+    bl_idname = "wf_create.install_engine"
+    bl_label = "Install Engine"
+    bl_description = "Download and install the local AI engine and its core models"
+
+    done_message = "Engine installed"
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return state.job is not None and not state.job.snapshot().running
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        return {"FINISHED"} if self._start(context) else {"CANCELLED"}
+
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
+        if not self._start(context):
+            return {"CANCELLED"}
+        return self.begin_modal(context)
+
+    def _start(self, context: bpy.types.Context) -> bool:
+        try:
+            manifest, profile, platform = _preflight(context)
+        except (RuntimeError, ValueError) as error:
+            self.report({"ERROR"}, str(error))
+            return False
+
+        paths = state.engine_paths()
+
+        def work(report: Report, cancelled: Cancelled) -> None:
+            run = installer.subprocess_runner(paths.log)
+            installer.install(
+                manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS
+            )
+
+        if not state.job.start(work):
+            self.report({"ERROR"}, "Another engine task is already running.")
+            return False
+        return True
