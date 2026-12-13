@@ -33,6 +33,7 @@ from ..services.texture import (
     discard_copy,
     earlier_maps,
     export_copy,
+    mesh_fingerprint,
     store_maps,
     swap_mesh,
 )
@@ -49,6 +50,7 @@ class _Pending:
     scene: str
     target: str
     centre: tuple[float, float, float]
+    fingerprint: str
     run: state.TextureRun
 
 
@@ -110,7 +112,8 @@ def _unwrapped_mesh(
 ) -> bpy.types.Mesh:
     collections = set(context.blend_data.collections)
     try:
-        objects = import_glb(context, glb, scene)
+        # glTF splits vertices at UV seams; merging keeps the painted mesh closed.
+        objects = import_glb(context, glb, scene, merge_vertices=True)
     finally:
         discard_collections(
             [item for item in context.blend_data.collections if item not in collections]
@@ -132,12 +135,22 @@ def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending)
         raise RuntimeError("The engine finished without a result.")
     if obj.mode != "OBJECT":
         raise RuntimeError(f"{obj.name} was in Edit Mode; leave it and generate again.")
-    images = store_maps(result.maps, obj.name, context.blend_data.filepath)
-    if result.glb is None:
-        images = earlier_maps(obj.name, frozenset(images)) | images
-    else:
+    if mesh_fingerprint(obj.data) != pending.fingerprint:
+        raise RuntimeError(f"{obj.name} changed while it was painted; generate again.")
+    unwrapped = None
+    if result.glb is not None:
         scene = context.blend_data.scenes.get(pending.scene) or context.scene
-        swap_mesh(obj, _unwrapped_mesh(context, result.glb, scene), Vector(pending.centre))
+        unwrapped = _unwrapped_mesh(context, result.glb, scene)
+    try:
+        images = store_maps(result.maps, obj, context.blend_data.filepath)
+    except OSError:
+        if unwrapped is not None:
+            bpy.data.meshes.remove(unwrapped)
+        raise
+    if unwrapped is None:
+        images = earlier_maps(obj, frozenset(images)) | images
+    else:
+        swap_mesh(obj, unwrapped, Vector(pending.centre))
     build_material(obj, images)
 
 
@@ -148,22 +161,28 @@ def finish_texture(pending: _Pending, finished: JobState) -> None:
     if card is None or card.run_token != pending.token:
         return
     card.run_token = ""
+    try:
+        card.error = _outcome(context, pending, finished)
+    finally:
+        # The run folder holds the exported mesh and the engine's maps, copied or packed by now.
+        shutil.rmtree(state.export_folder(pending.token), ignore_errors=True)
+
+
+def _outcome(context: bpy.types.Context, pending: _Pending, finished: JobState) -> str:
     if finished.outcome is Outcome.CANCELLED:
-        return
+        return ""
     if finished.outcome is not Outcome.DONE:
-        card.error = finished.error or "The texture failed without saying why."
-        return
+        return finished.error or "The texture failed without saying why."
     obj = context.blend_data.objects.get(pending.target)
     if obj is None or obj.type != "MESH":
-        card.error = f"{pending.target} is gone; nothing was painted."
-        return
+        return f"{pending.target} is gone; nothing was painted."
     try:
         _apply(context, obj, pending)
     except (RuntimeError, ValueError, OSError) as error:
-        card.error = str(error)
-        return
+        return str(error)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message=f"Texture {obj.name}")
+    return ""
 
 
 class WF_CREATE_OT_generate_texture(bpy.types.Operator):
@@ -205,7 +224,8 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
             )
             if state.job_running():
                 raise RuntimeError("Another engine task is already running.")
-            mesh_file = state.export_folder(token) / "source.glb"
+            mesh_file = state.export_folder(token) / f"{token}.glb"
+            fingerprint = mesh_fingerprint(obj.data)
             centre = export_mesh(context, obj, mesh_file)
             run, note = state.start_texture(request, mesh_file, image, profile, token)
         except (RuntimeError, ValueError, OSError) as error:
@@ -217,7 +237,14 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
         card.run_token = token
         card.error = ""
         pending = _Pending(
-            token, card.id_data.name, card.name, context.scene.name, obj.name, centre, run
+            token,
+            card.id_data.name,
+            card.name,
+            context.scene.name,
+            obj.name,
+            centre,
+            fingerprint,
+            run,
         )
         completion.watch(functools.partial(finish_texture, pending))
         if note is not None:

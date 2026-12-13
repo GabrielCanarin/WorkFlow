@@ -40,7 +40,7 @@ class _Pending:
 
 
 def import_glb(
-    context: bpy.types.Context, path: Path, scene: bpy.types.Scene
+    context: bpy.types.Context, path: Path, scene: bpy.types.Scene, *, merge_vertices: bool = False
 ) -> list[bpy.types.Object]:
     # The glTF importer exists only as an operator; it is the one bpy.ops call of the stage.
     before = set(context.blend_data.objects)
@@ -51,7 +51,11 @@ def import_glb(
         override["window"] = window
     try:
         with context.temp_override(**override):
-            bpy.ops.import_scene.gltf(filepath=str(path), import_scene_as_collection=False)
+            bpy.ops.import_scene.gltf(
+                filepath=str(path),
+                import_scene_as_collection=False,
+                merge_vertices=merge_vertices,
+            )
     except RuntimeError as error:
         discard_imported([obj for obj in context.blend_data.objects if obj not in before])
         raise RuntimeError(f"Could not import the engine's mesh {path.name}: {error}") from error

@@ -32,6 +32,11 @@ def test_names_that_clean_to_the_same_text_still_differ():
     assert len(names) == 5
 
 
+def test_windows_device_names_are_never_used_alone():
+    assert safe_name("con").startswith("con_")
+    assert safe_name("COM1").startswith("COM1_")
+
+
 def test_a_long_name_is_cut_to_keep_paths_short():
     assert len(safe_name("x" * 90 + ".001")) == 40 + 7
 

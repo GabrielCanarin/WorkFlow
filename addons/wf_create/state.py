@@ -308,7 +308,7 @@ def start_generation(
 
 
 def export_folder(token: str) -> Path:
-    # The selected mesh is written here on the main thread before the run uploads it.
+    # The mesh to paint is written here on the main thread; the engine saves its maps here too.
     return engine_paths().output / "wf_create" / token
 
 

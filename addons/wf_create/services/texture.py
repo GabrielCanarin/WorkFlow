@@ -1,7 +1,9 @@
 # Puts a generated texture on a mesh object: a centred copy of the mesh for export, the swap to the
 # engine's UV-unwrapped mesh, the map images beside the .blend (packed when it was never saved),
 # and one PBR material. The object keeps its name, transform, collections and contract keys.
+import hashlib
 import shutil
+import uuid
 from pathlib import Path
 
 import bpy
@@ -14,6 +16,7 @@ from ..core.texture_graph import MapKind
 GLTF_OUTPUT_GROUP = "glTF Material Output"
 OCCLUSION_SOCKET = "Occlusion"
 OWNER_KEY = "wf_texture"
+PAINT_ID_KEY = "wf_paint_id"
 _NON_COLOR = frozenset({MapKind.METAL, MapKind.ROUGHNESS, MapKind.AO})
 _BSDF_INPUTS = {
     MapKind.COLOR: "Base Color",
@@ -41,6 +44,15 @@ def export_copy(obj: bpy.types.Object, scene: bpy.types.Scene) -> tuple[bpy.type
     return copy, centre
 
 
+def mesh_fingerprint(mesh: bpy.types.Mesh) -> str:
+    # Tells whether the mesh was edited between the export and the swap.
+    positions = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
+    mesh.vertices.foreach_get("co", positions)
+    digest = hashlib.sha1(positions.tobytes())
+    digest.update(f"{len(mesh.polygons)}|{len(mesh.uv_layers)}".encode())
+    return digest.hexdigest()
+
+
 def discard_copy(copy: bpy.types.Object) -> None:
     mesh = copy.data
     bpy.data.objects.remove(copy)
@@ -58,9 +70,20 @@ def swap_mesh(obj: bpy.types.Object, mesh: bpy.types.Mesh, centre: Vector) -> No
     mesh.name = name
 
 
+def paint_id(obj: bpy.types.Object) -> str:
+    # A stable id for the object's maps and material, so renaming it keeps them.
+    value = obj.get(PAINT_ID_KEY)
+    if not isinstance(value, str) or not value:
+        value = uuid.uuid4().hex
+        obj[PAINT_ID_KEY] = value
+    return value
+
+
 def store_maps(
-    maps: dict[MapKind, Path], object_name: str, blend_path: str
+    maps: dict[MapKind, Path], obj: bpy.types.Object, blend_path: str
 ) -> dict[MapKind, bpy.types.Image]:
+    object_name = obj.name
+    owner_id = paint_id(obj)
     folder = texture_folder(blend_path, object_name)
     if folder is not None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -71,7 +94,7 @@ def store_maps(
         if folder is not None:
             path = folder / name
             shutil.copyfile(source, path)
-        images[kind] = _loaded(_owner(object_name, kind), name, path, blend_path)
+        images[kind] = _loaded(_owner(owner_id, kind), name, path, blend_path)
         if kind in _NON_COLOR:
             images[kind].colorspace_settings.name = "Non-Color"
     return images
@@ -80,8 +103,13 @@ def store_maps(
 def build_material(
     obj: bpy.types.Object, images: dict[MapKind, bpy.types.Image]
 ) -> bpy.types.Material:
-    name = material_name(obj.name)
-    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    # Found by the object's paint id, never by name, so a user material called M_<object> is
+    # left alone and long names that Blender cuts cannot share one material.
+    owner = paint_id(obj)
+    material = next((item for item in bpy.data.materials if item.get(OWNER_KEY) == owner), None)
+    if material is None:
+        material = bpy.data.materials.new(material_name(obj.name))
+        material[OWNER_KEY] = owner
     nodes, links = material.node_tree.nodes, material.node_tree.links
     nodes.clear()
     output = nodes.new("ShaderNodeOutputMaterial")
@@ -105,14 +133,15 @@ def build_material(
     return material
 
 
-def earlier_maps(object_name: str, skip: frozenset[MapKind]) -> dict[MapKind, bpy.types.Image]:
+def earlier_maps(obj: bpy.types.Object, skip: frozenset[MapKind]) -> dict[MapKind, bpy.types.Image]:
     # Maps an earlier run made for this object, still valid while the mesh keeps its UV.
-    found = {kind: _owned_image(_owner(object_name, kind)) for kind in MapKind if kind not in skip}
+    owner_id = paint_id(obj)
+    found = {kind: _owned_image(_owner(owner_id, kind)) for kind in MapKind if kind not in skip}
     return {kind: image for kind, image in found.items() if image is not None}
 
 
-def _owner(object_name: str, kind: MapKind) -> str:
-    return f"{object_name}|{kind}"
+def _owner(owner_id: str, kind: MapKind) -> str:
+    return f"{owner_id}|{kind}"
 
 
 def _owned_image(owner: str) -> bpy.types.Image | None:
