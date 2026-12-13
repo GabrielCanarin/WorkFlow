@@ -11,7 +11,7 @@ Cada etapa é uma extensão do Blender independente: instale só as que precisar
 | # | Extensão | O que faz | Status |
 |---|---|---|---|
 | 1 | `wf_reference` | Carrega uma imagem como referência dimensionada (frente, lado ou topo), fora do render | Pronta |
-| 2 | Geração / modelagem | Malha base a partir da referência | Plano |
+| 2 | `wf_create` | Transforma a imagem de referência em um modelo 3D com textura, com uma engine de IA local | Em andamento |
 | 3 | Limpeza e retopologia | Malha otimizada | Plano |
 | 4 | UV e texturas | Mapeamento e materiais | Plano |
 | 5 | Exportação | Asset pronto para a engine | Plano |
