@@ -182,7 +182,7 @@ Each phase ships in its own pull requests and closes only when it meets its done
 | 1 | Engine and installer: install ComfyUI, download models from the manifest, start and stop the engine with Blender, detect the profile | Installs from scratch on the maintainer's PC without login, resumes a cut download and stops the engine when Blender quits |
 | 2 | Image to basic 3D: one image, background removal, Pixal3D, decimation, import at the right scale | The 4 test images become meshes in under 2 min each |
 | 3 | Texture: UltraTex with PBR bake, TRELLIS.2 as automatic fallback | The car comes out black and the lantern with its brass, as in the tests |
-| 4 | Automatic refinement: judge per part, Hi3D and Direct3D, decimation and memory release | The judge gets hard and organic right on the test set and nothing freezes on 12 GB |
+| 4 | Automatic refinement and size: the vision model also estimates the subject's real height and fills the 3D card's Height (still editable); judge per part, Hi3D and Direct3D, decimation and memory release | The judge gets hard and organic right on the test set and nothing freezes on 12 GB |
 | 5 | Split and complete: SAM3, Klein 9B + LoRA in Faithful mode, variations and choice, optional Qwen views | Dress, hat, chain and wheel score 8 or more, as in the tests |
 | 6 | Canvas, history and release: canvas with branches, estimates, Run all, Redo per card, history, pt-BR translation | Someone who never used it installs and generates a textured model without help |
 
