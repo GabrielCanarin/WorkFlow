@@ -431,3 +431,29 @@ def test_windows_removal_uses_extended_length_paths():
 
     assert str(long) == "\\\\?\\C:\\Users\\me\\AppData\\Local\\WorkFlow\\Engine"
     assert extended_path(long) == long
+
+
+def test_remove_engine_does_not_resolve_the_real_path_of_every_file_it_deletes(layout, monkeypatch):
+    paths, stored, _ = layout
+    for number in range(20):
+        write(paths.root / "venv" / "lib" / f"module{number}.py")
+        write(paths.root / "ComfyUI" / "comfy" / f"file{number}.py")
+    resolved: list[str] = []
+    real_realpath = os.path.realpath
+
+    def watched(path, *arguments, **options):
+        resolved.append(os.fspath(path))
+        return real_realpath(path, *arguments, **options)
+
+    monkeypatch.setattr(os.path, "realpath", watched)
+
+    remove_engine(paths, stored, [])
+
+    inside = [
+        text
+        for text in resolved
+        if os.sep + "venv" in text or str(Path("ComfyUI") / "comfy") in text
+    ]
+    assert inside == []
+    assert not (paths.root / "venv").exists()
+    assert not (paths.root / "ComfyUI" / "comfy").exists()

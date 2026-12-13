@@ -1,6 +1,7 @@
 # Engine removal: deletes only what the extension owns and reports what it kept.
 import contextlib
 import os
+import shutil
 import stat
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
@@ -57,7 +58,7 @@ def remove_engine(
 
     for name in _WHOLLY_OURS:
         folder = root / name
-        if os.path.lexists(folder) and _delete_tree(folder, real_root):
+        if os.path.lexists(folder) and _delete_tree(folder):
             forget(folder)
 
     _remove_engine_code(paths.comfyui, real_root, frozenset(nodes), forget)
@@ -109,32 +110,35 @@ def _drop_link(path: Path) -> None:
         path.rmdir()
 
 
-def _delete_tree(folder: Path, real_root: Path) -> bool:
+def _delete_tree(folder: Path) -> bool:
     if _is_link(folder):
         _drop_link(folder)
         return True
     if not folder.is_dir():
         return False
-    for child in sorted(folder.iterdir()):
-        if _is_link(child):
-            _drop_link(child)
-        elif child.is_dir():
-            _delete_tree(child, real_root)
-        elif inside_real_root(child, real_root):
-            _delete_file(child)
-    return _remove_folder(folder)
+    _drop_links(folder)
+    shutil.rmtree(folder, onexc=_retry_writable)
+    return not os.path.lexists(folder)
 
 
-def _remove_folder(folder: Path) -> bool:
-    try:
-        folder.rmdir()
-    except PermissionError:
-        _make_writable(folder)
-        _make_writable(folder.parent)
-        folder.rmdir()
-    except OSError:
-        return False
-    return True
+def _drop_links(folder: Path) -> None:
+    # rmtree never follows links either; dropping them first keeps that guarantee explicit.
+    with os.scandir(folder) as entries:
+        children = sorted(entries, key=lambda entry: entry.name)
+    for child in children:
+        path = Path(child.path)
+        if _is_link(path):
+            _drop_link(path)
+        elif child.is_dir(follow_symlinks=False):
+            _drop_links(path)
+
+
+def _retry_writable(function: Callable[[str], object], path: str, error: BaseException) -> None:
+    if not isinstance(error, PermissionError):
+        raise error
+    _make_writable(Path(path))
+    _make_writable(Path(path).parent)
+    function(path)
 
 
 def _make_writable(path: Path) -> None:
@@ -169,7 +173,7 @@ def _remove_engine_code(
                 forget(child)
             elif child.is_dir():
                 pending.append(child)
-            elif inside_real_root(child, real_root) and _delete_file(child):
+            elif _delete_file(child):
                 forget(child)
     _prune_empty(comfyui, real_root, forget)
 
