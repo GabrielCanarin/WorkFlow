@@ -13,6 +13,7 @@ from typing import IO
 
 from ..core.downloads import Action, plan_download, safe_member
 from ..core.manifest import RemoteFile
+from .files import replace_file
 
 Progress = Callable[[int, int], None]
 Cancelled = Callable[[], bool]
@@ -33,7 +34,13 @@ class DownloadCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
     pass
 
 
-def download(file: RemoteFile, root: Path, progress: Progress, cancelled: Cancelled) -> Path:
+def download(
+    file: RemoteFile,
+    root: Path,
+    progress: Progress,
+    cancelled: Cancelled,
+    timeout: float = _TIMEOUT_SECONDS,
+) -> Path:
     target = root / file.target
     partial = target.with_name(target.name + ".part")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -41,7 +48,7 @@ def download(file: RemoteFile, root: Path, progress: Progress, cancelled: Cancel
 
     action, offset = plan_download(_size(target), _size(partial), file.size)
     if action is Action.SKIP:
-        if not pinned or _sha256(target) == file.sha256:
+        if not pinned or _sha256(target, cancelled) == file.sha256:
             return target
         action, offset = plan_download(None, _size(partial), file.size)
     if action is Action.RESTART:
@@ -49,10 +56,10 @@ def download(file: RemoteFile, root: Path, progress: Progress, cancelled: Cancel
         offset = 0
 
     if not pinned or offset < file.size:
-        _transfer(file, partial, offset, progress, cancelled)
+        _transfer(file, partial, offset, progress, cancelled, timeout)
     if pinned:
-        _verify(file, partial)
-    partial.replace(target)
+        _verify(file, partial, cancelled)
+    replace_file(partial, target)
     return target
 
 
@@ -88,13 +95,15 @@ def extract_file(archive: Path, name: str, destination: Path) -> Path:
             if name not in opened.namelist():
                 raise DownloadError(f"{name!r} is not in {archive.name}.")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with opened.open(name) as source, destination.open("wb") as output:
+            staged = destination.with_name(destination.name + ".new")
+            with opened.open(name) as source, staged.open("wb") as output:
                 shutil.copyfileobj(source, output)
     except zipfile.BadZipFile as error:
         raise DownloadError(f"{archive.name} is not a valid zip file: {error}") from error
 
     if os.name != "nt":
-        destination.chmod(destination.stat().st_mode | 0o111)
+        staged.chmod(staged.stat().st_mode | 0o111)
+    replace_file(staged, destination)
     return destination
 
 
@@ -131,32 +140,39 @@ def _size(path: Path) -> int | None:
     return path.stat().st_size if path.is_file() else None
 
 
-def _sha256(path: Path) -> str:
+def _sha256(path: Path, cancelled: Cancelled) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
         while chunk := source.read(_CHUNK):
+            if cancelled():
+                raise DownloadCancelled(f"{path.name}: download cancelled.")
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def _verify(file: RemoteFile, partial: Path) -> None:
+def _verify(file: RemoteFile, partial: Path, cancelled: Cancelled) -> None:
     size = partial.stat().st_size
     if size < file.size:
         raise DownloadError(f"{file.id}: download ended at {size} of {file.size} bytes.")
-    if size > file.size or _sha256(partial) != file.sha256:
+    if size > file.size or _sha256(partial, cancelled) != file.sha256:
         partial.unlink()
         raise DownloadError(
             f"{file.id}: SHA-256 or size does not match the manifest for {file.url}."
         )
 
 
-def _transfer(
-    file: RemoteFile, partial: Path, offset: int, progress: Progress, cancelled: Cancelled
+def _transfer(  # noqa: PLR0913, PLR0917 - one download's file, partial, offset and hooks
+    file: RemoteFile,
+    partial: Path,
+    offset: int,
+    progress: Progress,
+    cancelled: Cancelled,
+    timeout: float,
 ) -> None:
     headers = {"Range": f"bytes={offset}-"} if offset else {}
     request = urllib.request.Request(file.url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             if offset and response.status != 206:
                 offset = 0
             length = response.headers.get("Content-Length")

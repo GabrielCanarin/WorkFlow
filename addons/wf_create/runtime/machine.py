@@ -47,7 +47,13 @@ def _windows_build() -> int:
 
 def list_drives() -> list[tuple[Path, int]]:
     roots = _windows_roots() if os.name == "nt" else _posix_roots()
-    return [(root, shutil.disk_usage(root).free // _MIB) for root in roots]
+    drives: list[tuple[Path, int]] = []
+    for root in roots:
+        try:
+            drives.append((root, shutil.disk_usage(root).free // _MIB))
+        except OSError:
+            continue
+    return drives
 
 
 def _windows_roots() -> list[Path]:

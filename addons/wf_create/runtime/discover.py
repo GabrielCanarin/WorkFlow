@@ -3,13 +3,14 @@
 import hashlib
 import json
 import os
-import string
 from collections.abc import Callable
 from pathlib import Path
 
 from ..core.manifest import RemoteFile
 from ..core.model_match import Found, candidates
+from . import machine
 from .fetch import Cancelled, DownloadCancelled
+from .files import replace_file
 
 Progress = Callable[[float], None]
 
@@ -33,9 +34,7 @@ def known_roots(home: Path, appdata: Path | None, drives: tuple[Path, ...] = ())
 
 def machine_roots(extra: list[Path]) -> list[Path]:
     appdata = os.environ.get("APPDATA")
-    drives = (
-        tuple(Path(f"{letter}:/") for letter in string.ascii_uppercase) if os.name == "nt" else ()
-    )
+    drives = tuple(root for root, _ in machine.list_drives()) if os.name == "nt" else ()
     known = known_roots(Path.home(), Path(appdata) if appdata else None, drives)
     return list(dict.fromkeys([*extra, *known]))
 
@@ -193,6 +192,6 @@ def _save_cache(cache: Path, entries: dict[str, object]) -> None:
         cache.parent.mkdir(parents=True, exist_ok=True)
         temporary = cache.with_name(cache.name + ".tmp")
         temporary.write_text(json.dumps(entries), encoding="utf-8")
-        temporary.replace(cache)
+        replace_file(temporary, cache)
     except OSError:
         return

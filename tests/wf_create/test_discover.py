@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -263,3 +264,39 @@ def test_scan_skips_a_candidate_it_cannot_read(tmp_path, monkeypatch):
     found = scan([tmp_path / "locked", tmp_path / "real"], [wanted()], tmp_path / "h.json", never)
 
     assert found == {"vae": real}
+
+
+def test_scan_saves_its_cache_even_when_the_file_is_briefly_locked(tmp_path, monkeypatch):
+    put(tmp_path / "models" / "vae")
+    cache = tmp_path / "cache.json"
+    real_replace = Path.replace
+    failures = [PermissionError("locked")]
+
+    def replace(self, target):
+        if failures:
+            raise failures.pop()
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+    scan([tmp_path], [wanted()], cache, never)
+
+    assert json.loads(cache.read_text(encoding="utf-8"))
+
+
+def test_machine_roots_probe_only_the_drives_the_machine_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(discover, "os", SimpleNamespace(name="nt", environ={}))
+    asked: list[tuple[Path, ...]] = []
+
+    def known(home, appdata, drives=()):
+        asked.append(drives)
+        return []
+
+    monkeypatch.setattr(discover, "known_roots", known)
+    monkeypatch.setattr(
+        discover.machine, "list_drives", lambda: [(Path("C:/"), 1), (Path("D:/"), 1)]
+    )
+
+    discover.machine_roots([])
+
+    assert asked == [(Path("C:/"), Path("D:/"))]

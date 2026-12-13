@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 import tarfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -312,3 +313,94 @@ def test_download_keeps_a_changed_final_file_until_the_new_one_is_verified(file_
         download(make_file(PAYLOAD, url), tmp_path, ignore, never)
 
     assert target.read_bytes() == b"x" * len(PAYLOAD)
+
+
+def test_download_stops_hashing_a_complete_file_when_cancelled(tmp_path):
+    target = tmp_path / "models" / "m.bin"
+    target.parent.mkdir()
+    target.write_bytes(PAYLOAD)
+    file = make_file(PAYLOAD, "http://127.0.0.1:9/unused", target="models/m.bin")
+    asked: list[int] = []
+
+    def cancelled() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(DownloadCancelled):
+        download(file, tmp_path, ignore, cancelled)
+
+    assert target.read_bytes() == PAYLOAD
+
+
+def test_download_stops_hashing_a_finished_part_file_when_cancelled(tmp_path):
+    part = tmp_path / "models" / "m.bin.part"
+    part.parent.mkdir()
+    part.write_bytes(PAYLOAD)
+    file = make_file(PAYLOAD, "http://127.0.0.1:9/unused", target="models/m.bin")
+    asked: list[int] = []
+
+    def cancelled() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(DownloadCancelled):
+        download(file, tmp_path, ignore, cancelled)
+
+    assert part.is_file()
+    assert not (tmp_path / "models" / "m.bin").exists()
+
+
+def test_download_uses_the_timeout_it_is_given(file_server, tmp_path, monkeypatch):
+    url = file_server.add("/m.bin", PAYLOAD)
+    seen: list[float] = []
+    real_urlopen = urllib.request.urlopen
+
+    def spy(request, timeout=None):
+        seen.append(timeout)
+        return real_urlopen(request, timeout=timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", spy)
+
+    download(make_file(PAYLOAD, url), tmp_path, ignore, never, timeout=7)
+
+    assert seen == [7]
+
+
+def test_extract_file_writes_beside_the_destination_and_swaps_it_in(tmp_path, monkeypatch):
+    archive = tmp_path / "uv.whl"
+    make_zip(archive, {"uv": b"NEW"})
+    destination = tmp_path / "bin" / "uv"
+    destination.parent.mkdir()
+    destination.write_bytes(b"OLD")
+    seen: list[bytes] = []
+    real_replace = Path.replace
+
+    def replace(self, target):
+        seen.append(destination.read_bytes())
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+    extract_file(archive, "uv", destination)
+
+    assert seen == [b"OLD"]
+    assert destination.read_bytes() == b"NEW"
+    assert [path.name for path in destination.parent.iterdir()] == ["uv"]
+
+
+def test_extract_file_survives_a_target_that_is_briefly_locked(tmp_path, monkeypatch):
+    archive = tmp_path / "uv.whl"
+    make_zip(archive, {"uv": b"NEW"})
+    real_replace = Path.replace
+    failures = [PermissionError("locked")]
+
+    def replace(self, target):
+        if failures:
+            raise failures.pop()
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+    extract_file(archive, "uv", tmp_path / "uv_out")
+
+    assert (tmp_path / "uv_out").read_bytes() == b"NEW"

@@ -1,9 +1,12 @@
+import os
 import threading
+from pathlib import Path
 
 import pytest
 
 from wf_create.core.engine_cli import EnginePaths
-from wf_create.core.install_plan import InstallState, finish_step, record_download
+from wf_create.core.install_plan import InstallState, dump_state, finish_step, record_download
+from wf_create.runtime import install_state
 from wf_create.runtime.install_state import read_state, update_state
 
 
@@ -64,3 +67,60 @@ def test_update_state_leaves_the_file_untouched_when_the_change_fails(paths):
         update_state(paths, broken)
 
     assert read_state(paths).done == frozenset({"uv"})
+
+
+def test_read_state_waits_for_a_write_in_progress(paths):
+    update_state(paths, lambda current: finish_step(current, "uv"))
+    finished = threading.Event()
+
+    def read() -> None:
+        read_state(paths)
+        finished.set()
+
+    with install_state._WRITE_LOCK:
+        thread = threading.Thread(target=read)
+        thread.start()
+        assert not finished.wait(0.2)
+
+    thread.join(5.0)
+    assert finished.is_set()
+
+
+def test_update_state_survives_a_state_file_another_handle_has_open(paths, monkeypatch):
+    update_state(paths, lambda current: finish_step(current, "uv"))
+    real_replace = Path.replace
+    failures = [PermissionError("locked"), PermissionError("locked")]
+
+    def replace(self, target):
+        if failures:
+            raise failures.pop()
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+    update_state(paths, lambda current: finish_step(current, "python"))
+
+    assert read_state(paths).done == frozenset({"uv", "python"})
+
+
+def test_read_state_parses_the_file_only_when_it_changed(paths, monkeypatch):
+    update_state(paths, lambda current: finish_step(current, "uv"))
+    parsed: list[int] = []
+    real_load = install_state.load_state
+
+    def counting(text: str):
+        parsed.append(1)
+        return real_load(text)
+
+    monkeypatch.setattr(install_state, "load_state", counting)
+
+    first = read_state(paths)
+    second = read_state(paths)
+
+    assert first == second
+    assert len(parsed) <= 1
+
+    paths.state_file.write_text(dump_state(InstallState(frozenset({"other"}))), encoding="utf-8")
+    os.utime(paths.state_file, ns=(1, 1))
+
+    assert read_state(paths).done == frozenset({"other"})
