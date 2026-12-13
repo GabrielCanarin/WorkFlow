@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -276,3 +277,26 @@ def test_query_gpus_returns_empty_when_the_query_fails(error):
         raise error
 
     assert query_gpus(run_text) == []
+
+
+def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_server):
+    extra_bytes = b"extra-weights" * 100
+    extra = remote(
+        "extra", file_server.add("/extra.bin", extra_bytes), "downloads/extra.bin", extra_bytes
+    )
+    extra = replace(extra, tier=Tier.EXTRA)
+    manifest = replace(manifest, models=(*manifest.models, extra))
+
+    install(
+        manifest,
+        Profile.LIGHT,
+        paths,
+        PLATFORM,
+        Recorder(),
+        lambda fraction, label: None,
+        never,
+        frozenset({Tier.CORE}),
+    )
+
+    assert not (paths.root / "downloads" / "extra.bin").exists()
+    assert (paths.models / "vae" / "model.bin").exists()

@@ -62,6 +62,10 @@ class EngineSession:
             self._wait_until_ready(process, port, cancelled)
             return port
 
+    def running(self) -> bool:
+        with self._state:
+            return self._process is not None and self._process.poll() is None
+
     def alive(self) -> bool:
         with self._state:
             process, port = self._process, self.port

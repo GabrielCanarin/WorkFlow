@@ -79,13 +79,20 @@ def load_manifest(text: str) -> EngineManifest:
     return manifest
 
 
-def files_for(manifest: EngineManifest, profile: Profile, platform: str) -> list[RemoteFile]:
+def files_for(
+    manifest: EngineManifest,
+    profile: Profile,
+    platform: str,
+    tiers: frozenset[Tier] = frozenset(Tier),
+) -> list[RemoteFile]:
     if platform not in manifest.uv:
         raise ManifestError(f"No uv build for platform {platform!r}.")
 
     files = [manifest.uv[platform], manifest.comfyui]
     files.extend(node.archive for node in manifest.nodes)
-    files.extend(model for model in manifest.models if profile in model.profiles)
+    files.extend(
+        model for model in manifest.models if profile in model.profiles and model.tier in tiers
+    )
     return sorted(files, key=lambda file: file.tier is Tier.EXTRA)
 
 

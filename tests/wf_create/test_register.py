@@ -1,6 +1,7 @@
 import bpy
 
 import wf_create
+from wf_create import state
 
 
 def test_register_and_unregister_leave_no_scene_property():
@@ -8,3 +9,33 @@ def test_register_and_unregister_leave_no_scene_property():
     assert hasattr(bpy.types.Scene, "wf_create")
     wf_create.unregister()
     assert not hasattr(bpy.types.Scene, "wf_create")
+
+
+def test_unregister_stops_the_engine_and_removes_the_exit_hook(monkeypatch):
+    events: list[tuple[str, object]] = []
+
+    class FakeSession:
+        def __init__(self, *arguments: object) -> None:
+            return None
+
+        def stop(self) -> None:
+            events.append(("stop", None))
+
+        def running(self) -> bool:
+            return False
+
+    monkeypatch.setattr(state, "EngineSession", FakeSession)
+    monkeypatch.setattr(state.atexit, "register", lambda hook: events.append(("register", hook)))
+    monkeypatch.setattr(
+        state.atexit, "unregister", lambda hook: events.append(("unregister", hook))
+    )
+
+    wf_create.register()
+    session = state.session
+    wf_create.unregister()
+
+    assert events[0] == ("register", session.stop)
+    assert ("stop", None) in events
+    assert events[-1] == ("unregister", session.stop)
+    assert state.session is None
+    assert state.job is None

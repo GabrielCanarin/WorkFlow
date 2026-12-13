@@ -1,13 +1,15 @@
-from . import operators, properties, ui
+from . import operators, preferences, properties, state, ui
 
-_modules = (properties, operators, ui)
+_modules = (preferences, properties, operators, ui)
 
 
 def register() -> None:
     for module in _modules:
         module.register()
+    state.open_session()
 
 
 def unregister() -> None:
+    state.close_session()
     for module in reversed(_modules):
         module.unregister()

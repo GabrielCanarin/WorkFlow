@@ -2,13 +2,15 @@
 import json
 from dataclasses import dataclass
 
-from .manifest import EngineManifest, RemoteFile
+from .manifest import EngineManifest, RemoteFile, Tier, bytes_needed
 from .profiles import Profile
 
 _STATE_VERSION = 1
 _UNIT_BYTES = 100_000_000
 _COMMAND_WEIGHTS = {"python": 5.0, "venv": 1.0, "torch": 30.0, "comfyui-requirements": 10.0}
 _NODE_REQUIREMENTS_WEIGHT = 2.0
+# Python, PyTorch and the commit-pinned ComfyUI zip have no size in the manifest.
+ENGINE_HEADROOM_BYTES = 15 * 1024**3
 
 
 @dataclass(frozen=True)
@@ -19,7 +21,11 @@ class Step:
 
 
 def install_steps(
-    manifest: EngineManifest, profile: Profile, platform: str, done: frozenset[str]
+    manifest: EngineManifest,
+    profile: Profile,
+    platform: str,
+    done: frozenset[str],
+    tiers: frozenset[Tier] = frozenset(Tier),
 ) -> list[Step]:
     steps = [
         Step("uv", "Downloading uv", _download_weight(manifest.uv[platform])),
@@ -46,11 +52,15 @@ def install_steps(
                 )
             )
     for model in manifest.models:
-        if profile in model.profiles:
+        if profile in model.profiles and model.tier in tiers:
             steps.append(
                 Step(f"model:{model.id}", f"Downloading {model.id}", _download_weight(model))
             )
     return [step for step in steps if step.id not in done]
+
+
+def required_bytes(files: list[RemoteFile], present: dict[str, int]) -> int:
+    return bytes_needed(files, present) + ENGINE_HEADROOM_BYTES
 
 
 def load_state(text: str) -> frozenset[str]:

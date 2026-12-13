@@ -251,3 +251,16 @@ def test_load_manifest_rejects_duplicate_targets():
 
     with pytest.raises(ManifestError, match="target"):
         load_manifest(text)
+
+
+def test_files_for_core_tiers_only_skips_extra_models():
+    text = (
+        BASE
+        + model(id="extra", tier="EXTRA", target="ComfyUI/models/e.bin")
+        + model(id="core", tier="CORE", target="ComfyUI/models/c.bin")
+    )
+    manifest = load_manifest(text)
+
+    files = files_for(manifest, Profile.STRONG, "linux-x86_64", frozenset({Tier.CORE}))
+
+    assert [file.id for file in files] == ["uv-linux-x86_64", "comfyui", "node-a", "core"]

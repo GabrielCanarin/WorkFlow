@@ -1,6 +1,12 @@
 import json
 
-from wf_create.core.install_plan import dump_state, install_steps, load_state
+from wf_create.core.install_plan import (
+    ENGINE_HEADROOM_BYTES,
+    dump_state,
+    install_steps,
+    load_state,
+    required_bytes,
+)
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
 
@@ -98,3 +104,41 @@ def test_load_state_of_unknown_version_starts_over():
 
 def test_load_state_of_damaged_text_starts_over():
     assert load_state("{not json") == frozenset()
+
+
+def test_install_steps_core_tier_skips_extra_models():
+    extra = RemoteFile(
+        "extra_model",
+        "https://example.org/extra",
+        100_000_000,
+        HASH,
+        "MIT",
+        "downloads/extra",
+        frozenset(Profile),
+        Tier.EXTRA,
+    )
+    manifest = EngineManifest(
+        MANIFEST.uv,
+        MANIFEST.python,
+        MANIFEST.torch_index,
+        MANIFEST.torch_packages,
+        MANIFEST.comfyui,
+        MANIFEST.nodes,
+        (*MANIFEST.models, extra),
+    )
+
+    everything = install_steps(manifest, Profile.LIGHT, PLATFORM, frozenset())
+    core = install_steps(manifest, Profile.LIGHT, PLATFORM, frozenset(), frozenset({Tier.CORE}))
+
+    assert "model:extra_model" in [step.id for step in everything]
+    assert "model:extra_model" not in [step.id for step in core]
+    assert "model:light_model" in [step.id for step in core]
+
+
+def test_required_bytes_adds_the_engine_headroom_to_missing_downloads():
+    files = [remote("a", size=1000), remote("b", size=500)]
+
+    needed = required_bytes(files, {"downloads/a": 400})
+
+    assert needed == 1100 + ENGINE_HEADROOM_BYTES
+    assert ENGINE_HEADROOM_BYTES == 15 * 1024**3

@@ -138,3 +138,14 @@ def test_start_times_out_and_stops_the_engine(make_session, tmp_path: Path) -> N
 
 def test_free_port_returns_a_bindable_port() -> None:
     assert 0 < free_port() < 65536
+
+
+def test_running_is_true_only_while_the_process_lives(make_session) -> None:
+    session = make_session()
+    assert not session.running()
+
+    session.start(lambda: False)
+    assert session.running()
+
+    session.stop()
+    assert not session.running()
