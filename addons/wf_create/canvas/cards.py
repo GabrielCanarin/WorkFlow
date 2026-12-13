@@ -101,6 +101,7 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
             tree_name=self.id_data.name,
             node_name=self.name,
         )
+        layout.label(text="Ctrl+V pastes a copied image", icon="PASTEDOWN")
         layout.prop(self, "remove_background")
 
 

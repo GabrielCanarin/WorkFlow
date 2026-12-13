@@ -1,6 +1,17 @@
-from . import canvas, completion, detection, operators, preferences, properties, redraw, state, ui
+from . import (
+    canvas,
+    completion,
+    detection,
+    keymaps,
+    operators,
+    preferences,
+    properties,
+    redraw,
+    state,
+    ui,
+)
 
-_modules = (preferences, properties, canvas, operators, ui, detection, redraw)
+_modules = (preferences, properties, canvas, operators, keymaps, ui, detection, redraw)
 
 
 def register() -> None:
