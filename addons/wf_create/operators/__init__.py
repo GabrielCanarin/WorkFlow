@@ -4,6 +4,7 @@ from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_st
 from .cancel_generation import WF_CREATE_OT_cancel_generation
 from .cancel_install import WF_CREATE_OT_cancel_install
 from .generate import WF_CREATE_OT_generate
+from .generate_texture import WF_CREATE_OT_generate_texture
 from .install_engine import WF_CREATE_OT_install_engine
 from .load_image import WF_CREATE_OT_load_image
 from .model_folders import WF_CREATE_OT_add_model_folder, WF_CREATE_OT_remove_model_folder
@@ -25,6 +26,7 @@ classes = (
     WF_CREATE_OT_paste_image,
     WF_CREATE_OT_open_canvas,
     WF_CREATE_OT_generate,
+    WF_CREATE_OT_generate_texture,
     WF_CREATE_OT_cancel_generation,
 )
 register, _unregister_classes = bpy.utils.register_classes_factory(classes)
