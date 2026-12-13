@@ -99,6 +99,17 @@
    }
   }
  },
+ "InvertMask": {
+  "optional": {},
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "mask": {
+    "type": "MASK"
+   }
+  }
+ },
  "JoinImageWithAlpha": {
   "optional": {},
   "output": [
@@ -243,6 +254,17 @@
     "combo": [
      "moge_2_vitl_normal_fp16.safetensors"
     ]
+   }
+  }
+ },
+ "MaskToImage": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "mask": {
+    "type": "MASK"
    }
   }
  },
