@@ -7,6 +7,8 @@ from .graphs import GraphBuilder, Link, MeshRequest, subject_mask
 from .profiles import Profile
 
 REFINED_FACE_CAP = 1_000_000
+# Local to this stage: which refiner made the mesh, read back by the 3D card's label.
+REFINER_KEY = "wf_refiner"
 _HI3D_STEPS = 25
 _DIRECT3D_STEPS = 8
 _HI3D_AXES = "Y-up (glTF, Trellis2, Pixal3D, Load 3D)"
