@@ -2,16 +2,18 @@
 import json
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from pathlib import Path
 
 from .manifest import EngineManifest, RemoteFile, Tier, bytes_needed
 from .profiles import Profile
 
+BYTES_PER_GB = 1024**3
 _STATE_VERSION = 3
 _UNIT_BYTES = 100_000_000
 _COMMAND_WEIGHTS = {"python": 5.0, "venv": 1.0, "torch": 30.0, "comfyui-requirements": 10.0}
 _NODE_REQUIREMENTS_WEIGHT = 2.0
 # Python, PyTorch and the commit-pinned ComfyUI zip have no size in the manifest.
-ENGINE_HEADROOM_BYTES = 15 * 1024**3
+ENGINE_HEADROOM_BYTES = 15 * BYTES_PER_GB
 
 
 @dataclass(frozen=True)
@@ -67,9 +69,13 @@ def install_steps(
     for model in manifest.models:
         if profile in model.profiles and model.tier in tiers:
             steps.append(
-                Step(f"model:{model.id}", f"Downloading {model.id}", _download_weight(model))
+                Step(model_step(model.id), f"Downloading {model.id}", _download_weight(model))
             )
     return [step for step in steps if step.id not in done]
+
+
+def model_step(file_id: str) -> str:
+    return f"model:{file_id}"
 
 
 def required_bytes(files: list[RemoteFile], present: dict[str, int]) -> int:
@@ -85,18 +91,22 @@ class InstallState:
     pins: dict[str, str] = field(default_factory=dict)
 
 
+def reused_paths(state: InstallState) -> dict[str, Path]:
+    return {file_id: Path(path) for file_id, path in state.reused.items()}
+
+
 def finish_step(state: InstallState, step_id: str) -> InstallState:
     return replace(state, done=state.done | {step_id})
 
 
 def reuse_file(state: InstallState, file_id: str, path: str) -> InstallState:
     reused = {**state.reused, file_id: path}
-    return replace(state, done=state.done | {f"model:{file_id}"}, reused=reused)
+    return replace(state, done=state.done | {model_step(file_id)}, reused=reused)
 
 
 def drop_reused(state: InstallState, file_ids: frozenset[str]) -> InstallState:
     reused = {key: value for key, value in state.reused.items() if key not in file_ids}
-    done = state.done - {f"model:{file_id}" for file_id in file_ids}
+    done = state.done - {model_step(file_id) for file_id in file_ids}
     return replace(state, done=done, reused=reused)
 
 

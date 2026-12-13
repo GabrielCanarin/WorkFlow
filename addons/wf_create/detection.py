@@ -2,14 +2,13 @@
 import bpy
 
 from . import preferences, properties, redraw, state
-from .core.manifest import ManifestError, bytes_needed, files_for
+from .core.install_plan import BYTES_PER_GB
+from .core.manifest import CORE_TIERS, ManifestError, bytes_needed, files_for
 from .core.profiles import Profile, pick_profile
 from .core.requirements import check
 from .runtime import discover, machine
-from .state import CORE_TIERS
 
 _FIRST_CHECK_SECONDS = 0.5
-_BYTES_PER_GB = 1024**3
 # uv resolves Python, PyTorch and the ComfyUI requirements, so the manifest cannot size them.
 _ENGINE_PACKAGES_GB = 2.5
 
@@ -29,7 +28,7 @@ def _download_gb(profile: Profile, context: bpy.types.Context) -> float:
     except OSError:
         present = set()
     remaining = [file for file in files if file.id not in present]
-    return _ENGINE_PACKAGES_GB + bytes_needed(remaining, {}) / _BYTES_PER_GB
+    return _ENGINE_PACKAGES_GB + bytes_needed(remaining, {}) / BYTES_PER_GB
 
 
 def check_machine(context: bpy.types.Context) -> Profile:

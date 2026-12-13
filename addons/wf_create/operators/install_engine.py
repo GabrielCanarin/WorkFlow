@@ -6,17 +6,15 @@ import bpy
 
 from .. import detection, preferences, properties, state
 from ..core.engine_cli import EnginePaths
-from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
-from ..core.manifest import EngineManifest, files_for
+from ..core.install_plan import BYTES_PER_GB, ENGINE_HEADROOM_BYTES, required_bytes
+from ..core.manifest import CORE_TIERS, EngineManifest, files_for
 from ..core.profiles import Profile
 from ..core.requirements import Level, install_allowed
 from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
-from ..state import CORE_TIERS
 from .job_modal import JobModal
 
-_BYTES_PER_GB = 1024**3
 _POLL_SECONDS = 0.5
 
 
@@ -71,9 +69,9 @@ def _check_disk(manifest: EngineManifest, profile: Profile, platform: str) -> No
         return
     raise RuntimeError(
         f"Not enough disk space for the {profile.value.capitalize()} profile: "
-        f"{needed / _BYTES_PER_GB:.0f} GB needed "
-        f"(downloads plus {ENGINE_HEADROOM_BYTES / _BYTES_PER_GB:.0f} GB for the Python "
-        f"environment), {free / _BYTES_PER_GB:.1f} GB free. Nothing was downloaded."
+        f"{needed / BYTES_PER_GB:.0f} GB needed "
+        f"(downloads plus {ENGINE_HEADROOM_BYTES / BYTES_PER_GB:.0f} GB for the Python "
+        f"environment), {free / BYTES_PER_GB:.1f} GB free. Nothing was downloaded."
     )
 
 

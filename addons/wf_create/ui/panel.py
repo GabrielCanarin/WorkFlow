@@ -4,7 +4,7 @@ from enum import StrEnum
 import bpy
 
 from .. import properties, state
-from ..core.install_plan import EngineStatus
+from ..core.install_plan import BYTES_PER_GB, EngineStatus
 from ..core.requirements import Finding, Level, install_allowed
 from ..operators.background_downloads import (
     WF_CREATE_OT_resume_downloads,
@@ -14,8 +14,6 @@ from ..operators.cancel_install import WF_CREATE_OT_cancel_install
 from ..operators.install_engine import WF_CREATE_OT_install_engine
 from ..runtime.background import QueueState
 from ..runtime.jobs import JobState
-
-_BYTES_PER_GB = 1024**3
 
 
 class Stage(StrEnum):
@@ -175,7 +173,7 @@ def background_text(snapshot: QueueState) -> str | None:
     if left <= 0:
         return None
 
-    gigabytes = left / _BYTES_PER_GB
+    gigabytes = left / BYTES_PER_GB
     if snapshot.running:
         return f"Downloading extra models in the background: {gigabytes:.1f} GB left"
     return f"Extra model downloads paused: {gigabytes:.1f} GB left"

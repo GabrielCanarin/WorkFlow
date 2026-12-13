@@ -2,10 +2,10 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-_MIB_PER_GB = 1024
-_TOLERANCE = 0.95
-_STANDARD_MIN_MIB = 10 * _MIB_PER_GB * _TOLERANCE
-_STRONG_MIN_MIB = 16 * _MIB_PER_GB * _TOLERANCE
+MIB_PER_GB = 1024
+TOLERANCE = 0.95
+_STANDARD_MIN_MIB = 10 * MIB_PER_GB * TOLERANCE
+_STRONG_MIN_MIB = 16 * MIB_PER_GB * TOLERANCE
 
 
 class Profile(StrEnum):

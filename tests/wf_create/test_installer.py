@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from wf_create.core.engine_cli import EnginePaths, uv_environment
-from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
+from wf_create.core.manifest import CORE_TIERS, CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
 from wf_create.core.updates import engine_pins
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
@@ -417,7 +417,7 @@ def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_
         Recorder(),
         lambda fraction, label: None,
         never,
-        frozenset({Tier.CORE}),
+        CORE_TIERS,
     )
 
     assert not (paths.root / "downloads" / "extra.bin").exists()

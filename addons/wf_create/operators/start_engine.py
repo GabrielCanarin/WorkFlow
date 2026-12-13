@@ -4,7 +4,7 @@ import bpy
 
 from .. import state
 from ..core.engine_cli import EnginePaths
-from ..core.install_plan import EngineStatus
+from ..core.install_plan import EngineStatus, reused_paths
 from ..core.manifest import EngineManifest
 from ..core.model_match import extra_model_paths_yaml
 from ..core.profiles import Profile
@@ -88,7 +88,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
 
 
 def _write_extra_models(paths: EnginePaths, manifest: EngineManifest) -> Path | None:
-    reused = {key: Path(value) for key, value in installer.read_state(paths).reused.items()}
+    reused = reused_paths(installer.read_state(paths))
     text = extra_model_paths_yaml(reused, {model.id: model.target for model in manifest.models})
     if not text:
         paths.extra_paths_file.unlink(missing_ok=True)

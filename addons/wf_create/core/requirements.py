@@ -2,17 +2,15 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .profiles import Gpu
+from .profiles import MIB_PER_GB, TOLERANCE, Gpu
 
-_MIB_PER_GB = 1024
-_TOLERANCE = 0.95
-_GPU_MIN_MIB = 8 * _MIB_PER_GB * _TOLERANCE
-_GPU_RECOMMENDED_MIB = 12 * _MIB_PER_GB * _TOLERANCE
+_GPU_MIN_MIB = 8 * MIB_PER_GB * TOLERANCE
+_GPU_RECOMMENDED_MIB = 12 * MIB_PER_GB * TOLERANCE
 _DRIVER_MIN = 580
-_RAM_MIN_MIB = 16 * _MIB_PER_GB * _TOLERANCE
-_RAM_RECOMMENDED_MIB = 32 * _MIB_PER_GB * _TOLERANCE
-_DISK_MIN_MIB = 40 * _MIB_PER_GB
-_DISK_RECOMMENDED_MIB = 100 * _MIB_PER_GB
+_RAM_MIN_MIB = 16 * MIB_PER_GB * TOLERANCE
+_RAM_RECOMMENDED_MIB = 32 * MIB_PER_GB * TOLERANCE
+_DISK_MIN_MIB = 40 * MIB_PER_GB
+_DISK_RECOMMENDED_MIB = 100 * MIB_PER_GB
 
 
 class Level(StrEnum):
@@ -55,7 +53,7 @@ def install_allowed(findings: list[Finding], accepted_warning: bool) -> bool:
 
 
 def _gigabytes(mib: float) -> str:
-    return f"{mib / _MIB_PER_GB:.1f}".removesuffix(".0")
+    return f"{mib / MIB_PER_GB:.1f}".removesuffix(".0")
 
 
 def _level(value: float, minimum: float, recommended: float) -> Level:

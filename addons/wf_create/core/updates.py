@@ -1,9 +1,9 @@
 # Updates: which owned files changed in the manifest, which engine pins moved, who owns what.
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 
 from .install_plan import InstallState
-from .manifest import EngineManifest, RemoteFile
+from .manifest import EngineManifest, RemoteFile, inside_root
 from .profiles import Profile
 
 # Pins that moved invalidate these steps; "Update Engine" re-runs them, never a hot swap.
@@ -43,13 +43,15 @@ def plan_update(
     current = {model.target for model in wanted if downloaded.get(model.target) == model.sha256}
     replaced = {PurePosixPath(target).parent for target in planned | current}
     delete_after = tuple(
-        target for target in orphans if PurePosixPath(target).parent in replaced and _safe(target)
+        target
+        for target in orphans
+        if PurePosixPath(target).parent in replaced and inside_root(target)
     )
     return UpdatePlan(tuple(download), delete_after)
 
 
 def owned_paths(downloaded: dict[str, str], root: Path) -> list[Path]:
-    return [root / target for target in sorted(downloaded) if _safe(target)]
+    return [root / target for target in sorted(downloaded) if inside_root(target)]
 
 
 def engine_pins(manifest: EngineManifest, platform: str) -> dict[str, str]:
@@ -95,14 +97,3 @@ def _replaces_old_name(
     model: RemoteFile, downloaded: dict[str, str], orphan_folders: set[PurePosixPath]
 ) -> bool:
     return model.target not in downloaded and PurePosixPath(model.target).parent in orphan_folders
-
-
-def _safe(target: str) -> bool:
-    posix = PurePosixPath(target)
-    windows = PureWindowsPath(target)
-    return not (
-        posix.is_absolute()
-        or windows.is_absolute()
-        or windows.drive
-        or ".." in posix.parts + windows.parts
-    )
