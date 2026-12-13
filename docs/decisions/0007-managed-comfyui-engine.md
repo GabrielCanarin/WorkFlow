@@ -27,7 +27,7 @@ Today the repository forbids `pip install` at runtime, network access without th
 - **What it is:** the official `.7z` with an embedded Python and PyTorch.
 - **Pros:** one download, well known.
 - **Cons:** `.7z` cannot be extracted with the Python standard library, so a 7-Zip binary would ship or be downloaded too; Windows only; the PyTorch build is whatever the archive pins.
-- **Why not:** `uv` plus source archives uses only `.zip` and `.tar.gz`, works on Linux for CI and lets the manifest pin each piece.
+- **Why not:** `uv` plus source archives uses only `.zip`, works on Linux for CI and lets the manifest pin each piece.
 
 ### Reuse the user's ComfyUI Desktop
 

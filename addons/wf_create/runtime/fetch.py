@@ -1,15 +1,13 @@
-# Resumable verified downloads and safe archive extraction (standard library only).
+# Resumable verified downloads and safe zip extraction (standard library only).
 import hashlib
 import http.client
 import os
 import shutil
-import tarfile
 import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
-from pathlib import Path
-from typing import IO
+from pathlib import Path, PurePosixPath
 
 from ..core.downloads import Action, plan_download, safe_member
 from ..core.manifest import RemoteFile
@@ -65,28 +63,12 @@ def download(
 
 def extract(archive: Path, destination: Path) -> None:
     try:
-        _extract(archive, destination)
-    except (zipfile.BadZipFile, tarfile.TarError, EOFError) as error:
-        raise DamagedArchiveError(f"Archive {archive} is damaged: {error}") from error
-
-
-def _extract(archive: Path, destination: Path) -> None:
-    name = archive.name.lower()
-    if name.endswith(".zip"):
         with zipfile.ZipFile(archive) as opened:
-            members = [(info.filename, info.is_dir(), info) for info in opened.infolist()]
-            plan = _plan_extraction(members)
-            _write_members(destination, plan, opened.open)
-    elif name.endswith((".tar.gz", ".tgz")):
-        with tarfile.open(archive, "r:gz") as opened:
-            members = [(info.name, info.isdir(), info) for info in opened.getmembers()]
-            for _, _, info in members:
-                if not (info.isdir() or info.isfile()):
-                    raise DownloadError(f"Unsupported archive entry {info.name!r} in {archive}.")
-            plan = _plan_extraction(members)
-            _write_members(destination, plan, lambda info: _tar_stream(opened, info))
-    else:
-        raise DownloadError(f"Unsupported archive type: {archive.name}.")
+            plan = _plan_extraction(opened.infolist())
+            for relative, info in plan:
+                _write_member(destination.joinpath(*relative.parts), info, opened)
+    except (zipfile.BadZipFile, EOFError) as error:
+        raise DamagedArchiveError(f"Archive {archive} is damaged: {error}") from error
 
 
 def extract_file(archive: Path, name: str, destination: Path) -> Path:
@@ -107,33 +89,26 @@ def extract_file(archive: Path, name: str, destination: Path) -> Path:
     return destination
 
 
-def _plan_extraction(members: list) -> list:
+def _plan_extraction(infos: list[zipfile.ZipInfo]) -> list[tuple[PurePosixPath, zipfile.ZipInfo]]:
     plan = []
-    for name, is_dir, info in members:
-        relative = safe_member(name)
+    for info in infos:
+        relative = safe_member(info.filename)
         if relative is None:
-            raise DownloadError(f"Unsafe archive entry {name!r}: it escapes the target folder.")
+            raise DownloadError(
+                f"Unsafe archive entry {info.filename!r}: it escapes the target folder."
+            )
         if relative.parts:
-            plan.append((relative, is_dir, info))
+            plan.append((relative, info))
     return plan
 
 
-def _write_members(destination: Path, plan: list, open_member: Callable) -> None:
-    for relative, is_dir, info in plan:
-        path = destination.joinpath(*relative.parts)
-        if is_dir:
-            path.mkdir(parents=True, exist_ok=True)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open_member(info) as source, path.open("wb") as output:
-            shutil.copyfileobj(source, output)
-
-
-def _tar_stream(archive: tarfile.TarFile, info: tarfile.TarInfo) -> IO[bytes]:
-    stream = archive.extractfile(info)
-    if stream is None:
-        raise DownloadError(f"Cannot read archive entry {info.name!r}.")
-    return stream
+def _write_member(path: Path, info: zipfile.ZipInfo, opened: zipfile.ZipFile) -> None:
+    if info.is_dir():
+        path.mkdir(parents=True, exist_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with opened.open(info) as source, path.open("wb") as output:
+        shutil.copyfileobj(source, output)
 
 
 def _size(path: Path) -> int | None:
