@@ -9,8 +9,9 @@ class WF_CREATE_OT_remove_engine(bpy.types.Operator):
     bl_idname = "wf_create.remove_engine"
     bl_label = "Remove Engine"
     bl_description = (
-        "Delete the engine and the model files this extension downloaded. "
-        "Models found elsewhere on this computer and your own files are kept"
+        "Delete the engine, its custom nodes and the model files this extension downloaded. "
+        "Models found elsewhere on this computer, custom nodes you added and your own files "
+        "are kept"
     )
 
     @classmethod
@@ -31,7 +32,8 @@ class WF_CREATE_OT_remove_engine(bpy.types.Operator):
         try:
             manifest = state.load_engine_manifest()
             targets = [model.target for model in manifest.models]
-            report = remove_engine(paths, read_state(paths), targets)
+            nodes = [node.id for node in manifest.nodes]
+            report = remove_engine(paths, read_state(paths), targets, nodes)
         except (OSError, ValueError) as error:
             self.report({"ERROR"}, f"Could not remove the engine: {error}")
             return {"CANCELLED"}
