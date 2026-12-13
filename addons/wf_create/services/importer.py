@@ -1,6 +1,6 @@
-# Turns the objects the glTF importer created into one new mesh object of a 3D card: joined with
-# bmesh, scaled to the 3D card height, standing on the ground, marked with the contract. Earlier
-# meshes are left alone; the user shows, hides or deletes them in the outliner.
+# Turns the objects the glTF importer created into one new mesh object of a 3D card: copied, or
+# joined with bmesh when there are several, scaled to the card height, standing on the ground and
+# marked with the contract. Earlier meshes are left alone; the user manages them in the outliner.
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,16 +77,17 @@ def discard_collections(collections: list[bpy.types.Collection]) -> None:
 
 
 def _joined_mesh(meshes: list[bpy.types.Object]) -> bpy.types.Mesh:
+    # The engine saves one mesh, so the usual case is a plain copy; bmesh only joins several.
+    if len(meshes) == 1:
+        return _world_copy(meshes[0])
     materials: list[bpy.types.Material | None] = []
     material_indices: list[numpy.ndarray] = []
     target = bpy.data.meshes.new("generated")
     bm = bmesh.new()
     try:
         for obj in meshes:
-            # A copy, so a mesh shared by several imported objects is moved once per object.
-            copy = obj.data.copy()
+            copy = _world_copy(obj)
             try:
-                copy.transform(obj.matrix_world)
                 material_indices.append(_remapped_materials(copy, materials))
                 bm.from_mesh(copy)
             finally:
@@ -98,8 +99,14 @@ def _joined_mesh(meshes: list[bpy.types.Object]) -> bpy.types.Mesh:
         target.materials.append(material)
     if materials:
         target.polygons.foreach_set("material_index", numpy.concatenate(material_indices))
-    target.update()
     return target
+
+
+def _world_copy(obj: bpy.types.Object) -> bpy.types.Mesh:
+    # A copy, so a mesh shared by several imported objects is moved once per object.
+    copy = obj.data.copy()
+    copy.transform(obj.matrix_world)
+    return copy
 
 
 def _remapped_materials(
@@ -118,13 +125,13 @@ def _remapped_materials(
 
 
 def _stand_on_ground(mesh: bpy.types.Mesh, height: float) -> None:
-    positions = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float64)
+    positions = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
     mesh.vertices.foreach_get("co", positions)
     if positions.size == 0:
         raise ValueError("The engine's mesh has no vertices.")
     points = positions.reshape(-1, 3)
-    low, high = points.min(axis=0), points.max(axis=0)
-    factor = mesh_scale(float(high[2] - low[2]), height)
+    low, high = points.min(axis=0).astype(float), points.max(axis=0).astype(float)
+    factor = mesh_scale(high[2] - low[2], height)
     bottom_center = Vector(((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]))
     mesh.transform(Matrix.Scale(factor, 4) @ Matrix.Translation(-bottom_center))
     mesh.update()
