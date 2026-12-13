@@ -11,7 +11,8 @@ from ..core.engine_cli import EnginePaths
 from ..core.install_plan import finish_step, forget_download, model_step, record_download
 from ..core.manifest import RemoteFile
 from ..core.updates import UpdatePlan, owned_paths
-from .fetch import Cancelled, DownloadCancelled, Progress, download
+from .fetch import Progress, download
+from .files import Cancelled, DownloadCancelled, inside_real_root
 from .install_state import read_state, update_state
 
 Fetch = Callable[[RemoteFile, Path, Progress, Cancelled], Path]
@@ -193,7 +194,7 @@ class BackgroundDownloads:
             return
         real_root = Path(os.path.realpath(self._paths.root))
         for path in owned_paths({target: ""}, self._paths.root):
-            if Path(os.path.realpath(path.parent)).is_relative_to(real_root):
+            if inside_real_root(path, real_root):
                 self._when_free(lambda path=path: path.unlink(missing_ok=True), cancel)
         update_state(self._paths, lambda current: forget_download(current, target))
 

@@ -1,5 +1,4 @@
 # Resumable verified downloads and safe zip extraction (standard library only).
-import hashlib
 import http.client
 import os
 import shutil
@@ -11,10 +10,9 @@ from pathlib import Path, PurePosixPath
 
 from ..core.downloads import Action, plan_download, safe_member
 from ..core.manifest import RemoteFile
-from .files import replace_file
+from .files import Cancelled, DownloadCancelled, replace_file, sha256_file
 
 Progress = Callable[[int, int], None]
-Cancelled = Callable[[], bool]
 
 _CHUNK = 1024 * 1024
 _TIMEOUT_SECONDS = 60
@@ -25,10 +23,6 @@ class DownloadError(RuntimeError):
 
 
 class DamagedArchiveError(DownloadError):
-    pass
-
-
-class DownloadCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
     pass
 
 
@@ -46,7 +40,7 @@ def download(
 
     action, offset = plan_download(_size(target), _size(partial), file.size)
     if action is Action.SKIP:
-        if not pinned or _sha256(target, cancelled) == file.sha256:
+        if not pinned or sha256_file(target, cancelled) == file.sha256:
             return target
         action, offset = plan_download(None, _size(partial), file.size)
     if action is Action.RESTART:
@@ -115,21 +109,11 @@ def _size(path: Path) -> int | None:
     return path.stat().st_size if path.is_file() else None
 
 
-def _sha256(path: Path, cancelled: Cancelled) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        while chunk := source.read(_CHUNK):
-            if cancelled():
-                raise DownloadCancelled(f"{path.name}: download cancelled.")
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _verify(file: RemoteFile, partial: Path, cancelled: Cancelled) -> None:
     size = partial.stat().st_size
     if size < file.size:
         raise DownloadError(f"{file.id}: download ended at {size} of {file.size} bytes.")
-    if size > file.size or _sha256(partial, cancelled) != file.sha256:
+    if size > file.size or sha256_file(partial, cancelled) != file.sha256:
         partial.unlink()
         raise DownloadError(
             f"{file.id}: SHA-256 or size does not match the manifest for {file.url}."

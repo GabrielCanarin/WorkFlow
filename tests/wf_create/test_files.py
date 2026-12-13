@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -58,3 +59,43 @@ def test_replace_file_gives_up_after_ten_tries(tmp_path, monkeypatch, no_wait):
         files.replace_file(source, target)
 
     assert len(calls) == 10
+
+
+def test_write_text_atomic_replaces_the_file_and_leaves_no_temporary(tmp_path):
+    target = tmp_path / "state.json"
+    target.write_text("old", encoding="utf-8")
+
+    files.write_text_atomic(target, "new")
+
+    assert target.read_text(encoding="utf-8") == "new"
+    assert not files.temporary_path(target).exists()
+
+
+def test_sha256_file_reports_the_bytes_read_and_matches_hashlib(tmp_path):
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abc" * 100)
+    seen: list[int] = []
+
+    digest = files.sha256_file(path, lambda: False, seen.append)
+
+    assert digest == hashlib.sha256(b"abc" * 100).hexdigest()
+    assert seen == [300]
+
+
+def test_sha256_file_stops_when_cancelled(tmp_path):
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abc")
+
+    with pytest.raises(files.DownloadCancelled):
+        files.sha256_file(path, lambda: True)
+
+
+def test_inside_real_root_follows_links_out_of_the_root(tmp_path):
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+
+    assert files.inside_real_root(root / "a.bin", root)
+    assert not files.inside_real_root(root / "link" / "a.bin", root)

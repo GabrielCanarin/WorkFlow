@@ -9,6 +9,7 @@ from pathlib import Path, PurePath, PureWindowsPath
 from ..core.engine_cli import EnginePaths
 from ..core.install_plan import InstallState
 from ..core.updates import owned_paths
+from .files import inside_real_root, temporary_path
 
 # Folders that hold nothing but what the installer put there.
 _WHOLLY_OURS = ("tools", "python", "venv", "downloads", "cache", "logs")
@@ -51,7 +52,7 @@ def remove_engine(
         for suffix in _PARTIAL_SUFFIXES
     ]
     for path in dict.fromkeys([*owned, *leftovers]):
-        if _inside(path, real_root) and _delete_file(path):
+        if inside_real_root(path, real_root) and _delete_file(path):
             forget(path)
 
     for name in _WHOLLY_OURS:
@@ -60,8 +61,8 @@ def remove_engine(
             forget(folder)
 
     _remove_engine_code(paths.comfyui, real_root, frozenset(nodes), forget)
-    for file in (paths.state_file, _temporary(paths.state_file), paths.extra_paths_file):
-        if _inside(file, real_root) and _delete_file(file):
+    for file in (paths.state_file, temporary_path(paths.state_file), paths.extra_paths_file):
+        if inside_real_root(file, real_root) and _delete_file(file):
             forget(file)
 
     _prune_empty(root, root, forget)
@@ -82,14 +83,6 @@ def summary(report: RemovalReport) -> str:
     more = f" and {len(report.kept) - 3} more" if len(report.kept) > 3 else ""
     detail = f" ({shown}{more})" if report.kept else ""
     return f"Engine removed: {len(report.removed)} item(s) deleted.{kept}{detail}"
-
-
-def _temporary(state_file: Path) -> Path:
-    return state_file.with_name(state_file.name + ".tmp")
-
-
-def _inside(path: Path, real_root: Path) -> bool:
-    return Path(os.path.realpath(path.parent)).is_relative_to(real_root)
 
 
 def _delete_file(path: Path) -> bool:
@@ -127,7 +120,7 @@ def _delete_tree(folder: Path, real_root: Path) -> bool:
             _drop_link(child)
         elif child.is_dir():
             _delete_tree(child, real_root)
-        elif _inside(child, real_root):
+        elif inside_real_root(child, real_root):
             _delete_file(child)
     return _remove_folder(folder)
 
@@ -176,7 +169,7 @@ def _remove_engine_code(
                 forget(child)
             elif child.is_dir():
                 pending.append(child)
-            elif _inside(child, real_root) and _delete_file(child):
+            elif inside_real_root(child, real_root) and _delete_file(child):
                 forget(child)
     _prune_empty(comfyui, real_root, forget)
 
