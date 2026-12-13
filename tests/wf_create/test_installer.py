@@ -12,7 +12,7 @@ import pytest
 from wf_create.core.engine_cli import EnginePaths, uv_environment
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
-from wf_create.runtime.fetch import DownloadCancelled
+from wf_create.runtime.fetch import DownloadCancelled, DownloadError
 from wf_create.runtime.gpu import query_gpus
 from wf_create.runtime.installer import install, subprocess_runner
 
@@ -300,3 +300,21 @@ def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_
 
     assert not (paths.root / "downloads" / "extra.bin").exists()
     assert (paths.models / "vae" / "model.bin").exists()
+
+
+def test_install_deletes_a_damaged_downloaded_archive_so_the_next_run_fetches_it_again(
+    manifest, paths, file_server
+):
+    run_install(manifest, paths, Recorder())
+    archive = paths.root / "downloads" / "ComfyUI.zip"
+    archive.write_bytes(b"not a zip")
+    state = json.loads(paths.state_file.read_text())
+    state["done"].remove("comfyui")
+    paths.state_file.write_text(json.dumps(state))
+
+    with pytest.raises(DownloadError, match="damaged"):
+        run_install(manifest, paths, Recorder())
+
+    assert not archive.exists()
+    run_install(manifest, paths, Recorder())
+    assert (paths.comfyui / "main.py").exists()

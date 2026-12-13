@@ -10,7 +10,15 @@ from ..core.engine_cli import EnginePaths, node_requirements_command, uv_command
 from ..core.install_plan import Step, dump_state, install_steps, load_state
 from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
-from .fetch import Cancelled, DownloadCancelled, DownloadError, download, extract, extract_file
+from .fetch import (
+    Cancelled,
+    DamagedArchive,
+    DownloadCancelled,
+    DownloadError,
+    download,
+    extract,
+    extract_file,
+)
 
 Runner = Callable[[list[str], Path, dict[str, str]], None]
 Report = Callable[[float, str], None]
@@ -92,15 +100,25 @@ def _run_step(step: Step, context: _Context, progress: Callable[[float], None]) 
         wheel = _fetch(manifest.uv[context.platform], paths, progress, cancelled)
         extract_file(wheel, _uv_member(wheel, paths.uv.name), paths.uv)
     elif step.id == "comfyui":
-        extract(_fetch(manifest.comfyui, paths, progress, cancelled), paths.comfyui)
+        _extract_download(_fetch(manifest.comfyui, paths, progress, cancelled), paths.comfyui)
     elif kind == "node":
         node = next(node for node in manifest.nodes if node.id == name)
-        extract(_fetch(node.archive, paths, progress, cancelled), _node_dir(paths, name))
+        archive = _fetch(node.archive, paths, progress, cancelled)
+        _extract_download(archive, _node_dir(paths, name))
     elif kind == "node-requirements":
         _run_uv(node_requirements_command(paths, _node_dir(paths, name)), paths, run)
     else:
         model = next(model for model in manifest.models if model.id == name)
         _fetch(model, paths, progress, cancelled)
+
+
+def _extract_download(archive: Path, destination: Path) -> None:
+    try:
+        extract(archive, destination)
+    except DamagedArchive:
+        # Commit-pinned archives have no checksum, so a kept damaged copy would be reused forever.
+        archive.unlink(missing_ok=True)
+        raise
 
 
 def _run_uv(command: list[str], paths: EnginePaths, run: Runner) -> None:

@@ -86,8 +86,18 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             manifest.python,
             "--install-dir",
             str(paths.python_dir),
+            "--no-bin",
+            "--no-registry",
         ],
-        [uv, "venv", str(paths.venv), "--python", manifest.python, "--managed-python"],
+        [
+            uv,
+            "venv",
+            str(paths.venv),
+            "--python",
+            manifest.python,
+            "--managed-python",
+            "--allow-existing",
+        ],
         [uv, "pip", "install", "--python", python, *torch],
         [
             uv,
@@ -106,6 +116,7 @@ def uv_environment(paths: EnginePaths) -> dict[str, str]:
     return {
         "UV_PYTHON_INSTALL_DIR": str(paths.python_dir),
         "UV_CACHE_DIR": str(paths.root / "cache" / "uv"),
+        "UV_NO_CONFIG": "1",
     }
 
 
