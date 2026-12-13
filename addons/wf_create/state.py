@@ -47,13 +47,8 @@ def platform_name() -> str:
 
 
 @functools.cache
-def _shipped_manifest() -> EngineManifest:
-    return load_manifest((Path(__file__).parent / "engine.toml").read_text(encoding="utf-8"))
-
-
 def load_engine_manifest() -> EngineManifest:
-    # The panel asks on every redraw; the file shipped with the extension never changes.
-    return _shipped_manifest()
+    return load_manifest((Path(__file__).parent / "engine.toml").read_text(encoding="utf-8"))
 
 
 def engine_root() -> Path:

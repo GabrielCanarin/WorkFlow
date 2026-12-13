@@ -18,14 +18,6 @@ from .job_modal import JobModal
 _POLL_SECONDS = 0.5
 
 
-def _online() -> bool:
-    return state.online()
-
-
-def _platform() -> str:
-    return state.platform_name()
-
-
 def _schedule(callback: Callable[[], float | None]) -> None:
     bpy.app.timers.register(callback, first_interval=_POLL_SECONDS)
 
@@ -76,11 +68,11 @@ def _check_disk(manifest: EngineManifest, profile: Profile, platform: str) -> No
 
 
 def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str]:
-    if not _online():
+    if not state.online():
         raise RuntimeError(
             "Allow Online Access in Preferences > System > Network to install the engine."
         )
-    platform = _platform()
+    platform = state.platform_name()
     if not platform:
         raise RuntimeError("This platform is not supported: the engine runs on Windows and Linux.")
 
