@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Code, identifiers, UI text, docs and commits in English (ADR 0005). `README.md` and `README.pt-BR.md` change together.
-- Extension id `wf_create`, operators `wf_create.<action>`, classes `WF_CREATE_OT_<action>`, panels `WF_CREATE_PT_<name>`, preferences `WF_CREATE_AP_preferences`, scene group `Scene.wf_create`.
+- Extension id `wf_create`, operators `wf_create.<action>`, classes `WF_CREATE_OT_<action>`, panels `WF_CREATE_PT_<name>`, preferences `WF_CREATE_AP_preferences`, machine-detection group `WindowManager.wf_create` (not saved in the .blend).
 - `blender_version_min = "5.2.0"`; license `SPDX:GPL-3.0-or-later`; permissions `files` and `network` only.
 - `core/` and `runtime/` never import `bpy`; `runtime/` may import `core/`, never the reverse.
 - Every network action checks `bpy.app.online_access` in the operator before starting.
@@ -154,7 +154,7 @@
 
 **Interfaces:**
 - Consumes: everything above.
-- Produces: `WF_CREATE_AP_preferences` with `profile_override: EnumProperty` (`AUTO`, `LIGHT`, `STANDARD`, `STRONG`; default `AUTO`) and `extra_models_folder: StringProperty(subtype="DIR_PATH")`; `WF_CREATE_PG_settings` on `Scene.wf_create` holding the detected `profile` and `profile_reason` for display; runtime `Report = Callable[[float, str], None]`; `class Job` (`start(work: Callable[[Report, Cancelled], None]) -> bool`, `snapshot() -> JobState`, `cancel() -> None`, `join(timeout: float) -> None`) with `JobState(running: bool, progress: float, message: str, error: str | None)`; operators `wf_create.install_engine` (modal: timer 0.25 s, Esc cancels, reports done or error), `wf_create.start_engine`, `wf_create.stop_engine`, `wf_create.detect_profile`; panel `WF_CREATE_PT_engine` in the `WorkFlow` tab.
+- Produces: `WF_CREATE_AP_preferences` with `profile_override: EnumProperty` (`AUTO`, `LIGHT`, `STANDARD`, `STRONG`; default `AUTO`) and `extra_models_folder: StringProperty(subtype="DIR_PATH")`; `WF_CREATE_PG_settings` on `WindowManager.wf_create` holding the detected `profile` and `profile_reason` for display; runtime `Report = Callable[[float, str], None]`; `class Job` (`start(work: Callable[[Report, Cancelled], None]) -> bool`, `snapshot() -> JobState`, `cancel() -> None`, `join(timeout: float) -> None`) with `JobState(running: bool, progress: float, message: str, error: str | None)`; operators `wf_create.install_engine` (modal: timer 0.25 s, Esc cancels, reports done or error), `wf_create.start_engine`, `wf_create.stop_engine`, `wf_create.detect_profile`; panel `WF_CREATE_PT_engine` in the `WorkFlow` tab.
 
 - [ ] **Step 1:** Tests: `test_job_reports_progress_and_finishes`; `test_job_cancel_stops_the_work`; `test_job_refuses_a_second_start_while_running`; `test_install_engine_cancels_when_online_access_is_off` (patch `bpy.app.online_access` is read-only, so the operator reads it through a small `_online()` helper the test can monkeypatch; expect `RuntimeError` matching `"Allow Online Access"` and no engine folder created); `test_install_engine_cancels_when_disk_space_is_short` (monkeypatch `shutil.disk_usage`; message names the GB needed); `test_detect_profile_stores_profile_and_reason` (monkeypatch `runtime.gpu.query_gpus`); `test_unregister_stops_the_engine_and_removes_the_exit_hook`.
 - [ ] **Step 2:** Run `uv run pytest tests/wf_create -v`. Expected: the new tests FAIL.
