@@ -28,11 +28,7 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return (
-            state.session is not None
-            and not state.session.running()
-            and not state.job.snapshot().running
-        )
+        return state.session is not None and not state.session.running() and not state.job_running()
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         return {"FINISHED"} if self._start(context) else {"CANCELLED"}

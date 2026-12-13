@@ -98,6 +98,10 @@ def online() -> bool:
     return bpy.app.online_access
 
 
+def job_running() -> bool:
+    return job is not None and job.snapshot().running
+
+
 def background_running() -> bool:
     return background is not None and background.snapshot().running
 

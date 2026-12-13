@@ -10,7 +10,7 @@ from ..core.model_match import Found, candidates
 from . import machine
 from .files import Cancelled, DownloadCancelled, sha256_file, write_text_atomic
 
-Progress = Callable[[float], None]
+Fraction = Callable[[float], None]
 
 _BASE_KEYS = ("basePath", "base_path")
 
@@ -46,7 +46,7 @@ def scan(  # noqa: PLR0913, PLR0917 - roots, wanted, cache, cancel and the two o
     wanted: list[RemoteFile],
     cache: Path,
     cancelled: Cancelled,
-    progress: Progress | None = None,
+    progress: Fraction | None = None,
     skip: Path | None = None,
 ) -> dict[str, Path]:
     matches = candidates(wanted, _walk(roots, wanted, cancelled, skip))

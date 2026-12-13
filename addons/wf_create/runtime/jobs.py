@@ -3,7 +3,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .fetch import Cancelled
+from .files import Cancelled
 
 Report = Callable[[float, str], None]
 
