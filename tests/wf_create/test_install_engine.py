@@ -32,7 +32,7 @@ def registered(tmp_path, monkeypatch):
 
 
 def test_install_engine_cancels_when_online_access_is_off(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: False)
+    monkeypatch.setattr(state, "online", lambda: False)
 
     with pytest.raises(RuntimeError, match="Allow Online Access"):
         bpy.ops.wf_create.install_engine()
@@ -42,7 +42,7 @@ def test_install_engine_cancels_when_online_access_is_off(registered, monkeypatc
 
 
 def test_install_engine_cancels_when_disk_space_is_short(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**12, 10**12 - 10**9, 10**9))
 
     with pytest.raises(RuntimeError, match=r"GB"):
@@ -53,7 +53,7 @@ def test_install_engine_cancels_when_disk_space_is_short(registered, monkeypatch
 
 
 def test_install_engine_disk_message_names_the_gigabytes_needed(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**12, 0, 0))
 
     with pytest.raises(RuntimeError) as error:
@@ -65,8 +65,8 @@ def test_install_engine_disk_message_names_the_gigabytes_needed(registered, monk
 
 
 def test_install_engine_cancels_on_an_unsupported_platform(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
-    monkeypatch.setattr(install_engine, "_platform", lambda: "")
+    monkeypatch.setattr(state, "online", lambda: True)
+    monkeypatch.setattr(state, "platform_name", lambda: "")
 
     with pytest.raises(RuntimeError, match="not supported"):
         bpy.ops.wf_create.install_engine()
@@ -83,7 +83,7 @@ class RunningSession:
 
 
 def test_install_engine_refuses_to_run_while_the_engine_runs(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(state, "session", RunningSession())
 
     assert not install_engine.WF_CREATE_OT_install_engine.poll(bpy.context)
@@ -92,7 +92,7 @@ def test_install_engine_refuses_to_run_while_the_engine_runs(registered, monkeyp
 
 
 def test_install_engine_preflight_honors_a_changed_profile_override(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(install_engine, "_check_disk", lambda manifest, profile, platform: None)
     monkeypatch.setattr(preferences, "profile_override", lambda context: None)
     first = install_engine._preflight(bpy.context)[1]
@@ -105,7 +105,7 @@ def test_install_engine_preflight_honors_a_changed_profile_override(registered, 
 
 
 def test_install_engine_reports_an_unreadable_manifest(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
 
     def broken():
         raise OSError("engine.toml is missing")
@@ -132,7 +132,7 @@ def machine_with(**changes) -> Machine:
 
 
 def test_install_engine_refuses_below_minimum_without_acceptance(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(machine, "describe_machine", lambda folder: machine_with(ram_mib=8 * GIB))
     bpy.context.window_manager.wf_create.accept_below_minimum = False
 
@@ -145,7 +145,7 @@ def test_install_engine_refuses_below_minimum_without_acceptance(registered, mon
 
 
 def test_install_engine_goes_on_below_minimum_when_the_warning_is_accepted(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(machine, "describe_machine", lambda folder: machine_with(ram_mib=8 * GIB))
     monkeypatch.setattr(install_engine, "_check_disk", lambda *arguments: None)
     bpy.context.window_manager.wf_create.accept_below_minimum = True
@@ -156,7 +156,7 @@ def test_install_engine_goes_on_below_minimum_when_the_warning_is_accepted(regis
 
 
 def test_install_engine_preflight_passes_on_a_machine_meeting_the_minimums(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(machine, "describe_machine", lambda folder: machine_with())
     monkeypatch.setattr(install_engine, "_check_disk", lambda *arguments: None)
     bpy.context.window_manager.wf_create.accept_below_minimum = False
@@ -173,7 +173,7 @@ class RunningBackground:
 
 
 def test_install_engine_refuses_to_run_while_background_downloads_run(registered, monkeypatch):
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(state, "background", RunningBackground())
 
     assert not install_engine.WF_CREATE_OT_install_engine.poll(bpy.context)
@@ -331,7 +331,7 @@ def test_install_engine_measures_the_disk_of_the_engine_root(registered, monkeyp
         return machine_with()
 
     monkeypatch.setattr(machine, "describe_machine", describe)
-    monkeypatch.setattr(install_engine, "_online", lambda: True)
+    monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**12, 0, 0))
 
     with pytest.raises(RuntimeError, match="GB free"):
