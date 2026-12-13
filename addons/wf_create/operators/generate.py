@@ -109,11 +109,12 @@ def _import_version(
     collections = set(context.blend_data.collections)
     try:
         objects = import_glb(context, result.glb, scene)
-        return place_version(objects, card, scene, placement)
     finally:
+        # Only what the importer made goes; the stage collection is created afterwards.
         discard_collections(
             [item for item in context.blend_data.collections if item not in collections]
         )
+    return place_version(objects, card, scene, placement)
 
 
 def finish_generation(pending: _Pending, finished: JobState) -> None:
