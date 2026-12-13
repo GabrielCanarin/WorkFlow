@@ -108,6 +108,11 @@ def background_alive() -> bool:
     return background is not None and background.alive()
 
 
+def discard_background() -> None:
+    global background  # noqa: PLW0603 - the live object of ADR 0007
+    background = None
+
+
 def stop_background() -> None:
     if background is not None:
         background.stop()
@@ -126,7 +131,7 @@ def prepare_background(paths: EnginePaths) -> bool:
     if background_running() or background_alive():
         return True
 
-    background = None
+    discard_background()
     try:
         stored = read_state(paths)
         profile = _stored_profile(stored)
@@ -234,9 +239,9 @@ def open_session() -> None:
 
 
 def close_session() -> None:
-    global session, job, background  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job  # noqa: PLW0603 - the live objects of ADR 0007
     stop_background()
-    background = None
+    discard_background()
     atexit.unregister(stop_background)
     if job is not None:
         job.abort()

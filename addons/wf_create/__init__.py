@@ -1,6 +1,6 @@
-from . import completion, detection, operators, preferences, properties, state, ui
+from . import completion, detection, operators, preferences, properties, redraw, state, ui
 
-_modules = (preferences, properties, operators, ui, detection)
+_modules = (preferences, properties, operators, ui, detection, redraw)
 
 
 def register() -> None:

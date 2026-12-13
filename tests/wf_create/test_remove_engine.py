@@ -457,3 +457,11 @@ def test_remove_engine_does_not_resolve_the_real_path_of_every_file_it_deletes(l
     assert inside == []
     assert not (paths.root / "venv").exists()
     assert not (paths.root / "ComfyUI" / "comfy").exists()
+
+
+def test_discard_background_forgets_the_finished_queue(registered, monkeypatch):
+    monkeypatch.setattr(state, "background", object())
+
+    state.discard_background()
+
+    assert state.background is None

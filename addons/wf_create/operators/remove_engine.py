@@ -30,7 +30,7 @@ class WF_CREATE_OT_remove_engine(bpy.types.Operator):
             return {"CANCELLED"}
         if state.session is not None:
             state.session.stop()
-        state.background = None
+        state.discard_background()
 
         try:
             manifest = state.load_engine_manifest()
