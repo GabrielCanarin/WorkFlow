@@ -65,14 +65,14 @@ class EnginePaths:
         return self.root / "extra_model_paths.yaml"
 
 
-def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]:
+def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> dict[str, list[str]]:
     uv = str(paths.uv)
     python = str(paths.venv_python)
     # The requirements step repeats the torch pins with the CUDA index, so uv keeps the CUDA
     # build instead of replacing it with a PyPI one.
     torch = [*manifest.torch_packages, "--extra-index-url", manifest.torch_index]
-    return [
-        [
+    return {
+        "python": [
             uv,
             "python",
             "install",
@@ -82,7 +82,7 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             "--no-bin",
             "--no-registry",
         ],
-        [
+        "venv": [
             uv,
             "venv",
             str(paths.venv),
@@ -91,8 +91,8 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             "--managed-python",
             "--allow-existing",
         ],
-        [uv, "pip", "install", "--python", python, *torch],
-        [
+        "torch": [uv, "pip", "install", "--python", python, *torch],
+        "comfyui-requirements": [
             uv,
             "pip",
             "install",
@@ -102,7 +102,7 @@ def uv_commands(paths: EnginePaths, manifest: EngineManifest) -> list[list[str]]
             str(paths.comfyui / "requirements.txt"),
             *torch,
         ],
-    ]
+    }
 
 
 def uv_environment(paths: EnginePaths) -> dict[str, str]:
