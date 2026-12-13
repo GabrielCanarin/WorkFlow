@@ -11,6 +11,12 @@ def test_install_button_offers_resume_after_a_partial_install():
     assert install_button_text(EngineStatus.PARTIAL) == "Resume Install"
 
 
+def test_install_button_announces_an_engine_update_before_resuming():
+    text = install_button_text(EngineStatus.PARTIAL, update=True)
+
+    assert text == "Engine update available \N{EM DASH} Resume Install"
+
+
 def test_install_button_is_hidden_once_the_install_is_complete():
     assert install_button_text(EngineStatus.INSTALLED) is None
 

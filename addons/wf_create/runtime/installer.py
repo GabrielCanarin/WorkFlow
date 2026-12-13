@@ -15,10 +15,12 @@ from ..core.install_plan import (
     finish_step,
     install_steps,
     record_download,
+    record_pins,
     reuse_file,
 )
 from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
+from ..core.updates import engine_pins, reconcile_pins
 from . import discover
 from .fetch import (
     Cancelled,
@@ -143,7 +145,10 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.log.parent.mkdir(parents=True, exist_ok=True)
     validate_reused(paths)
-    update_state(paths, lambda current: replace(current, profile=profile.value))
+    pins = engine_pins(manifest, platform)
+    update_state(
+        paths, lambda current: reconcile_pins(replace(current, profile=profile.value), pins)
+    )
     current = _reuse_models(manifest, profile, paths, tiers, roots or [], report, cancelled)
     steps = install_steps(manifest, profile, platform, current.done, tiers)
     total = sum(step.weight for step in steps)
@@ -160,7 +165,7 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
         step_progress(0.0)
         _run_step(step, context, step_progress)
         finished += step.weight
-        update_state(paths, lambda current, step=step: _finished(current, step, manifest))
+        update_state(paths, lambda current, step=step: _finished(current, step, manifest, pins))
         step_progress(1.0)
 
     if not steps:
@@ -282,10 +287,14 @@ def _reuse_models(  # noqa: PLR0913, PLR0917 - everything the scan needs from in
     return update_state(paths, reuse_found)
 
 
-def _finished(state: InstallState, step: Step, manifest: EngineManifest) -> InstallState:
+def _finished(
+    state: InstallState, step: Step, manifest: EngineManifest, pins: dict[str, str]
+) -> InstallState:
     state = finish_step(state, step.id)
+    if step.id in pins:
+        state = record_pins(state, {step.id: pins[step.id]})
     kind, _, name = step.id.partition(":")
     if kind == "model":
         model = next(model for model in manifest.models if model.id == name)
-        state = record_download(state, model.target)
+        state = record_download(state, model.target, model.sha256)
     return state

@@ -3,6 +3,7 @@ import atexit
 import os
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import bpy
@@ -13,9 +14,16 @@ from .core.engine_cli import EnginePaths, comfy_arguments
 from .core.install_plan import EngineStatus, InstallState, engine_status, install_steps
 from .core.manifest import EngineManifest, ManifestError, Tier, load_manifest
 from .core.profiles import Profile
+from .core.updates import (
+    adopt_manifest_hashes,
+    engine_pins,
+    plan_update,
+    reconcile_pins,
+    stale_steps,
+)
 from .runtime.background import BackgroundDownloads
 from .runtime.engine import EngineSession
-from .runtime.install_state import read_state
+from .runtime.install_state import read_state, update_state
 from .runtime.jobs import Job
 
 session: EngineSession | None = None
@@ -65,9 +73,28 @@ def engine_status_for(profile: Profile) -> EngineStatus:
     if not platform:
         return EngineStatus.NOT_INSTALLED
     paths = engine_paths()
-    done = read_state(paths).done
-    remaining = install_steps(load_engine_manifest(), profile, platform, done, CORE_TIERS)
+    manifest = load_engine_manifest()
+    done = _reconciled(manifest, read_state(paths)).done
+    remaining = install_steps(manifest, profile, platform, done, CORE_TIERS)
     return engine_status(remaining, done)
+
+
+def _reconciled(manifest: EngineManifest, stored: InstallState) -> InstallState:
+    # Read-only view: steps whose pin moved count as unfinished even before anything is written.
+    return reconcile_pins(stored, engine_pins(manifest, platform_name()))
+
+
+def engine_update_available() -> bool:
+    try:
+        manifest = load_engine_manifest()
+        recorded = read_state(engine_paths()).pins
+    except (ManifestError, OSError, ValueError):
+        return False
+    return bool(stale_steps(engine_pins(manifest, platform_name()), recorded))
+
+
+def engine_idle() -> bool:
+    return session is None or session.idle()
 
 
 def online() -> bool:
@@ -103,14 +130,45 @@ def prepare_background() -> bool:
         manifest = load_engine_manifest()
     except (ManifestError, OSError, ValueError):
         return False
+    stored = _reconciled(manifest, stored)
     if profile is None or not core_ready(manifest, profile, stored.done):
         return False
 
     files = queued_files(manifest, profile, stored.done)
-    if not files:
+    reused = {file_id: Path(path) for file_id, path in stored.reused.items()}
+    plan = plan_update(manifest, profile, stored.downloaded, reused)
+    queued = {file.id for file in files}
+    plan = replace(plan, download=tuple(file for file in plan.download if file.id not in queued))
+    if not files and not plan.download and not plan.delete_after:
         return False
-    background = BackgroundDownloads(files, paths)
+    background = BackgroundDownloads(files, paths, updates=plan, idle=engine_idle)
     return True
+
+
+def refresh_state() -> None:
+    # Writes the state file, so it only runs with online access on.
+    paths = engine_paths()
+    if not paths.state_file.is_file():
+        return
+    try:
+        manifest = load_engine_manifest()
+        stored = read_state(paths)
+    except (ManifestError, OSError, ValueError):
+        return
+
+    pins = engine_pins(manifest, platform_name())
+    sizes = {
+        target: (paths.root / target).stat().st_size
+        for target, digest in stored.downloaded.items()
+        if not digest and (paths.root / target).is_file()
+    }
+
+    def change(current: InstallState) -> InstallState:
+        adopted = adopt_manifest_hashes(current.downloaded, manifest, sizes)
+        return reconcile_pins(replace(current, downloaded=adopted), pins)
+
+    if change(stored) != stored:
+        update_state(paths, change)
 
 
 def start_background() -> bool:
@@ -118,6 +176,8 @@ def start_background() -> bool:
 
 
 def resume_background() -> bool:
+    if online():
+        refresh_state()
     if not prepare_background() or not online():
         return False
     return background.start()

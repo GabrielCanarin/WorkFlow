@@ -6,14 +6,17 @@ from pathlib import Path
 
 from ..core.download_queue import DownloadQueue
 from ..core.engine_cli import EnginePaths
-from ..core.install_plan import finish_step, record_download
+from ..core.install_plan import finish_step, forget_download, record_download
 from ..core.manifest import RemoteFile
+from ..core.updates import UpdatePlan, owned_paths
 from .fetch import Cancelled, DownloadCancelled, Progress, download
 from .install_state import read_state, update_state
 
 Fetch = Callable[[RemoteFile, Path, Progress, Cancelled], Path]
+Idle = Callable[[], bool]
 
 _JOIN_SECONDS = 2.0
+_STAGED_SUFFIX = ".new"
 
 
 @dataclass(frozen=True)
@@ -26,21 +29,32 @@ class QueueState:
 
 
 class BackgroundDownloads:
-    def __init__(
-        self, files: list[RemoteFile], paths: EnginePaths, fetch: Fetch = download
+    def __init__(  # noqa: PLR0913, PLR0917 - the queue, its folder and the update hooks
+        self,
+        files: list[RemoteFile],
+        paths: EnginePaths,
+        fetch: Fetch = download,
+        updates: UpdatePlan = UpdatePlan(),  # noqa: B008 - frozen dataclass, safe as a default
+        idle: Idle = lambda: True,
+        idle_poll: float = 1.0,
     ) -> None:
         self._queue = DownloadQueue(files)
         self._paths = paths
         self._fetch = fetch
+        self._updates = list(updates.download)
+        self._obsolete = list(updates.delete_after)
+        self._idle = idle
+        self._idle_poll = idle_poll
         self._lock = threading.Lock()
-        self._state = QueueState(total_bytes=sum(file.size for file in files))
+        total = sum(file.size for file in files) + sum(file.size for file in updates.download)
+        self._state = QueueState(total_bytes=total)
         self._finished_bytes = 0
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> bool:
         with self._lock:
-            if self._state.running or self._queue.next() is None:
+            if self._state.running or not self._has_work():
                 return False
             self._cancel = threading.Event()
             self._state = replace(self._state, running=True, error=None)
@@ -69,6 +83,9 @@ class BackgroundDownloads:
         if thread is not None and thread is not threading.current_thread():
             thread.join(_JOIN_SECONDS)
 
+    def _has_work(self) -> bool:
+        return self._queue.next() is not None or bool(self._updates) or bool(self._obsolete)
+
     def _run(self, cancel: threading.Event) -> None:
         error = None
         try:
@@ -78,6 +95,7 @@ class BackgroundDownloads:
                 if file is None:
                     break
                 self._download(file, cancel)
+            self._apply_updates(cancel)
         except DownloadCancelled:
             pass
         except Exception as failure:  # any worker failure becomes the reported error
@@ -94,13 +112,58 @@ class BackgroundDownloads:
             update_state(
                 self._paths,
                 lambda current: record_download(
-                    finish_step(current, f"model:{file.id}"), file.target
+                    finish_step(current, f"model:{file.id}"), file.target, file.sha256
                 ),
             )
         with self._lock:
             self._queue.done(file.id)
             self._finished_bytes += file.size
             self._state = replace(self._state, done_bytes=self._finished_bytes)
+
+    def _apply_updates(self, cancel: threading.Event) -> None:
+        while self._updates and not cancel.is_set():
+            self._replace(self._updates[0], cancel)
+            self._updates.pop(0)
+        if self._updates or not self._obsolete:
+            return
+
+        self._wait_until_idle(cancel)
+        for target in self._obsolete:
+            self._delete_owned(target)
+        self._obsolete.clear()
+
+    def _replace(self, file: RemoteFile, cancel: threading.Event) -> None:
+        # The new copy is fetched and verified beside the old one; only then does it take its place.
+        staged = replace(file, target=file.target + _STAGED_SUFFIX)
+        with self._lock:
+            self._state = replace(self._state, current=file.id)
+        self._fetch(staged, self._paths.root, self._progress(file), cancel.is_set)
+        self._wait_until_idle(cancel)
+        (self._paths.root / staged.target).replace(self._paths.root / file.target)
+        update_state(
+            self._paths,
+            lambda current: record_download(
+                finish_step(current, f"model:{file.id}"), file.target, file.sha256
+            ),
+        )
+        with self._lock:
+            self._finished_bytes += file.size
+            self._state = replace(self._state, done_bytes=self._finished_bytes)
+
+    def _wait_until_idle(self, cancel: threading.Event) -> None:
+        while True:
+            if cancel.is_set():
+                raise DownloadCancelled("Update paused.")
+            if self._idle():
+                return
+            cancel.wait(self._idle_poll)
+
+    def _delete_owned(self, target: str) -> None:
+        if target not in read_state(self._paths).downloaded:
+            return
+        for path in owned_paths({target: ""}, self._paths.root):
+            path.unlink(missing_ok=True)
+        update_state(self._paths, lambda current: forget_download(current, target))
 
     def _progress(self, file: RemoteFile) -> Progress:
         def report(done: int, total: int) -> None:

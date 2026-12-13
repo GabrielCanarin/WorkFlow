@@ -1,14 +1,17 @@
 import atexit
+from dataclasses import replace
 
 import bpy
 import pytest
 
 import wf_create
 from wf_create import state
-from wf_create.core.install_plan import InstallState, dump_state
+from wf_create.core.install_plan import EngineStatus, InstallState, dump_state
 from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
+from wf_create.core.updates import engine_pins
 from wf_create.runtime.background import QueueState
+from wf_create.runtime.install_state import read_state
 
 HASH = "a" * 64
 ENGINE_STEPS = frozenset(
@@ -43,9 +46,11 @@ MANIFEST = EngineManifest(
 class FakeBackground:
     instances: list["FakeBackground"] = []
 
-    def __init__(self, files, paths) -> None:
+    def __init__(self, files, paths, updates=None, idle=None) -> None:
         self.files = files
         self.paths = paths
+        self.updates = updates
+        self.idle = idle
         self.started = 0
         self.stopped = 0
         self.running = False
@@ -75,10 +80,11 @@ def engine(tmp_path, monkeypatch):
     return root
 
 
-def write_state(done: frozenset[str], profile: str = "LIGHT") -> None:
+def write_state(done: frozenset[str], profile: str = "LIGHT", **fields) -> None:
     paths = state.engine_paths()
     paths.root.mkdir(parents=True, exist_ok=True)
-    paths.state_file.write_text(dump_state(InstallState(done, profile=profile)), encoding="utf-8")
+    stored = InstallState(done, profile=profile, **fields)
+    paths.state_file.write_text(dump_state(stored), encoding="utf-8")
     return state.background
 
 
@@ -215,3 +221,86 @@ def test_bpy_online_access_is_what_online_reads(monkeypatch):
     monkeypatch.undo()
 
     assert state.online() == bpy.app.online_access
+
+
+NEW_HASH = "b" * 64
+
+
+def test_register_hands_the_update_plan_to_the_background_queue(engine, unregister_after):
+    stale = {remote("core_model").target: NEW_HASH}
+    done = ENGINE_STEPS | {"model:core_model", "model:extra_a", "model:extra_b"}
+    write_state(done, downloaded=stale, pins=engine_pins(MANIFEST, "linux-x86_64"))
+
+    wf_create.register()
+
+    background = state.background
+    assert [file.id for file in background.updates.download] == ["core_model"]
+    assert background.files == []
+    assert background.started == 1
+    assert background.idle() is True
+
+
+def test_register_does_not_update_models_when_online_access_is_off(
+    engine, monkeypatch, unregister_after
+):
+    monkeypatch.setattr(state, "online", lambda: False)
+    stale = {remote("core_model").target: NEW_HASH}
+    done = ENGINE_STEPS | {"model:core_model", "model:extra_a", "model:extra_b"}
+    write_state(done, downloaded=stale, pins=engine_pins(MANIFEST, "linux-x86_64"))
+    before = state.engine_paths().state_file.read_bytes()
+
+    wf_create.register()
+
+    assert state.background.started == 0
+    assert state.engine_paths().state_file.read_bytes() == before
+
+
+def test_register_marks_the_steps_of_a_changed_engine_pin_as_unfinished(engine, unregister_after):
+    pins = engine_pins(replace(MANIFEST, torch_packages=("torch==1.0",)), "linux-x86_64")
+    done = ENGINE_STEPS | {"model:core_model"}
+    write_state(done, pins=pins)
+
+    wf_create.register()
+
+    stored = read_state(state.engine_paths())
+    assert stored.done == done - {"torch", "comfyui-requirements"}
+    assert state.background is None
+    assert state.engine_update_available()
+
+
+def test_an_engine_pin_change_is_reported_but_nothing_is_written_offline(
+    engine, monkeypatch, unregister_after
+):
+    monkeypatch.setattr(state, "online", lambda: False)
+    pins = engine_pins(replace(MANIFEST, torch_packages=("torch==1.0",)), "linux-x86_64")
+    write_state(ENGINE_STEPS | {"model:core_model"}, pins=pins)
+    before = state.engine_paths().state_file.read_bytes()
+
+    wf_create.register()
+
+    assert state.engine_paths().state_file.read_bytes() == before
+    assert state.engine_update_available()
+    assert state.engine_status_for(Profile.LIGHT) is EngineStatus.PARTIAL
+    assert state.background is None
+
+
+def test_no_engine_update_is_reported_when_the_pins_match(engine):
+    write_state(ENGINE_STEPS | {"model:core_model"}, pins=engine_pins(MANIFEST, "linux-x86_64"))
+
+    assert not state.engine_update_available()
+    assert state.engine_status_for(Profile.LIGHT) is EngineStatus.INSTALLED
+
+
+def test_register_fills_unknown_hashes_of_files_that_still_match_by_size(engine, unregister_after):
+    known = remote("core_model")
+    path = engine / known.target
+    path.parent.mkdir(parents=True)
+    with path.open("wb") as output:
+        output.truncate(known.size)
+    done = ENGINE_STEPS | {"model:core_model", "model:extra_a", "model:extra_b"}
+    write_state(done, downloaded={known.target: ""})
+
+    wf_create.register()
+
+    assert read_state(state.engine_paths()).downloaded == {known.target: known.sha256}
+    assert state.background is None

@@ -98,12 +98,12 @@ def test_state_round_trips_through_json():
     state = InstallState(
         frozenset({"uv", "model:light_model"}),
         {"light_model": "/data/light.safetensors"},
-        ("ComfyUI/models/vae/other.safetensors",),
+        {"ComfyUI/models/vae/other.safetensors": "c" * 64},
     )
 
     text = dump_state(state)
 
-    assert json.loads(text)["version"] == 2
+    assert json.loads(text)["version"] == 3
     assert load_state(text) == state
 
 
@@ -152,7 +152,7 @@ def test_reuse_file_finishes_the_model_step_and_records_the_path():
 
     assert state.done == {"model:light_model"}
     assert state.reused == {"light_model": "/data/light.safetensors"}
-    assert state.downloaded == ()
+    assert state.downloaded == {}
 
 
 def test_reused_model_is_not_a_remaining_step():
@@ -172,10 +172,10 @@ def test_drop_reused_unfinishes_the_step_and_forgets_the_path():
     assert dropped.reused == {}
 
 
-def test_record_download_lists_each_target_once():
-    state = record_download(InstallState(), "downloads/a")
+def test_record_download_keeps_one_hash_per_target_and_the_latest_wins():
+    state = record_download(InstallState(), "downloads/a", "1" * 64)
 
-    assert record_download(state, "downloads/a").downloaded == ("downloads/a",)
+    assert record_download(state, "downloads/a", "2" * 64).downloaded == {"downloads/a": "2" * 64}
 
 
 def test_install_steps_core_tier_skips_extra_models():

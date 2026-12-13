@@ -81,6 +81,18 @@ class EngineSession:
             return False
         return True
 
+    def idle(self) -> bool:
+        with self._state:
+            port = self.port
+        if not self.running() or port is None:
+            return True
+        try:
+            queue = json.loads(self._request(port, "/queue"))
+            return not queue["queue_running"] and not queue["queue_pending"]
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+            # An engine that cannot say it is idle is treated as busy.
+            return False
+
     def free_memory(self) -> None:
         with self._state:
             port = self.port
