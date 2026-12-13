@@ -143,7 +143,7 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         layout.prop(self, "final_faces")
         layout.prop(self, "target_height")
         job = state.job.snapshot() if state.job is not None else None
-        if state.generation_running(self.run_token):
+        if job is not None and job.running and self.run_token and job.tag == self.run_token:
             layout.progress(factor=job.progress, type="BAR", text=job.message)
             _operator(
                 layout,
