@@ -177,6 +177,8 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
     assert engine.started
     [version] = created_versions()
     assert version.name == "Shark v1"
+    assert [item.name for item in version.users_collection] == ["WF Create"]
+    assert "WF Create" in bpy.context.scene.collection.children
     assert version.dimensions.z == pytest.approx(0.9)
     assert tuple(version.location) == pytest.approx((2.0, 3.0, 0.0))
     assert version["wf_source_image"] == str(tmp_path / "shark.png")
