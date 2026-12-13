@@ -12,7 +12,6 @@ from bpy.props import StringProperty
 from .. import completion, state
 from ..canvas.cards import (
     GENERATE_ID,
-    STATUS_RUNNING,
     WF_CreateNodeImage,
     WF_CreateNodeMesh,
     image_source,
@@ -41,6 +40,7 @@ class _Source:
 
 @dataclass(frozen=True)
 class _Pending:
+    token: str
     tree: str
     node: str
     scene: str
@@ -120,9 +120,10 @@ def _import_version(
 def finish_generation(pending: _Pending, finished: JobState) -> None:
     context = bpy.context
     card = find_card(context.blend_data, pending.tree, pending.node, WF_CreateNodeMesh)
-    if card is None:
+    # Another file may hold a card with the same names; only the card that started the run counts.
+    if card is None or card.run_token != pending.token:
         return
-    card.status = ""
+    card.run_token = ""
     if finished.outcome is Outcome.CANCELLED:
         return
     if finished.outcome is not Outcome.DONE:
@@ -160,22 +161,25 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             image = _image_card(card)
             source = _source(image)
             profile = Profile(context.window_manager.wf_create.profile)
+            token = uuid.uuid4().hex
             request = MeshRequest(
                 image=source.path.name,
                 remove_background=image.remove_background,
                 final_faces=card.final_faces,
                 seed=random.randrange(SEED_LIMIT),
-                prefix=f"wf_create/{uuid.uuid4().hex}/",
+                prefix=f"wf_create/{token}/",
                 profile=profile,
             )
-            run = state.start_generation(request, source.path, profile)
+            run, note = state.start_generation(request, source.path, profile, token)
         except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        card.status = STATUS_RUNNING
+        card.run_token = token
         card.error = ""
-        pending = _Pending(card.id_data.name, card.name, context.scene.name, source, run)
+        pending = _Pending(token, card.id_data.name, card.name, context.scene.name, source, run)
         completion.watch(functools.partial(finish_generation, pending))
+        if note is not None:
+            self.report({"WARNING"}, note)
         self.report({"INFO"}, f"Generating a 3D model from {source.path.name}")
         return {"FINISHED"}

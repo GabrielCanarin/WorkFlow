@@ -165,7 +165,7 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 2. Pha
 | Versions | Each Generate adds a new version (`<name> v1`, `v2`...). Only the chosen version is visible; the others stay hidden in the same collection. Picking a version in the card shows it and hides the rest |
 | Engine | Starts by itself when Generate is pressed and the engine is off (the panel has no Start button). Generate is locked with a short reason while the core models are not ready |
 | Graph | Built in `core/` as ComfyUI API JSON: load image, BiRefNet when needed, Pixal3D conditioning, TRELLIS.2 shape stage, shape decode, simplify to the face target, save GLB. Node and input names are checked against a captured `/object_info` of the pinned engine in tests |
-| Run | A worker thread uploads the image, queues the graph, follows progress and fetches the GLB; Cancel calls `/interrupt`. Blender stays responsive; only the main thread imports the result |
+| Run | A worker thread uploads the image, queues the graph, follows progress and fetches the GLB; Cancel interrupts the prompt and deletes it from the queue. Blender stays responsive; only the main thread imports the result, and only into the card that holds the run's token, so a run never lands in another `.blend` |
 | Import | glTF import on the main thread, then the contract: collection `WF Create`, `wf_stage = "create"`, `wf_source_image`, plus the version number and the card that made it |
 | Files | Results are written under the engine output folder, one subfolder per run. Meshes live in the `.blend` after import, so the file does not depend on that folder |
 | Errors | Shown on the card in one plain line with an action, for example out of video memory or engine not ready |

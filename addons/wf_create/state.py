@@ -103,6 +103,13 @@ def job_running() -> bool:
     return job is not None and job.snapshot().running
 
 
+def generation_running(token: str) -> bool:
+    if job is None or not token:
+        return False
+    snapshot = job.snapshot()
+    return snapshot.running and snapshot.tag == token
+
+
 def background_running() -> bool:
     return background is not None and background.snapshot().running
 
@@ -244,12 +251,15 @@ class GenerationRun:
     result: MeshResult | None = None
 
 
-def start_generation(request: MeshRequest, image: Path, profile: Profile) -> GenerationRun:
+def start_generation(
+    request: MeshRequest, image: Path, profile: Profile, token: str
+) -> tuple[GenerationRun, str | None]:
+    # The token tags the job, so only the card that holds it shows its progress or cancels it.
     if job_running():
         raise RuntimeError(_BUSY)
     if not image.is_file():
         raise RuntimeError(f"The image file is missing: {image}.")
-    _prepare_engine(profile)
+    note = _prepare_engine(profile)
     engine = session
     graph = image_to_mesh(request)
     output_root = engine_paths().output
@@ -265,9 +275,9 @@ def start_generation(request: MeshRequest, image: Path, profile: Profile) -> Gen
             raise GenerationCancelled("Generation cancelled.")
         run.result = result
 
-    if not job.start(work):
+    if not job.start(work, tag=token):
         raise RuntimeError(_BUSY)
-    return run
+    return run, note
 
 
 def open_session() -> None:
