@@ -23,6 +23,7 @@ _LITERAL_TYPES: dict[str, tuple[type, ...]] = {
     "BOOLEAN": (bool,),
     "STRING": (str,),
     "COLOR": (str,),
+    "LOAD_3D": (dict,),
 }
 
 type Link = list[str | int]
@@ -49,7 +50,7 @@ class Graph:
     crop_node: str
 
 
-class _Builder:
+class GraphBuilder:
     def __init__(self) -> None:
         self.nodes: dict[str, dict] = {}
         self.weights: dict[str, tuple[float, str]] = {}
@@ -67,7 +68,7 @@ class _Builder:
 
 
 def image_to_mesh(request: MeshRequest) -> Graph:
-    builder = _Builder()
+    builder = GraphBuilder()
     # The engine names the uploaded image; the run fills it in before queueing the graph.
     image = builder.add("LoadImage", {"image": ""})
     mask = _subject_mask(builder, image, request.remove_background)
@@ -127,7 +128,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
 
 
-def _subject_mask(builder: _Builder, image: str, remove_background: bool) -> Link:
+def _subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> Link:
     if not remove_background:
         # LoadImage gives 1 - alpha, so the subject is 0 until it is inverted.
         return [builder.add("InvertMask", {"mask": [image, 1]}), 0]
@@ -146,7 +147,7 @@ def _subject_mask(builder: _Builder, image: str, remove_background: bool) -> Lin
     return [remover, 0]
 
 
-def _shape_latent(builder: _Builder, crop: str, request: MeshRequest) -> tuple[Link, Link]:
+def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tuple[Link, Link]:
     unet = builder.add(
         "UNETLoader",
         {"unet_name": "pixal3d_bf16.safetensors", "weight_dtype": "default"},
@@ -216,7 +217,7 @@ def _shape_latent(builder: _Builder, crop: str, request: MeshRequest) -> tuple[L
     return [upsample_sampler, 0], [vae, 0]
 
 
-def _conditioning(builder: _Builder, crop: str, dino: str) -> str:
+def _conditioning(builder: GraphBuilder, crop: str, dino: str) -> str:
     moge = builder.add(
         "LoadMoGeModel",
         {"model_name": "moge_2_vitl_normal_fp16.safetensors"},
@@ -250,7 +251,7 @@ def _conditioning(builder: _Builder, crop: str, dino: str) -> str:
     )
 
 
-def _guided_models(builder: _Builder, unet: str) -> tuple[Link, Link]:
+def _guided_models(builder: GraphBuilder, unet: str) -> tuple[Link, Link]:
     structure_cfg = builder.add(
         "CFGOverride",
         {"model": [unet, 0], "cfg": 1.0, "start_percent": 0.667, "end_percent": 1.0},
