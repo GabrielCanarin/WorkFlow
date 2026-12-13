@@ -1,15 +1,24 @@
-# The Image and 3D cards of the canvas. Drawing only reads values; the operators change them.
+# The Image, 3D and Texture cards. Drawing only reads values; the operators change them.
 from pathlib import Path
 
 import bpy
 import bpy.utils.previews
-from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
 
 from .. import state
+from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
 TREE_ID = "WF_CreateTree"
 GENERATE_ID = "wf_create.generate"
+GENERATE_TEXTURE_ID = "wf_create.generate_texture"
 CANCEL_ID = "wf_create.cancel_generation"
 LOAD_IMAGE_ID = "wf_create.load_image"
 _THUMBNAIL_SCALE = 8.0
@@ -66,6 +75,46 @@ class CanvasCard:
         return tree.bl_idname == TREE_ID
 
 
+class RunningCard(CanvasCard):
+    run_token: StringProperty(
+        name="Run token",
+        description="Names the run this card started; empty when none is running",
+        default="",
+    )
+    error: StringProperty(name="Error", description="Why the last run failed", default="")
+
+    def draw_run(
+        self, layout: bpy.types.UILayout, generate_id: str, blocked: str | None = None
+    ) -> None:
+        job = state.job.snapshot() if state.job is not None else None
+        if job is not None and job.running and self.run_token and job.tag == self.run_token:
+            layout.progress(factor=job.progress, type="BAR", text=job.message)
+            _operator(
+                layout,
+                CANCEL_ID,
+                "Cancel",
+                "CANCEL",
+                tree_name=self.id_data.name,
+                node_name=self.name,
+            )
+        else:
+            column = layout.column()
+            column.scale_y = 1.4
+            column.enabled = (job is None or not job.running) and blocked is None
+            _operator(
+                column,
+                generate_id,
+                "Generate",
+                "PLAY",
+                tree_name=self.id_data.name,
+                node_name=self.name,
+            )
+        if blocked is not None:
+            layout.label(text=blocked, icon="INFO")
+        if self.error:
+            layout.label(text=self.error, icon="ERROR")
+
+
 class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeImage"
     bl_label = "Image"
@@ -105,7 +154,7 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         layout.prop(self, "remove_background")
 
 
-class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
+class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeMesh"
     bl_label = "3D"
     bl_icon = "MESH_MONKEY"
@@ -128,12 +177,12 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
         subtype="DISTANCE",
         unit="LENGTH",
     )
-    run_token: StringProperty(
-        name="Run token",
-        description="Names the generation this card started; empty when none is running",
-        default="",
+
+    last_mesh: PointerProperty(
+        name="Last Mesh",
+        description="The newest mesh this card made, which the Texture card paints",
+        type=bpy.types.Object,
     )
-    error: StringProperty(name="Error", description="Why the last run failed", default="")
 
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
@@ -142,31 +191,96 @@ class WF_CreateNodeMesh(CanvasCard, bpy.types.Node):
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "final_faces")
         layout.prop(self, "target_height")
-        job = state.job.snapshot() if state.job is not None else None
-        if job is not None and job.running and self.run_token and job.tag == self.run_token:
-            layout.progress(factor=job.progress, type="BAR", text=job.message)
-            _operator(
-                layout,
-                CANCEL_ID,
-                "Cancel",
-                "CANCEL",
-                tree_name=self.id_data.name,
-                node_name=self.name,
-            )
-        else:
-            column = layout.column()
-            column.scale_y = 1.4
-            column.enabled = job is None or not job.running
-            _operator(
-                column,
-                GENERATE_ID,
-                "Generate",
-                "PLAY",
-                tree_name=self.id_data.name,
-                node_name=self.name,
-            )
-        if self.error:
-            layout.label(text=self.error, icon="ERROR")
+        self.draw_run(layout, GENERATE_ID)
 
 
-classes = (WF_CreateNodeImage, WF_CreateNodeMesh)
+class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
+    bl_idname = "WF_CreateNodeTexture"
+    bl_label = "Texture"
+    bl_icon = "TEXTURE"
+    bl_width_default = 240
+
+    size: EnumProperty(
+        name="Size",
+        description="Width and height of each texture map, in pixels",
+        items=tuple(
+            (str(size), f"{size // 1024}K", f"{size} x {size} pixels") for size in TEXTURE_SIZES
+        ),
+        default="2048",
+    )
+    map_color: BoolProperty(name="Color", description="Paint the base color", default=True)
+    map_metal: BoolProperty(name="Metal", description="Paint where it is metal", default=True)
+    map_roughness: BoolProperty(
+        name="Roughness", description="Paint how rough or shiny it is", default=True
+    )
+    map_ao: BoolProperty(
+        name="AO", description="Bake ambient occlusion from the mesh shape", default=True
+    )
+
+    def init(self, context: bpy.types.Context) -> None:
+        self.inputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
+
+    def maps(self) -> frozenset[MapKind]:
+        ticked = {
+            MapKind.COLOR: self.map_color,
+            MapKind.METAL: self.map_metal,
+            MapKind.ROUGHNESS: self.map_roughness,
+            MapKind.AO: self.map_ao,
+        }
+        return frozenset(kind for kind, on in ticked.items() if on)
+
+    def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        layout.prop(self, "size", expand=True)
+        row = layout.row(align=True)
+        row.prop(self, "map_color", toggle=True)
+        row.prop(self, "map_metal", toggle=True)
+        row = layout.row(align=True)
+        row.prop(self, "map_roughness", toggle=True)
+        row.prop(self, "map_ao", toggle=True)
+        target = card_mesh(self)
+        if target is not None:
+            layout.label(text=target.name, icon="MESH_DATA")
+        self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(self, target))
+
+
+def upstream[N: bpy.types.Node](card: bpy.types.Node, kind: type[N]) -> N | None:
+    # The card wired into this card's first input, when it is of the given kind.
+    links = card.inputs[0].links if card.inputs else ()
+    source = links[0].from_node if links else None
+    return source if isinstance(source, kind) else None
+
+
+def wired_image(card: WF_CreateNodeMesh) -> WF_CreateNodeImage:
+    image = upstream(card, WF_CreateNodeImage)
+    if image is None:
+        raise ValueError("Connect an Image card to the 3D card.")
+    return image
+
+
+def card_mesh(card: WF_CreateNodeTexture) -> bpy.types.Object | None:
+    # The newest mesh of the 3D card wired into this card, while it is still in a scene.
+    source = upstream(card, WF_CreateNodeMesh)
+    obj = source.last_mesh if source is not None else None
+    if obj is None or obj.type != "MESH" or not obj.users_scene:
+        return None
+    return obj
+
+
+def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) -> str | None:
+    # Why Generate is locked for the card's mesh (from card_mesh), or None when it can run.
+    if not card.maps():
+        return "Tick at least one map to make."
+    if obj is None:
+        return "Generate a mesh on the wired 3D card first."
+    if obj.mode != "OBJECT":
+        return "Leave Edit Mode to paint the mesh."
+    if not obj.data.uv_layers:
+        # The engine unwraps it and its mesh is replaced, which a shared or rigged mesh cannot take.
+        if obj.data.users > 1:
+            return "The mesh is shared with other objects; make it single user to paint it."
+        if obj.data.shape_keys is not None or obj.vertex_groups:
+            return "The mesh has shape keys or vertex groups; give it a UV map to paint it."
+    return None
+
+
+classes = (WF_CreateNodeImage, WF_CreateNodeMesh, WF_CreateNodeTexture)

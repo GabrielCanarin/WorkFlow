@@ -1,4 +1,117 @@
 {
+ "BakeAmbientOcclusion": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "bias": {
+    "type": "FLOAT"
+   },
+   "high_poly": {
+    "type": "MESH"
+   },
+   "low_poly": {
+    "type": "MESH"
+   },
+   "max_distance": {
+    "type": "FLOAT"
+   },
+   "resolution": {
+    "type": "INT"
+   },
+   "samples": {
+    "type": "INT"
+   },
+   "strength": {
+    "type": "FLOAT"
+   }
+  }
+ },
+ "BakeTextureFromViews": {
+  "optional": {
+   "camera_info": {
+    "type": "LOAD3D_CAMERA"
+   },
+   "mask": {
+    "type": "MASK"
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ],
+  "required": {
+   "blend_exponent": {
+    "type": "FLOAT"
+   },
+   "fill_unseen": {
+    "type": "BOOLEAN"
+   },
+   "images": {
+    "type": "IMAGE"
+   },
+   "mesh": {
+    "type": "MESH"
+   },
+   "resolution": {
+    "type": "INT"
+   }
+  }
+ },
+ "BlockSparseAttention": {
+  "optional": {},
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "dense_blocks": {
+    "type": "STRING"
+   },
+   "end_percent": {
+    "type": "FLOAT"
+   },
+   "extra_tokens": {
+    "type": "INT"
+   },
+   "min_tokens": {
+    "type": "INT"
+   },
+   "model": {
+    "type": "MODEL"
+   },
+   "selection": {
+    "dynamic": {
+     "sla": [
+      "keep_percent"
+     ],
+     "sol-attn": [
+      "tau"
+     ],
+     "spark-attn": [
+      "keep_percent"
+     ],
+     "vsa": [
+      "keep_percent"
+     ]
+    }
+   },
+   "sink_conditioning": {
+    "combo": [
+     "exact_kv",
+     "exact_kv_and_rows",
+     "text_and_audio",
+     "off"
+    ]
+   },
+   "start_percent": {
+    "type": "FLOAT"
+   },
+   "verbose": {
+    "type": "BOOLEAN"
+   }
+  }
+ },
  "CFGOverride": {
   "optional": {},
   "output": [
@@ -34,6 +147,109 @@
    }
   }
  },
+ "ConditioningLoader": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning_name": {
+    "combo": [
+     "flux-2-klein-9b_empty_prompt.safetensors"
+    ]
+   }
+  }
+ },
+ "CreateCameraInfo": {
+  "optional": {
+   "camera_info_state": {
+    "type": "CAMERA_INFO_STATE"
+   },
+   "mesh": {
+    "type": "MESH"
+   }
+  },
+  "output": [
+   "LOAD3D_CAMERA"
+  ],
+  "required": {
+   "camera_type": {
+    "combo": [
+     "perspective",
+     "orthographic"
+    ]
+   },
+   "fov": {
+    "type": "FLOAT"
+   },
+   "mode": {
+    "dynamic": {
+     "look_at": [
+      "position_x",
+      "position_y",
+      "position_z"
+     ],
+     "orbit": [
+      "distance",
+      "pitch",
+      "yaw"
+     ],
+     "quaternion": [
+      "position_x",
+      "position_y",
+      "position_z",
+      "quat_w",
+      "quat_x",
+      "quat_y",
+      "quat_z"
+     ]
+    }
+   },
+   "roll": {
+    "type": "FLOAT"
+   },
+   "target_x": {
+    "type": "FLOAT"
+   },
+   "target_y": {
+    "type": "FLOAT"
+   },
+   "target_z": {
+    "type": "FLOAT"
+   },
+   "zoom": {
+    "type": "FLOAT"
+   }
+  }
+ },
+ "CreateCameraOrbit": {
+  "optional": {},
+  "output": [
+   "LOAD3D_CAMERA"
+  ],
+  "required": {
+   "camera_info": {
+    "type": "LOAD3D_CAMERA"
+   },
+   "count": {
+    "type": "INT"
+   },
+   "pitch": {
+    "type": "FLOAT"
+   },
+   "poles": {
+    "combo": [
+     "none",
+     "top",
+     "bottom",
+     "top and bottom"
+    ]
+   },
+   "yaw": {
+    "type": "FLOAT"
+   }
+  }
+ },
  "DecimateMesh": {
   "optional": {},
   "output": [
@@ -59,6 +275,23 @@
    }
   }
  },
+ "EmptyFlux2LatentImage": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "batch_size": {
+    "type": "INT"
+   },
+   "height": {
+    "type": "INT"
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
  "EmptyTrellis2LatentStructure": {
   "optional": {},
   "output": [
@@ -67,6 +300,17 @@
   "required": {
    "batch_size": {
     "type": "INT"
+   }
+  }
+ },
+ "Get3DComponents": {
+  "optional": {},
+  "output": [
+   "MESH"
+  ],
+  "required": {
+   "model_3d": {
+    "type": "FILE_3D_GLB,FILE_3D_GLTF,FILE_3D_OBJ,FILE_3D_STL,FILE_3D"
    }
   }
  },
@@ -218,6 +462,30 @@
    }
   }
  },
+ "Load3DAdvanced": {
+  "optional": {},
+  "output": [
+   "FILE_3D",
+   "LOAD3D_MODEL_INFO",
+   "LOAD3D_CAMERA",
+   "INT",
+   "INT"
+  ],
+  "required": {
+   "height": {
+    "type": "INT"
+   },
+   "model_file": {
+    "combo": []
+   },
+   "viewport_state": {
+    "type": "LOAD_3D"
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
  "LoadBackgroundRemovalModel": {
   "optional": {},
   "output": [
@@ -254,6 +522,27 @@
     "combo": [
      "moge_2_vitl_normal_fp16.safetensors"
     ]
+   }
+  }
+ },
+ "LoraLoaderModelOnly": {
+  "optional": {},
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "lora_name": {
+    "combo": [
+     "flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors",
+     "ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors",
+     "ultratex_flux2_klein_9b_metallic_roughness_lora_bf16.safetensors"
+    ]
+   },
+   "model": {
+    "type": "MODEL"
+   },
+   "strength_model": {
+    "type": "FLOAT"
    }
   }
  },
@@ -413,6 +702,48 @@
    }
   }
  },
+ "RenderMesh": {
+  "optional": {
+   "camera_info": {
+    "type": "LOAD3D_CAMERA"
+   },
+   "model_3d_info": {
+    "type": "LOAD3D_MODEL_INFO"
+   },
+   "texture": {
+    "type": "IMAGE"
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ],
+  "required": {
+   "background": {
+    "type": "COLOR"
+   },
+   "height": {
+    "type": "INT"
+   },
+   "mesh": {
+    "type": "MESH"
+   },
+   "mode": {
+    "combo": [
+     "auto",
+     "texture",
+     "vertex colors",
+     "solid",
+     "normal",
+     "world normal",
+     "depth"
+    ]
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
  "RescaleCFG": {
   "optional": {},
   "output": [
@@ -424,6 +755,38 @@
    },
    "multiplier": {
     "type": "FLOAT"
+   }
+  }
+ },
+ "ResizeAndPadImage": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "image": {
+    "type": "IMAGE"
+   },
+   "interpolation": {
+    "combo": [
+     "area",
+     "bicubic",
+     "nearest-exact",
+     "bilinear",
+     "lanczos"
+    ]
+   },
+   "padding_color": {
+    "combo": [
+     "white",
+     "black"
+    ]
+   },
+   "target_height": {
+    "type": "INT"
+   },
+   "target_width": {
+    "type": "INT"
    }
   }
  },
@@ -449,6 +812,20 @@
     "type": "STRING"
    },
    "images": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "SplitImageChannels": {
+  "optional": {},
+  "output": [
+   "IMAGE",
+   "IMAGE",
+   "IMAGE",
+   "MASK"
+  ],
+  "required": {
+   "image": {
     "type": "IMAGE"
    }
   }
@@ -520,6 +897,79 @@
      "fp8_e4m3fn_fast",
      "fp8_e5m2"
     ]
+   }
+  }
+ },
+ "UltraTexConditioning": {
+  "optional": {
+   "reference_mask": {
+    "type": "MASK"
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning": {
+    "type": "CONDITIONING"
+   },
+   "extra_views": {
+    "dynamic": {
+     "off": [],
+     "on": []
+    }
+   },
+   "masks": {
+    "type": "MASK"
+   },
+   "normals": {
+    "type": "IMAGE"
+   },
+   "reference": {
+    "type": "IMAGE"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  }
+ },
+ "UnwrapMesh": {
+  "optional": {},
+  "output": [
+   "MESH"
+  ],
+  "required": {
+   "mesh": {
+    "type": "MESH"
+   },
+   "padding": {
+    "type": "INT"
+   },
+   "resolution": {
+    "type": "INT"
+   },
+   "segmenter": {
+    "combo": [
+     "pec",
+     "adaptive"
+    ]
+   },
+   "weld_distance": {
+    "type": "FLOAT"
+   }
+  }
+ },
+ "VAEDecode": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "samples": {
+    "type": "LATENT"
+   },
+   "vae": {
+    "type": "VAE"
    }
   }
  },

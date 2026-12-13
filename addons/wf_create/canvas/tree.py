@@ -1,11 +1,12 @@
 # The Create 3D canvas: one node tree per .blend, made of cards wired together.
 import bpy
 
-from .cards import TREE_ID, WF_CreateNodeImage, WF_CreateNodeMesh
+from .cards import TREE_ID, WF_CreateNodeImage, WF_CreateNodeMesh, WF_CreateNodeTexture
 
 CANVAS_NAME = "Create 3D"
 _IMAGE_LOCATION = (-340.0, 0.0)
 _MESH_LOCATION = (60.0, 0.0)
+_TEXTURE_OFFSET = (340.0, 0.0)
 
 
 class WF_CreateTree(bpy.types.NodeTree):
@@ -45,20 +46,38 @@ def paste_card(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
     return first
 
 
-def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
-    existing = find_canvas(blend_data)
-    if existing is not None:
-        return existing
+_TEXTURE_CARD_ADDED = "wf_texture_card_added"
 
-    tree = blend_data.node_groups.new(CANVAS_NAME, TREE_ID)
-    # The canvas may be shown by no editor at save time; the fake user keeps it in the file.
-    tree.use_fake_user = True
-    image = tree.nodes.new(WF_CreateNodeImage.bl_idname)
-    image.location = _IMAGE_LOCATION
-    mesh = tree.nodes.new(WF_CreateNodeMesh.bl_idname)
-    mesh.location = _MESH_LOCATION
-    tree.links.new(image.outputs[0], mesh.inputs[0])
+
+def ensure_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree:
+    tree = find_canvas(blend_data)
+    if tree is None:
+        tree = blend_data.node_groups.new(CANVAS_NAME, TREE_ID)
+        # The canvas may be shown by no editor at save time; the fake user keeps it in the file.
+        tree.use_fake_user = True
+        image = tree.nodes.new(WF_CreateNodeImage.bl_idname)
+        image.location = _IMAGE_LOCATION
+        mesh = tree.nodes.new(WF_CreateNodeMesh.bl_idname)
+        mesh.location = _MESH_LOCATION
+        tree.links.new(image.outputs[0], mesh.inputs[0])
+    _ensure_texture_card(tree)
     return tree
+
+
+def _ensure_texture_card(tree: bpy.types.NodeTree) -> None:
+    # Canvases saved before the Texture card existed gain one after their first 3D card, once,
+    # so a card the user deleted stays deleted.
+    if tree.get(_TEXTURE_CARD_ADDED):
+        return
+    tree[_TEXTURE_CARD_ADDED] = True
+    if any(isinstance(node, WF_CreateNodeTexture) for node in tree.nodes):
+        return
+    mesh = next((node for node in tree.nodes if isinstance(node, WF_CreateNodeMesh)), None)
+    if mesh is None:
+        return
+    texture = tree.nodes.new(WF_CreateNodeTexture.bl_idname)
+    texture.location = (mesh.location.x + _TEXTURE_OFFSET[0], mesh.location.y + _TEXTURE_OFFSET[1])
+    tree.links.new(mesh.outputs[0], texture.inputs[0])
 
 
 classes = (WF_CreateTree,)

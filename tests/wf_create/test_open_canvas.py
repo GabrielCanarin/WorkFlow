@@ -27,7 +27,7 @@ def test_open_canvas_creates_the_canvas_tree(canvas_file):
 
     assert result == {"FINISHED"}
     assert [tree.name for tree in canvas_trees()] == [CANVAS_NAME]
-    assert len(canvas_trees()[0].nodes) == 2
+    assert len(canvas_trees()[0].nodes) == 3
 
 
 def test_open_canvas_creates_the_workspace_with_the_canvas_beside_a_viewport(canvas_file):

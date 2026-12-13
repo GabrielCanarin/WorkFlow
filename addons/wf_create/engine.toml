@@ -86,3 +86,63 @@ license = "MIT"
 target = "ComfyUI/models/geometry_estimation/moge_2_vitl_normal_fp16.safetensors"
 profiles = ["LIGHT", "STANDARD", "STRONG"]
 tier = "CORE"
+
+[[models]]
+id = "klein9b_int8"
+url = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors"
+size = 9439884541
+sha256 = "6cb081e6ad1bc876f5edaf757ce36ec1419969e8b97e6dc0771cd3ff7d864771"
+license = "FLUX Non-Commercial"
+target = "ComfyUI/models/diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "klein9b_distill_lora"
+url = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/loras/flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors"
+size = 1955413970
+sha256 = "a9a237e964289a842db1d900c46fb949d15cab9b46f87c950e6b53454fb3d882"
+license = "FLUX Non-Commercial"
+target = "ComfyUI/models/loras/flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "ultratex_albedo_lora"
+url = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/loras/ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors"
+size = 478172752
+sha256 = "3b1915177a81bc2ab43f501355bf39113df0128e6cbc6fedf8b8621d5e06a01c"
+license = "FLUX Non-Commercial"
+target = "ComfyUI/models/loras/ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "ultratex_mr_lora"
+url = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/loras/ultratex_flux2_klein_9b_metallic_roughness_lora_bf16.safetensors"
+size = 478172752
+sha256 = "13e94f5a30a789b1e3e76d8c96cbba5f52fb2f68411e56377f382e145da23fc1"
+license = "FLUX Non-Commercial"
+target = "ComfyUI/models/loras/ultratex_flux2_klein_9b_metallic_roughness_lora_bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "ultratex_vae"
+url = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/vae/ultratex_flux2_vae_fp32.safetensors"
+size = 336211292
+sha256 = "48d3b69e2c4667ea8d26972d67b28cdf4e0d63fa25b39dd2bb2849041ddc5a1f"
+license = "FLUX Non-Commercial"
+target = "ComfyUI/models/vae/ultratex_flux2_vae_fp32.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "klein9b_empty_prompt"
+url = "https://huggingface.co/Comfy-Org/UltraTex/resolve/42368baa82740df7888146a94989eb9f566651bd/embeddings/flux-2-klein-9b_empty_prompt.safetensors"
+size = 25170136
+sha256 = "e669c60cb10b22a71b4fd5b7150595cc95090bd7958abe4a8e6917a482957de7"
+license = "FLUX Non-Commercial"
+target = "ComfyUI/models/embeddings/flux-2-klein-9b_empty_prompt.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"

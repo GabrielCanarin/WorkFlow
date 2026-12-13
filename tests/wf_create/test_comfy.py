@@ -120,3 +120,13 @@ def test_client_raises_engine_error_when_the_engine_is_down():
 
     with pytest.raises(EngineError, match="did not answer"):
         client.history(PROMPT_ID)
+
+
+def test_upload_model_goes_to_the_folder_load3d_reads(fake_comfy, tmp_path):
+    mesh = tmp_path / "car.glb"
+    mesh.write_bytes(b"glTF")
+
+    name = ComfyClient(fake_comfy.port).upload_model(mesh)
+
+    assert name == "3d/car.glb"
+    assert fake_comfy.uploads[0]["fields"] == {"subfolder": "3d", "overwrite": "true"}
