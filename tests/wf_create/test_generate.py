@@ -247,7 +247,7 @@ def test_generate_end_to_end_with_the_fake_engine(canvas, engine, fake_comfy, tm
     assert generated.name == "Shark"
     assert [item.name for item in generated.users_collection] == ["High Poly"]
     assert "High Poly" in bpy.context.scene.collection.children
-    assert generated.dimensions.z == pytest.approx(1.8)
+    assert generated.dimensions.z == pytest.approx(1.0)
     assert tuple(generated.location) == pytest.approx((2.0, 3.0, 0.0))
     assert generated["wf_source_image"] == str(tmp_path / "shark.png")
     assert (generated.hide_viewport, generated.hide_render) == (False, False)
@@ -381,7 +381,7 @@ def test_generate_places_the_mesh_at_the_cursor_of_when_it_was_pressed(
 
     [generated] = created_meshes()
     assert tuple(generated.location) == pytest.approx((4.0, 5.0, 0.0))
-    assert generated.dimensions.z == pytest.approx(1.8)
+    assert generated.dimensions.z == pytest.approx(1.0)
 
 
 def test_generate_puts_the_engine_failure_on_the_card(canvas, engine, fake_comfy):

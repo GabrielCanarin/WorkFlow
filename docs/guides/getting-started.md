@@ -45,7 +45,7 @@ Phase 2 of `wf_create` turns one image into an untextured mesh. Texture arrives 
 
 1. With the engine installed, press Create 3D at the top of the WorkFlow panel. It opens the "Create 3D" workspace: the canvas on the left, the 3D view on the right. The canvas is saved in the `.blend`.
 2. On the Image card, load an image file with the folder button, or copy an image anywhere (a browser, an image editor) and press Ctrl+V with the mouse over the canvas: it goes on the active Image card, or the first one when no Image card is active. Pasted images are saved as PNG files in `%LOCALAPPDATA%\WorkFlow\Pasted` (`~/.local/share/WorkFlow/Pasted` on Linux), so the `.blend` does not grow. Elsewhere in the node editors, Ctrl+V keeps pasting nodes. Remove Background is on by default and is skipped when the image already has transparency.
-3. On the 3D card, set Final Faces if needed (30,000 by default) and Height (m), the real height of the subject (1.8 by default). Place the 3D cursor where the model should stand and press Generate. The engine starts by itself when it is off; Blender stays usable and Cancel stops the run.
+3. On the 3D card, set Final Faces if needed (30,000 by default) and Height (m), the real height of the subject (1 m by default). Place the 3D cursor where the model should stand and press Generate. The engine starts by itself when it is off; Blender stays usable and Cancel stops the run.
 4. The mesh lands in the `High Poly` collection at the typed height, standing on the ground (z = 0) under the 3D cursor position from when Generate was pressed. Each Generate adds a new mesh named after the image (`Shark`, then `Shark.001`...) and leaves the earlier ones untouched; show, hide or delete them in the outliner.
 
 ## Next steps

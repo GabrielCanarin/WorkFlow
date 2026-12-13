@@ -50,7 +50,7 @@ def test_ensure_canvas_creates_image_wired_to_mesh(canvas_file):
     assert tree.links[0].from_node == image
     assert tree.links[0].to_node == mesh
     assert image.remove_background
-    assert mesh.target_height == pytest.approx(1.8)
+    assert mesh.target_height == pytest.approx(1.0)
     assert mesh.final_faces == 30_000
 
 
@@ -131,7 +131,7 @@ def test_a_card_saved_with_the_old_reference_and_height_still_opens(
 
     image, mesh = cards_of(bpy.data.node_groups[CANVAS_NAME])
     assert cards.image_source(image) == path
-    assert mesh.target_height == pytest.approx(1.8)
+    assert mesh.target_height == pytest.approx(1.0)
 
 
 def test_image_source_rejects_a_card_without_an_image(canvas_file):
