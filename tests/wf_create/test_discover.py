@@ -300,3 +300,13 @@ def test_machine_roots_probe_only_the_drives_the_machine_reported(tmp_path, monk
     discover.machine_roots([])
 
     assert asked == [(Path("C:/"), Path("D:/"))]
+
+
+def test_likely_present_matches_name_and_size_without_hashing(tmp_path, monkeypatch):
+    put(tmp_path / "a")
+    put(tmp_path / "b", data=DATA + b"!", name="other.safetensors")
+    monkeypatch.setattr(discover, "_sha256", lambda *args: pytest.fail("hashed"))
+
+    present = discover.likely_present([tmp_path / "a", tmp_path / "b"], [wanted()])
+
+    assert present == {"vae"}

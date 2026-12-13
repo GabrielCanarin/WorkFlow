@@ -5,14 +5,16 @@ from . import preferences, properties, redraw, state
 from .core.manifest import ManifestError, bytes_needed, files_for
 from .core.profiles import Profile, pick_profile
 from .core.requirements import check
-from .runtime import machine
+from .runtime import discover, machine
 from .state import CORE_TIERS
 
 _FIRST_CHECK_SECONDS = 0.5
 _BYTES_PER_GB = 1024**3
+# uv resolves Python, PyTorch and the ComfyUI requirements, so the manifest cannot size them.
+_ENGINE_PACKAGES_GB = 2.5
 
 
-def _download_gb(profile: Profile) -> float:
+def _download_gb(profile: Profile, context: bpy.types.Context) -> float:
     platform = state.platform_name()
     if not platform:
         return 0.0
@@ -20,7 +22,14 @@ def _download_gb(profile: Profile) -> float:
         files = files_for(state.load_engine_manifest(), profile, platform, CORE_TIERS)
     except (ManifestError, OSError):
         return 0.0
-    return bytes_needed(files, {}) / _BYTES_PER_GB
+    models = [file for file in files if file.target.startswith("ComfyUI/models/")]
+    try:
+        roots = discover.machine_roots(preferences.extra_model_folders(context))
+        present = discover.likely_present(roots, models)
+    except OSError:
+        present = set()
+    remaining = [file for file in files if file.id not in present]
+    return _ENGINE_PACKAGES_GB + bytes_needed(remaining, {}) / _BYTES_PER_GB
 
 
 def apply_detection(context: bpy.types.Context) -> Profile:
@@ -36,7 +45,7 @@ def apply_detection(context: bpy.types.Context) -> Profile:
     settings.profile_reason = reason
     settings.gpu_found = bool(gpus)
     properties.store_findings(settings, check(described))
-    settings.download_gb = _download_gb(profile)
+    settings.download_gb = _download_gb(profile, context)
     settings.detected = True
     refresh_engine(context)
     return profile
