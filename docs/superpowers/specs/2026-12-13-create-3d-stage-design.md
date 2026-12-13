@@ -149,6 +149,28 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 1.
 
 Only the RTX 5070 12 GB with 32 GB RAM was measured; the minimum values are estimates until a test on an 8 GB card.
 
+## Phase 2 decisions (image to basic 3D)
+
+Decided with the maintainer on 2026-12-13, in the brainstorming for phase 2. Phase 2 builds the first version of the canvas, so the stage is usable end to end before texture.
+
+| Topic | Decision |
+|---|---|
+| Entry point | A "Create 3D" button in the `WorkFlow` sidebar tab switches to a "Create 3D" workspace, created on first use: the canvas on the left and a 3D viewport on the right |
+| Canvas base | A custom Blender node tree (`WF_CreateTree`) with custom sockets and node classes, like the previous add-on's canvas. Cards are nodes, wires are links. One tree per `.blend`, saved with it |
+| Cards in phase 2 | Image and 3D, created and wired on first open. Texture arrives in phase 3; Parts, Variations and Views in phase 5 |
+| Image card | Picks a stage 1 reference from the scene or loads a new image file. Shows the thumbnail, "Remove background" (on by default, skipped when the image already has transparency) and, only for a new image, "Height (m)" |
+| Scale | From the stage 1 reference: its real height and the subject's bounding box in the cleaned image give the mesh height. Without a reference, the Height field is the subject height. The mesh stands on the ground at the reference location |
+| 3D card | Shows "Final faces" (default from Final use, PC game 30k), a Generate button, progress with Cancel, the last result and a version list |
+| Versions | Each Generate adds a new version (`<name> v1`, `v2`...). Only the chosen version is visible; the others stay hidden in the same collection. Picking a version in the card shows it and hides the rest |
+| Engine | Starts by itself when Generate is pressed and the engine is off (the panel has no Start button). Generate is locked with a short reason while the core models are not ready |
+| Graph | Built in `core/` as ComfyUI API JSON: load image, BiRefNet when needed, Pixal3D conditioning, TRELLIS.2 shape stage, shape decode, simplify to the face target, save GLB. Node and input names are checked against a captured `/object_info` of the pinned engine in tests |
+| Run | A worker thread uploads the image, queues the graph, follows progress and fetches the GLB; Cancel calls `/interrupt`. Blender stays responsive; only the main thread imports the result |
+| Import | glTF import on the main thread, then the contract: collection `WF Create`, `wf_stage = "create"`, `wf_source_image`, plus the version number and the card that made it |
+| Files | Results are written under the engine output folder, one subfolder per run. Meshes live in the `.blend` after import, so the file does not depend on that folder |
+| Errors | Shown on the card in one plain line with an action, for example out of video memory or engine not ready |
+
+Out of phase 2: texture, refinement, judge, parts, variations, views, Run all, time estimates, branches and pt-BR text.
+
 ## Delivery phases
 
 Each phase ships in its own pull requests and closes only when it meets its done criterion.
