@@ -2,7 +2,9 @@ import json
 
 from wf_create.core.install_plan import (
     ENGINE_HEADROOM_BYTES,
+    EngineStatus,
     dump_state,
+    engine_status,
     install_steps,
     load_state,
     required_bytes,
@@ -142,3 +144,19 @@ def test_required_bytes_adds_the_engine_headroom_to_missing_downloads():
 
     assert needed == 1100 + ENGINE_HEADROOM_BYTES
     assert ENGINE_HEADROOM_BYTES == 15 * 1024**3
+
+
+def test_engine_status_is_installed_when_no_core_step_is_left():
+    assert engine_status([], frozenset({"uv"})) == EngineStatus.INSTALLED
+
+
+def test_engine_status_is_partial_when_steps_are_left_after_some_finished():
+    steps = install_steps(MANIFEST, Profile.LIGHT, PLATFORM, frozenset({"uv"}))
+
+    assert engine_status(steps, frozenset({"uv"})) == EngineStatus.PARTIAL
+
+
+def test_engine_status_is_not_installed_when_nothing_finished():
+    steps = install_steps(MANIFEST, Profile.LIGHT, PLATFORM, frozenset())
+
+    assert engine_status(steps, frozenset()) == EngineStatus.NOT_INSTALLED

@@ -172,3 +172,7 @@ def test_stop_during_start_reports_a_cancelled_start(make_session) -> None:
 
     assert not worker.is_alive()
     assert str(errors[0]) == "Engine start cancelled."
+
+
+def test_session_has_no_extra_models_until_one_is_set(make_session) -> None:
+    assert make_session().extra_models is None

@@ -1,6 +1,7 @@
 # Install plan: ordered engine steps, skipping finished ones, and the install state file.
 import json
 from dataclasses import dataclass
+from enum import StrEnum
 
 from .manifest import EngineManifest, RemoteFile, Tier, bytes_needed
 from .profiles import Profile
@@ -18,6 +19,18 @@ class Step:
     id: str
     label: str
     weight: float
+
+
+class EngineStatus(StrEnum):
+    NOT_INSTALLED = "not installed"
+    PARTIAL = "partially installed"
+    INSTALLED = "installed"
+
+
+def engine_status(remaining: list[Step], done: frozenset[str]) -> EngineStatus:
+    if not remaining:
+        return EngineStatus.INSTALLED
+    return EngineStatus.PARTIAL if done else EngineStatus.NOT_INSTALLED
 
 
 def install_steps(

@@ -7,13 +7,16 @@ from pathlib import Path
 import bpy
 
 from .core.engine_cli import EnginePaths, comfy_arguments
-from .core.manifest import EngineManifest, load_manifest
+from .core.install_plan import EngineStatus, engine_status, install_steps, load_state
+from .core.manifest import EngineManifest, Tier, load_manifest
+from .core.profiles import Profile
 from .runtime.engine import EngineSession
 from .runtime.jobs import Job
 
 session: EngineSession | None = None
 job: Job | None = None
-extra_models: Path | None = None
+
+CORE_TIERS = frozenset({Tier.CORE})
 
 
 def platform_name() -> str:
@@ -41,9 +44,16 @@ def engine_paths() -> EnginePaths:
     return EnginePaths(engine_root(), windows=os.name == "nt")
 
 
-def engine_installed() -> bool:
+def engine_status_for(profile: Profile) -> EngineStatus:
+    platform = platform_name()
+    if not platform:
+        return EngineStatus.NOT_INSTALLED
     paths = engine_paths()
-    return paths.venv_python.is_file() and (paths.comfyui / "main.py").is_file()
+    done = frozenset()
+    if paths.state_file.is_file():
+        done = load_state(paths.state_file.read_text(encoding="utf-8"))
+    remaining = install_steps(load_engine_manifest(), profile, platform, done, CORE_TIERS)
+    return engine_status(remaining, done)
 
 
 def open_session() -> None:
@@ -51,17 +61,17 @@ def open_session() -> None:
     paths = engine_paths()
 
     def command(port: int) -> list[str]:
-        arguments = comfy_arguments(paths, port, extra_models)
+        arguments = comfy_arguments(paths, port, engine.extra_models)
         return [str(paths.venv_python), str(paths.comfyui / "main.py"), *arguments]
 
-    session = EngineSession(command, paths.comfyui, paths.log)
+    engine = session = EngineSession(command, paths.comfyui, paths.log)
     job = Job()
     atexit.register(session.stop)
     atexit.register(job.abort)
 
 
 def close_session() -> None:
-    global session, job, extra_models  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job  # noqa: PLW0603 - the live objects of ADR 0007
     if job is not None:
         job.abort()
         job.join(2.0)
@@ -71,4 +81,3 @@ def close_session() -> None:
         atexit.unregister(session.stop)
     session = None
     job = None
-    extra_models = None

@@ -19,7 +19,7 @@ def test_detect_profile_stores_profile_and_reason(registered, clean_scene, monke
 
     result = bpy.ops.wf_create.detect_profile()
 
-    settings = clean_scene.wf_create
+    settings = bpy.context.window_manager.wf_create
     assert result == {"FINISHED"}
     assert settings.profile == "STRONG"
     assert "RTX 4090" in settings.profile_reason
@@ -31,7 +31,7 @@ def test_detect_profile_without_gpu_warns_and_picks_light(registered, clean_scen
 
     bpy.ops.wf_create.detect_profile()
 
-    settings = clean_scene.wf_create
+    settings = bpy.context.window_manager.wf_create
     assert settings.profile == "LIGHT"
     assert not settings.gpu_found
     assert "untested GPU" in settings.profile_reason
