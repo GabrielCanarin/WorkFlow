@@ -1,9 +1,8 @@
 # Engine removal: deletes only what the extension owns and reports what it kept.
 import contextlib
 import os
-import shutil
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from ..core.updates import owned_paths
 
 # Folders that hold nothing but what the installer put there.
 _WHOLLY_OURS = ("tools", "python", "venv", "downloads", "cache", "logs")
-_PARTIAL_SUFFIXES = (".part", ".new")
+_PARTIAL_SUFFIXES = (".part", ".new", ".new.part")
 
 
 @dataclass(frozen=True)
@@ -23,7 +22,10 @@ class RemovalReport:
 
 
 def remove_engine(
-    paths: EnginePaths, stored: InstallState, model_targets: list[str]
+    paths: EnginePaths,
+    stored: InstallState,
+    model_targets: list[str],
+    nodes: Collection[str] = (),
 ) -> RemovalReport:
     root = paths.root
     if root.parent == root:
@@ -49,12 +51,12 @@ def remove_engine(
 
     for name in _WHOLLY_OURS:
         folder = root / name
-        if os.path.lexists(folder) and _delete_folder(folder):
+        if os.path.lexists(folder) and _delete_tree(folder, real_root):
             forget(folder)
 
-    _remove_engine_code(paths.comfyui, root, forget)
+    _remove_engine_code(paths.comfyui, real_root, frozenset(nodes), forget)
     for file in (paths.state_file, _temporary(paths.state_file), paths.extra_paths_file):
-        if _delete_file(file):
+        if _inside(file, real_root) and _delete_file(file):
             forget(file)
 
     _prune_empty(root, root, forget)
@@ -85,72 +87,110 @@ def _delete_file(path: Path) -> bool:
         path.unlink()
     except PermissionError:
         _make_writable(path)
+        _make_writable(path.parent)
         path.unlink()
     return True
 
 
-def _delete_folder(folder: Path) -> bool:
-    if folder.is_symlink():
-        folder.unlink()
+def _is_link(path: Path) -> bool:
+    # Windows junctions are not symlinks, yet following one leaves the engine folder just the same.
+    return path.is_symlink() or path.is_junction()
+
+
+def _drop_link(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()
+    else:
+        path.rmdir()
+
+
+def _delete_tree(folder: Path, real_root: Path) -> bool:
+    if _is_link(folder):
+        _drop_link(folder)
         return True
     if not folder.is_dir():
         return False
-    shutil.rmtree(folder, onexc=_retry_writable)
+    for child in sorted(folder.iterdir()):
+        if _is_link(child):
+            _drop_link(child)
+        elif child.is_dir():
+            _delete_tree(child, real_root)
+        elif _inside(child, real_root):
+            _delete_file(child)
+    return _remove_folder(folder)
+
+
+def _remove_folder(folder: Path) -> bool:
+    try:
+        folder.rmdir()
+    except PermissionError:
+        _make_writable(folder)
+        _make_writable(folder.parent)
+        folder.rmdir()
+    except OSError:
+        return False
     return True
 
 
-def _retry_writable(function: Callable, path: str, error: BaseException) -> None:
-    # Windows marks installed files read-only; clear the bit and try the same call again.
-    target = Path(path)
-    _make_writable(target)
-    _make_writable(target.parent)
-    function(path)
-
-
 def _make_writable(path: Path) -> None:
+    # Windows marks installed files read-only; clear the bit before deleting.
     with contextlib.suppress(OSError):
         path.chmod(path.stat().st_mode | stat.S_IWRITE | stat.S_IEXEC)
 
 
-def _remove_engine_code(comfyui: Path, root: Path, forget: Callable[[Path], None]) -> None:
-    if not comfyui.is_dir() or comfyui.is_symlink():
+def _ours(path: Path, models: Path, custom_nodes: Path, nodes: frozenset[str]) -> bool:
+    if path.parent == custom_nodes:
+        return path.name in nodes
+    if models in path.parents:
+        if _is_link(path):
+            return False
+        return path.is_dir() or path.name.startswith("put_")
+    return True
+
+
+def _remove_engine_code(
+    comfyui: Path, real_root: Path, nodes: frozenset[str], forget: Callable[[Path], None]
+) -> None:
+    if not comfyui.is_dir() or _is_link(comfyui):
         return
-    models = comfyui / "models"
-    for current, folders, files in os.walk(comfyui, topdown=False):
-        folder = Path(current)
-        inside_models = folder == models or models in folder.parents
-        for name in files:
-            file = folder / name
-            if inside_models and not name.startswith("put_"):
+    models, custom_nodes = comfyui / "models", comfyui / "custom_nodes"
+    pending = [comfyui]
+    while pending:
+        for child in sorted(pending.pop().iterdir()):
+            if not _ours(child, models, custom_nodes, nodes):
                 continue
-            if _delete_file(file):
-                forget(file)
-        for name in folders:
-            link = folder / name
-            if link.is_symlink() and not inside_models:
-                link.unlink()
-                forget(link)
-    _prune_empty(comfyui, root, forget)
+            if _is_link(child):
+                _drop_link(child)
+                forget(child)
+            elif child.is_dir():
+                pending.append(child)
+            elif _inside(child, real_root) and _delete_file(child):
+                forget(child)
+    _prune_empty(comfyui, real_root, forget)
 
 
 def _prune_empty(top: Path, root: Path, forget: Callable[[Path], None]) -> None:
-    for current, _, _ in os.walk(top, topdown=False):
-        folder = Path(current)
-        if folder.is_symlink():
-            continue
-        with contextlib.suppress(OSError):
-            if not any(folder.iterdir()):
-                folder.rmdir()
-                if folder != root:
-                    forget(folder)
+    if _is_link(top) or not top.is_dir():
+        return
+    for child in sorted(top.iterdir()):
+        _prune_empty(child, root, forget)
+    with contextlib.suppress(OSError):
+        if not any(top.iterdir()):
+            top.rmdir()
+            if top != root:
+                forget(top)
+
+
+def _remaining(folder: Path) -> Iterator[Path]:
+    for child in sorted(folder.iterdir()):
+        if not _is_link(child) and child.is_dir():
+            yield from _remaining(child)
+        else:
+            yield child
 
 
 def _kept(root: Path, stored: InstallState) -> list[str]:
     kept = [path for path in stored.reused.values() if Path(path).exists()]
     if root.is_dir():
-        kept += [
-            path.relative_to(root).as_posix()
-            for path in root.rglob("*")
-            if path.is_file() or path.is_symlink()
-        ]
+        kept += [path.relative_to(root).as_posix() for path in _remaining(root)]
     return kept

@@ -1,3 +1,4 @@
+import importlib
 import os
 import stat
 from pathlib import Path
@@ -88,7 +89,7 @@ def test_remove_engine_deletes_the_engines_own_folders_and_files(layout, gone):
 def test_remove_engine_keeps_the_users_own_files_and_empty_engine_folders_go(layout):
     paths, stored, _ = layout
 
-    report = remove_engine(paths, stored, [])
+    report = remove_engine(paths, stored, [], ("node",))
 
     assert (paths.root / "input/photo.png").is_file()
     assert (paths.root / "output/mesh.glb").is_file()
@@ -99,6 +100,18 @@ def test_remove_engine_keeps_the_users_own_files_and_empty_engine_folders_go(lay
     assert "input/photo.png" in report.kept
 
 
+def test_remove_engine_keeps_custom_nodes_the_manifest_does_not_list(layout):
+    paths, stored, _ = layout
+    own = write(paths.root / "ComfyUI/custom_nodes/node/extra.py")
+    theirs = write(paths.root / "ComfyUI/custom_nodes/their_node/__init__.py")
+
+    report = remove_engine(paths, stored, [], ("node",))
+
+    assert not own.exists()
+    assert theirs.is_file()
+    assert "ComfyUI/custom_nodes/their_node/__init__.py" in report.kept
+
+
 def test_remove_engine_removes_the_whole_folder_when_nothing_of_the_users_is_left(layout):
     paths, stored, _ = layout
     for folder in ("input", "output", "user"):
@@ -107,7 +120,7 @@ def test_remove_engine_removes_the_whole_folder_when_nothing_of_the_users_is_lef
         (paths.root / folder).rmdir()
     (paths.root / STRANGER).unlink()
 
-    remove_engine(paths, stored, [])
+    remove_engine(paths, stored, [], ("node",))
 
     assert not paths.root.exists()
     assert paths.root.parent.is_dir()
@@ -117,11 +130,22 @@ def test_remove_engine_deletes_leftover_partial_downloads_of_manifest_targets(la
     paths, stored, _ = layout
     partial = write(paths.root / "ComfyUI/models/vae/pending.bin.part")
     staged = write(paths.root / "ComfyUI/models/vae/pending.bin.new")
+    staged_partial = write(paths.root / "ComfyUI/models/vae/pending.bin.new.part")
 
     remove_engine(paths, stored, ["ComfyUI/models/vae/pending.bin"])
 
     assert not partial.exists()
     assert not staged.exists()
+    assert not staged_partial.exists()
+
+
+def test_remove_engine_deletes_the_staged_partial_of_an_owned_file(layout):
+    paths, stored, _ = layout
+    staged_partial = write(paths.root / (OWNED + ".new.part"))
+
+    remove_engine(paths, stored, [])
+
+    assert not staged_partial.exists()
 
 
 def test_remove_engine_never_deletes_outside_the_root(layout, tmp_path):
@@ -160,6 +184,130 @@ def test_remove_engine_deletes_a_folder_that_is_itself_a_link_without_touching_i
 
     assert precious.is_file()
     assert not os.path.lexists(paths.root / "cache")
+
+
+class ScanProxy:
+    def __init__(self, scan, marked: set[Path]) -> None:
+        self._scan = scan
+        self._marked = marked
+
+    def __enter__(self):
+        self._scan.__enter__()
+        return self
+
+    def __exit__(self, *arguments):
+        return self._scan.__exit__(*arguments)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return EntryProxy(next(self._scan), self._marked)
+
+    def close(self) -> None:
+        self._scan.close()
+
+
+class EntryProxy:
+    def __init__(self, entry, marked: set[Path]) -> None:
+        self._entry = entry
+        self._marked = marked
+
+    def __getattr__(self, name):
+        return getattr(self._entry, name)
+
+    def is_symlink(self) -> bool:
+        return Path(self._entry.path) not in self._marked and self._entry.is_symlink()
+
+
+@pytest.fixture
+def junctions(monkeypatch):
+    # Linux has no junctions: a symlink that every check reports as a Windows junction instead.
+    marked: set[Path] = set()
+    real_is_symlink = Path.is_symlink
+    real_scandir = os.scandir
+    real_rmdir = os.rmdir
+
+    def rmdir(path, *arguments, **options):
+        if Path(path) in marked:
+            Path(path).unlink()
+            return
+        real_rmdir(path, *arguments, **options)
+
+    monkeypatch.setattr(
+        Path, "is_symlink", lambda self: self not in marked and real_is_symlink(self)
+    )
+    monkeypatch.setattr(Path, "is_junction", lambda self: self in marked)
+    monkeypatch.setattr(
+        os, "scandir", lambda *arguments: ScanProxy(real_scandir(*arguments), marked)
+    )
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    return marked
+
+
+def test_remove_engine_does_not_follow_a_junction_out_of_an_engine_folder(
+    layout, tmp_path, junctions
+):
+    paths, stored, _ = layout
+    precious = write(tmp_path / "precious" / "keep.txt")
+    link = paths.root / "venv" / "linked"
+    link.symlink_to(precious.parent, target_is_directory=True)
+    junctions.add(link)
+
+    remove_engine(paths, stored, [])
+
+    assert precious.is_file()
+    assert not (paths.root / "venv").exists()
+
+
+def test_remove_engine_does_not_follow_a_junction_out_of_the_engine_code(
+    layout, tmp_path, junctions
+):
+    paths, stored, _ = layout
+    precious = write(tmp_path / "precious" / "keep.txt")
+    empty = tmp_path / "elsewhere"
+    empty.mkdir()
+    for target, name in ((precious.parent, "linked"), (empty, "empty")):
+        link = paths.root / "ComfyUI" / "comfy" / name
+        link.symlink_to(target, target_is_directory=True)
+        junctions.add(link)
+
+    remove_engine(paths, stored, [], ("node",))
+
+    assert precious.is_file()
+    assert empty.is_dir()
+    assert not (paths.root / "ComfyUI/comfy").exists()
+
+
+def test_remove_engine_removes_a_junction_folder_without_touching_its_target(
+    layout, tmp_path, junctions
+):
+    paths, stored, _ = layout
+    precious = write(tmp_path / "precious" / "keep.txt")
+    for item in sorted((paths.root / "cache").rglob("*"), reverse=True):
+        item.unlink()
+    (paths.root / "cache").rmdir()
+    (paths.root / "cache").symlink_to(precious.parent, target_is_directory=True)
+    junctions.add(paths.root / "cache")
+
+    report = remove_engine(paths, stored, [])
+
+    assert precious.is_file()
+    assert not os.path.lexists(paths.root / "cache")
+    assert "cache" in report.removed
+
+
+@pytest.mark.skipif(os.name != "nt", reason="directory junctions exist only on Windows")
+def test_remove_engine_leaves_the_target_of_a_real_junction_alone(layout, tmp_path):
+    _winapi = importlib.import_module("_winapi")
+    paths, stored, _ = layout
+    precious = write(tmp_path / "precious" / "keep.txt")
+    _winapi.CreateJunction(str(precious.parent), str(paths.root / "venv" / "linked"))
+
+    remove_engine(paths, stored, [])
+
+    assert precious.is_file()
+    assert not (paths.root / "venv").exists()
 
 
 def test_remove_engine_clears_read_only_files_and_folders(layout):
