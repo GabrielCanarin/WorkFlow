@@ -96,10 +96,11 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator):
         extra = preferences.extra_model_folders(context)
 
         def work(report: Report, cancelled: Cancelled) -> None:
-            roots = discover.machine_roots(extra)
-            installer.install(
-                manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS, roots
+            roots = tuple(discover.machine_roots(extra))
+            request = installer.InstallRequest(
+                manifest, profile, paths, platform, CORE_TIERS, roots
             )
+            installer.install(request, run, report, cancelled)
 
         if not state.job.start(work, abort=run.stop):
             self.report({"ERROR"}, "Another engine task is already running.")
