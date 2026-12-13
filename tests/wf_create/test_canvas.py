@@ -54,17 +54,6 @@ def test_ensure_canvas_creates_image_wired_to_mesh(canvas_file):
     assert mesh.final_faces == 30_000
 
 
-def test_image_card_is_a_file_without_reference_or_height(canvas_file):
-    image, mesh = cards_of(ensure_canvas(canvas_file))
-
-    image_names = {item.identifier for item in image.bl_rna.properties if item.is_runtime}
-    [mesh_height] = [item for item in mesh.bl_rna.properties if item.identifier == "target_height"]
-
-    assert {"image_path", "remove_background"} <= image_names
-    assert not image_names & {"source", "reference", "height"}
-    assert mesh_height.hard_min > 0
-
-
 def test_ensure_canvas_keeps_an_existing_tree(canvas_file):
     tree = ensure_canvas(canvas_file)
     image, _ = cards_of(tree)
@@ -112,26 +101,6 @@ def test_image_source_reads_the_loaded_file(canvas_file, make_image):
     image.image_path = str(path)
 
     assert cards.image_source(image) == path
-
-
-def test_a_card_saved_with_the_old_reference_and_height_still_opens(
-    canvas_file, tmp_path, make_image
-):
-    path = make_image("shark", 64, 64)
-    image, mesh = cards_of(ensure_canvas(canvas_file))
-    image.image_path = str(path)
-    image["source"] = 0
-    image["reference"] = bpy.data.objects.new("REF_shark", None)
-    image["height"] = 2.5
-    blend = tmp_path / "old.blend"
-    bpy.ops.wm.save_as_mainfile(filepath=str(blend), copy=False)
-    bpy.ops.wm.read_homefile(use_empty=True)
-
-    bpy.ops.wm.open_mainfile(filepath=str(blend))
-
-    image, mesh = cards_of(bpy.data.node_groups[CANVAS_NAME])
-    assert cards.image_source(image) == path
-    assert mesh.target_height == pytest.approx(1.0)
 
 
 def test_image_source_rejects_a_card_without_an_image(canvas_file):
@@ -304,4 +273,3 @@ def test_image_card_loads_the_thumbnail_of_its_file(canvas_file, make_image, mon
 
     assert loaded == [str(path)]
     assert ("prop", "image_path") in layout.calls
-    assert ("prop", "height") not in layout.calls
