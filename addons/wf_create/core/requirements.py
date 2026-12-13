@@ -115,8 +115,6 @@ def _check_system(machine: Machine) -> Finding:
 def _system_level(machine: Machine) -> Level:
     if not machine.is_64bit:
         return Level.BELOW_MINIMUM
-    if machine.system == "Linux":
-        return Level.BELOW_RECOMMENDED
     if machine.system != "Windows" or machine.release not in {"10", "11"}:
         return Level.BELOW_MINIMUM
     return Level.OK if machine.release == "11" else Level.BELOW_RECOMMENDED
