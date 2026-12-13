@@ -43,10 +43,6 @@ def close_previews() -> None:
     _previews = None
 
 
-def previews_loaded() -> bool:
-    return _previews is not None and len(_previews) > 0
-
-
 def thumbnail(path: str) -> int:
     if _previews is None or not path:
         return 0

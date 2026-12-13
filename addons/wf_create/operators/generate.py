@@ -170,7 +170,6 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex
             request = MeshRequest(
-                image=source.path.name,
                 remove_background=_removes_background(image, source.path),
                 final_faces=card.final_faces,
                 seed=random.randrange(SEED_LIMIT),
