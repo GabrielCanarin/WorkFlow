@@ -10,6 +10,9 @@ from .texture_graph import MapKind
 TEXTURE_DIRECTORY = "textures"
 _FALLBACK = "Model"
 _MAX_LENGTH = 40
+_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL"} | {f"{port}{n}" for port in ("COM", "LPT") for n in range(1, 10)}
+)
 _UNSAFE = re.compile(r"[^A-Za-z0-9-]+")
 _SUFFIXES = {
     MapKind.COLOR: "BaseColor",
@@ -21,7 +24,7 @@ _SUFFIXES = {
 
 def safe_name(object_name: str) -> str:
     safe = _UNSAFE.sub("_", object_name).strip("_")[:_MAX_LENGTH].strip("_")
-    if safe and safe == object_name:
+    if safe and safe == object_name and safe.upper() not in _RESERVED:
         return safe
     digest = hashlib.sha1(object_name.encode("utf-8")).hexdigest()[:6]
     return f"{safe or _FALLBACK}_{digest}"

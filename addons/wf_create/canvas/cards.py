@@ -265,8 +265,12 @@ def texture_blocked(context: bpy.types.Context, card: WF_CreateNodeTexture) -> s
         return "Generate a mesh on the wired 3D card first."
     if obj.mode != "OBJECT":
         return "Leave Edit Mode to paint the mesh."
-    if not obj.data.uv_layers and obj.data.users > 1:
-        return "The mesh is shared with other objects; make it single user to paint it."
+    if not obj.data.uv_layers:
+        # The engine unwraps it and its mesh is replaced, which a shared or rigged mesh cannot take.
+        if obj.data.users > 1:
+            return "The mesh is shared with other objects; make it single user to paint it."
+        if obj.data.shape_keys is not None or obj.vertex_groups:
+            return "The mesh has shape keys or vertex groups; give it a UV map to paint it."
     return None
 
 

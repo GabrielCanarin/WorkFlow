@@ -71,6 +71,13 @@ def serve_texture(fake_comfy, maps=frozenset(MapKind), unwrap=True) -> None:
     }
 
 
+def canvas_token(fake_comfy) -> str:
+    # Each run uploads its mesh under its own token, so the engine never reuses a cached mesh.
+    name = fake_comfy.uploads[0]["filename"]
+    assert len(name) == len("0" * 32 + ".glb")
+    return name.removesuffix(".glb")
+
+
 def finish_job() -> None:
     state.job.join(10)
     completion.poll()
@@ -114,7 +121,7 @@ def test_generate_texture_paints_the_selected_mesh(canvas, engine, fake_comfy, t
     }
     assert len(bpy.data.objects) == 1
     uploads = [upload["filename"] for upload in fake_comfy.uploads]
-    assert uploads == ["source.glb", "car.png"]
+    assert uploads == [f"{canvas_token(fake_comfy)}.glb", "car.png"]
 
 
 def test_generate_texture_with_ao_only_sends_no_image(canvas, engine, fake_comfy, target):
@@ -124,7 +131,9 @@ def test_generate_texture_with_ao_only_sends_no_image(canvas, engine, fake_comfy
     bpy.ops.wf_create.generate_texture(node_name=canvas.name)
     finish_job()
 
-    assert [upload["filename"] for upload in fake_comfy.uploads] == ["source.glb"]
+    assert [upload["filename"] for upload in fake_comfy.uploads] == [
+        f"{canvas_token(fake_comfy)}.glb"
+    ]
     assert {image.name for image in bpy.data.images} == {"T_Car_AO.png"}
 
 
@@ -275,3 +284,34 @@ def test_a_mesh_removed_from_the_scene_is_not_painted(canvas, engine, target):
 
     with pytest.raises(RuntimeError, match="Generate a mesh on the wired 3D card"):
         bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+
+
+def test_a_mesh_edited_during_the_run_is_left_alone(
+    canvas, fake_comfy, registered, monkeypatch, target
+):
+    install_fake_engine(registered)
+    release = threading.Event()
+    monkeypatch.setattr(state, "session", FakeSession(port=fake_comfy.port, release=release))
+    fake_comfy.output_root = state.engine_paths().output
+    fake_comfy.output_root.mkdir(parents=True, exist_ok=True)
+    serve_texture(fake_comfy)
+    mesh = target.data
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    mesh.vertices[0].co.x += 0.5
+    release.set()
+    finish_job()
+
+    assert "changed while it was painted" in canvas.error
+    assert target.data == mesh
+    assert not bpy.data.images
+
+
+def test_the_run_folder_is_removed_once_the_texture_is_on(canvas, engine, fake_comfy, target):
+    serve_texture(fake_comfy)
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    finish_job()
+
+    assert not state.export_folder(canvas_token(fake_comfy)).exists()
+    assert [material.name for material in target.data.materials] == ["M_Car"]

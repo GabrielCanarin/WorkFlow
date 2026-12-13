@@ -85,7 +85,7 @@ def test_swap_mesh_keeps_the_object_and_its_place(scene):
 
 
 def test_store_maps_packs_images_when_the_blend_was_never_saved(scene, maps):
-    images = store_maps(maps, "Car.001", "")
+    images = store_maps(maps, box(scene, "Car.001", (0, 0, 0), (1, 1, 1)), "")
 
     assert set(images) == set(MapKind)
     assert all(image.packed_file is not None for image in images.values())
@@ -97,8 +97,9 @@ def test_store_maps_packs_images_when_the_blend_was_never_saved(scene, maps):
 def test_store_maps_writes_beside_a_saved_blend_and_reloads_on_a_second_run(scene, maps, tmp_path):
     blend = tmp_path / "project" / "scene.blend"
 
-    store_maps(maps, "Car", str(blend))
-    images = store_maps(maps, "Car", str(blend))
+    car = box(scene, "Car", (0, 0, 0), (1, 1, 1))
+    store_maps(maps, car, str(blend))
+    images = store_maps(maps, car, str(blend))
 
     folder = tmp_path / "project" / "textures" / "Car"
     assert sorted(path.name for path in folder.iterdir()) == [
@@ -114,7 +115,7 @@ def test_store_maps_writes_beside_a_saved_blend_and_reloads_on_a_second_run(scen
 
 def test_build_material_links_only_the_given_maps(scene, maps):
     obj = box(scene, "Car", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
-    images = store_maps({MapKind.COLOR: maps[MapKind.COLOR]}, "Car", "")
+    images = store_maps({MapKind.COLOR: maps[MapKind.COLOR]}, obj, "")
 
     material = build_material(obj, images)
 
@@ -128,7 +129,7 @@ def test_build_material_links_only_the_given_maps(scene, maps):
 
 def test_build_material_sends_ao_to_the_gltf_occlusion_not_the_shading(scene, maps):
     obj = box(scene, "Car", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
-    images = store_maps(maps, "Car", "")
+    images = store_maps(maps, obj, "")
 
     material = build_material(obj, images)
     build_material(obj, images)
@@ -152,9 +153,32 @@ def test_export_copy_takes_the_mesh_before_its_modifiers(scene):
 
 
 def test_earlier_maps_are_found_for_a_long_object_name(scene, maps):
-    name = "A very long object name that goes past the image name limit.001"
+    obj = box(
+        scene, "A very long object name that goes past the image name limit", (0,) * 3, (1,) * 3
+    )
+    other = box(scene, "Other", (0, 0, 0), (1, 1, 1))
 
-    store_maps(maps, name, "")
+    store_maps(maps, obj, "")
 
-    assert set(earlier_maps(name, frozenset())) == set(MapKind)
-    assert not earlier_maps("Other", frozenset())
+    assert set(earlier_maps(obj, frozenset())) == set(MapKind)
+    assert not earlier_maps(other, frozenset())
+
+
+def test_earlier_maps_and_material_follow_a_renamed_object(scene, maps):
+    obj = box(scene, "Chair", (0, 0, 0), (1, 1, 1))
+    material = build_material(obj, store_maps(maps, obj, ""))
+    obj.name = "Sofa"
+
+    assert set(earlier_maps(obj, frozenset())) == set(MapKind)
+    assert build_material(obj, {}) == material
+
+
+def test_build_material_leaves_a_user_material_with_the_same_name_alone(scene, maps):
+    user = bpy.data.materials.new("M_Car")
+    user.diffuse_color = (1.0, 0.0, 0.0, 1.0)
+    obj = box(scene, "Car", (0, 0, 0), (1, 1, 1))
+
+    material = build_material(obj, store_maps(maps, obj, ""))
+
+    assert material != user
+    assert user.diffuse_color[0] == pytest.approx(1.0)
