@@ -7,7 +7,7 @@ The goal of the collection is to take an **image** to an **engine-ready asset**.
 | # | Extension | Receives | Delivers | Status |
 |---|---|---|---|---|
 | 1 | `wf_reference` | Image file | Sized image empty in the `WF Reference` collection | Implemented |
-| 2 | `wf_create` | Reference from stage 1 | Textured 3D model | In progress |
+| 2 | `wf_create` | Reference from stage 1 | Textured 3D model | Phase 1 done: engine installer (no generation yet) |
 | 3 | Cleanup and retopology | Base mesh | Optimized mesh | Planned |
 | 4 | UV and textures | Optimized mesh | Mesh with UVs and materials | Planned |
 | 5 | Export | Final mesh | File for the engine | Planned (engine to be defined) |
