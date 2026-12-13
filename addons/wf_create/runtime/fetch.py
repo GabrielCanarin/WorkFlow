@@ -25,6 +25,10 @@ class DownloadError(RuntimeError):
     pass
 
 
+class DamagedArchive(DownloadError):
+    pass
+
+
 class DownloadCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
     pass
 
@@ -56,7 +60,7 @@ def extract(archive: Path, destination: Path) -> None:
     try:
         _extract(archive, destination)
     except (zipfile.BadZipFile, tarfile.TarError, EOFError) as error:
-        raise DownloadError(f"Archive {archive} is damaged: {error}") from error
+        raise DamagedArchive(f"Archive {archive} is damaged: {error}") from error
 
 
 def _extract(archive: Path, destination: Path) -> None:

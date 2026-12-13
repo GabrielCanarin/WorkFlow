@@ -177,3 +177,22 @@ def test_uv_environment_keeps_managed_pythons_inside_the_engine_folder() -> None
 
     assert environment["UV_PYTHON_INSTALL_DIR"] == str(paths.python_dir)
     assert environment["UV_CACHE_DIR"] == str(paths.root / "cache" / "uv")
+
+
+def test_uv_python_install_skips_shims_and_registry_entries() -> None:
+    command = uv_commands(make_paths(), MANIFEST)[0]
+
+    assert "--no-bin" in command
+    assert "--no-registry" in command
+
+
+def test_uv_venv_accepts_an_existing_folder() -> None:
+    command = uv_commands(make_paths(), MANIFEST)[1]
+
+    assert "--allow-existing" in command
+
+
+def test_uv_environment_ignores_user_and_project_uv_config() -> None:
+    environment = uv_environment(make_paths())
+
+    assert environment["UV_NO_CONFIG"] == "1"
