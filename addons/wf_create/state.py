@@ -273,70 +273,70 @@ def launch_engine(profile: Profile) -> str | None:
 
 
 @dataclass
-class GenerationRun:
+class Run[T]:
     # Written once by the worker before the job ends, read by the main thread after it ends.
-    result: MeshResult | None = None
+    result: T | None = None
+
+
+def run_folder(token: str) -> str:
+    # One engine output folder per run: the mesh to paint goes in, the engine's files come out.
+    return f"wf_create/{token}/"
+
+
+def export_folder(token: str) -> Path:
+    return engine_paths().output / run_folder(token)
 
 
 def start_generation(
     request: MeshRequest, image: Path, profile: Profile, token: str
-) -> tuple[GenerationRun, str | None]:
-    # The token tags the job, so only the card that holds it shows its progress or cancels it.
-    if job_running():
-        raise RuntimeError(_BUSY)
-    if not image.is_file():
-        raise RuntimeError(f"The image file is missing: {image}.")
-    note = _prepare_engine(profile)
-    engine = session
+) -> tuple[Run[MeshResult], str | None]:
     graph = image_to_mesh(request)
-    output_root = engine_paths().output
-    run = GenerationRun()
-
-    def work(report: Report, cancelled: Cancelled) -> None:
-        if not engine.running():
-            report(0.0, "Starting the engine")
-        port = engine.start(cancelled)
-        result = run_mesh(ComfyClient(port), graph, image, output_root, report, cancelled)
-        # A cancel that arrives while the files are fetched still means nothing is imported.
-        if cancelled():
-            raise GenerationCancelled("Generation cancelled.")
-        run.result = result
-
-    if not job.start(work, tag=token):
-        raise RuntimeError(_BUSY)
-    return run, note
-
-
-def export_folder(token: str) -> Path:
-    # The mesh to paint is written here on the main thread; the engine saves its maps here too.
-    return engine_paths().output / "wf_create" / token
-
-
-@dataclass
-class TextureRun:
-    # Written once by the worker before the job ends, read by the main thread after it ends.
-    result: TextureResult | None = None
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_mesh(
+            client, graph, image, root, report, cancelled
+        ),
+    )
 
 
 def start_texture(
     request: TextureRequest, mesh: Path, image: Path | None, profile: Profile, token: str
-) -> tuple[TextureRun, str | None]:
+) -> tuple[Run[TextureResult], str | None]:
+    graph = texture_graph(request)
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_texture(
+            client, graph, mesh, image, root, report, cancelled
+        ),
+    )
+
+
+def _start_run[T](
+    token: str,
+    profile: Profile,
+    image: Path | None,
+    runner: Callable[[ComfyClient, Path, Report, Cancelled], T],
+) -> tuple[Run[T], str | None]:
+    # The token tags the job, so only the card that holds it shows its progress or cancels it.
     if job_running():
         raise RuntimeError(_BUSY)
     if image is not None and not image.is_file():
         raise RuntimeError(f"The image file is missing: {image}.")
     note = _prepare_engine(profile)
     engine = session
-    graph = texture_graph(request)
     output_root = engine_paths().output
-    run = TextureRun()
+    run: Run[T] = Run()
 
     def work(report: Report, cancelled: Cancelled) -> None:
         if not engine.running():
             report(0.0, "Starting the engine")
         port = engine.start(cancelled)
-        client = ComfyClient(port)
-        result = run_texture(client, graph, mesh, image, output_root, report, cancelled)
+        result = runner(ComfyClient(port), output_root, report, cancelled)
+        # A cancel that arrives while the files are fetched still means nothing is imported.
         if cancelled():
             raise GenerationCancelled("Generation cancelled.")
         run.result = result

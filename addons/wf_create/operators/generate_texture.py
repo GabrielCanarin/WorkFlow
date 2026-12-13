@@ -1,5 +1,5 @@
 # Generate on the Texture card: export the newest mesh of the wired 3D card, let the worker paint
-# it on the engine, and when the job ends swap in the unwrapped mesh and build its material.
+# it on the engine, and when the job ends hand the result to the texture service.
 import functools
 import random
 import shutil
@@ -9,37 +9,28 @@ from pathlib import Path
 
 import bpy
 from bpy.props import StringProperty
-from mathutils import Vector
 
 from .. import completion, state
 from ..canvas.cards import (
     GENERATE_TEXTURE_ID,
-    WF_CreateNodeImage,
     WF_CreateNodeMesh,
     WF_CreateNodeTexture,
     card_mesh,
     image_source,
     texture_blocked,
+    upstream,
+    wired_image,
 )
 from ..canvas.tree import find_card
 from ..core import contract
 from ..core.graphs import SEED_LIMIT
 from ..core.profiles import Profile
-from ..core.texture_graph import MapKind, TextureRequest
+from ..core.texture_graph import TextureRequest
+from ..runtime.generation import TextureResult
 from ..runtime.jobs import JobState, Outcome
-from ..services.importer import discard_collections, discard_imported
-from ..services.texture import (
-    build_material,
-    discard_copy,
-    earlier_maps,
-    export_copy,
-    mesh_fingerprint,
-    store_maps,
-    swap_mesh,
-)
-from .generate import import_glb
-
-_PAINTED = frozenset({MapKind.COLOR, MapKind.METAL, MapKind.ROUGHNESS})
+from ..services.importer import discard_imported
+from ..services.texture import ExportCopy, apply_texture, export_copy, unwrapped_mesh
+from .gltf import export_glb, import_glb
 
 
 @dataclass(frozen=True)
@@ -47,111 +38,51 @@ class _Pending:
     token: str
     tree: str
     node: str
-    scene: str
     target: str
-    centre: tuple[float, float, float]
-    fingerprint: str
-    run: state.TextureRun
-
-
-def _upstream_image(card: bpy.types.Node) -> Path:
-    links = card.inputs[0].links if card.inputs else ()
-    mesh = links[0].from_node if links else None
-    image_links = mesh.inputs[0].links if isinstance(mesh, WF_CreateNodeMesh) else ()
-    image = image_links[0].from_node if image_links else None
-    if not isinstance(image, WF_CreateNodeImage):
-        raise ValueError("The mesh has no source image; wire an Image card before the 3D card.")
-    return image_source(image)
+    export: ExportCopy
+    run: state.Run[TextureResult]
 
 
 def _painting_image(obj: bpy.types.Object, card: bpy.types.Node) -> Path:
+    # The image that made the mesh, else the Image card wired before the 3D card.
     source = obj.get(contract.SOURCE_IMAGE_KEY)
     if isinstance(source, str) and source and Path(bpy.path.abspath(source)).is_file():
         return Path(bpy.path.abspath(source))
-    return _upstream_image(card)
+    mesh_card = upstream(card, WF_CreateNodeMesh)
+    if mesh_card is None:
+        raise ValueError("Wire the Texture card after a 3D card.")
+    return image_source(wired_image(mesh_card))
 
 
-def export_mesh(
-    context: bpy.types.Context, obj: bpy.types.Object, path: Path
-) -> tuple[float, float, float]:
-    # The glTF exporter exists only as an operator; it works on the selection, which is restored.
-    copy, centre = export_copy(obj, context.scene)
-    view_layer = context.view_layer
-    selected = list(context.selected_objects)
-    active = view_layer.objects.active
+def _export(context: bpy.types.Context, obj: bpy.types.Object, path: Path) -> ExportCopy:
+    exported = export_copy(obj, context.scene)
     try:
-        for item in selected:
-            item.select_set(False)
-        copy.select_set(True)
-        view_layer.objects.active = copy
-        path.parent.mkdir(parents=True, exist_ok=True)
-        bpy.ops.export_scene.gltf(
-            filepath=str(path),
-            use_selection=True,
-            export_format="GLB",
-            export_materials="NONE",
-            export_yup=True,
-            export_texcoords=True,
-            export_normals=True,
-            export_animations=False,
-            export_skins=False,
-            export_morph=False,
-            export_apply=False,
-        )
+        export_glb(context, exported.obj, path)
     finally:
-        discard_copy(copy)
-        for item in selected:
-            if item.name in view_layer.objects:
-                item.select_set(True)
-        view_layer.objects.active = active
-    return tuple(centre)
-
-
-def _unwrapped_mesh(
-    context: bpy.types.Context, glb: Path, scene: bpy.types.Scene
-) -> bpy.types.Mesh:
-    collections = set(context.blend_data.collections)
-    try:
-        # glTF splits vertices at UV seams; merging keeps the painted mesh closed.
-        objects = import_glb(context, glb, scene, merge_vertices=True)
-    finally:
-        discard_collections(
-            [item for item in context.blend_data.collections if item not in collections]
-        )
-    try:
-        meshes = [item for item in objects if item.type == "MESH"]
-        if len(meshes) != 1:
-            raise RuntimeError("The engine's unwrapped mesh file has no single mesh in it.")
-        unwrapped = meshes[0].data.copy()
-        unwrapped.transform(meshes[0].matrix_world)
-    finally:
-        discard_imported(objects)
-    return unwrapped
+        discard_imported([exported.obj])
+    return exported
 
 
 def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending) -> None:
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
+    # Checked before the import, which would take the object out of Edit Mode.
     if obj.mode != "OBJECT":
         raise RuntimeError(f"{obj.name} was in Edit Mode; leave it and generate again.")
-    if mesh_fingerprint(obj.data) != pending.fingerprint:
-        raise RuntimeError(f"{obj.name} changed while it was painted; generate again.")
     unwrapped = None
     if result.glb is not None:
-        scene = context.blend_data.scenes.get(pending.scene) or context.scene
-        unwrapped = _unwrapped_mesh(context, result.glb, scene)
-    try:
-        images = store_maps(result.maps, obj, context.blend_data.filepath)
-    except OSError:
-        if unwrapped is not None:
-            bpy.data.meshes.remove(unwrapped)
-        raise
-    if unwrapped is None:
-        images = earlier_maps(obj, frozenset(images)) | images
-    else:
-        swap_mesh(obj, unwrapped, Vector(pending.centre))
-    build_material(obj, images)
+        # glTF splits vertices at UV seams; merging keeps the painted mesh closed.
+        objects = import_glb(context, result.glb, context.scene, merge_vertices=True)
+        unwrapped = unwrapped_mesh(objects)
+    apply_texture(
+        obj,
+        result.maps,
+        unwrapped,
+        pending.export.centre,
+        pending.export.fingerprint,
+        context.blend_data.filepath,
+    )
 
 
 def finish_texture(pending: _Pending, finished: JobState) -> None:
@@ -205,47 +136,35 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
         if card is None:
             self.report({"ERROR"}, "Pick a Texture card on the Create 3D canvas first.")
             return {"CANCELLED"}
-        mesh_file = None
+        obj = card_mesh(card)
+        token = uuid.uuid4().hex
         try:
-            reason = texture_blocked(context, card)
+            reason = texture_blocked(card, obj)
             if reason is not None:
                 raise ValueError(reason)
-            maps = card.maps()
-            obj = card_mesh(card)
-            image = _painting_image(obj, card) if maps & _PAINTED else None
-            profile = Profile(context.window_manager.wf_create.profile)
-            token = uuid.uuid4().hex
             request = TextureRequest(
-                maps=maps,
+                maps=card.maps(),
                 size=int(card.size),
                 seed=random.randrange(SEED_LIMIT),
-                prefix=f"wf_create/{token}/",
+                prefix=state.run_folder(token),
                 unwrap=not obj.data.uv_layers,
             )
+            image = _painting_image(obj, card) if request.needs_image else None
+            profile = Profile(context.window_manager.wf_create.profile)
             if state.job_running():
                 raise RuntimeError("Another engine task is already running.")
+            # Each run uploads its mesh under its own name, so the engine never reuses a cached one.
             mesh_file = state.export_folder(token) / f"{token}.glb"
-            fingerprint = mesh_fingerprint(obj.data)
-            centre = export_mesh(context, obj, mesh_file)
+            exported = _export(context, obj, mesh_file)
             run, note = state.start_texture(request, mesh_file, image, profile, token)
         except (RuntimeError, ValueError, OSError) as error:
-            if mesh_file is not None:
-                shutil.rmtree(mesh_file.parent, ignore_errors=True)
+            shutil.rmtree(state.export_folder(token), ignore_errors=True)
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
         card.run_token = token
         card.error = ""
-        pending = _Pending(
-            token,
-            card.id_data.name,
-            card.name,
-            context.scene.name,
-            obj.name,
-            centre,
-            fingerprint,
-            run,
-        )
+        pending = _Pending(token, card.id_data.name, card.name, obj.name, exported, run)
         completion.watch(functools.partial(finish_texture, pending))
         if note is not None:
             self.report({"WARNING"}, note)

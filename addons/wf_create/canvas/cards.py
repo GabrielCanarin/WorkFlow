@@ -13,7 +13,7 @@ from bpy.props import (
 )
 
 from .. import state
-from ..core.texture_graph import MapKind
+from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
 TREE_ID = "WF_CreateTree"
@@ -203,10 +203,8 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
     size: EnumProperty(
         name="Size",
         description="Width and height of each texture map, in pixels",
-        items=(
-            ("1024", "1K", "1024 x 1024 pixels"),
-            ("2048", "2K", "2048 x 2048 pixels"),
-            ("4096", "4K", "4096 x 4096 pixels"),
+        items=tuple(
+            (str(size), f"{size // 1024}K", f"{size} x {size} pixels") for size in TEXTURE_SIZES
         ),
         default="2048",
     )
@@ -242,25 +240,36 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
         target = card_mesh(self)
         if target is not None:
             layout.label(text=target.name, icon="MESH_DATA")
-        self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(context, self))
+        self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(self, target))
+
+
+def upstream[N: bpy.types.Node](card: bpy.types.Node, kind: type[N]) -> N | None:
+    # The card wired into this card's first input, when it is of the given kind.
+    links = card.inputs[0].links if card.inputs else ()
+    source = links[0].from_node if links else None
+    return source if isinstance(source, kind) else None
+
+
+def wired_image(card: WF_CreateNodeMesh) -> WF_CreateNodeImage:
+    image = upstream(card, WF_CreateNodeImage)
+    if image is None:
+        raise ValueError("Connect an Image card to the 3D card.")
+    return image
 
 
 def card_mesh(card: WF_CreateNodeTexture) -> bpy.types.Object | None:
     # The newest mesh of the 3D card wired into this card, while it is still in a scene.
-    links = card.inputs[0].links if card.inputs else ()
-    source = links[0].from_node if links else None
-    if not isinstance(source, WF_CreateNodeMesh):
-        return None
-    obj = source.last_mesh
+    source = upstream(card, WF_CreateNodeMesh)
+    obj = source.last_mesh if source is not None else None
     if obj is None or obj.type != "MESH" or not obj.users_scene:
         return None
     return obj
 
 
-def texture_blocked(context: bpy.types.Context, card: WF_CreateNodeTexture) -> str | None:
+def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) -> str | None:
+    # Why Generate is locked for the card's mesh (from card_mesh), or None when it can run.
     if not card.maps():
         return "Tick at least one map to make."
-    obj = card_mesh(card)
     if obj is None:
         return "Generate a mesh on the wired 3D card first."
     if obj.mode != "OBJECT":
