@@ -68,7 +68,6 @@ class WF_CREATE_OT_start_engine(bpy.types.Operator, JobModal):
             self.report({"ERROR"}, _NOT_READY[status])
             return False
 
-        state.bind_session()
         try:
             state.session.extra_models = _write_extra_models(paths, manifest)
         except OSError as error:

@@ -48,12 +48,6 @@ class EngineSession:
         self._state = threading.RLock()
         self._starting = threading.Lock()
 
-    def relocate(self, command: Callable[[int], list[str]], cwd: Path, log: Path) -> None:
-        with self._state:
-            self._command = command
-            self._cwd = cwd
-            self._log = log
-
     def start(self, cancelled: Cancelled) -> int:
         with self._starting:
             with self._state:

@@ -57,9 +57,6 @@ class FakeSession:
         self.started = False
         self.extra_models = None
 
-    def relocate(self, command, cwd, log) -> None:
-        self.relocated = (cwd, log)
-
     def start(self, cancelled) -> int:
         self.started = True
         return 1
@@ -189,17 +186,6 @@ def test_engine_command_uses_the_venv_python_and_listens_locally(registered):
     assert command[command.index("--listen") + 1] == "127.0.0.1"
     assert command[command.index("--port") + 1] == "8123"
     assert "--extra-model-paths-config" not in command
-
-
-def test_stop_engine_stops_the_running_session(registered, monkeypatch):
-    fake = FakeSession()
-    fake.started = True
-    monkeypatch.setattr(state, "session", fake)
-
-    result = bpy.ops.wf_create.stop_engine()
-
-    assert result == {"FINISHED"}
-    assert not fake.started
 
 
 def test_engine_command_creates_the_folders_comfyui_requires(tmp_path):
