@@ -2,12 +2,12 @@ import shutil
 
 import bpy
 
-from .. import properties, state
+from .. import preferences, properties, state
 from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import EngineManifest, files_for
 from ..core.profiles import Profile
 from ..core.requirements import Level, install_allowed
-from ..runtime import installer, machine
+from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
 from ..runtime.jobs import Report
 from ..state import CORE_TIERS
@@ -110,10 +110,12 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
         paths = state.engine_paths()
 
         run = installer.subprocess_runner(paths.log)
+        extra = preferences.extra_model_folders(context)
 
         def work(report: Report, cancelled: Cancelled) -> None:
+            roots = discover.machine_roots(extra)
             installer.install(
-                manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS
+                manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS, roots
             )
 
         if not state.job.start(work, abort=run.stop):

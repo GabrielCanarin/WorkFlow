@@ -8,9 +8,20 @@ from pathlib import Path
 from typing import IO
 
 from ..core.engine_cli import EnginePaths, node_requirements_command, uv_commands, uv_environment
-from ..core.install_plan import Step, dump_state, install_steps, load_state
+from ..core.install_plan import (
+    InstallState,
+    Step,
+    drop_reused,
+    dump_state,
+    finish_step,
+    install_steps,
+    load_state,
+    record_download,
+    reuse_file,
+)
 from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
+from . import discover
 from .fetch import (
     Cancelled,
     DamagedArchiveError,
@@ -128,11 +139,13 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
     report: Report,
     cancelled: Cancelled,
     tiers: frozenset[Tier] = frozenset(Tier),
+    roots: list[Path] | None = None,
 ) -> None:
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.log.parent.mkdir(parents=True, exist_ok=True)
-    done = _read_state(paths)
-    steps = install_steps(manifest, profile, platform, done, tiers)
+    validate_reused(paths)
+    current = _reuse_models(manifest, profile, paths, tiers, roots or [], report, cancelled)
+    steps = install_steps(manifest, profile, platform, current.done, tiers)
     total = sum(step.weight for step in steps)
     context = _Context(manifest, paths, platform, uv_commands(paths, manifest), run, cancelled)
     finished = 0.0
@@ -147,8 +160,8 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
         step_progress(0.0)
         _run_step(step, context, step_progress)
         finished += step.weight
-        done = done | {step.id}
-        _write_state(paths, done)
+        current = _finished(read_state(paths), step, manifest)
+        _write_state(paths, current)
         step_progress(1.0)
 
     if not steps:
@@ -221,13 +234,67 @@ def _uv_member(wheel: Path, executable: str) -> str:
     return matches[0]
 
 
-def _read_state(paths: EnginePaths) -> frozenset[str]:
+def read_state(paths: EnginePaths) -> InstallState:
     if not paths.state_file.is_file():
-        return frozenset()
+        return InstallState()
     return load_state(paths.state_file.read_text(encoding="utf-8"))
 
 
-def _write_state(paths: EnginePaths, done: frozenset[str]) -> None:
+def validate_reused(paths: EnginePaths) -> list[str]:
+    current = read_state(paths)
+    valid = discover.still_valid(
+        {key: Path(value) for key, value in current.reused.items()}, paths.hash_cache
+    )
+    gone = frozenset(current.reused) - frozenset(valid)
+    if gone:
+        _write_state(paths, drop_reused(current, gone))
+    return sorted(gone)
+
+
+def _reuse_models(  # noqa: PLR0913, PLR0917 - everything the scan needs from install()
+    manifest: EngineManifest,
+    profile: Profile,
+    paths: EnginePaths,
+    tiers: frozenset[Tier],
+    roots: list[Path],
+    report: Report,
+    cancelled: Cancelled,
+) -> InstallState:
+    current = read_state(paths)
+    wanted = [
+        model
+        for model in manifest.models
+        if profile in model.profiles
+        and model.tier in tiers
+        and f"model:{model.id}" not in current.done
+    ]
+    if not wanted or not roots:
+        return current
+
+    label = "Looking for models you already have"
+    report(0.0, label)
+
+    def on_progress(part: float) -> None:
+        report(0.0, f"{label} ({part:.0%})")
+
+    found = discover.scan(roots, wanted, paths.hash_cache, cancelled, on_progress, paths.root)
+    for file_id, path in found.items():
+        current = reuse_file(current, file_id, str(path))
+    if found:
+        _write_state(paths, current)
+    return current
+
+
+def _finished(state: InstallState, step: Step, manifest: EngineManifest) -> InstallState:
+    state = finish_step(state, step.id)
+    kind, _, name = step.id.partition(":")
+    if kind == "model":
+        model = next(model for model in manifest.models if model.id == name)
+        state = record_download(state, model.target)
+    return state
+
+
+def _write_state(paths: EnginePaths, state: InstallState) -> None:
     temporary = paths.state_file.with_name(paths.state_file.name + ".tmp")
-    temporary.write_text(dump_state(done), encoding="utf-8")
+    temporary.write_text(dump_state(state), encoding="utf-8")
     temporary.replace(paths.state_file)

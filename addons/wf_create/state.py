@@ -63,7 +63,7 @@ def engine_status_for(profile: Profile) -> EngineStatus:
     paths = engine_paths()
     done = frozenset()
     if paths.state_file.is_file():
-        done = load_state(paths.state_file.read_text(encoding="utf-8"))
+        done = load_state(paths.state_file.read_text(encoding="utf-8")).done
     remaining = install_steps(load_engine_manifest(), profile, platform, done, CORE_TIERS)
     return engine_status(remaining, done)
 

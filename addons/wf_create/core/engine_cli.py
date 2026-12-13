@@ -1,19 +1,8 @@
-# Command lines for the private engine: uv steps, ComfyUI arguments and the model-folder YAML.
+# Command lines for the private engine: uv steps and ComfyUI arguments.
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from .manifest import EngineManifest
-
-MODEL_KINDS = (
-    "checkpoints",
-    "diffusion_models",
-    "loras",
-    "text_encoders",
-    "vae",
-    "clip_vision",
-    "background_removal",
-    "geometry_estimation",
-)
 
 
 @dataclass(frozen=True)
@@ -66,6 +55,10 @@ class EnginePaths:
     @property
     def state_file(self) -> Path:
         return self.root / "install_state.json"
+
+    @property
+    def hash_cache(self) -> Path:
+        return self.root / "cache" / "model_hashes.json"
 
     @property
     def extra_paths_file(self) -> Path:
@@ -151,15 +144,3 @@ def comfy_arguments(paths: EnginePaths, port: int, extra_models: Path | None) ->
     if extra_models is not None:
         arguments += ["--extra-model-paths-config", str(extra_models)]
     return arguments
-
-
-def extra_model_paths_yaml(folder: PurePath) -> str:
-    base = folder.as_posix()
-    lines = ["wf_create_reuse:", f"    base_path: {_quote(base)}"]
-    lines += [f"    {kind}: {_quote(f'{base}/{kind}')}" for kind in MODEL_KINDS]
-    return "\n".join(lines) + "\n"
-
-
-def _quote(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'

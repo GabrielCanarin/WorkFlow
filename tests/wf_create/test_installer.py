@@ -17,7 +17,12 @@ from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
 from wf_create.runtime.gpu import query_gpus
-from wf_create.runtime.installer import install, subprocess_runner
+from wf_create.runtime.installer import (
+    install,
+    read_state,
+    subprocess_runner,
+    validate_reused,
+)
 
 PLATFORM = "linux-x86_64"
 UV_BYTES = b"#!uv-binary"
@@ -106,12 +111,21 @@ def never() -> bool:
     return False
 
 
-def run_install(manifest, paths, run, reports=None, cancelled=never) -> None:
+def run_install(manifest, paths, run, reports=None, **options) -> None:
     def report(fraction: float, label: str) -> None:
         if reports is not None:
             reports.append((fraction, label))
 
-    install(manifest, Profile.LIGHT, paths, PLATFORM, run, report, cancelled)
+    install(
+        manifest,
+        Profile.LIGHT,
+        paths,
+        PLATFORM,
+        run,
+        report,
+        options.get("cancelled", never),
+        roots=list(options.get("roots", ())),
+    )
 
 
 def test_install_runs_uv_commands_in_order(manifest, paths):
@@ -424,3 +438,120 @@ def test_install_deletes_a_damaged_downloaded_archive_so_the_next_run_fetches_it
     assert not archive.exists()
     run_install(manifest, paths, Recorder())
     assert (paths.comfyui / "main.py").exists()
+
+
+def own_copy(tmp_path: Path, data: bytes = MODEL_BYTES) -> Path:
+    path = tmp_path / "mine" / "models" / "vae" / "model.bin"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_install_skips_downloads_for_reused_files_and_never_writes_to_them(
+    manifest, paths, file_server, tmp_path
+):
+    mine = own_copy(tmp_path)
+    mine.chmod(0o444)
+    mine.parent.chmod(0o555)
+    before = (mine.read_bytes(), mine.stat().st_mtime_ns, mine.stat().st_ino)
+    listing = sorted(path.name for path in mine.parent.iterdir())
+    manifest = replace(
+        manifest, models=(replace(manifest.models[0], url=file_server.base + "/never.bin"),)
+    )
+
+    try:
+        run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+    finally:
+        mine.parent.chmod(0o755)
+        mine.chmod(0o644)
+
+    state = read_state(paths)
+    assert (mine.read_bytes(), mine.stat().st_mtime_ns, mine.stat().st_ino) == before
+    assert sorted(path.name for path in mine.parent.iterdir()) == listing
+    assert not (paths.models / "vae" / "model.bin").exists()
+    assert state.reused == {"model": str(mine)}
+    assert "model:model" in state.done
+
+
+def test_install_does_not_request_a_model_it_reuses(manifest, paths, file_server, tmp_path):
+    own_copy(tmp_path)
+    file_server.routes.pop("/model.bin")
+
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+
+    assert read_state(paths).reused
+
+
+def test_install_records_the_models_it_downloads_but_not_the_reused_ones(manifest, paths, tmp_path):
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "nothing-here"])
+
+    state = read_state(paths)
+    assert state.downloaded == ("ComfyUI/models/vae/model.bin",)
+    assert state.reused == {}
+
+
+def test_install_reports_that_it_is_looking_for_existing_models(manifest, paths, tmp_path):
+    own_copy(tmp_path)
+    reports: list[tuple[float, str]] = []
+
+    run_install(manifest, paths, Recorder(), reports, roots=[tmp_path / "mine"])
+
+    assert reports[0][1] == "Looking for models you already have"
+
+
+def test_install_stops_a_scan_that_is_cancelled_and_downloads_nothing(
+    manifest, paths, file_server, tmp_path
+):
+    own_copy(tmp_path)
+    reports: list[tuple[float, str]] = []
+
+    with pytest.raises(DownloadCancelled):
+        run_install(
+            manifest,
+            paths,
+            Recorder(),
+            reports,
+            cancelled=lambda: bool(reports),
+            roots=[tmp_path / "mine"],
+        )
+
+    assert file_server.requests == []
+    assert read_state(paths).reused == {}
+
+
+def test_install_downloads_a_model_whose_reused_file_changed(
+    manifest, paths, file_server, tmp_path
+):
+    mine = own_copy(tmp_path)
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+    mine.write_bytes(b"edited")
+
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+
+    state = read_state(paths)
+    assert state.reused == {}
+    assert (paths.models / "vae" / "model.bin").read_bytes() == MODEL_BYTES
+    assert state.downloaded == ("ComfyUI/models/vae/model.bin",)
+    assert mine.read_bytes() == b"edited"
+
+
+def test_validate_reused_drops_vanished_files_and_unfinishes_their_steps(manifest, paths, tmp_path):
+    mine = own_copy(tmp_path)
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+    mine.unlink()
+
+    dropped = validate_reused(paths)
+
+    state = read_state(paths)
+    assert dropped == ["model"]
+    assert state.reused == {}
+    assert "model:model" not in state.done
+    assert "uv" in state.done
+
+
+def test_validate_reused_keeps_untouched_files(manifest, paths, tmp_path):
+    own_copy(tmp_path)
+    run_install(manifest, paths, Recorder(), roots=[tmp_path / "mine"])
+
+    assert validate_reused(paths) == []
+    assert "model" in read_state(paths).reused

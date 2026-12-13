@@ -1,9 +1,8 @@
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 from wf_create.core.engine_cli import (
     EnginePaths,
     comfy_arguments,
-    extra_model_paths_yaml,
     node_requirements_command,
     uv_commands,
     uv_environment,
@@ -138,36 +137,11 @@ def test_engine_paths_keep_everything_under_the_root() -> None:
         paths.user,
         paths.log,
         paths.state_file,
+        paths.hash_cache,
         paths.extra_paths_file,
     ):
         assert path.is_relative_to(paths.root)
     assert paths.models == paths.comfyui / "models"
-
-
-def test_extra_model_paths_yaml_points_every_model_kind_at_the_folder() -> None:
-    text = extra_model_paths_yaml(Path("/models"))
-
-    for kind in (
-        "checkpoints",
-        "diffusion_models",
-        "loras",
-        "text_encoders",
-        "vae",
-        "clip_vision",
-        "background_removal",
-        "geometry_estimation",
-    ):
-        assert f'    {kind}: "/models/{kind}"\n' in text
-    assert text.startswith('wf_create_reuse:\n    base_path: "/models"\n')
-
-
-def test_extra_model_paths_yaml_uses_forward_slashes_for_windows_folders() -> None:
-    folder = PureWindowsPath('D:\\Models\\My "Stuff"')
-
-    text = extra_model_paths_yaml(folder)
-
-    assert 'base_path: "D:/Models/My \\"Stuff\\""' in text
-    assert "\\\\" not in text.replace('\\"', "")
 
 
 def test_uv_environment_keeps_managed_pythons_inside_the_engine_folder() -> None:

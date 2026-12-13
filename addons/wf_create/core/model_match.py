@@ -1,0 +1,45 @@
+# Matching model files found on the machine against the manifest, and the YAML that exposes them.
+from dataclasses import dataclass
+from pathlib import Path, PurePath, PurePosixPath
+
+from .manifest import RemoteFile
+
+
+@dataclass(frozen=True)
+class Found:
+    path: Path
+    size: int
+    mtime_ns: int
+
+
+def candidates(wanted: list[RemoteFile], found: list[Found]) -> dict[str, list[Found]]:
+    result: dict[str, list[Found]] = {}
+    for file in wanted:
+        name = PurePosixPath(file.target).name
+        matches = [item for item in found if item.path.name == name and item.size == file.size]
+        if matches:
+            result[file.id] = matches
+    return result
+
+
+def model_kind(target: str) -> str:
+    parts = PurePosixPath(target).parts
+    return parts[parts.index("models") + 1]
+
+
+def extra_model_paths_yaml(reused: dict[str, PurePath], targets: dict[str, str]) -> str:
+    folders: dict[str, list[str]] = {}
+    for file_id, path in sorted(reused.items()):
+        parent = path.parent.as_posix()
+        listed = folders.setdefault(model_kind(targets[file_id]), [])
+        if parent not in listed:
+            listed.append(parent)
+    if not folders:
+        return ""
+
+    # ComfyUI reads a newline-separated list under one key, relative to no base path.
+    lines = ["wf_create_reuse:"]
+    for kind in sorted(folders):
+        lines.append(f"    {kind}: |")
+        lines += [f"        {folder}" for folder in sorted(folders[kind])]
+    return "\n".join(lines) + "\n"

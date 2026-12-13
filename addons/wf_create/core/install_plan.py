@@ -1,12 +1,13 @@
 # Install plan: ordered engine steps, skipping finished ones, and the install state file.
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from .manifest import EngineManifest, RemoteFile, Tier, bytes_needed
 from .profiles import Profile
 
-_STATE_VERSION = 1
+_STATE_VERSION = 2
+_FIRST_STATE_VERSION = 1
 _UNIT_BYTES = 100_000_000
 _COMMAND_WEIGHTS = {"python": 5.0, "venv": 1.0, "torch": 30.0, "comfyui-requirements": 10.0}
 _NODE_REQUIREMENTS_WEIGHT = 2.0
@@ -76,22 +77,74 @@ def required_bytes(files: list[RemoteFile], present: dict[str, int]) -> int:
     return bytes_needed(files, present) + ENGINE_HEADROOM_BYTES
 
 
-def load_state(text: str) -> frozenset[str]:
+@dataclass(frozen=True)
+class InstallState:
+    done: frozenset[str] = frozenset()
+    reused: dict[str, str] = field(default_factory=dict)
+    downloaded: tuple[str, ...] = ()
+
+
+def finish_step(state: InstallState, step_id: str) -> InstallState:
+    return replace(state, done=state.done | {step_id})
+
+
+def reuse_file(state: InstallState, file_id: str, path: str) -> InstallState:
+    reused = {**state.reused, file_id: path}
+    return replace(state, done=state.done | {f"model:{file_id}"}, reused=reused)
+
+
+def drop_reused(state: InstallState, file_ids: frozenset[str]) -> InstallState:
+    reused = {key: value for key, value in state.reused.items() if key not in file_ids}
+    done = state.done - {f"model:{file_id}" for file_id in file_ids}
+    return replace(state, done=done, reused=reused)
+
+
+def record_download(state: InstallState, target: str) -> InstallState:
+    if target in state.downloaded:
+        return state
+    return replace(state, downloaded=(*state.downloaded, target))
+
+
+def load_state(text: str) -> InstallState:
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        return frozenset()
-    if not isinstance(data, dict) or data.get("version") != _STATE_VERSION:
-        return frozenset()
+        return InstallState()
+    if not isinstance(data, dict):
+        return InstallState()
+    return _from_json(data) or InstallState()
 
+
+def _from_json(data: dict) -> InstallState | None:
     done = data.get("done")
-    if not isinstance(done, list) or not all(isinstance(item, str) for item in done):
-        return frozenset()
-    return frozenset(done)
+    if not _texts(done):
+        return None
+    if data.get("version") == _FIRST_STATE_VERSION:
+        return InstallState(frozenset(done))
+
+    reused, downloaded = data.get("reused"), data.get("downloaded")
+    valid = isinstance(reused, dict) and all(
+        isinstance(key, str) and isinstance(value, str) for key, value in reused.items()
+    )
+    if data.get("version") != _STATE_VERSION or not valid or not _texts(downloaded):
+        return None
+    return InstallState(frozenset(done), dict(reused), tuple(downloaded))
 
 
-def dump_state(done: frozenset[str]) -> str:
-    return json.dumps({"version": _STATE_VERSION, "done": sorted(done)}, indent=2)
+def dump_state(state: InstallState) -> str:
+    return json.dumps(
+        {
+            "version": _STATE_VERSION,
+            "done": sorted(state.done),
+            "reused": dict(sorted(state.reused.items())),
+            "downloaded": list(state.downloaded),
+        },
+        indent=2,
+    )
+
+
+def _texts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def _download_weight(file: RemoteFile) -> float:
