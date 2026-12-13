@@ -3,7 +3,15 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .graphs import GraphBuilder, Link, MeshRequest, subject_mask
+from .graphs import (
+    GraphBuilder,
+    Link,
+    MeshRequest,
+    sampler,
+    save_mesh,
+    stage_outputs,
+    subject_mask,
+)
 from .profiles import Profile
 
 REFINED_FACE_CAP = 1_000_000
@@ -22,7 +30,10 @@ class Refiner(StrEnum):
 
     @property
     def label(self) -> str:
-        return {Refiner.HI3D: "Hi3D", Refiner.DIRECT3D: "Direct3D"}[self]
+        return _LABELS[self]
+
+
+_LABELS = {Refiner.HI3D: "Hi3D", Refiner.DIRECT3D: "Direct3D"}
 
 
 @dataclass(frozen=True)
@@ -32,8 +43,9 @@ class RefineGraph:
     mesh_node: str
 
 
-def parse_verdict(text: str) -> Refiner:
-    words = text.strip().upper().split()
+def parse_verdict(text: str | None) -> Refiner:
+    # No judge (the Light profile) or no answer counts as organic, like any other answer.
+    words = (text or "").strip().upper().split()
     return Refiner.DIRECT3D if words and words[0].strip(".,!:") == "HARD" else Refiner.HI3D
 
 
@@ -50,27 +62,16 @@ def refine_graph(request: MeshRequest, refiner: Refiner) -> RefineGraph:
         refined = _hi3d(builder, [image, 0], mask, [mesh, 0], request)
     else:
         refined = _direct3d(builder, [image, 0], mask, [mesh, 0], request.seed)
-    glb = builder.add(
-        "SaveGLB",
-        {"mesh": refined, "filename_prefix": f"{request.prefix}refined"},
-        1,
-        "Saving the mesh",
-    )
+    glb = save_mesh(builder, refined, request.prefix, "refined")
     return RefineGraph(builder.nodes, builder.normalized_weights(), glb)
 
 
 def _hi3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, request: MeshRequest) -> Link:
     strong = request.profile is Profile.STRONG
     dtype = "fp8_e4m3fn" if strong else "default"
-    dino = builder.add(
-        "CLIPVisionLoader", {"clip_name": "dinov2-large\\model.safetensors"}, 1, "Loading the AI"
-    )
-    clip = builder.add(
-        "CLIPVisionLoader",
-        {"clip_name": "clip-vit-large-patch14\\model.safetensors"},
-        1,
-        "Loading the AI",
-    )
+    dino = _vision(builder, "dinov2-large\\model.safetensors")
+    clip = _vision(builder, "clip-vit-large-patch14\\model.safetensors")
+    vae = builder.add("Hi3DVAELoader", {"vae_name": "hi3d\\model.safetensors", "dtype": "fp32"})
     conditioning = builder.add(
         "Hi3DConditioning",
         {"dino_model": [dino, 0], "clip_model": [clip, 0], "image": image, "mask": mask},
@@ -79,10 +80,7 @@ def _hi3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, request: M
     )
     inputs: dict = {
         "transformer_512": [_hi3d_transformer(builder, 512, dtype), 0],
-        "vae": [
-            builder.add("Hi3DVAELoader", {"vae_name": "hi3d\\model.safetensors", "dtype": "fp32"}),
-            0,
-        ],
+        "vae": [vae, 0],
         "conditioning": [conditioning, 0],
         "mesh": mesh,
         "resolution": "1024" if strong else "512",
@@ -100,6 +98,10 @@ def _hi3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, request: M
     return [refined, 0]
 
 
+def _vision(builder: GraphBuilder, name: str) -> str:
+    return builder.add("CLIPVisionLoader", {"clip_name": name}, 1, "Loading the AI")
+
+
 def _hi3d_transformer(builder: GraphBuilder, resolution: int, dtype: str) -> str:
     return builder.add(
         "Hi3DTransformerLoader",
@@ -110,9 +112,7 @@ def _hi3d_transformer(builder: GraphBuilder, resolution: int, dtype: str) -> str
 
 
 def _direct3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, seed: int) -> Link:
-    dino = builder.add(
-        "CLIPVisionLoader", {"clip_name": "dino_v3_vit_h_bf16.safetensors"}, 1, "Loading the AI"
-    )
+    dino = _vision(builder, "dino_v3_vit_h_bf16.safetensors")
     stage = builder.add(
         "Direct3DV3Conditioning",
         {
@@ -154,20 +154,6 @@ def _direct3d_sampler(  # noqa: PLR0913, PLR0917 - one sampler stage of the casc
         2,
         "Loading the AI",
     )
-    return builder.add(
-        "KSampler",
-        {
-            "model": [model, 0],
-            "seed": seed,
-            "steps": _DIRECT3D_STEPS,
-            "cfg": 4.0,
-            "sampler_name": "euler",
-            "scheduler": "simple",
-            "positive": [stage, 0],
-            "negative": [stage, 1],
-            "latent_image": [stage, 2],
-            "denoise": 1.0,
-        },
-        weight,
-        message,
-    )
+    guidance = stage_outputs(stage)
+    inputs = sampler([model, 0], seed, _DIRECT3D_STEPS, "simple", guidance) | {"cfg": 4.0}
+    return builder.add("KSampler", inputs, weight, message)

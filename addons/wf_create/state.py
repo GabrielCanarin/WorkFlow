@@ -25,7 +25,7 @@ from .core.install_plan import (
 from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
 from .core.model_match import extra_model_paths_yaml
 from .core.profiles import Profile
-from .core.refine import RefineGraph, Refiner, refine_graph
+from .core.refine import refine_graph
 from .core.texture_graph import TextureRequest, texture_graph
 from .core.updates import (
     engine_pins,
@@ -292,10 +292,7 @@ def start_generation(
     request: MeshRequest, image: Path, profile: Profile, token: str
 ) -> tuple[Run[MeshResult], str | None]:
     graph = image_to_mesh(request)
-
-    def refine_with(refiner: Refiner) -> RefineGraph:
-        return refine_graph(request, refiner)
-
+    refine_with = functools.partial(refine_graph, request) if request.refine else None
     return _start_run(
         token,
         profile,
@@ -307,7 +304,7 @@ def start_generation(
             root,
             report,
             cancelled,
-            refine_with=refine_with if request.refine else None,
+            refine_with=refine_with,
         ),
     )
 

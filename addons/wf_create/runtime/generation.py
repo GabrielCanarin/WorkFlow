@@ -61,7 +61,8 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
     first_report = report if refine_with is None else _scaled(report, 0.0, _FIRST_GRAPH_SHARE)
     _check_cancel(cancelled)
     first_report(0.0, "Uploading the image")
-    nodes = _filled(graph.nodes, "LoadImage", "image", client.upload_image(image))
+    uploaded = client.upload_image(image)
+    nodes = _filled(graph.nodes, "LoadImage", "image", uploaded)
     outputs = run_graph(
         client,
         nodes,
@@ -83,7 +84,7 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
     refined = _refine(
         client,
         refine_with(refiner),
-        image,
+        uploaded,
         result.glb,
         output_root,
         _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
@@ -97,7 +98,7 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
 def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs
     client: ComfyClient,
     graph: RefineGraph,
-    image: Path,
+    image: str,
     mesh: Path,
     output_root: Path,
     report: Report,
@@ -108,7 +109,7 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
 ) -> Path:
     _check_cancel(cancelled)
     report(0.0, "Uploading the mesh")
-    nodes = _filled(graph.nodes, "LoadImage", "image", client.upload_image(image))
+    nodes = _filled(graph.nodes, "LoadImage", "image", image)
     nodes = _filled(nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
     outputs = run_graph(
         client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
@@ -117,12 +118,10 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
 
 
 def _verdict(outputs: dict, judge_node: str | None) -> Refiner:
-    if judge_node is None:
-        return Refiner.HI3D
-    text = (outputs.get(judge_node) or {}).get("text")
+    text = (outputs.get(judge_node) or {}).get("text") if judge_node is not None else None
     if isinstance(text, list):
-        text = text[0] if text else ""
-    return parse_verdict(text if isinstance(text, str) else "")
+        text = text[0] if text else None
+    return parse_verdict(text if isinstance(text, str) else None)
 
 
 def _scaled(report: Report, start: float, end: float) -> Report:
