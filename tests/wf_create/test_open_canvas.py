@@ -2,7 +2,7 @@ import bpy
 import pytest
 
 from wf_create.canvas.tree import CANVAS_NAME, TREE_ID
-from wf_create.operators.open_canvas import WORKSPACE_NAME
+from wf_create.operators.open_canvas import WORKSPACE_NAME, frame_canvas
 
 pytestmark = pytest.mark.blender
 
@@ -70,6 +70,4 @@ def test_open_canvas_hides_the_canvas_sidebar(canvas_file):
 
 
 def test_frame_canvas_without_a_window_does_nothing(canvas_file):
-    from wf_create.operators.open_canvas import frame_canvas
-
     assert frame_canvas() is None
