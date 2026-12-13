@@ -32,17 +32,19 @@ def _download_gb(profile: Profile, context: bpy.types.Context) -> float:
     return _ENGINE_PACKAGES_GB + bytes_needed(remaining, {}) / _BYTES_PER_GB
 
 
-def apply_detection(context: bpy.types.Context) -> Profile:
+def check_machine(context: bpy.types.Context) -> Profile:
     described = machine.describe_machine(state.engine_root())
     profile = preferences.profile_override(context) or pick_profile(list(described.gpus))
 
     settings = context.window_manager.wf_create
     settings.profile = profile.value
     properties.store_findings(settings, check(described))
-    settings.download_gb = _download_gb(profile, context)
     settings.detected = True
-    refresh_engine(context)
     return profile
+
+
+def estimate_download(context: bpy.types.Context, profile: Profile) -> None:
+    context.window_manager.wf_create.download_gb = _download_gb(profile, context)
 
 
 def refresh_engine(context: bpy.types.Context) -> None:
@@ -58,7 +60,9 @@ def refresh_engine(context: bpy.types.Context) -> None:
 
 def detect_once() -> None:
     # nvidia-smi can take a moment, so this runs from a timer and never from draw().
-    apply_detection(bpy.context)
+    profile = check_machine(bpy.context)
+    estimate_download(bpy.context, profile)
+    refresh_engine(bpy.context)
 
 
 def _schedule() -> None:

@@ -91,7 +91,7 @@ def _preflight(context: bpy.types.Context) -> tuple[EngineManifest, Profile, str
     if state.background_running():
         raise RuntimeError("Stop the background downloads before installing.")
 
-    profile = detection.apply_detection(context)
+    profile = detection.check_machine(context)
     _check_requirements(context)
     manifest = state.load_engine_manifest()
     _check_disk(manifest, profile, platform)
