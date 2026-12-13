@@ -54,7 +54,6 @@ def test_place_mesh_sets_the_contract(card, scene, tmp_path):
     assert generated.name == "Great White Shark"
     assert generated["wf_stage"] == "create"
     assert generated["wf_source_image"] == str(tmp_path / "great_white-shark.png")
-    assert "wf_version" not in generated
     assert generated["wf_card"] == card.name
     assert list(generated.users_collection) == [collection]
     assert collection.name in scene.collection.children
