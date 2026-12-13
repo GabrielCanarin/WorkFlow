@@ -29,6 +29,7 @@ def canvas(registered, tmp_path):
 def target(canvas):
     bpy.ops.mesh.primitive_cube_add(size=2.0, location=(3.0, 0.0, 1.0))
     obj = bpy.context.active_object
+    obj.data.uv_layers.remove(obj.data.uv_layers[0])
     obj.name = "Car"
     obj["wf_stage"] = "create"
     obj.data.materials.append(bpy.data.materials.new("Clay"))
@@ -45,16 +46,19 @@ def engine(registered, monkeypatch, fake_comfy):
     return session
 
 
-def serve_texture(fake_comfy, maps=frozenset(MapKind)) -> None:
-    graph = texture_graph(TextureRequest(frozenset(maps), 1024, 1, "wf_create/run/"))
+def serve_texture(fake_comfy, maps=frozenset(MapKind), unwrap=True) -> None:
+    request = TextureRequest(frozenset(maps), 1024, 1, "wf_create/run/", unwrap)
+    graph = texture_graph(request)
     folder = fake_comfy.output_root / "wf_create" / "run"
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 0.0)])
 
     def saved(name: str) -> dict:
         return {"filename": name, "subfolder": "wf_create/run", "type": "output"}
 
-    outputs = {graph.mesh_node: {"3d": [saved("mesh_00001_.glb")]}}
+    outputs = {}
+    if graph.mesh_node is not None:
+        outputs[graph.mesh_node] = {"3d": [saved("mesh_00001_.glb")]}
     for kind, node in graph.map_nodes.items():
         save_image(folder / f"{kind.value}.png", 8, 8)
         outputs[node] = {"images": [saved(f"{kind.value}.png")]}
@@ -168,3 +172,27 @@ def test_mesh_and_texture_runs_lock_each_other(canvas, registered, monkeypatch, 
         bpy.ops.wf_create.generate(node_name=mesh_card.name)
     state.job.cancel()
     finish_job()
+
+
+def test_a_mesh_with_a_uv_keeps_it_and_its_earlier_maps(canvas, engine, fake_comfy, target):
+    serve_texture(fake_comfy)
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    finish_job()
+    painted = target.data
+    # The engine's unwrapped GLB carries a UV; the scratch box standing in for it does not.
+    painted.uv_layers.new(name="UVMap")
+    canvas.map_color = canvas.map_metal = canvas.map_roughness = False
+    serve_texture(fake_comfy, {MapKind.AO}, unwrap=False)
+    fake_comfy.finished.clear()
+    fake_comfy.prompts.clear()
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    finish_job()
+
+    queued = fake_comfy.prompts[0]["prompt"]
+    assert not [node for node in queued.values() if node["class_type"] == "UnwrapMesh"]
+    assert target.data == painted
+    material = target.data.materials[0]
+    bsdf = material.node_tree.nodes["Principled BSDF"]
+    assert bsdf.inputs["Base Color"].links[0].from_node.image.name == "T_Car_BaseColor.png"
+    assert canvas.error == ""

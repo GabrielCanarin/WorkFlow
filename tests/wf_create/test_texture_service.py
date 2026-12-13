@@ -106,7 +106,7 @@ def test_store_maps_writes_beside_a_saved_blend_and_reloads_on_a_second_run(scen
         "T_Car_Metallic.png",
         "T_Car_Roughness.png",
     ]
-    assert Path(images[MapKind.METAL].filepath) == folder / "T_Car_Metallic.png"
+    assert images[MapKind.METAL].filepath == "//textures/Car/T_Car_Metallic.png"
     assert images[MapKind.METAL].packed_file is None
     assert len(bpy.data.images) == 4
 

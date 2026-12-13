@@ -25,7 +25,14 @@ from ..core.profiles import Profile
 from ..core.texture_graph import MapKind, TextureRequest
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import discard_collections, discard_imported
-from ..services.texture import build_material, discard_copy, export_copy, store_maps, swap_mesh
+from ..services.texture import (
+    build_material,
+    discard_copy,
+    earlier_maps,
+    export_copy,
+    store_maps,
+    swap_mesh,
+)
 from .generate import import_glb
 
 _PAINTED = frozenset({MapKind.COLOR, MapKind.METAL, MapKind.ROUGHNESS})
@@ -96,7 +103,7 @@ def export_mesh(
             export_format="GLB",
             export_materials="NONE",
             export_yup=True,
-            export_texcoords=False,
+            export_texcoords=True,
             export_normals=True,
             export_animations=False,
             export_skins=False,
@@ -112,14 +119,12 @@ def export_mesh(
     return tuple(centre)
 
 
-def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending) -> None:
-    result = pending.run.result
-    if result is None:
-        raise RuntimeError("The engine finished without a result.")
-    scene = context.blend_data.scenes.get(pending.scene) or context.scene
+def _unwrapped_mesh(
+    context: bpy.types.Context, glb: Path, scene: bpy.types.Scene
+) -> bpy.types.Mesh:
     collections = set(context.blend_data.collections)
     try:
-        objects = import_glb(context, result.glb, scene)
+        objects = import_glb(context, glb, scene)
     finally:
         discard_collections(
             [item for item in context.blend_data.collections if item not in collections]
@@ -132,8 +137,20 @@ def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending)
         unwrapped.transform(meshes[0].matrix_world)
     finally:
         discard_imported(objects)
+    return unwrapped
+
+
+def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending) -> None:
+    result = pending.run.result
+    if result is None:
+        raise RuntimeError("The engine finished without a result.")
+    scene = context.blend_data.scenes.get(pending.scene) or context.scene
+    unwrapped = _unwrapped_mesh(context, result.glb, scene) if result.glb is not None else None
     images = store_maps(result.maps, obj.name, context.blend_data.filepath)
-    swap_mesh(obj, unwrapped, Vector(pending.centre))
+    if unwrapped is None:
+        images = earlier_maps(obj.name, frozenset(images)) | images
+    else:
+        swap_mesh(obj, unwrapped, Vector(pending.centre))
     build_material(obj, images)
 
 
@@ -193,6 +210,7 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
                 size=int(card.size),
                 seed=random.randrange(SEED_LIMIT),
                 prefix=f"wf_create/{token}/",
+                unwrap=not obj.data.uv_layers,
             )
             if state.job_running():
                 raise RuntimeError("Another engine task is already running.")

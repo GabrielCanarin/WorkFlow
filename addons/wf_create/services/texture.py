@@ -71,7 +71,7 @@ def store_maps(
         if folder is not None:
             path = folder / name
             shutil.copyfile(source, path)
-        images[kind] = _loaded(name, path, packed=folder is None)
+        images[kind] = _loaded(name, path, blend_path)
         if kind in _NON_COLOR:
             images[kind].colorspace_settings.name = "Non-Color"
     return images
@@ -105,7 +105,17 @@ def build_material(
     return material
 
 
-def _loaded(name: str, path: Path, packed: bool) -> bpy.types.Image:
+def earlier_maps(object_name: str, skip: frozenset[MapKind]) -> dict[MapKind, bpy.types.Image]:
+    # Maps an earlier run made for this object, still valid while the mesh keeps its UV.
+    found = {
+        kind: bpy.data.images.get(map_file_name(object_name, kind))
+        for kind in MapKind
+        if kind not in skip
+    }
+    return {kind: image for kind, image in found.items() if image is not None}
+
+
+def _loaded(name: str, path: Path, blend_path: str) -> bpy.types.Image:
     image = bpy.data.images.get(name)
     if image is None:
         image = bpy.data.images.load(str(path))
@@ -115,8 +125,11 @@ def _loaded(name: str, path: Path, packed: bool) -> bpy.types.Image:
             image.unpack(method="REMOVE")
         image.filepath = str(path)
         image.reload()
-    if packed:
+    if not blend_path:
         image.pack()
+        return image
+    # Relative to the .blend, so the file and its textures folder can move together.
+    image.filepath = bpy.path.relpath(str(path), start=str(Path(blend_path).parent))
     return image
 
 

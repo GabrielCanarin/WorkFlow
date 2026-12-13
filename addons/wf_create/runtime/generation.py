@@ -36,7 +36,7 @@ class MeshResult:
 
 @dataclass(frozen=True)
 class TextureResult:
-    glb: Path
+    glb: Path | None
     maps: dict[MapKind, Path]
 
 
@@ -91,7 +91,9 @@ def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keywo
         kind: output_file(outputs, node, ("images",), f"{kind.value.lower()} map", output_root)
         for kind, node in graph.map_nodes.items()
     }
-    glb = output_file(outputs, graph.mesh_node, ("3d", "images"), "unwrapped mesh", output_root)
+    glb = None
+    if graph.mesh_node is not None:
+        glb = output_file(outputs, graph.mesh_node, ("3d", "images"), "unwrapped mesh", output_root)
     return TextureResult(glb=glb, maps=maps)
 
 

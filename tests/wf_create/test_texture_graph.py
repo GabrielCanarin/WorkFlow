@@ -98,3 +98,12 @@ def test_request_without_maps_is_refused():
 def test_request_with_an_odd_size_is_refused():
     with pytest.raises(ValueError, match="size"):
         request(size=3000)
+
+
+def test_a_mesh_that_keeps_its_uv_is_not_unwrapped_or_saved():
+    graph = texture_graph(request(unwrap=False))
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+    assert nodes_of(graph.nodes, "UnwrapMesh") == []
+    assert nodes_of(graph.nodes, "SaveGLB") == []
+    assert graph.mesh_node is None
