@@ -49,9 +49,7 @@ def test_the_tick_skips_windows_without_a_screen(monkeypatch):
     redraw.tick()
 
 
-def test_the_redraw_timer_lives_between_register_and_unregister(tmp_path, monkeypatch):
-    monkeypatch.setattr(state, "engine_root", lambda: tmp_path / "engine")
-
+def test_the_redraw_timer_lives_between_register_and_unregister():
     wf_create.register()
     registered = bpy.app.timers.is_registered(redraw.tick)
     wf_create.unregister()

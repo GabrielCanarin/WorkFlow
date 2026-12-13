@@ -1,24 +1,15 @@
 from dataclasses import replace
 
 import bpy
-import pytest
 
 import wf_create
-from wf_create import detection, properties, state
+from wf_create import detection, properties
 from wf_create.core.install_plan import EngineStatus
 from wf_create.core.profiles import Gpu
 from wf_create.core.requirements import Level, Machine
 from wf_create.runtime import machine
 
 GIB = 1024
-
-
-@pytest.fixture
-def registered(tmp_path, monkeypatch):
-    monkeypatch.setattr(state, "engine_root", lambda: tmp_path / "engine")
-    wf_create.register()
-    yield
-    wf_create.unregister()
 
 
 def weak_machine() -> Machine:

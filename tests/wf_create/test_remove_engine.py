@@ -6,7 +6,6 @@ from pathlib import Path, PureWindowsPath
 import bpy
 import pytest
 
-import wf_create
 from wf_create import state
 from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import InstallState, dump_state
@@ -26,7 +25,7 @@ def write(path: Path, data: bytes = b"x") -> Path:
 
 @pytest.fixture
 def layout(tmp_path):
-    root = tmp_path / "home" / "WorkFlowEngine"
+    root = state.engine_root()
     paths = EnginePaths(root)
     for name in (
         "tools/uv",
@@ -58,9 +57,9 @@ def layout(tmp_path):
     return paths, stored, reused
 
 
-def test_remove_engine_deletes_only_owned_files(layout, tmp_path):
+def test_remove_engine_deletes_only_owned_files(layout):
     paths, stored, reused = layout
-    unrelated = write(tmp_path / "home" / "notes.txt", b"mine")
+    unrelated = write(paths.root.parent / "notes.txt", b"mine")
 
     report = remove_engine(paths, stored, [])
 
@@ -148,9 +147,9 @@ def test_remove_engine_deletes_the_staged_partial_of_an_owned_file(layout):
     assert not staged_partial.exists()
 
 
-def test_remove_engine_never_deletes_outside_the_root(layout, tmp_path):
+def test_remove_engine_never_deletes_outside_the_root(layout):
     paths, _, _ = layout
-    outside = write(tmp_path / "home" / "outside.bin")
+    outside = write(paths.root.parent / "outside.bin")
     hostile = InstallState(downloaded={"../outside.bin": "", str(outside): "", OWNED: ""})
 
     remove_engine(paths, hostile, [])
@@ -358,12 +357,8 @@ class Recorder:
 
 
 @pytest.fixture
-def registered(layout, monkeypatch):
-    paths, _, _ = layout
-    monkeypatch.setattr(state, "engine_root", lambda: paths.root)
-    wf_create.register()
-    yield paths
-    wf_create.unregister()
+def registered(layout, registered):
+    return layout[0]
 
 
 def test_remove_engine_stops_engine_and_downloads_first(registered, monkeypatch):

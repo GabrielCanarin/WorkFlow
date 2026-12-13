@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from builders import extra_file
 
-from wf_create.core.engine_cli import EnginePaths
 from wf_create.core.install_plan import InstallState, reuse_file
 from wf_create.core.manifest import RemoteFile
 from wf_create.runtime.background import BackgroundDownloads
@@ -17,13 +16,6 @@ THREAD_NAME = "wf_create-background-downloads"
 
 
 remote = extra_file
-
-
-@pytest.fixture
-def paths(tmp_path) -> EnginePaths:
-    root = tmp_path / "engine"
-    root.mkdir()
-    return EnginePaths(root)
 
 
 @pytest.fixture

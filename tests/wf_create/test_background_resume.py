@@ -68,13 +68,11 @@ class FakeBackground:
 
 @pytest.fixture
 def engine(tmp_path, monkeypatch):
-    root = tmp_path / "engine"
     FakeBackground.instances = []
-    monkeypatch.setattr(state, "engine_root", lambda: root)
     monkeypatch.setattr(state, "load_engine_manifest", lambda: MANIFEST)
     monkeypatch.setattr(state, "BackgroundDownloads", FakeBackground)
     monkeypatch.setattr(state, "online", lambda: True)
-    return root
+    return state.engine_root()
 
 
 def write_state(done: frozenset[str], profile: str = "LIGHT", **fields) -> None:

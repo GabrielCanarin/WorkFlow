@@ -3,7 +3,6 @@ import threading
 import bpy
 import pytest
 
-import wf_create
 from wf_create import state
 from wf_create.runtime.background import QueueState
 
@@ -27,14 +26,6 @@ class FakeBackground:
     def stop(self) -> None:
         self.stopped += 1
         self.running = False
-
-
-@pytest.fixture
-def registered(tmp_path, monkeypatch):
-    monkeypatch.setattr(state, "engine_root", lambda: tmp_path / "engine")
-    wf_create.register()
-    yield
-    wf_create.unregister()
 
 
 def test_stop_downloads_stops_the_background_queue(registered, monkeypatch):

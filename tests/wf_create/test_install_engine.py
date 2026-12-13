@@ -7,7 +7,6 @@ from pathlib import Path
 import bpy
 import pytest
 
-import wf_create
 from wf_create import preferences, state
 from wf_create.core.install_plan import ENGINE_HEADROOM_BYTES, install_steps
 from wf_create.core.manifest import CORE_TIERS, Tier
@@ -22,13 +21,9 @@ Usage = namedtuple("Usage", "total used free")
 
 
 @pytest.fixture
-def registered(tmp_path, monkeypatch):
-    root = tmp_path / "profile" / "engine"
-    monkeypatch.setattr(state, "engine_root", lambda: root)
-    wf_create.register()
+def registered(registered):
     bpy.context.window_manager.wf_create.accept_below_minimum = True
-    yield root
-    wf_create.unregister()
+    return registered
 
 
 def test_install_engine_cancels_when_online_access_is_off(registered, monkeypatch):

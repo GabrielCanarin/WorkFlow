@@ -93,6 +93,7 @@ def test_state_round_trips_through_json():
         frozenset({"uv", "model:light_model"}),
         {"light_model": "/data/light.safetensors"},
         {"ComfyUI/models/vae/other.safetensors": "c" * 64},
+        pins={"python": "3.13"},
     )
 
     text = dump_state(state)
@@ -130,10 +131,12 @@ def test_load_state_of_damaged_text_starts_over():
     assert load_state("{not json") == InstallState()
 
 
-def test_load_state_with_a_malformed_reused_map_starts_over():
-    text = json.dumps({"version": 3, "done": ["uv"], "reused": ["x"], "downloaded": {}})
+@pytest.mark.parametrize("field", ["reused", "downloaded", "pins"])
+def test_load_state_with_a_malformed_map_starts_over(field):
+    data = {"version": 3, "done": ["uv"], "reused": {}, "downloaded": {}, "pins": {}}
+    data[field] = ["x"]
 
-    assert load_state(text) == InstallState()
+    assert load_state(json.dumps(data)) == InstallState()
 
 
 def test_reuse_file_finishes_the_model_step_and_records_the_path():

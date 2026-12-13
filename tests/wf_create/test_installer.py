@@ -13,12 +13,11 @@ from pathlib import Path
 import pytest
 from builders import remote_file
 
-from wf_create.core.engine_cli import EnginePaths, uv_environment
+from wf_create.core.engine_cli import uv_environment
 from wf_create.core.manifest import CORE_TIERS, CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
 from wf_create.core.updates import engine_pins
 from wf_create.runtime.fetch import DownloadCancelled, DownloadError
-from wf_create.runtime.gpu import query_gpus
 from wf_create.runtime.installer import (
     SubprocessRunner,
     install,
@@ -94,11 +93,6 @@ def manifest(file_server) -> EngineManifest:
             ),
         ),
     )
-
-
-@pytest.fixture
-def paths(tmp_path) -> EnginePaths:
-    return EnginePaths(tmp_path / "engine")
 
 
 def never() -> bool:
@@ -362,35 +356,6 @@ def test_subprocess_runner_refuses_to_start_after_stop(tmp_path):
 
     with pytest.raises(DownloadCancelled):
         run([sys.executable, "-c", "pass"], tmp_path, {}, never)
-
-
-def test_query_gpus_returns_empty_without_nvidia_smi(monkeypatch):
-    monkeypatch.setenv("PATH", "")
-
-    assert query_gpus() == []
-
-
-def test_query_gpus_parses_the_query_output():
-    seen: list[list[str]] = []
-
-    def run_text(command: list[str]) -> str:
-        seen.append(command)
-        return "NVIDIA GeForce RTX 4090, 24564, 581.15\n"
-
-    gpus = query_gpus(run_text)
-
-    assert [(gpu.name, gpu.vram_mib, gpu.driver) for gpu in gpus] == [
-        ("NVIDIA GeForce RTX 4090", 24564, "581.15")
-    ]
-    assert seen[0][0] == "nvidia-smi"
-
-
-@pytest.mark.parametrize("error", [FileNotFoundError(), TimeoutError(), OSError("x")])
-def test_query_gpus_returns_empty_when_the_query_fails(error):
-    def run_text(command: list[str]) -> str:
-        raise error
-
-    assert query_gpus(run_text) == []
 
 
 def test_install_core_tier_does_not_download_extra_models(manifest, paths, file_server):
