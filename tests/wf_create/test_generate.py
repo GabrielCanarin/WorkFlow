@@ -344,6 +344,7 @@ def test_a_second_generate_adds_a_visible_mesh_and_leaves_the_first_untouched(
         (False, False),
     ]
     assert [item.name for item in second.users_collection] == ["High Poly"]
+    assert mesh.last_mesh == second
 
 
 def test_generate_scales_to_the_3d_card_height_on_the_ground_at_the_cursor(

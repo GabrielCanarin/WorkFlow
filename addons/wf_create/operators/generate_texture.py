@@ -1,5 +1,5 @@
-# Generate on the Texture card: export the selected mesh, let the worker paint it on the engine,
-# and when the job ends swap in the unwrapped mesh and build its material on the main thread.
+# Generate on the Texture card: export the newest mesh of the wired 3D card, let the worker paint
+# it on the engine, and when the job ends swap in the unwrapped mesh and build its material.
 import functools
 import random
 import shutil
@@ -17,6 +17,7 @@ from ..canvas.cards import (
     WF_CreateNodeImage,
     WF_CreateNodeMesh,
     WF_CreateNodeTexture,
+    card_mesh,
     image_source,
     texture_blocked,
 )
@@ -168,7 +169,9 @@ def finish_texture(pending: _Pending, finished: JobState) -> None:
 class WF_CREATE_OT_generate_texture(bpy.types.Operator):
     bl_idname = GENERATE_TEXTURE_ID
     bl_label = "Generate"
-    bl_description = "Paint the selected mesh with the ticked maps on the local engine"
+    bl_description = (
+        "Paint the newest mesh of the wired 3D card with the ticked maps on the local engine"
+    )
     bl_options = {"REGISTER", "UNDO"}
 
     tree_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
@@ -189,7 +192,7 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
             if reason is not None:
                 raise ValueError(reason)
             maps = card.maps()
-            obj = context.active_object
+            obj = card_mesh(card)
             image = _painting_image(obj, card) if maps & _PAINTED else None
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex

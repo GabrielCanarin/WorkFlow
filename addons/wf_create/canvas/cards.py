@@ -3,7 +3,14 @@ from pathlib import Path
 
 import bpy
 import bpy.utils.previews
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
 
 from .. import state
 from ..core.texture_graph import MapKind
@@ -171,6 +178,12 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         unit="LENGTH",
     )
 
+    last_mesh: PointerProperty(
+        name="Last Mesh",
+        description="The newest mesh this card made, which the Texture card paints",
+        type=bpy.types.Object,
+    )
+
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
         self.outputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
@@ -226,16 +239,30 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
         row = layout.row(align=True)
         row.prop(self, "map_roughness", toggle=True)
         row.prop(self, "map_ao", toggle=True)
-        layout.label(text="Paints the selected mesh", icon="RESTRICT_SELECT_OFF")
+        target = card_mesh(self)
+        if target is not None:
+            layout.label(text=target.name, icon="MESH_DATA")
         self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(context, self))
+
+
+def card_mesh(card: WF_CreateNodeTexture) -> bpy.types.Object | None:
+    # The newest mesh of the 3D card wired into this card, while it is still in a scene.
+    links = card.inputs[0].links if card.inputs else ()
+    source = links[0].from_node if links else None
+    if not isinstance(source, WF_CreateNodeMesh):
+        return None
+    obj = source.last_mesh
+    if obj is None or obj.type != "MESH" or not obj.users_scene:
+        return None
+    return obj
 
 
 def texture_blocked(context: bpy.types.Context, card: WF_CreateNodeTexture) -> str | None:
     if not card.maps():
         return "Tick at least one map to make."
-    obj = context.active_object
-    if obj is None or obj.type != "MESH" or not obj.select_get():
-        return "Select the mesh to paint in the scene."
+    obj = card_mesh(card)
+    if obj is None:
+        return "Generate a mesh on the wired 3D card first."
     if obj.mode != "OBJECT":
         return "Leave Edit Mode to paint the mesh."
     if not obj.data.uv_layers and obj.data.users > 1:

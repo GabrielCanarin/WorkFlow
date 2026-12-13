@@ -113,6 +113,7 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
     except (RuntimeError, ValueError, OSError) as error:
         card.error = str(error)
         return
+    card.last_mesh = generated
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 

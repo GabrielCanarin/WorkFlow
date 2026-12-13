@@ -33,6 +33,8 @@ def target(canvas):
     obj.name = "Car"
     obj["wf_stage"] = "create"
     obj.data.materials.append(bpy.data.materials.new("Clay"))
+    mesh_card = next(node for node in canvas.id_data.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.last_mesh = obj
     return obj
 
 
@@ -74,10 +76,8 @@ def finish_job() -> None:
     completion.poll()
 
 
-def test_generate_texture_needs_a_selected_mesh(canvas, engine):
-    bpy.ops.object.select_all(action="DESELECT")
-
-    with pytest.raises(RuntimeError, match="Select the mesh"):
+def test_generate_texture_needs_a_mesh_from_the_3d_card(canvas, engine):
+    with pytest.raises(RuntimeError, match="Generate a mesh on the wired 3D card"):
         bpy.ops.wf_create.generate_texture(node_name=canvas.name)
 
     assert not state.job_running()
@@ -254,3 +254,24 @@ def test_a_refused_start_leaves_no_exported_mesh(canvas, registered, monkeypatch
 
     exports = state.engine_paths().output / "wf_create"
     assert not exports.exists() or not any(exports.iterdir())
+
+
+def test_generate_texture_paints_the_3d_card_mesh_not_the_selection(
+    canvas, engine, fake_comfy, target
+):
+    serve_texture(fake_comfy)
+    bpy.ops.mesh.primitive_monkey_add()
+    other = bpy.context.active_object
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    finish_job()
+
+    assert [material.name for material in target.data.materials] == ["M_Car"]
+    assert not other.data.materials
+
+
+def test_a_mesh_removed_from_the_scene_is_not_painted(canvas, engine, target):
+    bpy.context.scene.collection.objects.unlink(target)
+
+    with pytest.raises(RuntimeError, match="Generate a mesh on the wired 3D card"):
+        bpy.ops.wf_create.generate_texture(node_name=canvas.name)
