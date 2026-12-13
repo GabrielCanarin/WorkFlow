@@ -57,13 +57,15 @@ def open_session() -> None:
     session = EngineSession(command, paths.comfyui, paths.log)
     job = Job()
     atexit.register(session.stop)
+    atexit.register(job.abort)
 
 
 def close_session() -> None:
     global session, job, extra_models  # noqa: PLW0603 - the live objects of ADR 0007
     if job is not None:
-        job.cancel()
+        job.abort()
         job.join(2.0)
+        atexit.unregister(job.abort)
     if session is not None:
         session.stop()
         atexit.unregister(session.stop)

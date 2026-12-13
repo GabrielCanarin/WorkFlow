@@ -1,10 +1,11 @@
 # Engine installer: runs the install plan step by step and records every finished step.
-import os
 import subprocess
+import threading
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from ..core.engine_cli import EnginePaths, node_requirements_command, uv_commands, uv_environment
 from ..core.install_plan import Step, dump_state, install_steps, load_state
@@ -19,10 +20,12 @@ from .fetch import (
     extract,
     extract_file,
 )
+from .processes import clean_environment, kill_tree, process_options
 
-Runner = Callable[[list[str], Path, dict[str, str]], None]
+Runner = Callable[[list[str], Path, dict[str, str], Cancelled], None]
 Report = Callable[[float, str], None]
 
+_POLL_SECONDS = 0.25
 _COMMAND_INDEX = {"python": 0, "venv": 1, "torch": 2, "comfyui-requirements": 3}
 
 
@@ -36,22 +39,84 @@ class _Context:
     cancelled: Cancelled
 
 
-def subprocess_runner(log: Path) -> Runner:
-    def run(command: list[str], cwd: Path, env: dict[str, str]) -> None:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        with log.open("ab") as output:
-            subprocess.run(
-                command,
-                cwd=cwd,
-                env={**os.environ, **env},
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                creationflags=flags,
-                check=True,
+class CommandError(RuntimeError):
+    pass
+
+
+class SubprocessRunner:
+    def __init__(self, log: Path) -> None:
+        self._log = log
+        self._lock = threading.Lock()
+        self._process: subprocess.Popen[bytes] | None = None
+        self._stopped = False
+
+    def __call__(
+        self, command: list[str], cwd: Path, env: dict[str, str], cancelled: Cancelled
+    ) -> None:
+        self._log.parent.mkdir(parents=True, exist_ok=True)
+        with self._log.open("ab") as output:
+            process = self._spawn(command, cwd, env, output)
+            try:
+                code = self._wait(process, cancelled)
+            finally:
+                kill_tree(process)
+                with self._lock:
+                    self._process = None
+        if code != 0:
+            raise CommandError(
+                f"{_describe(command)} failed with exit code {code}. See the log at {self._log}."
             )
 
-    return run
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            process = self._process
+        if process is not None:
+            kill_tree(process)
+
+    def _spawn(
+        self, command: list[str], cwd: Path, env: dict[str, str], output: IO[bytes]
+    ) -> subprocess.Popen[bytes]:
+        with self._lock:
+            if self._stopped:
+                raise DownloadCancelled("Install cancelled.")
+            try:
+                process = subprocess.Popen(
+                    command,
+                    cwd=cwd,
+                    env=clean_environment(env),
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    **process_options(),
+                )
+            except OSError as error:
+                raise CommandError(
+                    f"{_describe(command)} could not start: {error}. See the log at {self._log}."
+                ) from error
+            self._process = process
+            return process
+
+    def _wait(self, process: subprocess.Popen[bytes], cancelled: Cancelled) -> int:
+        while True:
+            try:
+                code = process.wait(_POLL_SECONDS)
+            except subprocess.TimeoutExpired:
+                if cancelled() or self._stopped:
+                    raise DownloadCancelled("Install cancelled.") from None
+                continue
+            if code != 0 and (cancelled() or self._stopped):
+                raise DownloadCancelled("Install cancelled.")
+            return code
+
+
+def subprocess_runner(log: Path) -> SubprocessRunner:
+    return SubprocessRunner(log)
+
+
+def _describe(command: list[str]) -> str:
+    words = [word for word in command[1:] if word.isalpha()][:2]
+    return " ".join(["uv", *words])
 
 
 def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
@@ -91,11 +156,11 @@ def install(  # noqa: PLR0913, PLR0917 - signature fixed by the install contract
 
 
 def _run_step(step: Step, context: _Context, progress: Callable[[float], None]) -> None:
-    manifest, paths, run = context.manifest, context.paths, context.run
+    manifest, paths = context.manifest, context.paths
     cancelled = context.cancelled
     kind, _, name = step.id.partition(":")
     if step.id in _COMMAND_INDEX:
-        _run_uv(context.commands[_COMMAND_INDEX[step.id]], paths, run)
+        _run_uv(context.commands[_COMMAND_INDEX[step.id]], context)
     elif step.id == "uv":
         wheel = _fetch(manifest.uv[context.platform], paths, progress, cancelled)
         extract_file(wheel, _uv_member(wheel, paths.uv.name), paths.uv)
@@ -106,7 +171,7 @@ def _run_step(step: Step, context: _Context, progress: Callable[[float], None]) 
         archive = _fetch(node.archive, paths, progress, cancelled)
         _extract_download(archive, _node_dir(paths, name))
     elif kind == "node-requirements":
-        _run_uv(node_requirements_command(paths, _node_dir(paths, name)), paths, run)
+        _run_uv(node_requirements_command(paths, _node_dir(paths, name)), context)
     else:
         model = next(model for model in manifest.models if model.id == name)
         _fetch(model, paths, progress, cancelled)
@@ -121,8 +186,9 @@ def _extract_download(archive: Path, destination: Path) -> None:
         raise
 
 
-def _run_uv(command: list[str], paths: EnginePaths, run: Runner) -> None:
-    run(command, paths.root, uv_environment(paths))
+def _run_uv(command: list[str], context: _Context) -> None:
+    paths = context.paths
+    context.run(command, paths.root, uv_environment(paths), context.cancelled)
 
 
 def _fetch(

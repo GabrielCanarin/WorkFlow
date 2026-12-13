@@ -3,8 +3,9 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .fetch import Cancelled
+
 Report = Callable[[float, str], None]
-Cancelled = Callable[[], bool]
 
 
 @dataclass(frozen=True)
@@ -21,13 +22,17 @@ class Job:
         self._state = JobState()
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
+        self._abort: Callable[[], None] | None = None
 
-    def start(self, work: Callable[[Report, Cancelled], None]) -> bool:
+    def start(
+        self, work: Callable[[Report, Cancelled], None], abort: Callable[[], None] | None = None
+    ) -> bool:
         with self._lock:
             if self._state.running:
                 return False
             self._cancel = threading.Event()
             self._state = JobState(running=True)
+            self._abort = abort
             thread = threading.Thread(target=self._run, args=(work, self._cancel), daemon=True)
             self._thread = thread
         thread.start()
@@ -40,6 +45,13 @@ class Job:
     def cancel(self) -> None:
         with self._lock:
             self._cancel.set()
+
+    def abort(self) -> None:
+        with self._lock:
+            self._cancel.set()
+            hook = self._abort
+        if hook is not None:
+            hook()
 
     def join(self, timeout: float) -> None:
         with self._lock:
@@ -61,8 +73,9 @@ class Job:
 
     def _finish(self, cancel: threading.Event, error: str | None) -> None:
         with self._lock:
+            self._abort = None
             progress = self._state.progress
-            if cancel.is_set():
+            if cancel.is_set() and error is not None:
                 self._state = JobState(False, progress, "Cancelled", None)
             elif error is not None:
                 self._state = JobState(False, progress, "Failed", error)

@@ -8,7 +8,8 @@ from ..core.install_plan import ENGINE_HEADROOM_BYTES, required_bytes
 from ..core.manifest import EngineManifest, files_for
 from ..core.profiles import Profile
 from ..runtime import installer
-from ..runtime.jobs import Cancelled, Report
+from ..runtime.fetch import Cancelled
+from ..runtime.jobs import Report
 from .detect_profile import CORE_TIERS, apply_detection
 from .job_modal import JobModal
 
@@ -93,13 +94,14 @@ class WF_CREATE_OT_install_engine(bpy.types.Operator, JobModal):
 
         paths = state.engine_paths()
 
+        run = installer.subprocess_runner(paths.log)
+
         def work(report: Report, cancelled: Cancelled) -> None:
-            run = installer.subprocess_runner(paths.log)
             installer.install(
                 manifest, profile, paths, platform, run, report, cancelled, CORE_TIERS
             )
 
-        if not state.job.start(work):
+        if not state.job.start(work, abort=run.stop):
             self.report({"ERROR"}, "Another engine task is already running.")
             return False
         return True

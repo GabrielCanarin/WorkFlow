@@ -2,7 +2,8 @@ import bpy
 
 from .. import preferences, state
 from ..core.engine_cli import extra_model_paths_yaml
-from ..runtime.jobs import Cancelled, Report
+from ..runtime.fetch import Cancelled
+from ..runtime.jobs import Report
 from .job_modal import JobModal
 
 
