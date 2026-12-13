@@ -22,10 +22,10 @@ from ..core.profiles import Profile
 from ..core.scale import subject_fraction, subject_height
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import (
-    VersionPlacement,
+    MeshPlacement,
     discard_collections,
     discard_imported,
-    place_version,
+    place_mesh,
 )
 from ..services.subject import has_transparency, subject_rows
 
@@ -103,14 +103,14 @@ def _target_height(source: _Source, mask: Path) -> float:
     return subject_height(source.reference_height, fraction, source.typed_height)
 
 
-def _import_version(
+def _import_mesh(
     context: bpy.types.Context, card: bpy.types.Node, scene: bpy.types.Scene, pending: _Pending
 ) -> bpy.types.Object:
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
     source = pending.source
-    placement = VersionPlacement(
+    placement = MeshPlacement(
         source.path, _target_height(source, result.mask), _location(scene, source.reference)
     )
     collections = set(context.blend_data.collections)
@@ -121,7 +121,7 @@ def _import_version(
         discard_collections(
             [item for item in context.blend_data.collections if item not in collections]
         )
-    return place_version(objects, card, scene, placement)
+    return place_mesh(objects, card, scene, placement)
 
 
 def finish_generation(pending: _Pending, finished: JobState) -> None:
@@ -138,18 +138,18 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
         return
     scene = context.blend_data.scenes.get(pending.scene) or context.scene
     try:
-        version = _import_version(context, card, scene, pending)
+        generated = _import_mesh(context, card, scene, pending)
     except (RuntimeError, ValueError, OSError) as error:
         card.error = str(error)
         return
     if bpy.ops.ed.undo_push.poll():
-        bpy.ops.ed.undo_push(message=f"Generate {version.name}")
+        bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 
 
 class WF_CREATE_OT_generate(bpy.types.Operator):
     bl_idname = GENERATE_ID
     bl_label = "Generate"
-    bl_description = "Turn the connected image into a new 3D version on the local engine"
+    bl_description = "Turn the connected image into a new mesh on the local engine"
     bl_options = {"REGISTER", "UNDO"}
 
     tree_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})

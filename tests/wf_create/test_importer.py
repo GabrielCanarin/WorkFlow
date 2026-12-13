@@ -5,7 +5,7 @@ from blend_builders import export_glb
 
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.operators.generate import import_glb
-from wf_create.services.importer import VersionPlacement, place_version, show_version
+from wf_create.services.importer import MeshPlacement, place_mesh
 
 pytestmark = pytest.mark.blender
 
@@ -32,84 +32,86 @@ def world_bounds(obj: bpy.types.Object) -> tuple[numpy.ndarray, numpy.ndarray]:
 def place(card, scene, tmp_path, boxes, parent=False):
     glb = export_glb(tmp_path / "result.glb", boxes, parent=parent)
     objects = import_glb(bpy.context, glb, scene)
-    placement = VersionPlacement(tmp_path / "great_white-shark.png", 0.9, (1.0, 2.0, 0.0))
-    return place_version(objects, card, scene, placement)
+    placement = MeshPlacement(tmp_path / "great_white-shark.png", 0.9, (1.0, 2.0, 0.0))
+    return place_mesh(objects, card, scene, placement)
 
 
-def test_import_version_scales_and_stands_on_the_ground(card, scene, tmp_path):
-    version = place(card, scene, tmp_path, [(5.0, 5.0, 3.0)])
+def test_place_mesh_scales_and_stands_on_the_ground(card, scene, tmp_path):
+    generated = place(card, scene, tmp_path, [(5.0, 5.0, 3.0)])
 
-    low, high = world_bounds(version)
+    low, high = world_bounds(generated)
     assert high[2] - low[2] == pytest.approx(0.9)
     assert low[2] == pytest.approx(0.0, abs=1e-6)
-    assert tuple(version.location) == pytest.approx((1.0, 2.0, 0.0))
+    assert tuple(generated.location) == pytest.approx((1.0, 2.0, 0.0))
     assert (low[0] + high[0]) / 2 == pytest.approx(1.0)
     assert (low[1] + high[1]) / 2 == pytest.approx(2.0)
 
 
-def test_import_version_sets_the_contract(card, scene, tmp_path):
-    version = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
+def test_place_mesh_sets_the_contract(card, scene, tmp_path):
+    generated = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
 
     collection = bpy.data.collections["WF Create"]
-    assert version.name == "Great White Shark v1"
-    assert version["wf_stage"] == "create"
-    assert version["wf_source_image"] == str(tmp_path / "great_white-shark.png")
-    assert version["wf_version"] == 1
-    assert version["wf_card"] == card.name
-    assert list(version.users_collection) == [collection]
+    assert generated.name == "Great White Shark"
+    assert generated["wf_stage"] == "create"
+    assert generated["wf_source_image"] == str(tmp_path / "great_white-shark.png")
+    assert "wf_version" not in generated
+    assert generated["wf_card"] == card.name
+    assert list(generated.users_collection) == [collection]
     assert collection.name in scene.collection.children
-    assert [(entry.version, entry.object) for entry in card.versions] == [(1, version)]
-    assert card.chosen == 1
 
 
-def test_import_version_joins_several_meshes_and_keeps_no_imported_leftovers(card, scene, tmp_path):
+def test_place_mesh_joins_several_meshes_and_keeps_no_imported_leftovers(card, scene, tmp_path):
     user_mesh = bpy.data.meshes.new("mine")
     user_object = bpy.data.objects.new("mine", user_mesh)
     scene.collection.objects.link(user_object)
 
-    version = place(card, scene, tmp_path, [(0.0, 0.0, 1.0), (3.0, 0.0, 1.0)], parent=True)
+    generated = place(card, scene, tmp_path, [(0.0, 0.0, 1.0), (3.0, 0.0, 1.0)], parent=True)
 
-    assert {obj.name for obj in bpy.data.objects} == {"mine", version.name}
-    assert {mesh.name for mesh in bpy.data.meshes} == {"mine", version.data.name}
-    assert len(version.data.polygons) == 24
-    low, high = world_bounds(version)
+    assert {obj.name for obj in bpy.data.objects} == {"mine", generated.name}
+    assert {mesh.name for mesh in bpy.data.meshes} == {"mine", generated.data.name}
+    assert len(generated.data.polygons) == 24
+    low, high = world_bounds(generated)
     assert high[2] - low[2] == pytest.approx(0.9)
     assert high[0] - low[0] == pytest.approx(4.0 * 0.45)
     assert list(bpy.data.collections) == [bpy.data.collections["WF Create"]]
 
 
-def test_a_new_version_hides_the_previous_one(card, scene, tmp_path):
+def test_a_second_mesh_leaves_the_first_one_visible_and_unchanged(card, scene, tmp_path):
     first = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
+    first.location = (7.0, 8.0, 0.0)
+    first.name = "My Shark"
 
     second = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
 
-    assert second.name == "Great White Shark v2"
-    assert card.chosen == 2
-    assert (first.hide_viewport, first.hide_render) == (True, True)
-    assert (second.hide_viewport, second.hide_render) == (False, False)
-
-
-def test_show_version_leaves_exactly_one_visible(card, scene, tmp_path):
-    first = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
-    second = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
-
-    show_version(card, 1)
-
-    assert card.chosen == 1
+    assert second.name == "Great White Shark"
+    assert first.name == "My Shark"
+    assert tuple(first.location) == pytest.approx((7.0, 8.0, 0.0))
     assert (first.hide_viewport, first.hide_render) == (False, False)
-    assert (second.hide_viewport, second.hide_render) == (True, True)
+    assert (second.hide_viewport, second.hide_render) == (False, False)
+    assert {obj.name for obj in bpy.data.collections["WF Create"].objects} == {
+        "My Shark",
+        "Great White Shark",
+    }
 
 
-def test_import_version_rejects_a_file_without_mesh(card, scene, tmp_path):
+def test_a_repeated_name_gets_blenders_own_suffix(card, scene, tmp_path):
+    first = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
+
+    second = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
+
+    assert (first.name, second.name) == ("Great White Shark", "Great White Shark.001")
+
+
+def test_place_mesh_rejects_a_file_without_mesh(card, scene, tmp_path):
     empty = bpy.data.objects.new("imported empty", None)
     scene.collection.objects.link(empty)
-    placement = VersionPlacement(tmp_path / "shark.png", 1.0, (0.0, 0.0, 0.0))
+    placement = MeshPlacement(tmp_path / "shark.png", 1.0, (0.0, 0.0, 0.0))
 
     with pytest.raises(ValueError, match="no mesh"):
-        place_version([empty], card, scene, placement)
+        place_mesh([empty], card, scene, placement)
 
     assert "imported empty" not in bpy.data.objects
-    assert len(card.versions) == 0
+    assert not bpy.data.meshes
 
 
 def test_import_glb_reports_a_broken_file_and_keeps_nothing(scene, tmp_path):

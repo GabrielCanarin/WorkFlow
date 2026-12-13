@@ -32,7 +32,7 @@ How a stage finds its input:
 
 A stage **may** accept unmarked objects (a hand-made model, for example), as long as it treats that as valid input and tests the case.
 
-Stage 2 also marks each generated mesh with `obj["wf_version"]` (its version number) and `obj["wf_card"]` (the canvas card that made it). These keys are local to `wf_create` and later stages must not depend on them.
+Stage 2 also marks each generated mesh with `obj["wf_card"]` (the canvas card that made it). This key is local to `wf_create` and later stages must not depend on it.
 
 ## Changing the contract
 

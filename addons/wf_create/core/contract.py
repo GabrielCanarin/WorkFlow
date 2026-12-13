@@ -6,5 +6,4 @@ STAGE = "create"
 COLLECTION_NAME = "WF Create"
 
 REFERENCE_STAGE = "reference"
-VERSION_KEY = "wf_version"
 CARD_KEY = "wf_card"

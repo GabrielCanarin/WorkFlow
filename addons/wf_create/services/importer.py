@@ -1,5 +1,6 @@
-# Turns the objects the glTF importer created into one version of a 3D card: a single mesh joined
-# with bmesh, scaled to the subject height, standing on the ground, marked with the contract.
+# Turns the objects the glTF importer created into one new mesh object of a 3D card: joined with
+# bmesh, scaled to the subject height, standing on the ground, marked with the contract. Earlier
+# meshes are left alone; the user shows, hides or deletes them in the outliner.
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,12 +10,12 @@ import numpy
 from mathutils import Matrix, Vector
 
 from ..core import contract
+from ..core.naming import base_name
 from ..core.scale import mesh_scale
-from ..core.versions import base_name, next_version, version_name, visible_versions
 
 
 @dataclass(frozen=True)
-class VersionPlacement:
+class MeshPlacement:
     source_image: Path
     height: float
     location: tuple[float, float, float]
@@ -29,11 +30,11 @@ def ensure_collection(scene: bpy.types.Scene, name: str) -> bpy.types.Collection
     return collection
 
 
-def place_version(
+def place_mesh(
     objects: list[bpy.types.Object],
     node: bpy.types.Node,
     scene: bpy.types.Scene,
-    placement: VersionPlacement,
+    placement: MeshPlacement,
 ) -> bpy.types.Object:
     try:
         meshes = [obj for obj in objects if obj.type == "MESH"]
@@ -48,36 +49,15 @@ def place_version(
         bpy.data.meshes.remove(mesh)
         raise
 
-    version = next_version([entry.version for entry in node.versions])
-    name = version_name(base_name(str(placement.source_image)), version)
+    name = base_name(str(placement.source_image))
     mesh.name = name
     obj = bpy.data.objects.new(name, mesh)
     obj.location = placement.location
     obj[contract.STAGE_KEY] = contract.STAGE
     obj[contract.SOURCE_IMAGE_KEY] = str(placement.source_image)
-    obj[contract.VERSION_KEY] = version
     obj[contract.CARD_KEY] = node.name
     ensure_collection(scene, contract.COLLECTION_NAME).objects.link(obj)
-
-    entry = node.versions.add()
-    entry.version = version
-    entry.object = obj
-    show_version(node, version)
     return obj
-
-
-def show_version(node: bpy.types.Node, version: int) -> None:
-    numbers = [entry.version for entry in node.versions]
-    if version not in numbers:
-        raise ValueError(f"The card has no version {version}.")
-    node.chosen = version
-    visible = visible_versions(version, numbers)
-    for entry in node.versions:
-        if entry.object is None:
-            continue
-        hidden = not visible[entry.version]
-        entry.object.hide_viewport = hidden
-        entry.object.hide_render = hidden
 
 
 def discard_imported(objects: list[bpy.types.Object]) -> None:
@@ -98,7 +78,7 @@ def discard_collections(collections: list[bpy.types.Collection]) -> None:
 def _joined_mesh(meshes: list[bpy.types.Object]) -> bpy.types.Mesh:
     materials: list[bpy.types.Material | None] = []
     material_indices: list[numpy.ndarray] = []
-    target = bpy.data.meshes.new("version")
+    target = bpy.data.meshes.new("generated")
     bm = bmesh.new()
     try:
         for obj in meshes:

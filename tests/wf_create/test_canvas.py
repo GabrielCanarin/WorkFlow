@@ -91,12 +91,6 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     image.remove_background = False
     image.height = 2.5
     mesh.final_faces = 12_000
-    generated = bpy.data.objects.new("Shark v1", bpy.data.meshes.new("Shark v1"))
-    bpy.context.scene.collection.objects.link(generated)
-    version = mesh.versions.add()
-    version.version = 1
-    version.object = generated
-    mesh.chosen = 1
     blend = tmp_path / "canvas.blend"
 
     bpy.ops.wm.save_as_mainfile(filepath=str(blend), copy=False)
@@ -112,8 +106,6 @@ def test_canvas_survives_save_and_reload(canvas_file, tmp_path, make_image):
     assert not image.remove_background
     assert image.height == pytest.approx(2.5)
     assert mesh.final_faces == 12_000
-    assert mesh.chosen == 1
-    assert [(entry.version, entry.object.name) for entry in mesh.versions] == [(1, "Shark v1")]
 
 
 def test_reference_poll_accepts_only_stage_one_empties(canvas_file, make_image):
