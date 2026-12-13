@@ -7,6 +7,7 @@ from wf_create.runtime.jobs import JobState
 from wf_create.ui.panel import (
     Stage,
     background_text,
+    create_enabled,
     install_button_text,
     install_enabled,
     level_icon,
@@ -120,3 +121,15 @@ def test_level_icons_differ_for_each_level():
     icons = {level_icon(level) for level in Level}
 
     assert len(icons) == 3
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (EngineStatus.INSTALLED, True),
+        (EngineStatus.PARTIAL, False),
+        (EngineStatus.NOT_INSTALLED, False),
+    ],
+)
+def test_create_button_is_enabled_only_when_the_engine_is_installed(status, expected):
+    assert create_enabled(status) is expected
