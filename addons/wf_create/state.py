@@ -13,8 +13,14 @@ import bpy
 from .core.download_queue import core_ready, queued_files
 from .core.engine_cli import EnginePaths, comfy_arguments
 from .core.engine_location import default_engine_root
-from .core.install_plan import EngineStatus, InstallState, engine_status, install_steps
-from .core.manifest import EngineManifest, ManifestError, Tier, load_manifest
+from .core.install_plan import (
+    EngineStatus,
+    InstallState,
+    engine_status,
+    install_steps,
+    reused_paths,
+)
+from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
 from .core.profiles import Profile
 from .core.updates import (
     engine_pins,
@@ -29,8 +35,6 @@ from .runtime.jobs import Job
 session: EngineSession | None = None
 job: Job | None = None
 background: BackgroundDownloads | None = None
-
-CORE_TIERS = frozenset({Tier.CORE})
 
 
 def platform_name() -> str:
@@ -131,8 +135,7 @@ def prepare_background(paths: EnginePaths) -> bool:
         return False
 
     files = queued_files(manifest, profile, stored.done)
-    reused = {file_id: Path(path) for file_id, path in stored.reused.items()}
-    plan = plan_update(manifest, profile, stored.downloaded, reused)
+    plan = plan_update(manifest, profile, stored.downloaded, reused_paths(stored))
     queued = {file.id for file in files}
     plan = replace(plan, download=tuple(file for file in plan.download if file.id not in queued))
     if not files and not plan.download and not plan.delete_after:

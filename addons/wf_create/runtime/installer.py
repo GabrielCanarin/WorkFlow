@@ -14,9 +14,11 @@ from ..core.install_plan import (
     drop_reused,
     finish_step,
     install_steps,
+    model_step,
     record_download,
     record_pins,
     reuse_file,
+    reused_paths,
 )
 from ..core.manifest import EngineManifest, RemoteFile, Tier
 from ..core.profiles import Profile
@@ -236,9 +238,7 @@ def _uv_member(wheel: Path, executable: str) -> str:
 
 def validate_reused(paths: EnginePaths) -> list[str]:
     stored = read_state(paths)
-    valid = discover.still_valid(
-        {key: Path(value) for key, value in stored.reused.items()}, paths.hash_cache
-    )
+    valid = discover.still_valid(reused_paths(stored), paths.hash_cache)
     gone = frozenset(stored.reused) - frozenset(valid)
     if gone:
         update_state(paths, lambda current: drop_reused(current, gone))
@@ -260,7 +260,7 @@ def _reuse_models(  # noqa: PLR0913, PLR0917 - everything the scan needs from in
         for model in manifest.models
         if profile in model.profiles
         and model.tier in tiers
-        and f"model:{model.id}" not in current.done
+        and model_step(model.id) not in current.done
     ]
     if not wanted or not roots:
         return current

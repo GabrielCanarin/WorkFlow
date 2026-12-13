@@ -10,14 +10,13 @@ import pytest
 import wf_create
 from wf_create import preferences, state
 from wf_create.core.install_plan import ENGINE_HEADROOM_BYTES, install_steps
-from wf_create.core.manifest import Tier
+from wf_create.core.manifest import CORE_TIERS, Tier
 from wf_create.core.profiles import Gpu, Profile
 from wf_create.core.requirements import Machine
 from wf_create.operators import install_engine
 from wf_create.runtime import discover, installer, machine
 from wf_create.runtime.background import QueueState
 from wf_create.runtime.install_state import update_state
-from wf_create.state import CORE_TIERS
 
 Usage = namedtuple("Usage", "total used free")
 
@@ -241,7 +240,7 @@ def test_install_engine_installs_the_core_tier_and_leaves_the_queue_to_the_main_
     state.job.join(5)
 
     assert calls[0] is not None
-    assert [call for call in calls if call == frozenset({Tier.CORE})]
+    assert [call for call in calls if call == CORE_TIERS]
     assert state.background is None
     assert len(calls) == 2
     assert callable(calls[1])
@@ -311,7 +310,7 @@ def test_install_engine_does_not_start_the_background_queue_when_the_install_fai
     state.job.join(5)
     calls[-1]()
 
-    assert calls[0] == frozenset({Tier.CORE})
+    assert calls[0] == CORE_TIERS
     assert state.job.snapshot().error == "boom"
     assert QueueDouble.started == []
 

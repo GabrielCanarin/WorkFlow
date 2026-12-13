@@ -17,6 +17,9 @@ class Tier(StrEnum):
     EXTRA = "EXTRA"
 
 
+CORE_TIERS = frozenset({Tier.CORE})
+
+
 @dataclass(frozen=True)
 class RemoteFile:
     id: str
@@ -175,15 +178,19 @@ def _text(entry: dict, key: str, owner: str) -> str:
     return value
 
 
-def _target(target: str, file_id: str) -> str:
+def inside_root(target: str) -> bool:
     posix = PurePosixPath(target)
     windows = PureWindowsPath(target)
-    if (
+    return not (
         posix.is_absolute()
         or windows.is_absolute()
         or windows.drive
         or ".." in posix.parts + windows.parts
-    ):
+    )
+
+
+def _target(target: str, file_id: str) -> str:
+    if not inside_root(target):
         raise ManifestError(f"{file_id}: target must stay inside the engine root, got {target!r}.")
     return target
 

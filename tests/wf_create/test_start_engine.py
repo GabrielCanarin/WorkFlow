@@ -13,9 +13,9 @@ from wf_create.core.install_plan import (
     load_state,
     reuse_file,
 )
+from wf_create.core.manifest import CORE_TIERS
 from wf_create.core.profiles import Profile
 from wf_create.runtime import discover
-from wf_create.state import CORE_TIERS
 
 
 @pytest.fixture

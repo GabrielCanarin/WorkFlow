@@ -1,6 +1,6 @@
 # Download queue: core files first, then the rest, with priority changes.
-from .install_plan import install_steps
-from .manifest import EngineManifest, RemoteFile, Tier
+from .install_plan import install_steps, model_step
+from .manifest import CORE_TIERS, EngineManifest, RemoteFile, Tier
 from .profiles import Profile
 
 
@@ -27,7 +27,7 @@ def core_ready(manifest: EngineManifest, profile: Profile, done: frozenset[str])
         return False
     # Step ids do not depend on the platform; any uv entry yields the same remaining steps.
     platform = next(iter(manifest.uv))
-    return not install_steps(manifest, profile, platform, done, frozenset({Tier.CORE}))
+    return not install_steps(manifest, profile, platform, done, CORE_TIERS)
 
 
 def queued_files(
@@ -36,5 +36,5 @@ def queued_files(
     return [
         model
         for model in manifest.models
-        if profile in model.profiles and f"model:{model.id}" not in done
+        if profile in model.profiles and model_step(model.id) not in done
     ]

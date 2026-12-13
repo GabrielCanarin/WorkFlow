@@ -16,7 +16,7 @@ from wf_create.core.install_plan import (
     required_bytes,
     reuse_file,
 )
-from wf_create.core.manifest import CustomNode, EngineManifest, RemoteFile, Tier
+from wf_create.core.manifest import CORE_TIERS, CustomNode, EngineManifest, RemoteFile, Tier
 from wf_create.core.profiles import Profile
 
 HASH = "a" * 64
@@ -197,7 +197,7 @@ def test_install_steps_core_tier_skips_extra_models():
     )
 
     everything = install_steps(manifest, Profile.LIGHT, PLATFORM, frozenset())
-    core = install_steps(manifest, Profile.LIGHT, PLATFORM, frozenset(), frozenset({Tier.CORE}))
+    core = install_steps(manifest, Profile.LIGHT, PLATFORM, frozenset(), CORE_TIERS)
 
     assert "model:extra_model" in [step.id for step in everything]
     assert "model:extra_model" not in [step.id for step in core]

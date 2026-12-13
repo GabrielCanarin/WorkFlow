@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..core.download_queue import DownloadQueue
 from ..core.engine_cli import EnginePaths
-from ..core.install_plan import finish_step, forget_download, record_download
+from ..core.install_plan import finish_step, forget_download, model_step, record_download
 from ..core.manifest import RemoteFile
 from ..core.updates import UpdatePlan, owned_paths
 from .fetch import Cancelled, DownloadCancelled, Progress, download
@@ -119,14 +119,14 @@ class BackgroundDownloads:
 
     def _download(self, file: RemoteFile, cancel: threading.Event) -> None:
         self._guard(cancel)
-        if f"model:{file.id}" not in read_state(self._paths).done:
+        if model_step(file.id) not in read_state(self._paths).done:
             with self._lock:
                 self._state = replace(self._state, current=file.id)
             self._fetch(file, self._paths.root, self._progress(file), cancel.is_set)
             update_state(
                 self._paths,
                 lambda current: record_download(
-                    finish_step(current, f"model:{file.id}"), file.target, file.sha256
+                    finish_step(current, model_step(file.id)), file.target, file.sha256
                 ),
             )
         with self._lock:
@@ -157,7 +157,7 @@ class BackgroundDownloads:
         update_state(
             self._paths,
             lambda current: record_download(
-                finish_step(current, f"model:{file.id}"), file.target, file.sha256
+                finish_step(current, model_step(file.id)), file.target, file.sha256
             ),
         )
         with self._lock:
