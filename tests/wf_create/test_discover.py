@@ -246,3 +246,20 @@ def test_machine_roots_put_the_users_folders_first_and_drop_duplicates(tmp_path,
     roots = discover.machine_roots([mine, home / "Documents" / "ComfyUI"])
 
     assert roots == [mine, home / "Documents" / "ComfyUI"]
+
+
+def test_scan_skips_a_candidate_it_cannot_read(tmp_path, monkeypatch):
+    locked = put(tmp_path / "locked")
+    real = put(tmp_path / "real")
+    original = discover._sha256
+
+    def guarded(path, on_bytes, cancelled):
+        if path == locked:
+            raise PermissionError("in use")
+        return original(path, on_bytes, cancelled)
+
+    monkeypatch.setattr(discover, "_sha256", guarded)
+
+    found = scan([tmp_path / "locked", tmp_path / "real"], [wanted()], tmp_path / "h.json", never)
+
+    assert found == {"vae": real}

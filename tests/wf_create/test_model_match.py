@@ -85,3 +85,18 @@ def test_extra_model_paths_yaml_uses_forward_slashes_for_windows_paths():
 
 def test_extra_model_paths_yaml_is_empty_without_reused_files():
     assert extra_model_paths_yaml({}, {"a": "ComfyUI/models/vae/a.safetensors"}) == ""
+
+
+def test_extra_model_paths_yaml_ignores_files_the_manifest_no_longer_lists():
+    targets = {"a": "ComfyUI/models/vae/a.safetensors", "odd": "ComfyUI/other/odd.bin"}
+    reused = {
+        "a": Path("/data/a.safetensors"),
+        "gone": Path("/data/gone.safetensors"),
+        "odd": Path("/data/odd.bin"),
+    }
+
+    text = extra_model_paths_yaml(reused, targets)
+
+    assert "/data" in text
+    assert "gone" not in text
+    assert "odd" not in text

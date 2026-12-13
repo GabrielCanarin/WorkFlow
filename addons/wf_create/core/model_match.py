@@ -30,8 +30,11 @@ def model_kind(target: str) -> str:
 def extra_model_paths_yaml(reused: dict[str, PurePath], targets: dict[str, str]) -> str:
     folders: dict[str, list[str]] = {}
     for file_id, path in sorted(reused.items()):
+        target = targets.get(file_id)
+        if target is None or "models" not in PurePosixPath(target).parts[:-2]:
+            continue
         parent = path.parent.as_posix()
-        listed = folders.setdefault(model_kind(targets[file_id]), [])
+        listed = folders.setdefault(model_kind(target), [])
         if parent not in listed:
             listed.append(parent)
     if not folders:
