@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import bpy
@@ -84,6 +85,7 @@ def test_paste_image_sets_the_first_image_card_to_the_saved_file(canvas, canvas_
     pasted = Path(card.image_path)
     assert pasted.parent == wf_create.state.engine_root().parent / "Pasted"
     assert pasted.suffix == ".png"
+    assert re.fullmatch(r"pasted_[0-9a-f]{8}", pasted.stem)
     assert pasted.read_bytes().startswith(b"\x89PNG")
     assert {image.name for image in bpy.data.images} == images_before
 
