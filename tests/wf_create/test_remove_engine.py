@@ -350,6 +350,9 @@ class Recorder:
     def running(self) -> bool:
         return self.running_flag
 
+    def alive(self) -> bool:
+        return False
+
     def snapshot(self):
         return QueueState(running=self.running_flag)
 
@@ -411,3 +414,18 @@ def test_remove_engine_is_unavailable_while_a_task_runs(registered, monkeypatch)
 
 def test_remove_engine_asks_for_confirmation_before_it_deletes():
     assert "invoke" in vars(WF_CREATE_OT_remove_engine)
+
+
+def test_remove_engine_refuses_while_the_downloads_are_still_stopping(registered, monkeypatch):
+    class Stubborn(Recorder):
+        def alive(self) -> bool:
+            return True
+
+    events: list[str] = []
+    monkeypatch.setattr(state, "background", Stubborn(events, "downloads", registered.root))
+
+    with pytest.raises(RuntimeError, match="Still stopping downloads"):
+        bpy.ops.wf_create.remove_engine("EXEC_DEFAULT")
+
+    assert (registered.root / "venv").exists()
+    assert state.background is not None

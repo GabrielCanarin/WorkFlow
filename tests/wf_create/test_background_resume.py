@@ -46,14 +46,16 @@ MANIFEST = EngineManifest(
 class FakeBackground:
     instances: list["FakeBackground"] = []
 
-    def __init__(self, files, paths, updates=None, idle=None) -> None:
+    def __init__(self, files, paths, updates=None, idle=None, unload=None) -> None:
         self.files = files
+        self.unload = unload
         self.paths = paths
         self.updates = updates
         self.idle = idle
         self.started = 0
         self.stopped = 0
         self.running = False
+        self.thread_alive = False
         FakeBackground.instances.append(self)
 
     def start(self) -> bool:
@@ -64,6 +66,9 @@ class FakeBackground:
     def stop(self) -> None:
         self.stopped += 1
         self.running = False
+
+    def alive(self) -> bool:
+        return self.thread_alive
 
     def snapshot(self):
         return QueueState(running=self.running)
@@ -304,3 +309,36 @@ def test_register_fills_unknown_hashes_of_files_that_still_match_by_size(engine,
 
     assert read_state(state.engine_paths()).downloaded == {known.target: known.sha256}
     assert state.background is None
+
+
+def test_the_queue_unloads_engine_models_through_the_running_session(
+    engine, monkeypatch, unregister_after
+):
+    write_state(ENGINE_STEPS | {"model:core_model"})
+    wf_create.register()
+    freed: list[int] = []
+    monkeypatch.setattr(state.session, "running", lambda: True)
+    monkeypatch.setattr(state.session, "free_memory", lambda: freed.append(1))
+
+    state.background.unload()
+
+    assert freed == [1]
+
+
+def test_unloading_does_nothing_while_the_engine_is_stopped(engine, unregister_after):
+    write_state(ENGINE_STEPS | {"model:core_model"})
+    wf_create.register()
+
+    state.free_engine_memory()
+
+
+def test_a_background_object_whose_thread_is_alive_is_never_replaced(engine, unregister_after):
+    write_state(ENGINE_STEPS | {"model:core_model"})
+    wf_create.register()
+    first = state.background
+    first.running = False
+    first.thread_alive = True
+
+    assert state.prepare_background()
+
+    assert state.background is first
