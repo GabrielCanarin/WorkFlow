@@ -10,6 +10,8 @@ from wf_create.core.naming import base_name
         ("C:\\Users\\me\\great_white-shark.PNG", "Great White Shark"),
         ("//refs/old__boat--v2.jpg", "Old Boat V2"),
         ("shark's_fin.png", "Shark's Fin"),
+        ("C:\\engine\\output\\lantern_glass_00002_.png", "Lantern Glass"),
+        ("/images/car_00002.png", "Car 00002"),
     ],
 )
 def test_base_name_turns_the_file_stem_into_a_title(image_path, expected):

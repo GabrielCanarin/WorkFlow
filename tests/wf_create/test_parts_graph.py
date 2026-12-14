@@ -9,6 +9,7 @@ from wf_create.core.parts_graph import (
     PartSpec,
     PartsRequest,
     parse_parts,
+    part_slug,
     parts_graph,
     suggest_graph,
 )
@@ -79,7 +80,7 @@ def test_parts_graph_names_each_part_in_its_prompt_and_saves_it_apart():
     assert "the dress" in prompts[0]
     assert "the hat" in prompts[1]
     saved = [graph.nodes[node]["inputs"]["filename_prefix"] for node in graph.part_nodes]
-    assert saved == ["wf_create/run_1/part_0", "wf_create/run_1/part_1"]
+    assert saved == ["wf_create/run_1/dress", "wf_create/run_1/hat"]
 
 
 def test_parts_graph_cuts_the_part_out_on_white_before_redrawing_it():
@@ -141,3 +142,10 @@ def test_parse_parts_caps_the_list_and_drops_long_lines():
 def test_parse_parts_of_nothing_is_empty():
     assert parse_parts(None) == []
     assert parse_parts("") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "slug"), [("Lantern Glass", "lantern_glass"), (" Hat! ", "hat"), ("??", "part")]
+)
+def test_part_slug_is_a_safe_file_name(name, slug):
+    assert part_slug(name) == slug

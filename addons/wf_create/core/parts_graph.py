@@ -27,6 +27,7 @@ SUGGEST_PROMPT = (
     f"per line, at most {MAX_SUGGESTED} lines, no numbering, no extra words."
 )
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 type Point = tuple[int, int]
 
@@ -65,6 +66,11 @@ class SuggestGraph:
     nodes: dict[str, dict]
     weights: dict[str, tuple[float, str]]
     text_node: str
+
+
+def part_slug(name: str) -> str:
+    # File names of a part's images, so the meshes made from them are named after the part.
+    return _NOT_SLUG.sub("_", name.lower()).strip("_") or "part"
 
 
 def part_prompt(name: str) -> str:
@@ -210,5 +216,6 @@ def _redraw(
     )
     decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [vae, 0]})
     return builder.add(
-        "SaveImage", {"images": [decoded, 0], "filename_prefix": f"{request.prefix}part_{index}"}
+        "SaveImage",
+        {"images": [decoded, 0], "filename_prefix": f"{request.prefix}{part_slug(part.name)}"},
     )
