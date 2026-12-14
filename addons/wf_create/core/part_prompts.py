@@ -228,12 +228,14 @@ def _listed(others: list[str]) -> str:
 
 def _body(subject: Subject, others: list[str]) -> str:
     if subject.kind is Kind.OBJECT:
-        removed = ", ".join(others) or "its separate pieces"
+        removed = ", ".join(others) or "separate pieces"
         return (
-            f"Take the {subject.name} in image 1 apart: completely remove these parts from it: "
-            f"{removed}. None of them may appear anywhere in the picture. Where a removed part "
-            "was attached, show the plain bare surface or empty opening it left. Keep everything "
-            "else exactly the same: shape, size, colors, materials and details." + _view(subject)
+            f"Image 1 shows {_a(subject.name)}. Take it apart: remove its {removed} completely, as "
+            "if they were unbolted and taken away. Draw what is left, the bare "
+            f"{subject.name} body, exactly as it is in image 1: the same angle, shape, size, "
+            "colors and materials. Where a removed part was, show the empty opening or bare "
+            "mounting surface it left. None of the removed parts may appear anywhere."
+            + _view(subject)
         )
     if subject.kind is Kind.CREATURE:
         return (
@@ -290,11 +292,20 @@ def _worn(part: str, subject: Subject, others: list[str]) -> str:
 
 
 def _piece(part: str, subject: Subject, others: list[str]) -> str:
+    # "Take it apart and keep only" isolates a piece; "draw only its X" brought back the whole
+    # object for an axe handle and a lantern handle (real PC tests).
+    pieces = [other for other in others if part_role(other) is not Role.BODY]
+    removed = (
+        f"remove the {', '.join(pieces)} and everything else"
+        if pieces
+        else "remove everything else"
+    )
     return (
-        f"Image 1 shows {_a(subject.name)}. Draw only its {part}, by itself, exactly as it is in "
-        "image 1: the same angle, shape, proportions, colors, materials, details and art style. "
-        f"It is detached from the {subject.name}, with nothing else attached to it. If there are "
-        "several of them, draw only one. " + _whole(part, subject, others)
+        f"Image 1 shows {_a(subject.name)}. Take it apart and keep only its {part}: {removed}, "
+        f"so that only the {part} is left. Draw the {part} by itself, exactly as it is in image 1: "
+        "the same angle, shape, proportions, colors, materials, details and art style, including "
+        "what was hidden behind the removed pieces. If there are several of them, draw only one."
+        + _view(subject)
     )
 
 
