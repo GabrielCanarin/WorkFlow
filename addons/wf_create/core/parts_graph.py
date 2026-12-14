@@ -18,12 +18,14 @@ _VAE = "ultratex_flux2_vae_fp32.safetensors"
 _BACKGROUND_MODEL = "birefnet.safetensors"
 _STEPS = 4
 SUGGEST_PROMPT = (
-    "List the separate parts of the main subject in this image that a 3D artist would model as "
-    "their own pieces. If the subject is a person, character or creature, start with Body, then "
-    "Head, then Hair if it has hair, then each clothing item and accessory. Otherwise list its "
-    "pieces (for example wheels, glass, handles, held props). Answer with one short English "
-    f"name per line, at most {MAX_SUGGESTED} lines, no numbering, no extra words."
+    "First line: PERSON if the main subject is a human or humanoid character, otherwise OBJECT. "
+    "Then list the separate parts of the main subject that a 3D artist would model as their own "
+    "pieces: for a person each clothing item, accessory and held prop; for an object its pieces "
+    "(for example shell, wheels, glass, handles). Do not list body parts. Answer with one short "
+    f"English name per line, at most {MAX_SUGGESTED} lines, no numbering, no extra words."
 )
+# The model often skips body, head and hair (real PC tests), so a person always gets them first.
+CHARACTER_PARTS = ("Body", "Head", "Hair")
 _KEEP = (
     " Keep exactly the same pose, position, size, proportions, colors, materials and details as "
     "in the reference image. Plain pure white background."
@@ -143,11 +145,17 @@ def suggest_graph() -> SuggestGraph:
 
 
 def parse_parts(text: str | None) -> list[str]:
-    names: list[str] = []
-    seen: set[str] = set()
-    for line in (text or "").splitlines():
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    kind = _LIST_MARK.sub("", lines[0]).strip().strip(".:").upper() if lines else ""
+    if kind in {"PERSON", "OBJECT"}:
+        lines = lines[1:]
+    names: list[str] = list(CHARACTER_PARTS) if kind == "PERSON" else []
+    seen = {name.lower() for name in names}
+    for line in lines:
         name = _LIST_MARK.sub("", line).strip().strip(".,;:").strip()
         if not name or len(name) >= _MAX_NAME_LENGTH or name.lower() in seen:
+            continue
+        if kind == "PERSON" and part_role(name) is not Role.ITEM:
             continue
         seen.add(name.lower())
         names.append(name)

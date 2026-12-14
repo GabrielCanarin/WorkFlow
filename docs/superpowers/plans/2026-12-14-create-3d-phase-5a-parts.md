@@ -63,7 +63,7 @@
 
 The first version cut each part out with SAM3 and redrew the crop; on the real PC the parts drifted from the reference, and point marking was not wanted. Characters need a bare body and a bald head as parts too.
 
-- [x] `core/parts_graph.py`: Klein edits the whole image per part (`ReferenceLatent` on the image, `RepeatLatentBatch` for the variations), BiRefNet and `ImageCropToMask` frame the result on white. Roles by name (body, head, item); item prompts name every other row of the card for removal. `PartsRequest.known` carries the row names. Suggest starts with Body, Head and Hair for characters.
+- [x] `core/parts_graph.py`: Klein edits the whole image per part (`ReferenceLatent` on the image, `RepeatLatentBatch` for the variations), BiRefNet and `ImageCropToMask` frame the result on white. Roles by name (body, head, item); item prompts name every other row of the card for removal. `PartsRequest.known` carries the row names. Suggest answers PERSON or OBJECT first; for a person the add-on puts Body, Head and Hair first.
 - [x] Remove marking: `core/marking.py`, `operators/mark_parts.py`, the pick and clear operators, point and colour properties, the Mark toggle, and SAM 3.1 from `engine.toml`.
 - [x] Tests: whole-image edit, roles and prompts, other rows named, suggest prompt; object info gains `RepeatLatentBatch` and loses `SAM3_Detect` and `CheckpointLoaderSimple`.
 - [x] Real Windows PC: witch body, head, hair, dress and hat in 67 s cold; witch boots, hair and dress, car wheel and lantern glass with 2 variations in 108 s.
