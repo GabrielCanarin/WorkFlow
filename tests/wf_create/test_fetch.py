@@ -189,15 +189,31 @@ def test_download_unpinned_archive_skips_verification_of_size_and_hash(file_serv
     assert path.read_bytes() == PAYLOAD
 
 
-def test_download_unpinned_archive_keeps_an_existing_file(file_server, tmp_path):
+def test_download_unpinned_archive_keeps_a_file_from_the_same_url(file_server, tmp_path):
     url = file_server.add("/src.zip", PAYLOAD)
     file = make_file(PAYLOAD, url, target="src.zip", hashed=False)
-    (tmp_path / "src.zip").write_bytes(b"old")
+    download(file, tmp_path, ignore, never)
+    (tmp_path / "src.zip").write_bytes(b"kept")
+    file_server.requests.clear()
 
     download(file, tmp_path, ignore, never)
 
-    assert (tmp_path / "src.zip").read_bytes() == b"old"
+    assert (tmp_path / "src.zip").read_bytes() == b"kept"
     assert file_server.requests == []
+
+
+@pytest.mark.parametrize("source", [None, "https://example.invalid/old.zip"])
+def test_download_unpinned_archive_refetches_a_file_from_another_url(file_server, tmp_path, source):
+    # A moved commit pin keeps the archive's name, so the name alone cannot tell the copies apart.
+    url = file_server.add("/src.zip", PAYLOAD)
+    file = make_file(PAYLOAD, url, target="src.zip", hashed=False)
+    (tmp_path / "src.zip").write_bytes(b"old")
+    if source is not None:
+        (tmp_path / "src.zip.url").write_text(source, encoding="utf-8")
+
+    download(file, tmp_path, ignore, never)
+
+    assert (tmp_path / "src.zip").read_bytes() == PAYLOAD
 
 
 def test_download_unpinned_archive_restarts_a_partial_file(file_server, tmp_path):
