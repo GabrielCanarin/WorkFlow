@@ -84,9 +84,14 @@ def _preview_path(node: bpy.types.Node) -> str:
 
 
 def _operator(
-    layout: bpy.types.UILayout, idname: str, text: str, icon: str, **values: object
+    layout: bpy.types.UILayout,
+    idname: str,
+    text: str,
+    icon: str,
+    depress: bool = False,
+    **values: object,
 ) -> None:
-    properties = layout.operator(idname, text=text, icon=icon)
+    properties = layout.operator(idname, text=text, icon=icon, depress=depress)
     # Blender draws an operator that is not registered as a disabled button and returns None.
     if properties is None:
         return
@@ -309,15 +314,8 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
         name.prop(item, "name", text="")
         if self.mark:
             picked = index == self.active_part
-            properties = line.operator(
-                PICK_PART_ID,
-                text=str(len(item.points)),
-                icon="RADIOBUT_ON" if picked else "RADIOBUT_OFF",
-                depress=picked,
-            )
-            if properties is not None:
-                properties.tree_name, properties.node_name = names["tree_name"], names["node_name"]
-                properties.index = index
+            icon = "RADIOBUT_ON" if picked else "RADIOBUT_OFF"
+            _operator(line, PICK_PART_ID, str(len(item.points)), icon, picked, index=index, **names)
             if len(item.points):
                 _indexed(line, CLEAR_POINTS_ID, "", "BRUSH_DATA", index, **names)
         one = line.row(align=True)
@@ -365,15 +363,15 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
                 column.label(text="Missing file", icon="ERROR")
             row = column.row(align=True)
             chosen = index == self.chosen
-            properties = row.operator(
+            _operator(
+                row,
                 CHOOSE_PART_IMAGE_ID,
-                text="Chosen" if chosen else "Choose",
-                icon="CHECKMARK" if chosen else "NONE",
-                depress=chosen,
+                "Chosen" if chosen else "Choose",
+                "CHECKMARK" if chosen else "NONE",
+                chosen,
+                index=index,
+                **names,
             )
-            if properties is not None:
-                properties.tree_name, properties.node_name = names["tree_name"], names["node_name"]
-                properties.index = index
             redo = row.row(align=True)
             redo.enabled = not locked
             _indexed(redo, REDO_PART_ID, "", "FILE_REFRESH", index, **names)

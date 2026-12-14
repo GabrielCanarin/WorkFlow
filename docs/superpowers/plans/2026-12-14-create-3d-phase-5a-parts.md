@@ -1,0 +1,60 @@
+# Create 3D phase 5a: Parts and Part cards implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+
+**Goal:** A Parts card wired after an Image card lists the parts to cut out (typed, suggested by the AI or marked with points on one copy of the image) and makes N variations of each part, drawn whole on white; each part lands on its own Part card, whose chosen image feeds a 3D card.
+
+**Pull request:** one PR (tasks 1 to 6), on top of `main` after phase 4.
+
+**Architecture:** Same layers. Graphs, prompts, list parsing and point maths are pure rules in `core/`. The runs live in `runtime/` and `state.py`. Part cards are created and refreshed by a service; operators only read the cards, start the job and hand the result over.
+
+**Spec:** `docs/superpowers/specs/2026-12-13-create-3d-stage-design.md`, section "Phase 5a decisions (parts)".
+
+## Global Constraints
+
+- Everything from the earlier plans still applies: English everywhere, layers, no `bpy` in `core/` or `runtime/`, workers never touch `bpy`, type hints, no comments beyond headers and why-lines.
+- Graph nodes must pass `check_graph` against `tests/wf_create/data/object_info.json`, extended with `CheckpointLoaderSimple`, `CLIPTextEncode`, `SAM3_Detect`, `VAEEncode`, `ReferenceLatent`, `ConditioningZeroOut` and `ImageScaleToTotalPixels` captured from the installed engine.
+- Values come from the tests on a real Windows PC: SAM3 threshold 0.4, 2 refinement passes for text and none for points; crop 1024 on white with a 15 % margin; Klein 9B + distill LoRA, 4 steps, cfg 1, euler simple, variations as one latent batch.
+
+## Review Focus
+
+- A row with points never sends its name to SAM3, and a row without points never sends points. Owned by Task 2.
+- Suggest Parts never deletes a row the user marked or generated. Owned by Task 5.
+- Generating again refreshes the same Part card instead of adding a new one. Owned by Task 5.
+- Redo of one variation replaces only that image. Owned by Task 5.
+- The marking window never changes the source image file. Owned by Task 6.
+
+---
+
+### Task 1: Parts models in the manifest
+
+- [x] Add SAM 3.1 (`Comfy-Org/sam3.1`, `checkpoints/`) and the Klein 9B text encoder `qwen_3_8b_fp8mixed` (`Comfy-Org/Flux-2-Klein-9B`), tier `CORE`, every profile, pinned by revision with size and SHA-256. Move the judge model to every profile.
+- [x] Test the targets, profiles and pins in `test_manifest.py`.
+
+### Task 2: Suggest and parts graphs
+
+- [x] `core/parts_graph.py`: `PartSpec`, `PartsRequest` (1 to 8 variations), `suggest_graph`, `parse_parts`, `part_prompt`, `part_slug`, `parts_graph` (one image load, SAM3 and Klein loaded once, one `SaveImage` per part named after the part).
+- [x] `core/marking.py`: `to_pixel`, `nearest_point`, `part_color`.
+- [x] Tests: engine check, text or points per row, one batch per part, prefixes, request errors, list parsing.
+
+### Task 3: Runs
+
+- [x] `runtime/generation.py`: `run_parts` returns every saved image per part, `run_suggest` returns the parsed names; `output_files` lists every image of a node.
+- [x] `state.start_parts`, `state.start_suggest`.
+- [x] Tests with the fake engine.
+
+### Task 4: Cards
+
+- [x] `WF_CreateSocketParts`; `WF_CreateNodeParts` (rows with use, name, colour, points, card; variations; Mark on Image; picked row) and `WF_CreateNodePart` (images, chosen); `image_source`, `removes_background` and `wired_image` accept a Part card.
+- [x] Shift+A menu on the canvas with Image, Parts, 3D and Texture.
+
+### Task 5: Operators and Part cards
+
+- [x] `services/part_cards.py`: create, wire and stack a Part card per row; refresh it in place.
+- [x] Operators: add, remove and pick rows, clear points, choose a variation, Suggest Parts, Generate Parts (all ticked rows or one), Redo (one variation or all).
+- [x] Integration tests through `bpy.ops`.
+
+### Task 6: Marking window and real PC check
+
+- [x] `operators/mark_parts.py`: Open Image loads a copy of the image in a new Image Editor window and starts a modal operator that adds, removes and draws coloured points.
+- [x] Real Windows PC: Suggest Parts on the witch in 10 s; hat and cloak by name and staff by two points, 2 variations each, in 50 s with a cold engine; a 3D card wired to the hat part made a refined mesh in 69 s.
