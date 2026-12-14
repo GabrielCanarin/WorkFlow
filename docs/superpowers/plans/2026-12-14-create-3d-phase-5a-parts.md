@@ -58,3 +58,12 @@
 
 - [x] `operators/mark_parts.py`: Open Image loads a copy of the image in a new Image Editor window and starts a modal operator that adds, removes and draws coloured points.
 - [x] Real Windows PC: Suggest Parts on the witch in 10 s; hat and cloak by name and staff by two points, 2 variations each, in 50 s with a cold engine; a 3D card wired to the hat part made a refined mesh in 69 s.
+
+### Task 7: Rework after the real PC review
+
+The first version cut each part out with SAM3 and redrew the crop; on the real PC the parts drifted from the reference, and point marking was not wanted. Characters need a bare body and a bald head as parts too.
+
+- [x] `core/parts_graph.py`: Klein edits the whole image per part (`ReferenceLatent` on the image, `RepeatLatentBatch` for the variations), BiRefNet and `ImageCropToMask` frame the result on white. Roles by name (body, head, item); item prompts name every other row of the card for removal. `PartsRequest.known` carries the row names. Suggest starts with Body, Head and Hair for characters.
+- [x] Remove marking: `core/marking.py`, `operators/mark_parts.py`, the pick and clear operators, point and colour properties, the Mark toggle, and SAM 3.1 from `engine.toml`.
+- [x] Tests: whole-image edit, roles and prompts, other rows named, suggest prompt; object info gains `RepeatLatentBatch` and loses `SAM3_Detect` and `CheckpointLoaderSimple`.
+- [x] Real Windows PC: witch body, head, hair, dress and hat in 67 s cold; witch boots, hair and dress, car wheel and lantern glass with 2 variations in 108 s.

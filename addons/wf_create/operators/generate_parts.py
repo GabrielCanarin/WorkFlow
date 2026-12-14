@@ -1,5 +1,5 @@
 # Generate on the Parts card (every ticked row, or one row) and Redo on a Part card (one variation
-# or all of them): the worker cuts out and redraws the parts; when the job ends the Part cards
+# or all of them): the worker draws each part alone; when the job ends the Part cards
 # receive the images here, on the main thread.
 import functools
 import random
@@ -23,7 +23,7 @@ from ..canvas.cards import (
 )
 from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT
-from ..core.parts_graph import PartSpec, PartsRequest
+from ..core.parts_graph import PartsRequest
 from ..core.profiles import Profile
 from ..runtime.jobs import JobState, Outcome
 from ..services.part_cards import replace_image, show_part
@@ -40,10 +40,6 @@ class _Pending:
     run: state.Run[list[list[Path]]]
 
 
-def _spec(item: bpy.types.PropertyGroup) -> PartSpec:
-    return PartSpec(item.name.strip(), tuple((point.x, point.y) for point in item.points))
-
-
 def _start(
     context: bpy.types.Context,
     parts: WF_CreateNodeParts,
@@ -53,10 +49,11 @@ def _start(
     path = image_source(wired_image(parts))
     token = uuid.uuid4().hex
     request = PartsRequest(
-        parts=tuple(_spec(parts.items[row]) for row in rows),
+        parts=tuple(parts.items[row].name.strip() for row in rows),
         variations=variations,
         seed=random.randrange(SEED_LIMIT),
         prefix=state.run_folder(token),
+        known=tuple(item.name.strip() for item in parts.items if item.name.strip()),
     )
     profile = Profile(context.window_manager.wf_create.profile)
     run, note = state.start_parts(request, path, profile, token)
@@ -135,7 +132,7 @@ class _RunOperator:
 class WF_CREATE_OT_generate_parts(_RunOperator, bpy.types.Operator):
     bl_idname = GENERATE_PARTS_ID
     bl_label = "Generate Parts"
-    bl_description = "Cut each part out of the image and let the AI draw it whole on white"
+    bl_description = "Let the AI draw each part alone and whole, in the pose of the image"
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         parts = find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodeParts)

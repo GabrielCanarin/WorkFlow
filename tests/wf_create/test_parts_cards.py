@@ -9,8 +9,7 @@ from fake_comfy import PROMPT_ID, event
 from wf_create import completion, state
 from wf_create.canvas.cards import image_source, part_blocked, removes_background, wired_image
 from wf_create.canvas.tree import ensure_canvas
-from wf_create.core.marking import part_color
-from wf_create.core.parts_graph import PartSpec, PartsRequest, parts_graph, suggest_graph
+from wf_create.core.parts_graph import PartsRequest, parts_graph, suggest_graph
 from wf_create.operators.suggest_parts import fill_rows
 
 pytestmark = pytest.mark.blender
@@ -42,7 +41,7 @@ def names(parts: bpy.types.Node) -> list[str]:
 
 
 def serve_parts(fake_comfy, counts: list[int], tag: str = "a") -> list[list[Path]]:
-    graph = parts_graph(PartsRequest(tuple(PartSpec("x") for _ in counts), 1, 1, "p/"))
+    graph = parts_graph(PartsRequest(tuple("x" for _ in counts), 1, 1, "p/"))
     folder = fake_comfy.output_root / "wf_create" / tag
     folder.mkdir(parents=True, exist_ok=True)
     outputs, made = {}, []
@@ -72,30 +71,23 @@ def part_cards(tree: bpy.types.NodeTree) -> list[bpy.types.Node]:
     return [node for node in tree.nodes if node.bl_idname == "WF_CreateNodePart"]
 
 
-def test_add_part_gives_each_row_its_own_color(canvas):
+def test_add_part_adds_empty_rows(canvas):
     _, parts = canvas
 
     bpy.ops.wf_create.add_part(node_name=parts.name)
     bpy.ops.wf_create.add_part(node_name=parts.name)
 
-    assert len(parts.items) == 2
-    assert tuple(parts.items[1].color) == pytest.approx(part_color(1))
-    assert parts.active_part == 1
+    assert names(parts) == ["", ""]
 
 
-def test_remove_pick_and_clear_edit_the_rows(canvas):
+def test_remove_part_drops_the_row(canvas):
     _, parts = canvas
     for name in ("hat", "dress", "staff"):
         parts.add_part(name)
-    parts.items[2].points.add()
 
-    bpy.ops.wf_create.pick_part(node_name=parts.name, index=2)
-    bpy.ops.wf_create.clear_part_points(node_name=parts.name, index=2)
     bpy.ops.wf_create.remove_part(node_name=parts.name, index=0)
 
     assert names(parts) == ["dress", "staff"]
-    assert len(parts.items[1].points) == 0
-    assert parts.active_part == 1
 
 
 def test_remove_part_refuses_a_missing_row(canvas):
@@ -129,19 +121,20 @@ def test_generate_parts_creates_one_wired_part_card_per_ticked_row(canvas, engin
     assert parts.run_token == ""
 
 
-def test_generate_parts_sends_points_for_marked_rows(canvas, engine, fake_comfy):
+def test_generate_parts_names_every_other_row_for_the_ai_to_remove(canvas, engine, fake_comfy):
     _, parts = canvas
-    item = parts.add_part("staff")
-    point = item.points.add()
-    point.x, point.y = 5, 7
+    for name in ("staff", "hat", " "):
+        parts.add_part(name)
+    parts.items[1].use = False
     serve_parts(fake_comfy, [1])
 
     bpy.ops.wf_create.generate_parts(node_name=parts.name)
     finish_job()
 
     prompt = fake_comfy.prompts[0]["prompt"]
-    (detect,) = [node for node in prompt.values() if node["class_type"] == "SAM3_Detect"]
-    assert detect["inputs"]["positive_coords"] == '[{"x": 5, "y": 7}]'
+    (text,) = [node for node in prompt.values() if node["class_type"] == "CLIPTextEncode"]
+    assert "Show only the staff" in text["inputs"]["text"]
+    assert "Remove the hat, any person" in text["inputs"]["text"]
 
 
 def test_generate_parts_again_refreshes_the_same_card(canvas, engine, fake_comfy):
@@ -187,9 +180,9 @@ def test_redo_part_replaces_only_that_variation(canvas, engine, fake_comfy):
     (latent,) = [
         node
         for node in fake_comfy.prompts[-1]["prompt"].values()
-        if node["class_type"] == "EmptyFlux2LatentImage"
+        if node["class_type"] == "RepeatLatentBatch"
     ]
-    assert latent["inputs"]["batch_size"] == 1
+    assert latent["inputs"]["amount"] == 1
 
 
 def test_redo_part_refuses_a_card_without_its_parts_card(canvas, engine):
@@ -219,15 +212,14 @@ def test_suggest_parts_fills_the_rows(canvas, engine, fake_comfy):
 def test_fill_rows_replaces_only_untouched_suggestions(canvas):
     _, parts = canvas
     fill_rows(parts, ["Cloak", "Staff", "Hat", "Belt"])
-    parts.items[1].points.add()
     parts.items[2].card = "some-card"
     parts.items[3].name = "Belt Buckle"
     parts.add_part("typed")
 
     fill_rows(parts, ["Hat", "Boots"])
 
-    assert names(parts) == ["Staff", "Hat", "Belt Buckle", "typed", "Boots"]
-    assert [item.suggested for item in parts.items] == [True, True, False, False, True]
+    assert names(parts) == ["Hat", "Belt Buckle", "typed", "Boots"]
+    assert [item.suggested for item in parts.items] == [True, False, False, True]
 
 
 def test_generate_parts_puts_images_on_the_row_with_that_name(canvas, engine, fake_comfy):

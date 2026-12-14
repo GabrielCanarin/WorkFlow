@@ -1,13 +1,11 @@
-# Small edits on the Parts and Part cards: add, remove and pick rows, clear points, choose a
-# variation. Each one is an undo step.
+# Small edits on the Parts and Part cards: add and remove rows, choose a variation. Each one is
+# an undo step.
 import bpy
 from bpy.props import IntProperty, StringProperty
 
 from ..canvas.cards import (
     ADD_PART_ID,
     CHOOSE_PART_IMAGE_ID,
-    CLEAR_POINTS_ID,
-    PICK_PART_ID,
     REMOVE_PART_ID,
     WF_CreateNodePart,
     WF_CreateNodeParts,
@@ -49,7 +47,6 @@ class WF_CREATE_OT_add_part(_CardEdit, bpy.types.Operator):
         if card is None:
             return {"CANCELLED"}
         card.add_part()
-        card.active_part = len(card.items) - 1
         return {"FINISHED"}
 
 
@@ -63,33 +60,6 @@ class WF_CREATE_OT_remove_part(_CardEdit, bpy.types.Operator):
         if card is None:
             return {"CANCELLED"}
         card.items.remove(self.index)
-        card.active_part = min(card.active_part, max(len(card.items) - 1, 0))
-        return {"FINISHED"}
-
-
-class WF_CREATE_OT_pick_part(_CardEdit, bpy.types.Operator):
-    bl_idname = PICK_PART_ID
-    bl_label = "Mark This Part"
-    bl_description = "New points on the marking image go to this part (shows its point count)"
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        card = self.row(context)
-        if card is None:
-            return {"CANCELLED"}
-        card.active_part = self.index
-        return {"FINISHED"}
-
-
-class WF_CREATE_OT_clear_part_points(_CardEdit, bpy.types.Operator):
-    bl_idname = CLEAR_POINTS_ID
-    bl_label = "Clear Points"
-    bl_description = "Remove this part's points, so it is found by its name again"
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        card = self.row(context)
-        if card is None:
-            return {"CANCELLED"}
-        card.items[self.index].points.clear()
         return {"FINISHED"}
 
 
@@ -113,7 +83,5 @@ class WF_CREATE_OT_choose_part_image(_CardEdit, bpy.types.Operator):
 classes = (
     WF_CREATE_OT_add_part,
     WF_CREATE_OT_remove_part,
-    WF_CREATE_OT_pick_part,
-    WF_CREATE_OT_clear_part_points,
     WF_CREATE_OT_choose_part_image,
 )

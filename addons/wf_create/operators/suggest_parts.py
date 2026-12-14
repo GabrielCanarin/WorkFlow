@@ -1,5 +1,5 @@
 # Suggest Parts on the Parts card: the vision model lists the parts it sees; when the job ends the
-# list fills the card's rows, keeping rows the user already marked or generated.
+# list fills the card's rows, keeping rows the user typed or generated.
 import functools
 import uuid
 from dataclasses import dataclass
@@ -23,17 +23,16 @@ class _Pending:
 
 
 def fill_rows(card: WF_CreateNodeParts, names: list[str]) -> None:
-    # Only untouched rows from an earlier suggestion give way; anything the user typed, marked or
-    # generated stays.
+    # Only untouched rows from an earlier suggestion give way; anything the user typed or generated
+    # stays.
     for index in reversed(range(len(card.items))):
         item = card.items[index]
-        if item.suggested and not len(item.points) and not item.card:
+        if item.suggested and not item.card:
             card.items.remove(index)
     present = {item.name.strip().lower() for item in card.items}
     for name in names:
         if name.lower() not in present:
             card.add_part(name).suggested = True
-    card.active_part = 0
 
 
 def finish_suggest(pending: _Pending, finished: JobState) -> None:

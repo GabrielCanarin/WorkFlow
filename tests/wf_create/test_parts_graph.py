@@ -6,9 +6,12 @@ import pytest
 from wf_create.core.graphs import check_graph
 from wf_create.core.parts_graph import (
     MAX_SUGGESTED,
-    PartSpec,
+    SUGGEST_PROMPT,
     PartsRequest,
+    Role,
     parse_parts,
+    part_prompt,
+    part_role,
     part_slug,
     parts_graph,
     suggest_graph,
@@ -17,12 +20,13 @@ from wf_create.core.parts_graph import (
 OBJECT_INFO = json.loads((Path(__file__).parent / "data" / "object_info.json").read_text())
 
 
-def request(*parts: PartSpec, **changes) -> PartsRequest:
+def request(*parts: str, **changes) -> PartsRequest:
     values = {
-        "parts": parts or (PartSpec("dress"), PartSpec("hat", ((10, 20), (30, 40)))),
+        "parts": parts or ("dress", "hat"),
         "variations": 2,
         "seed": 7,
         "prefix": "wf_create/run_1/",
+        "known": ("Body", "dress", "hat", "Boots"),
     }
     return PartsRequest(**(values | changes))
 
@@ -38,32 +42,27 @@ def test_parts_graph_passes_the_engine_check():
 def test_parts_graph_loads_the_image_and_the_models_once():
     graph = parts_graph(request())
 
-    for class_type in ("LoadImage", "CheckpointLoaderSimple", "UNETLoader", "CLIPLoader"):
+    for class_type in ("LoadImage", "UNETLoader", "CLIPLoader", "VAEEncode", "RepeatLatentBatch"):
         assert len(nodes_of(graph.nodes, class_type)) == 1
-    assert len(nodes_of(graph.nodes, "SAM3_Detect")) == 2
+    assert len(nodes_of(graph.nodes, "KSampler")) == 2
 
 
-def test_parts_graph_finds_a_named_part_by_text_and_a_marked_part_by_points():
+def test_parts_graph_edits_the_whole_image_so_pose_and_place_stay():
     graph = parts_graph(request())
 
-    by_name, by_points = nodes_of(graph.nodes, "SAM3_Detect")
-    text = graph.nodes[by_name["inputs"]["conditioning"][0]]
-    assert text["inputs"]["text"] == "dress"
-    assert by_name["inputs"]["refine_iterations"] == 2
-    assert "positive_coords" not in by_name["inputs"]
-    assert "conditioning" not in by_points["inputs"]
-    assert by_points["inputs"]["refine_iterations"] == 0
-    assert json.loads(by_points["inputs"]["positive_coords"]) == [
-        {"x": 10, "y": 20},
-        {"x": 30, "y": 40},
-    ]
+    (encode,) = nodes_of(graph.nodes, "VAEEncode")
+    scaled = graph.nodes[encode["inputs"]["pixels"][0]]
+    assert graph.nodes[scaled["inputs"]["image"][0]]["class_type"] == "LoadImage"
+    (latent,) = nodes_of(graph.nodes, "RepeatLatentBatch")
+    for sampler in nodes_of(graph.nodes, "KSampler"):
+        assert graph.nodes[sampler["inputs"]["latent_image"][0]] is latent
 
 
 def test_parts_graph_draws_every_variation_of_a_part_in_one_batch():
     graph = parts_graph(request(variations=3))
 
-    latents = nodes_of(graph.nodes, "EmptyFlux2LatentImage")
-    assert [latent["inputs"]["batch_size"] for latent in latents] == [3, 3]
+    (latent,) = nodes_of(graph.nodes, "RepeatLatentBatch")
+    assert latent["inputs"]["amount"] == 3
     samplers = nodes_of(graph.nodes, "KSampler")
     assert [sampler["inputs"]["seed"] for sampler in samplers] == [7, 8]
     assert all(sampler["inputs"]["steps"] == 4 for sampler in samplers)
@@ -72,25 +71,58 @@ def test_parts_graph_draws_every_variation_of_a_part_in_one_batch():
 def test_parts_graph_names_each_part_in_its_prompt_and_saves_it_apart():
     graph = parts_graph(request())
 
-    prompts = [
-        node["inputs"]["text"]
-        for node in nodes_of(graph.nodes, "CLIPTextEncode")
-        if len(node["inputs"]["text"]) > 20
-    ]
-    assert "the dress" in prompts[0]
-    assert "the hat" in prompts[1]
+    first, second = (node["inputs"]["text"] for node in nodes_of(graph.nodes, "CLIPTextEncode"))
+    assert "Show only the dress" in first
+    assert "the hat" in first
+    assert "Show only the hat" in second
     saved = [graph.nodes[node]["inputs"]["filename_prefix"] for node in graph.part_nodes]
     assert saved == ["wf_create/run_1/dress", "wf_create/run_1/hat"]
 
 
-def test_parts_graph_cuts_the_part_out_on_white_before_redrawing_it():
-    graph = parts_graph(request(PartSpec("wheel")))
+def test_parts_graph_cuts_each_drawn_part_out_on_white():
+    graph = parts_graph(request("wheel"))
 
     (crop,) = nodes_of(graph.nodes, "ImageCropToMask")
     assert crop["inputs"]["background"] == "#ffffff"
-    (encode,) = nodes_of(graph.nodes, "VAEEncode")
-    crop_id = next(key for key, node in graph.nodes.items() if node is crop)
-    assert encode["inputs"]["pixels"] == [crop_id, 0]
+    mask = graph.nodes[crop["inputs"]["masks"][0]]
+    assert mask["class_type"] == "RemoveBackground"
+    assert graph.nodes[crop["inputs"]["images"][0]]["class_type"] == "VAEDecode"
+
+
+@pytest.mark.parametrize(
+    ("name", "role"),
+    [
+        ("Body", Role.BODY),
+        (" base  body ", Role.BODY),
+        ("Corpo", Role.BODY),
+        ("Head", Role.HEAD),
+        ("cabeça", Role.HEAD),
+        ("Hair", Role.ITEM),
+        ("Body armor", Role.ITEM),
+    ],
+)
+def test_part_role_reads_the_name(name, role):
+    assert part_role(name) == role
+
+
+def test_body_prompt_takes_off_everything_and_keeps_the_pose():
+    prompt = part_prompt("Body", ("Hair", "Dress"))
+
+    assert "clothing, hair" in prompt
+    assert "bald" in prompt
+    assert "same pose" in prompt
+
+
+def test_head_prompt_asks_for_a_bald_head():
+    assert "completely bald" in part_prompt("Head")
+
+
+def test_item_prompt_removes_the_other_parts_but_not_itself():
+    prompt = part_prompt("Hair", ("Body", "hair", "Hat", " "))
+
+    assert "Show only the Hair" in prompt
+    assert "Remove the Body, the Hat, any person" in prompt
+    assert "the hair," not in prompt
 
 
 def test_parts_graph_progress_weights_add_up_to_one():
@@ -103,13 +135,13 @@ def test_parts_graph_progress_weights_add_up_to_one():
     ("changes", "message"),
     [
         ({"parts": ()}, "at least one part"),
-        ({"parts": (PartSpec("  "),)}, "name"),
+        ({"parts": ("  ",)}, "name"),
         ({"variations": 0}, "Variations"),
         ({"variations": 9}, "Variations"),
     ],
 )
 def test_parts_request_rejects_bad_values(changes, message):
-    values = {"parts": (PartSpec("hat"),), "variations": 2, "seed": 1, "prefix": "p/"}
+    values = {"parts": ("hat",), "variations": 2, "seed": 1, "prefix": "p/"}
 
     with pytest.raises(ValueError, match=message):
         PartsRequest(**(values | changes))
@@ -122,6 +154,10 @@ def test_suggest_graph_asks_the_vision_model_without_sampling():
     (generate,) = nodes_of(graph.nodes, "TextGenerate")
     assert generate["inputs"]["sampling_mode"] == "off"
     assert graph.nodes[graph.text_node]["class_type"] == "PreviewAny"
+
+
+def test_suggest_prompt_asks_for_body_head_and_hair_first_on_characters():
+    assert "start with Body, then Head, then Hair" in SUGGEST_PROMPT
 
 
 def test_parse_parts_keeps_short_unique_names_in_order():
