@@ -277,11 +277,41 @@ profiles = ["LIGHT", "STANDARD", "STRONG"]
 tier = "CORE"
 
 [[models]]
-id = "klein9b_text_encoder"
-url = "https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors"
-size = 8664848742
-sha256 = "abad16806e0cbabc54e0325d6565847443fe396d5f0be38bb3cd3fe75a1201d6"
-license = "FLUX Non-Commercial"
-target = "ComfyUI/models/text_encoders/qwen_3_8b_fp8mixed.safetensors"
+id = "qwen_edit_2511_int8"
+url = "https://huggingface.co/Comfy-Org/Qwen-Image-Edit/resolve/f68ace85e60b4a02a323e394253731947657b7d2/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors"
+size = 20499083824
+sha256 = "11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829"
+license = "Apache-2.0"
+target = "ComfyUI/models/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "qwen_edit_2511_lightning"
+url = "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/107d238d68b8387e32843d0b4a2e24ceb0d3ad86/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+size = 849608296
+sha256 = "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+license = "Apache-2.0"
+target = "ComfyUI/models/loras/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "qwen_image_text_encoder"
+url = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
+size = 9384670680
+sha256 = "cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4"
+license = "Apache-2.0"
+target = "ComfyUI/models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
+id = "qwen_image_vae"
+url = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors"
+size = 253806246
+sha256 = "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+license = "Apache-2.0"
+target = "ComfyUI/models/vae/qwen_image_vae.safetensors"
 profiles = ["LIGHT", "STANDARD", "STRONG"]
 tier = "CORE"

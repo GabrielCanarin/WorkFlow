@@ -54,6 +54,7 @@ def _start(
         seed=random.randrange(SEED_LIMIT),
         prefix=state.run_folder(token),
         known=tuple(item.name.strip() for item in parts.items if item.name.strip()),
+        subject=parts.described(),
     )
     profile = Profile(context.window_manager.wf_create.profile)
     run, note = state.start_parts(request, path, profile, token)

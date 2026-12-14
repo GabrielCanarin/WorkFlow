@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core.graphs import Graph
-from ..core.parts_graph import PartsGraph, SuggestGraph, parse_parts
 from ..core.refine import RefineGraph, Refiner, parse_verdict
 from ..core.texture_graph import MapKind, TextureGraph
 from .comfy import ComfyClient
@@ -127,7 +126,7 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
 
 
 def _verdict(outputs: dict, judge_node: str | None) -> Refiner:
-    return parse_verdict(_text(outputs, judge_node))
+    return parse_verdict(text_output(outputs, judge_node))
 
 
 def _scaled(report: Report, start: float, end: float) -> Report:
@@ -171,61 +170,7 @@ def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keywo
     return TextureResult(glb=glb, maps=maps)
 
 
-def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-only knobs for tests
-    client: ComfyClient,
-    graph: PartsGraph,
-    image: Path,
-    output_root: Path,
-    report: Report,
-    cancelled: Cancelled,
-    *,
-    timeout: float = 900.0,
-    poll_seconds: float = 1.0,
-) -> list[list[Path]]:
-    outputs = _run_on_image(
-        client, graph.nodes, graph.weights, image, report, cancelled, timeout, poll_seconds
-    )
-    return [
-        output_files(outputs, node, ("images",), f"part {index + 1}", output_root)
-        for index, node in enumerate(graph.part_nodes)
-    ]
-
-
-def run_suggest(  # noqa: PLR0913 - one run's context plus two keyword-only knobs for tests
-    client: ComfyClient,
-    graph: SuggestGraph,
-    image: Path,
-    report: Report,
-    cancelled: Cancelled,
-    *,
-    timeout: float = 300.0,
-    poll_seconds: float = 1.0,
-) -> list[str]:
-    outputs = _run_on_image(
-        client, graph.nodes, graph.weights, image, report, cancelled, timeout, poll_seconds
-    )
-    return parse_parts(_text(outputs, graph.text_node))
-
-
-def _run_on_image(  # noqa: PLR0913, PLR0917 - one run's context
-    client: ComfyClient,
-    nodes: dict[str, dict],
-    weights: dict[str, tuple[float, str]],
-    image: Path,
-    report: Report,
-    cancelled: Cancelled,
-    timeout: float,
-    poll_seconds: float,
-) -> dict:
-    _check_cancel(cancelled)
-    report(0.0, "Uploading the image")
-    nodes = _filled(nodes, "LoadImage", "image", client.upload_image(image))
-    return run_graph(
-        client, nodes, weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
-    )
-
-
-def _text(outputs: dict, node: str | None) -> str | None:
+def text_output(outputs: dict, node: str | None) -> str | None:
     text = (outputs.get(node) or {}).get("text") if node is not None else None
     if isinstance(text, list):
         text = text[0] if text else None

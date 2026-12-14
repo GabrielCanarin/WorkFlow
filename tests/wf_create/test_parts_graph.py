@@ -4,20 +4,18 @@ from pathlib import Path
 import pytest
 
 from wf_create.core.graphs import check_graph
+from wf_create.core.part_prompts import Kind, Subject
 from wf_create.core.parts_graph import (
-    MAX_SUGGESTED,
-    SUGGEST_PROMPT,
+    CHECK_FOLDER,
+    CHECK_SIZE,
     PartsRequest,
-    Role,
-    parse_parts,
-    part_prompt,
-    part_role,
     part_slug,
     parts_graph,
     suggest_graph,
 )
 
 OBJECT_INFO = json.loads((Path(__file__).parent / "data" / "object_info.json").read_text())
+WITCH = Subject("witch", Kind.PERSON)
 
 
 def request(*parts: str, **changes) -> PartsRequest:
@@ -27,6 +25,7 @@ def request(*parts: str, **changes) -> PartsRequest:
         "seed": 7,
         "prefix": "wf_create/run_1/",
         "known": ("Body", "dress", "hat", "Boots"),
+        "subject": WITCH,
     }
     return PartsRequest(**(values | changes))
 
@@ -35,96 +34,100 @@ def nodes_of(nodes: dict[str, dict], class_type: str) -> list[dict]:
     return [node for node in nodes.values() if node["class_type"] == class_type]
 
 
-def test_parts_graph_passes_the_engine_check():
-    assert check_graph(parts_graph(request()).nodes, OBJECT_INFO) == []
+def source(graph, node: dict, field: str) -> dict:
+    return graph.nodes[node["inputs"][field][0]]
+
+
+@pytest.mark.parametrize("parts", [("dress", "hat"), ("Body", "hat")])
+def test_parts_graph_passes_the_engine_check(parts):
+    assert check_graph(parts_graph(request(*parts)).nodes, OBJECT_INFO) == []
 
 
 def test_parts_graph_loads_the_image_and_the_models_once():
     graph = parts_graph(request())
 
-    for class_type in ("LoadImage", "UNETLoader", "CLIPLoader", "VAEEncode", "RepeatLatentBatch"):
+    for class_type in ("UNETLoader", "CLIPLoader", "VAELoader", "VAEEncode", "CFGNorm"):
         assert len(nodes_of(graph.nodes, class_type)) == 1
+    assert nodes_of(graph.nodes, "LoadImage") == [graph.nodes[graph.image_node]]
+    assert graph.body_node is None
     assert len(nodes_of(graph.nodes, "KSampler")) == 2
 
 
-def test_parts_graph_edits_the_whole_image_so_pose_and_place_stay():
+def test_parts_graph_references_the_subject_cut_out_on_white():
     graph = parts_graph(request())
 
     (encode,) = nodes_of(graph.nodes, "VAEEncode")
-    scaled = graph.nodes[encode["inputs"]["pixels"][0]]
-    assert graph.nodes[scaled["inputs"]["image"][0]]["class_type"] == "LoadImage"
-    (latent,) = nodes_of(graph.nodes, "RepeatLatentBatch")
-    for sampler in nodes_of(graph.nodes, "KSampler"):
-        assert graph.nodes[sampler["inputs"]["latent_image"][0]] is latent
+    subject = source(graph, encode, "pixels")
+    assert subject["class_type"] == "ImageCropToMask"
+    assert subject["inputs"]["background"] == "#ffffff"
+    assert subject["inputs"]["images"] == [graph.image_node, 0]
+    for prompt in nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus"):
+        assert source(graph, prompt, "image1") is subject
+        assert "vae" not in prompt["inputs"]
 
 
 def test_parts_graph_draws_every_variation_of_a_part_in_one_batch():
     graph = parts_graph(request(variations=3))
 
-    (latent,) = nodes_of(graph.nodes, "RepeatLatentBatch")
-    assert latent["inputs"]["amount"] == 3
     samplers = nodes_of(graph.nodes, "KSampler")
+    assert [source(graph, s, "latent_image")["inputs"]["batch_size"] for s in samplers] == [3, 3]
     assert [sampler["inputs"]["seed"] for sampler in samplers] == [7, 8]
     assert all(sampler["inputs"]["steps"] == 4 for sampler in samplers)
+
+
+def test_parts_graph_draws_its_own_count_per_part_when_given():
+    graph = parts_graph(request(counts=(1, 2)))
+
+    latents = nodes_of(graph.nodes, "EmptySD3LatentImage")
+    assert [latent["inputs"]["batch_size"] for latent in latents] == [1, 2]
 
 
 def test_parts_graph_names_each_part_in_its_prompt_and_saves_it_apart():
     graph = parts_graph(request())
 
-    first, second = (node["inputs"]["text"] for node in nodes_of(graph.nodes, "CLIPTextEncode"))
-    assert "Show only the dress" in first
-    assert "the hat" in first
-    assert "Show only the hat" in second
+    first, second = (
+        n["inputs"]["prompt"] for n in nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+    )
+    assert "Draw only its dress" in first
+    assert "(hat, Boots)" in first
+    assert "Draw only its hat" in second
     saved = [graph.nodes[node]["inputs"]["filename_prefix"] for node in graph.part_nodes]
     assert saved == ["wf_create/run_1/dress", "wf_create/run_1/hat"]
 
 
-def test_parts_graph_cuts_each_drawn_part_out_on_white():
+def test_parts_graph_saves_a_tiny_raw_copy_for_the_checks():
     graph = parts_graph(request("wheel"))
 
-    (crop,) = nodes_of(graph.nodes, "ImageCropToMask")
-    assert crop["inputs"]["background"] == "#ffffff"
-    mask = graph.nodes[crop["inputs"]["masks"][0]]
-    assert mask["class_type"] == "RemoveBackground"
-    assert graph.nodes[crop["inputs"]["images"][0]]["class_type"] == "VAEDecode"
+    (check,) = (graph.nodes[node] for node in graph.check_nodes)
+    assert check["inputs"]["filename_prefix"] == f"wf_create/run_1/{CHECK_FOLDER}wheel"
+    small = source(graph, check, "images")
+    assert small["inputs"]["width"] == small["inputs"]["height"] == CHECK_SIZE
+    assert source(graph, small, "image")["class_type"] == "VAEDecode"
 
 
-@pytest.mark.parametrize(
-    ("name", "role"),
-    [
-        ("Body", Role.BODY),
-        (" base  body ", Role.BODY),
-        ("Corpo", Role.BODY),
-        ("Head", Role.HEAD),
-        ("cabeça", Role.HEAD),
-        ("Hair", Role.ITEM),
-        ("Body armor", Role.ITEM),
-    ],
-)
-def test_part_role_reads_the_name(name, role):
-    assert part_role(name) == role
+def test_parts_graph_frames_each_drawn_part_on_white():
+    graph = parts_graph(request("wheel"))
+
+    (part,) = (graph.nodes[node] for node in graph.part_nodes)
+    framed = source(graph, part, "images")
+    assert framed["class_type"] == "ImageCropToMask"
+    assert source(graph, framed, "masks")["class_type"] == "RemoveBackground"
+    assert source(graph, framed, "images")["class_type"] == "VAEDecode"
 
 
-def test_body_prompt_takes_off_everything_and_keeps_the_pose():
-    prompt = part_prompt("Body", ("Head", "Hair", "Staff"))
+def test_parts_graph_shows_the_mannequin_only_to_a_person_body():
+    graph = parts_graph(request("Body", "hat"))
 
-    assert "with the Hair, the Staff, all clothing" in prompt
-    assert "anything held in the hands" in prompt
-    assert "bald" in prompt
-    assert "same face" in prompt
-    assert "Arms, hands, legs and feet stay" in prompt
-
-
-def test_head_prompt_asks_for_a_bald_head():
-    assert "completely bald" in part_prompt("Head")
+    body, hat = nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+    assert body["inputs"]["image2"] == [graph.body_node, 0]
+    assert "image2" not in hat["inputs"]
+    assert graph.nodes[graph.body_node]["class_type"] == "LoadImage"
 
 
-def test_item_prompt_removes_the_other_parts_but_not_itself():
-    prompt = part_prompt("Hair", ("Body", "hair", "Hat", " "))
+def test_parts_graph_guesses_the_subject_from_the_rows_when_unknown():
+    graph = parts_graph(request("Body", subject=None))
 
-    assert "Show only the Hair" in prompt
-    assert "Remove the Body, the Hat, any person" in prompt
-    assert "the hair," not in prompt
+    assert graph.body_node is not None
 
 
 def test_parts_graph_progress_weights_add_up_to_one():
@@ -140,6 +143,8 @@ def test_parts_graph_progress_weights_add_up_to_one():
         ({"parts": ("  ",)}, "name"),
         ({"variations": 0}, "Variations"),
         ({"variations": 9}, "Variations"),
+        ({"counts": (1, 2)}, "2 counts for 1 parts"),
+        ({"counts": (0,)}, "Each count"),
     ],
 )
 def test_parts_request_rejects_bad_values(changes, message):
@@ -156,47 +161,6 @@ def test_suggest_graph_asks_the_vision_model_without_sampling():
     (generate,) = nodes_of(graph.nodes, "TextGenerate")
     assert generate["inputs"]["sampling_mode"] == "off"
     assert graph.nodes[graph.text_node]["class_type"] == "PreviewAny"
-
-
-def test_suggest_prompt_asks_whether_the_subject_is_a_person():
-    assert SUGGEST_PROMPT.startswith("First line: PERSON")
-
-
-def test_parse_parts_puts_body_head_and_hair_first_for_a_person():
-    text = "PERSON\nHat\nhead\nHair\nBoots\nBase body\n"
-
-    assert parse_parts(text) == ["Body", "Head", "Hair", "Hat", "Boots"]
-
-
-def test_parse_parts_of_an_object_drops_the_kind_line_only():
-    assert parse_parts("Object.\nwheels\nGlass") == ["Wheels", "Glass"]
-
-
-def test_parse_parts_never_gives_an_object_a_character_body():
-    names = parse_parts("OBJECT\nbody\nhandle\nHead")
-
-    assert names == ["Main body", "Handle", "Main head"]
-    assert all(part_role(name) is Role.ITEM for name in names)
-
-
-def test_parse_parts_keeps_short_unique_names_in_order():
-    text = "1. Hat\n- Cloak\n\n* hat\nBoots.\nStaff\n"
-
-    assert parse_parts(text) == ["Hat", "Cloak", "Boots", "Staff"]
-
-
-def test_parse_parts_caps_the_list_and_drops_long_lines():
-    lines = [f"part {index}" for index in range(20)] + ["x" * 80]
-
-    parts = parse_parts("\n".join(lines))
-
-    assert len(parts) == MAX_SUGGESTED
-    assert all(len(part) < 40 for part in parts)
-
-
-def test_parse_parts_of_nothing_is_empty():
-    assert parse_parts(None) == []
-    assert parse_parts("") == []
 
 
 @pytest.mark.parametrize(

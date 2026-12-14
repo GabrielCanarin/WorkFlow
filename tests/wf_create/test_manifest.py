@@ -314,7 +314,16 @@ def test_shipped_engine_manifest_pins_the_refinement_models_per_profile():
 
 
 PARTS_MODELS = {
-    "klein9b_text_encoder": "ComfyUI/models/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+    "qwen_edit_2511_int8": (
+        "ComfyUI/models/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors"
+    ),
+    "qwen_edit_2511_lightning": (
+        "ComfyUI/models/loras/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+    ),
+    "qwen_image_text_encoder": (
+        "ComfyUI/models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
+    ),
+    "qwen_image_vae": "ComfyUI/models/vae/qwen_image_vae.safetensors",
 }
 
 
@@ -327,6 +336,7 @@ def test_shipped_engine_manifest_pins_the_parts_models_on_every_profile():
     assert all(model.profiles == frozenset(Profile) for model in parts.values())
     assert all(model.tier is Tier.CORE for model in parts.values())
     assert all(len(model.url.split("/")[6]) == 40 for model in parts.values())
+    assert all(model.license == "Apache-2.0" for model in parts.values())
 
 
 def test_shipped_engine_manifest_installs_hi3d_with_its_requirements():

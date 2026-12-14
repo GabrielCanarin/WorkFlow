@@ -5,6 +5,7 @@ import pytest
 from blend_builders import save_image
 from engine_doubles import FakeSession, install_fake_engine
 from fake_comfy import PROMPT_ID, event
+from png_files import centered, write_png
 
 from wf_create import completion, state
 from wf_create.canvas.cards import image_source, part_blocked, removes_background, wired_image
@@ -45,21 +46,30 @@ def serve_parts(fake_comfy, counts: list[int], tag: str = "a") -> list[list[Path
     folder = fake_comfy.output_root / "wf_create" / tag
     folder.mkdir(parents=True, exist_ok=True)
     outputs, made = {}, []
-    for index, (node, count) in enumerate(zip(graph.part_nodes, counts, strict=True)):
+    nodes = zip(graph.part_nodes, graph.check_nodes, counts, strict=True)
+    for index, (node, check_node, count) in enumerate(nodes):
         files = [save_image(folder / f"part_{index}_{n}.png", 4, 4) for n in range(count)]
+        checks = [
+            write_png(folder / "check" / f"part_{index}_{n}.png", 16, 16, centered())
+            for n in range(count)
+        ]
         made.append(files)
-        outputs[node] = {
-            "images": [
-                {"filename": path.name, "subfolder": f"wf_create/{tag}", "type": "output"}
-                for path in files
-            ]
-        }
+        outputs[node] = _saved(files, f"wf_create/{tag}")
+        outputs[check_node] = _saved(checks, f"wf_create/{tag}/check")
     fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
     fake_comfy.history_entry = {
         "outputs": outputs,
         "status": {"status_str": "success", "completed": True, "messages": []},
     }
     return made
+
+
+def _saved(files: list[Path], subfolder: str) -> dict:
+    return {
+        "images": [
+            {"filename": path.name, "subfolder": subfolder, "type": "output"} for path in files
+        ]
+    }
 
 
 def finish_job() -> None:
@@ -132,9 +142,27 @@ def test_generate_parts_names_every_other_row_for_the_ai_to_remove(canvas, engin
     finish_job()
 
     prompt = fake_comfy.prompts[0]["prompt"]
-    (text,) = [node for node in prompt.values() if node["class_type"] == "CLIPTextEncode"]
-    assert "Show only the staff" in text["inputs"]["text"]
-    assert "Remove the hat, any person" in text["inputs"]["text"]
+    (text,) = [
+        node for node in prompt.values() if node["class_type"] == "TextEncodeQwenImageEditPlus"
+    ]
+    assert "Draw only its staff" in text["inputs"]["prompt"]
+    assert "none of its other pieces (hat)" in text["inputs"]["prompt"]
+
+
+def test_generate_parts_describes_the_subject_suggest_parts_found(canvas, engine, fake_comfy):
+    _, parts = canvas
+    parts.add_part("Saddle")
+    parts.subject, parts.subject_kind = "wolf", "CREATURE"
+    serve_parts(fake_comfy, [1])
+
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+
+    prompt = fake_comfy.prompts[0]["prompt"]
+    (text,) = [
+        node for node in prompt.values() if node["class_type"] == "TextEncodeQwenImageEditPlus"
+    ]
+    assert text["inputs"]["prompt"].startswith("Image 1 shows a wolf. Draw only its Saddle")
 
 
 def test_generate_parts_again_refreshes_the_same_card(canvas, engine, fake_comfy):
@@ -180,9 +208,9 @@ def test_redo_part_replaces_only_that_variation(canvas, engine, fake_comfy):
     (latent,) = [
         node
         for node in fake_comfy.prompts[-1]["prompt"].values()
-        if node["class_type"] == "RepeatLatentBatch"
+        if node["class_type"] == "EmptySD3LatentImage"
     ]
-    assert latent["inputs"]["amount"] == 1
+    assert latent["inputs"]["batch_size"] == 1
 
 
 def test_redo_part_refuses_a_card_without_its_parts_card(canvas, engine):
@@ -198,14 +226,15 @@ def test_suggest_parts_fills_the_rows(canvas, engine, fake_comfy):
     graph = suggest_graph()
     fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
     fake_comfy.history_entry = {
-        "outputs": {graph.text_node: {"text": ["Hat\nCloak\nBoots"]}},
+        "outputs": {graph.text_node: {"text": ["young witch | PERSON\nHat\nCloak"]}},
         "status": {"status_str": "success", "completed": True, "messages": []},
     }
 
     bpy.ops.wf_create.suggest_parts(node_name=parts.name)
     finish_job()
 
-    assert names(parts) == ["Hat", "Cloak", "Boots"]
+    assert names(parts) == ["Body", "Head", "Hair", "Hat", "Cloak"]
+    assert (parts.subject, parts.subject_kind) == ("young witch", "PERSON")
     assert parts.error == ""
 
 
