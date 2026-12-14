@@ -49,7 +49,9 @@ def test_a_worn_item_prompt_names_the_subject_and_leaves_out_the_other_parts():
 
     assert prompt.startswith("Image 1 shows a witch. Draw only its dress")
     assert "Green" not in prompt
-    assert "openings are empty" in prompt
+    assert "as if the witch became invisible" in prompt
+    assert "never lower the sleeves" in prompt
+    assert "Nothing is inside it" in prompt
     assert "none of its other pieces (Hair, Hat)" in prompt
     assert "Pure white background" in prompt
 
@@ -167,3 +169,14 @@ def test_item_prompts_use_the_right_article():
     assert part_prompt("Handle", Subject("old lantern", Kind.OBJECT)).startswith(
         "Image 1 shows an old lantern."
     )
+
+
+def test_no_prompt_names_the_back_view():
+    prompts = [
+        part_prompt(name, subject, ("Body", "Hat", "Wheel"))
+        for name in ("Body", "Head", "Hat", "Wheel", "Main body")
+        for subject in (WITCH, WOLF, CAR)
+    ]
+
+    assert all("front view" in prompt for prompt in prompts)
+    assert not any("its back" in prompt for prompt in prompts)

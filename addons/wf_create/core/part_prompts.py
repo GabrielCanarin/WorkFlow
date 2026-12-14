@@ -59,10 +59,11 @@ _COLORS = re.compile(
     re.IGNORECASE,
 )
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
+# Naming the back, even to forbid it, turned most bodies and dresses around (real PC tests);
+# asking for the front view keeps them facing the camera.
 _VIEW = (
-    " Keep exactly the same camera angle and perspective as image 1: do not rotate it and never "
-    "show its back or its side. Show it large and centered. Pure white background, soft even "
-    "light, no shadow, no floor, no text."
+    " Keep exactly the same front view and camera angle as image 1. Show it large and centered. "
+    "Pure white background, soft even light, no shadow, no floor, no text."
 )
 
 
@@ -165,13 +166,19 @@ def _hair(subject: Subject) -> str:
 
 
 def _worn(part: str, subject: Subject, others: list[str]) -> str:
+    # "As if it became invisible" and the sleeve rule keep worn items in the pose of image 1;
+    # without them most dresses came out with their sleeves hanging down (real PC tests).
+    name = subject.name
     return (
-        f"Image 1 shows {_a(subject.name)}. Draw only its {part}, by itself, exactly as it is in "
-        "image 1: the same pose, angle, shape, proportions, colors, materials, details and art "
-        "style. If it is worn, it keeps the shape it has when worn, as if on an invisible body, "
-        "with every sleeve, strap and hem in the same place and direction as in image 1, and its "
-        "openings are empty: no skin, head, arms, hands, legs or feet inside. If it is held, no "
-        "hand holds it. If it is one of a pair, draw only one. " + _whole(part, subject, others)
+        f"Image 1 shows {_a(name)}. Draw only its {part}, exactly as it is on the {name} in "
+        f"image 1, as if the {name} became invisible: the same pose, the same angle and the same "
+        "direction as in image 1. Every sleeve, leg and strap keeps exactly the direction and "
+        "angle of the limb inside it in image 1 (arms held out to the sides make sleeves held out "
+        "to the sides); never lower the sleeves, fold it, hang it or lay it flat. Copy it from "
+        "image 1: exactly the same design, shape, proportions, colors, materials and details, in "
+        "the same art style. Nothing is inside it: no skin, head, arms, hands, legs or feet. If it "
+        "is held, no hand holds it. If it is one of a pair, draw only one. "
+        + _whole(part, subject, others)
     )
 
 
