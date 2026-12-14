@@ -1,3 +1,4 @@
+import os
 import re
 import threading
 
@@ -12,6 +13,7 @@ from wf_create import completion, state
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
+from wf_create.core.refine import Refiner, refine_graph
 from wf_create.operators.generate import WF_CREATE_OT_generate
 from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
 from wf_create.runtime.jobs import Outcome
@@ -27,6 +29,8 @@ def canvas(registered, tmp_path):
     mesh = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
     picture = save_image(tmp_path / "shark.png", 10, 20, white_rows=range(5, 15))
     image.image_path = str(picture)
+    # The phase 2 tests serve one graph; refinement has its own tests below.
+    mesh.refine = False
     return image, mesh
 
 
@@ -408,3 +412,98 @@ def test_generate_puts_the_engine_failure_on_the_card(canvas, engine, fake_comfy
 
 def test_generate_supports_undo():
     assert "UNDO" in WF_CREATE_OT_generate.bl_options
+
+
+def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
+    request = MeshRequest(True, 30_000, 1, "wf_create/run/", profile, refine=True)
+    graph = image_to_mesh(request)
+    judged = graph.judge_node is not None and verdict == "HARD"
+    refiner = Refiner.DIRECT3D if judged else Refiner.HI3D
+    refined = refine_graph(request, refiner, os.sep)
+    folder = fake_comfy.output_root / "wf_create" / "run"
+    folder.mkdir(parents=True)
+    export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 1.0)])
+    export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 2.0)])
+    save_image(folder / "crop_00001_.png", 4, 4)
+
+    def saved(name: str) -> dict:
+        return {"filename": name, "subfolder": "wf_create/run", "type": "output"}
+
+    outputs = {
+        graph.mesh_node: {"3d": [saved("mesh_00001_.glb")]},
+        graph.crop_node: {"images": [saved("crop_00001_.png")]},
+        refined.mesh_node: {"3d": [saved("refined_00001_.glb")]},
+    }
+    if graph.judge_node is not None:
+        outputs[graph.judge_node] = {"text": [verdict]}
+    fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
+    fake_comfy.history_entry = {
+        "outputs": outputs,
+        "status": {"status_str": "success", "completed": True, "messages": []},
+    }
+
+
+@pytest.mark.parametrize(
+    ("profile", "verdict", "refiner", "model"),
+    [
+        (Profile.STANDARD, "HARD", "direct3d", "Direct3DV3Decode"),
+        (Profile.STANDARD, "ORGANIC", "hi3d", "Hi3DRefineMesh"),
+        (Profile.LIGHT, "HARD", "hi3d", "Hi3DRefineMesh"),
+    ],
+)
+def test_generate_refines_with_the_judged_refiner(  # noqa: PLR0913, PLR0917 - fixtures + case
+    canvas, engine, fake_comfy, profile, verdict, refiner, model
+):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = profile.value
+    serve_refined(fake_comfy, profile, verdict)
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    first, second = (body["prompt"] for body in fake_comfy.prompts)
+    assert "DecimateMesh" not in {node["class_type"] for node in first.values()}
+    assert model in {node["class_type"] for node in second.values()}
+    assert len(fake_comfy.frees) == 1
+    assert mesh.error == ""
+    [generated] = created_meshes()
+    assert generated["wf_refiner"] == refiner
+    assert mesh.last_mesh == generated
+    assert generated.dimensions.z == pytest.approx(1.0)
+
+
+def test_generate_without_refine_marks_no_refiner(canvas, engine, fake_comfy):
+    serve_result(fake_comfy)
+    _, mesh = canvas
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    [generated] = created_meshes()
+    assert "wf_refiner" not in generated
+    assert len(fake_comfy.prompts) == 1
+
+
+def test_generate_keeps_the_unrefined_mesh_and_says_why_when_refining_fails(
+    canvas, engine, fake_comfy
+):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
+    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    del fake_comfy.history_entry["outputs"][
+        refine_graph(
+            MeshRequest(True, 30_000, 1, "wf_create/run/", Profile.LIGHT, refine=True),
+            Refiner.HI3D,
+            os.sep,
+        ).mesh_node
+    ]
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    [generated] = created_meshes()
+    assert "wf_refiner" not in generated
+    assert mesh.last_mesh == generated
+    assert mesh.error.startswith("Refining with Hi3D failed, kept the unrefined mesh")

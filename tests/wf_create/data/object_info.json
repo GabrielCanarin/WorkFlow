@@ -132,6 +132,63 @@
    }
   }
  },
+ "CLIPLoader": {
+  "optional": {
+   "device": {
+    "combo": [
+     "default",
+     "cpu"
+    ]
+   }
+  },
+  "output": [
+   "CLIP"
+  ],
+  "required": {
+   "clip_name": {
+    "combo": [
+     "qwen3vl_4b_fp8_scaled.safetensors"
+    ]
+   },
+   "type": {
+    "combo": [
+     "stable_diffusion",
+     "stable_cascade",
+     "sd3",
+     "stable_audio",
+     "mochi",
+     "ltxv",
+     "pixart",
+     "cosmos",
+     "lumina2",
+     "wan",
+     "hidream",
+     "chroma",
+     "ace",
+     "omnigen2",
+     "qwen_image",
+     "hunyuan_image",
+     "flux2",
+     "ovis",
+     "longcat_image",
+     "cogvideox",
+     "lens",
+     "pixeldit",
+     "ideogram4",
+     "boogu",
+     "krea2",
+     "joyimage",
+     "mage",
+     "minimax",
+     "yue2",
+     "flux3",
+     "moss_image",
+     "fibo2",
+     "pan2"
+    ]
+   }
+  }
+ },
  "CLIPVisionLoader": {
   "optional": {},
   "output": [
@@ -142,6 +199,7 @@
     "combo": [
      "clip-vit-large-patch14\\model.safetensors",
      "dino_v3_L_naf_fp32.safetensors",
+     "dino_v3_vit_h_bf16.safetensors",
      "dinov2-large\\model.safetensors"
     ]
    }
@@ -275,6 +333,87 @@
    }
   }
  },
+ "Direct3DV3Conditioning": {
+  "optional": {
+   "back_image": {
+    "type": "IMAGE"
+   },
+   "back_mask": {
+    "type": "MASK"
+   },
+   "front_mask": {
+    "type": "MASK"
+   },
+   "left_image": {
+    "type": "IMAGE"
+   },
+   "left_mask": {
+    "type": "MASK"
+   },
+   "right_image": {
+    "type": "IMAGE"
+   },
+   "right_mask": {
+    "type": "MASK"
+   }
+  },
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "required": {
+   "clip_vision": {
+    "type": "CLIP_VISION"
+   },
+   "front_image": {
+    "type": "IMAGE"
+   },
+   "mesh": {
+    "type": "MESH"
+   },
+   "resolution": {
+    "combo": [
+     "512",
+     "1024",
+     "1536"
+    ]
+   }
+  }
+ },
+ "Direct3DV3Decode": {
+  "optional": {},
+  "output": [
+   "MESH"
+  ],
+  "required": {
+   "samples": {
+    "type": "LATENT"
+   }
+  }
+ },
+ "Direct3DV3UpsampleStage": {
+  "optional": {},
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "required": {
+   "positive": {
+    "type": "CONDITIONING"
+   },
+   "resolution": {
+    "combo": [
+     "1024",
+     "1536"
+    ]
+   },
+   "samples": {
+    "type": "LATENT"
+   }
+  }
+ },
  "EmptyFlux2LatentImage": {
   "optional": {},
   "output": [
@@ -311,6 +450,135 @@
   "required": {
    "model_3d": {
     "type": "FILE_3D_GLB,FILE_3D_GLTF,FILE_3D_OBJ,FILE_3D_STL,FILE_3D"
+   }
+  }
+ },
+ "Hi3DConditioning": {
+  "optional": {
+   "mask": {
+    "type": "MASK"
+   }
+  },
+  "output": [
+   "HI3D_CONDITIONING",
+   "IMAGE"
+  ],
+  "required": {
+   "clip_model": {
+    "type": "CLIP_VISION"
+   },
+   "dino_model": {
+    "type": "CLIP_VISION"
+   },
+   "image": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "Hi3DRefineMesh": {
+  "optional": {
+   "transformer_1024": {
+    "type": "HI3D_TRANSFORMER"
+   }
+  },
+  "output": [
+   "MESH"
+  ],
+  "required": {
+   "coarse_mesh_axes": {
+    "combo": [
+     "Y-up (glTF, Trellis2, Pixal3D, Load 3D)",
+     "X/Z swapped (native Hunyuan3D VoxelToMesh)",
+     "Z-up (Blender, raw TRELLIS)"
+    ]
+   },
+   "conditioning": {
+    "type": "HI3D_CONDITIONING"
+   },
+   "mesh": {
+    "type": "MESH"
+   },
+   "output_frame": {
+    "combo": [
+     "match input",
+     "normalized"
+    ]
+   },
+   "remove_debris": {
+    "type": "FLOAT"
+   },
+   "resolution": {
+    "combo": [
+     "512",
+     "1024",
+     "1536"
+    ]
+   },
+   "scheduler": {
+    "combo": [
+     "heun",
+     "euler"
+    ]
+   },
+   "seed": {
+    "type": "INT"
+   },
+   "steps": {
+    "type": "INT"
+   },
+   "target_faces": {
+    "type": "INT"
+   },
+   "transformer_512": {
+    "type": "HI3D_TRANSFORMER"
+   },
+   "vae": {
+    "type": "HI3D_VAE"
+   }
+  }
+ },
+ "Hi3DTransformerLoader": {
+  "optional": {},
+  "output": [
+   "HI3D_TRANSFORMER"
+  ],
+  "required": {
+   "transformer_name": {
+    "combo": [
+     "hi3d\\transformer_1024\\model.safetensors",
+     "hi3d\\transformer_512\\model.safetensors"
+    ]
+   },
+   "weight_dtype": {
+    "combo": [
+     "default",
+     "fp16",
+     "bf16",
+     "fp32",
+     "fp8_e4m3fn",
+     "fp8_e4m3fn_fast",
+     "fp8_e5m2"
+    ]
+   }
+  }
+ },
+ "Hi3DVAELoader": {
+  "optional": {},
+  "output": [
+   "HI3D_VAE"
+  ],
+  "required": {
+   "dtype": {
+    "combo": [
+     "fp32",
+     "fp16",
+     "bf16"
+    ]
+   },
+   "vae_name": {
+    "combo": [
+     "hi3d\\model.safetensors"
+    ]
    }
   }
  },
@@ -635,6 +903,17 @@
    }
   }
  },
+ "PreviewAny": {
+  "optional": {},
+  "output": [
+   "STRING"
+  ],
+  "required": {
+   "source": {
+    "type": "*"
+   }
+  }
+ },
  "RemeshMesh": {
   "optional": {},
   "output": [
@@ -830,6 +1109,74 @@
    }
   }
  },
+ "TextGenerate": {
+  "optional": {
+   "audio": {
+    "type": "AUDIO"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "model_state": {
+    "type": "MODEL_STATE"
+   },
+   "mtp": {
+    "combo": [
+     "auto",
+     "off",
+     "2",
+     "3",
+     "4",
+     "5",
+     "tree2s1",
+     "tree2s2",
+     "tree3s1",
+     "tree4s1m8"
+    ]
+   },
+   "system_prompt": {
+    "type": "STRING"
+   },
+   "thinking": {
+    "type": "BOOLEAN"
+   },
+   "use_default_template": {
+    "type": "BOOLEAN"
+   },
+   "video": {
+    "type": "IMAGE"
+   }
+  },
+  "output": [
+   "STRING",
+   "STRING",
+   "MODEL_STATE"
+  ],
+  "required": {
+   "clip": {
+    "type": "CLIP"
+   },
+   "max_length": {
+    "type": "INT"
+   },
+   "prompt": {
+    "type": "STRING"
+   },
+   "sampling_mode": {
+    "dynamic": {
+     "off": [],
+     "on": [
+      "min_p",
+      "repetition_penalty",
+      "seed",
+      "temperature",
+      "top_k",
+      "top_p"
+     ]
+    }
+   }
+  }
+ },
  "Trellis2ShapeStage": {
   "optional": {},
   "output": [
@@ -882,6 +1229,8 @@
   "required": {
    "unet_name": {
     "combo": [
+     "direct3d_v3_1.1_1024_int8_convrot.safetensors",
+     "direct3d_v3_1.1_1536_int8_convrot.safetensors",
      "flux-2-klein-base-9b_int8_convrot.safetensors",
      "hi3d\\transformer_1024\\model.safetensors",
      "hi3d\\transformer_512\\model.safetensors",

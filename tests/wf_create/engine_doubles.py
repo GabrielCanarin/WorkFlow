@@ -15,8 +15,12 @@ def install_fake_engine(root: Path, finished: bool = True) -> None:
     paths.comfyui.mkdir(parents=True)
     (paths.comfyui / "main.py").write_bytes(b"")
     manifest = state.load_engine_manifest()
-    steps = install_steps(manifest, Profile.LIGHT, state.platform_name(), frozenset(), CORE_TIERS)
-    done = frozenset(step.id for step in steps) if finished else frozenset({"uv"})
+    every_step = {
+        step.id
+        for profile in Profile
+        for step in install_steps(manifest, profile, state.platform_name(), frozenset(), CORE_TIERS)
+    }
+    done = frozenset(every_step) if finished else frozenset({"uv"})
     paths.state_file.write_text(dump_state(InstallState(done)), encoding="utf-8")
 
 

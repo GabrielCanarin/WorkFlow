@@ -76,6 +76,7 @@ class FakeComfy:
         self.interrupts = 0
         self.interrupted: list[dict] = []
         self.deleted: list[str] = []
+        self.frees: list[tuple[int, dict]] = []
         self.history_requests = 0
         self.pongs: list[bytes] = []
         self.unmasked_client_frames = 0
@@ -213,6 +214,9 @@ class FakeComfy:
                 elif self.path == "/interrupt":
                     fake.interrupts += 1
                     fake.interrupted.append(json.loads(body or b"{}"))
+                    self._reply(200, {})
+                elif self.path == "/free":
+                    fake.frees.append((len(fake.prompts), json.loads(body)))
                     self._reply(200, {})
                 elif self.path == "/queue":
                     fake.deleted.extend(json.loads(body).get("delete", []))

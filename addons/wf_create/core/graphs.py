@@ -1,5 +1,6 @@
-# ComfyUI API graph for image to mesh (Pixal3D + TRELLIS.2 shape) and its check against the
-# engine's /object_info, so a node, input or value the engine lacks fails in tests.
+# ComfyUI API graph for image to mesh (Pixal3D + TRELLIS.2 shape), with the refiner's judge when
+# refining, and its check against the engine's /object_info, so a node, input or value the engine
+# lacks fails in tests.
 from dataclasses import dataclass
 
 from .profiles import Profile
@@ -17,6 +18,13 @@ _UPSAMPLE_STEPS = 8
 # Seeds stay below the signed 32-bit range once the structure offset is added.
 SEED_LIMIT = 2**31 - _STRUCTURE_SEED_OFFSET
 _SAMPLER = {"cfg": 7.5, "sampler_name": "euler", "denoise": 1.0}
+JUDGE_MODEL = "qwen3vl_4b_fp8_scaled.safetensors"
+JUDGE_PROMPT = (
+    "Look at the object in the image. Answer with one word: HARD if it is mostly rigid "
+    "manufactured parts with flat faces, sharp edges or mechanical detail (vehicles, tools, "
+    "furniture, lamps, weapons, armor), or ORGANIC if it is mostly smooth curved natural forms "
+    "(people, animals, creatures, cloth, plants)."
+)
 _LITERAL_TYPES: dict[str, tuple[type, ...]] = {
     "INT": (int,),
     "FLOAT": (int, float),
@@ -36,6 +44,7 @@ class MeshRequest:
     seed: int
     prefix: str
     profile: Profile
+    refine: bool = False
 
     def __post_init__(self) -> None:
         if self.final_faces <= 0:
@@ -48,6 +57,11 @@ class Graph:
     weights: dict[str, tuple[float, str]]
     mesh_node: str
     crop_node: str
+    judge_node: str | None = None
+
+
+def uses_judge(profile: Profile) -> bool:
+    return profile is not Profile.LIGHT
 
 
 class GraphBuilder:
@@ -71,7 +85,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     builder = GraphBuilder()
     # The engine names the uploaded image; the run fills it in before queueing the graph.
     image = builder.add("LoadImage", {"image": ""})
-    mask = _subject_mask(builder, image, request.remove_background)
+    mask = subject_mask(builder, image, request.remove_background)
     crop = builder.add(
         "ImageCropToMask",
         {
@@ -109,6 +123,11 @@ def image_to_mesh(request: MeshRequest) -> Graph:
         6,
         "Cleaning the mesh",
     )
+    if request.refine:
+        judge = _judge(builder, crop) if uses_judge(request.profile) else None
+        glb = save_mesh(builder, [clean, 0], request.prefix)
+        return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge)
+
     decimate = builder.add(
         "DecimateMesh",
         {
@@ -119,16 +138,39 @@ def image_to_mesh(request: MeshRequest) -> Graph:
         2,
         "Simplifying the mesh",
     )
-    glb = builder.add(
-        "SaveGLB",
-        {"mesh": [decimate, 0], "filename_prefix": f"{request.prefix}mesh"},
-        1,
-        "Saving the mesh",
-    )
+    glb = save_mesh(builder, [decimate, 0], request.prefix)
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
 
 
-def _subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> Link:
+def save_mesh(builder: GraphBuilder, mesh: Link, prefix: str, name: str = "mesh") -> str:
+    return builder.add(
+        "SaveGLB", {"mesh": mesh, "filename_prefix": f"{prefix}{name}"}, 1, "Saving the mesh"
+    )
+
+
+def _judge(builder: GraphBuilder, crop: str) -> str:
+    model = builder.add(
+        "CLIPLoader",
+        {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"},
+        2,
+        "Choosing the refiner",
+    )
+    answer = builder.add(
+        "TextGenerate",
+        {
+            "clip": [model, 0],
+            "prompt": JUDGE_PROMPT,
+            "max_length": 8,
+            "sampling_mode": "off",
+            "image": [crop, 0],
+        },
+        3,
+        "Choosing the refiner",
+    )
+    return builder.add("PreviewAny", {"source": [answer, 0]})
+
+
+def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> Link:
     if not remove_background:
         # LoadImage gives 1 - alpha, so the subject is 0 until it is inverted.
         return [builder.add("InvertMask", {"mask": [image, 1]}), 0]
@@ -168,7 +210,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     empty = builder.add("EmptyTrellis2LatentStructure", {"batch_size": 1})
     structure_sampler = builder.add(
         "KSampler",
-        _sampler(
+        sampler(
             structure_model,
             request.seed + _STRUCTURE_SEED_OFFSET,
             _STRUCTURE_STEPS,
@@ -190,7 +232,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     )
     shape_sampler = builder.add(
         "KSampler",
-        _sampler(shape_model, request.seed, _SHAPE_STEPS, "normal", _stage_outputs(shape_stage)),
+        sampler(shape_model, request.seed, _SHAPE_STEPS, "normal", stage_outputs(shape_stage)),
         12,
         "Sculpting the shape",
     )
@@ -210,7 +252,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     )
     upsample_sampler = builder.add(
         "KSampler",
-        _sampler(shape_model, request.seed, _UPSAMPLE_STEPS, "simple", _stage_outputs(upsample)),
+        sampler(shape_model, request.seed, _UPSAMPLE_STEPS, "simple", stage_outputs(upsample)),
         16 if resolution > LONG_UPSAMPLE_ABOVE else 10,
         "Refining the shape",
     )
@@ -268,11 +310,11 @@ def _guided_models(builder: GraphBuilder, unet: str) -> tuple[Link, Link]:
     return [structure_model, 0], [shape_model, 0]
 
 
-def _stage_outputs(stage: str) -> tuple[Link, Link, Link]:
+def stage_outputs(stage: str) -> tuple[Link, Link, Link]:
     return [stage, 0], [stage, 1], [stage, 2]
 
 
-def _sampler(
+def sampler(
     model: Link, seed: int, steps: int, scheduler: str, guidance: tuple[Link, Link, Link]
 ) -> dict:
     positive, negative, latent = guidance
@@ -368,7 +410,7 @@ def _check_link(
     if not 0 <= int(index) < len(outputs):
         return f"input {name!r} links to missing output {index} of node {source_id}."
     output_type = outputs[int(index)]
-    if output_type not in accepted:
+    if output_type not in accepted and "*" not in accepted:
         return f"input {name!r} expects {','.join(accepted)}, got {output_type}."
     return None
 

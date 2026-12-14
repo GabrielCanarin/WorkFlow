@@ -15,11 +15,23 @@ class Found:
 def candidates(wanted: list[RemoteFile], found: list[Found]) -> dict[str, list[Found]]:
     result: dict[str, list[Found]] = {}
     for file in wanted:
-        name = PurePosixPath(file.target).name
-        matches = [item for item in found if item.path.name == name and item.size == file.size]
+        tail = _kind_subpath(file.target)
+        matches = [
+            item
+            for item in found
+            if item.size == file.size and item.path.parts[-len(tail) :] == tail
+        ]
         if matches:
             result[file.id] = matches
     return result
+
+
+def _kind_subpath(target: str) -> tuple[str, ...]:
+    # The part of a target below its model kind folder, which is how ComfyUI names the file.
+    parts = PurePosixPath(target).parts
+    if "models" not in parts[:-2]:
+        return parts[-1:]
+    return parts[parts.index("models") + 2 :]
 
 
 def model_kind(target: str) -> str:
@@ -33,7 +45,7 @@ def extra_model_paths_yaml(reused: dict[str, PurePath], targets: dict[str, str])
         target = targets.get(file_id)
         if target is None or "models" not in PurePosixPath(target).parts[:-2]:
             continue
-        parent = path.parent.as_posix()
+        parent = path.parents[len(_kind_subpath(target)) - 1].as_posix()
         listed = folders.setdefault(model_kind(target), [])
         if parent not in listed:
             listed.append(parent)
