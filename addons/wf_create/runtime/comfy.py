@@ -1,5 +1,6 @@
 # HTTP client for the private ComfyUI: upload input images and meshes, queue a graph, read its
-# history, and interrupt or unqueue it. Every request goes through the proxy-free engine opener.
+# history, interrupt or unqueue it, and free its memory between graphs. Every request goes
+# through the proxy-free engine opener.
 import functools
 import itertools
 import json
@@ -66,6 +67,10 @@ class ComfyClient:
 
     def interrupt(self, prompt_id: str) -> None:
         self._json("/interrupt", json.dumps({"prompt_id": prompt_id}).encode(), "application/json")
+
+    def free(self) -> None:
+        body = json.dumps({"unload_models": True, "free_memory": True}).encode()
+        self._json("/free", body, "application/json")
 
     def delete_queued(self, prompt_id: str) -> None:
         self._json("/queue", json.dumps({"delete": [prompt_id]}).encode(), "application/json")

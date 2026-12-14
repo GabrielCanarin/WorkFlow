@@ -246,15 +246,47 @@ def test_mesh_card_draws_generate_without_an_engine_job(canvas_file, monkeypatch
     assert ("label", mesh.error) in layout.calls
 
 
-def test_mesh_card_draws_the_height_under_the_final_faces(canvas_file, monkeypatch):
+def draw_mesh_card(canvas_file, monkeypatch, **values) -> list[tuple[str, object]]:
     _, mesh = cards_of(ensure_canvas(canvas_file))
+    for name, value in values.items():
+        setattr(mesh, name, value)
     monkeypatch.setattr(cards.state, "job", None)
     layout = LayoutDouble()
-
     mesh.draw_buttons(bpy.context, layout)
+    return layout.calls
 
-    props = [name for kind, name in layout.calls if kind == "prop"]
-    assert props[:2] == ["final_faces", "target_height"]
+
+def test_mesh_card_refines_by_default_and_hides_the_final_faces(canvas_file, monkeypatch):
+    calls = draw_mesh_card(canvas_file, monkeypatch)
+
+    props = [name for kind, name in calls if kind == "prop"]
+    assert props[:2] == ["refine", "target_height"]
+    assert "final_faces" not in props
+
+
+def test_mesh_card_without_refine_draws_the_final_faces_over_the_height(canvas_file, monkeypatch):
+    calls = draw_mesh_card(canvas_file, monkeypatch, refine=False)
+
+    props = [name for kind, name in calls if kind == "prop"]
+    assert props[:3] == ["refine", "final_faces", "target_height"]
+
+
+@pytest.mark.parametrize(
+    ("refiner", "label"), [("hi3d", "Refined with Hi3D"), ("direct3d", "Refined with Direct3D")]
+)
+def test_mesh_card_names_the_refiner_of_its_last_mesh(canvas_file, monkeypatch, refiner, label):
+    mesh = bpy.data.objects.new("Refined", bpy.data.meshes.new("Refined"))
+    mesh["wf_refiner"] = refiner
+    calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
+
+    assert ("label", label) in calls
+
+
+def test_mesh_card_names_no_refiner_for_an_unrefined_mesh(canvas_file, monkeypatch):
+    mesh = bpy.data.objects.new("Draft", bpy.data.meshes.new("Draft"))
+    calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
+
+    assert not any(kind == "label" and "Refined" in str(text) for kind, text in calls)
 
 
 class RunningJob:

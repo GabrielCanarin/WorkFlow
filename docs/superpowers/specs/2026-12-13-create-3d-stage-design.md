@@ -195,6 +195,27 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 3. The
 
 Out of phase 3: TRELLIS.2 texture fallback, extra reference views, normal map, emission, hand painting and texture history.
 
+## Phase 4 decisions (refinement)
+
+Decided with the maintainer on 2026-12-13, in the brainstorming for phase 4. They replace the refiner and decimation rows of "Automatic choices" where the two differ.
+
+| Topic | Decision |
+|---|---|
+| Where | A **Refine** checkbox on the 3D card, on by default. There is no Refine card. With Refine off the 3D card works as in phase 2 (Pixal3D, then decimation to Final Faces) |
+| Faces | With Refine on, Final Faces is hidden: the mesh keeps the refiner's detail, capped at 1,000,000 faces for both refiners. Direct3D gives about 8.7 million faces raw, so it is always decimated to the cap; Hi3D simplifies to the cap itself (`target_faces`) |
+| Judge | Automatic and hidden. A vision-language model looks at the cleaned image and answers `HARD` (rigid manufactured parts: vehicles, tools, furniture, lamps, weapons, armor) or `ORGANIC` (people, animals, creatures, cloth, plants). HARD uses Direct3D, ORGANIC uses Hi3D. Anything else, or no answer, counts as ORGANIC. No menu to override; the card only shows which refiner ran |
+| Judge model | `qwen3vl_4b_fp8_scaled` from `Comfy-Org/Qwen3-VL` (Apache-2.0, 5.2 GB), run by ComfyUI's native `TextGenerate` with sampling off and at most 8 tokens. Measured on a real Windows PC with the 4 test images: 4 of 4 right, about 10 s each |
+| Profiles | Light: no judge, Hi3D 512. Standard: judge, Hi3D 512 or Direct3D 1024 then 1536. Strong: judge, Hi3D 1024 (fp8 transformers) or Direct3D 1024 then 1536 |
+| Run | Two engine graphs in one job. Graph 1: background removal, Pixal3D, RemeshMesh, `SaveGLB` of the clean mesh, and the judge's text (`PreviewAny`). The engine then frees its models (`POST /free` with `unload_models` and `free_memory`). Graph 2: the clean mesh uploaded to `input/3d`, `Load3DAdvanced` + `Get3DComponents`, the refiner, `DecimateMesh` to the cap for Direct3D, `SaveGLB`. Progress covers both graphs; Cancel works in either |
+| Hi3D | Custom node `ComfyUI-Hi3D` (github.com/Susanoo1337/ComfyUi-Hi3Dv1.0, pinned by commit, needs `pyfqmr`). Conditioning with DINOv2-large and CLIP ViT-L/14 through `CLIPVisionLoader`; `Hi3DRefineMesh` with 25 steps, heun, `output_frame` "match input", `remove_debris` 0.005, `target_faces` 1,000,000 |
+| Direct3D | Native ComfyUI nodes. `Direct3DV3Conditioning` with DINOv3 ViT-H, `KSampler` 8 steps, cfg 4, euler simple at 1024, `Direct3DV3UpsampleStage` to 1536 and the same sampler, `Direct3DV3Decode` |
+| Result | Only the refined mesh goes to `High Poly`; the Pixal3D mesh is discarded. If the refiner fails (out of memory, missing model, timeout), the Pixal3D mesh is imported instead and the card says why. The object carries `obj["wf_refiner"]` (`hi3d` or `direct3d`, local to `wf_create`). The 3D card shows "Refined with Hi3D" or "Refined with Direct3D" after the run |
+| Models | Core tier: Hi3D transformer 512, VAE and their configs (hi3d-official/Hi3Dv1.0, own licence, not gated), DINOv2-large (Apache-2.0), CLIP ViT-L/14 (MIT) on every profile; Direct3D 1024 and 1536 int8 and DINOv3 ViT-H (MIT) and the judge on Standard and Strong; Hi3D transformer 1024 and its config on Strong. About 19 GB on Strong |
+| Texture | The Texture card works unchanged on refined meshes. Measured: 2K, all maps, on a 1M-face mesh in 159 s with a cold engine and 49 s with a warm one |
+| Measured | On a real Windows PC (RTX 5070 12 GB, Standard profile, warm engine) the judge chose right on all 4 test images: lantern and car with Direct3D (car 346 s, about 1M faces), witch and shark with Hi3D (51 s and 61 s). Direct3D-V3 1.1 weights need ComfyUI with Comfy-Org/ComfyUI#18397, so the engine pin moved to that commit |
+
+Out of phase 4: a judge per part (parts arrive in phase 5), measuring the mesh when the judge is unsure, and a menu to override the judge.
+
 ## Delivery phases
 
 Each phase ships in its own pull requests and closes only when it meets its done criterion.

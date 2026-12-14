@@ -19,6 +19,7 @@ from ..canvas.cards import (
 from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
+from ..core.refine import REFINER_KEY
 from ..runtime.generation import MeshResult
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import MeshPlacement, place_mesh
@@ -55,7 +56,10 @@ def _import_mesh(
     if result is None:
         raise RuntimeError("The engine finished without a result.")
     objects = import_glb(context, result.glb, scene)
-    return place_mesh(objects, card, scene, pending.placement)
+    generated = place_mesh(objects, card, scene, pending.placement)
+    if result.refiner is not None:
+        generated[REFINER_KEY] = result.refiner.value
+    return generated
 
 
 def finish_generation(pending: _Pending, finished: JobState) -> None:
@@ -77,6 +81,7 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
         card.error = str(error)
         return
     card.last_mesh = generated
+    card.error = pending.run.result.warning or ""
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 
@@ -110,6 +115,7 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
                 seed=random.randrange(SEED_LIMIT),
                 prefix=state.run_folder(token),
                 profile=profile,
+                refine=card.refine,
             )
             run, note = state.start_generation(request, path, profile, token)
         except (RuntimeError, ValueError, OSError) as error:

@@ -1,13 +1,16 @@
 # Runs the mesh and texture graphs on the engine: upload, queue, follow progress over the WebSocket
-# (or history polling when it drops), honour cancel, and return the saved files.
+# (or history polling when it drops), honour cancel, and return the saved files. A refined mesh
+# runs two graphs, freeing the engine's memory between them.
 import contextlib
 import os
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core.graphs import Graph
+from ..core.refine import RefineGraph, Refiner, parse_verdict
 from ..core.texture_graph import MapKind, TextureGraph
 from .comfy import ComfyClient
 from .engine import EngineError
@@ -18,6 +21,8 @@ from .websocket import ProgressSocket
 OUT_OF_MEMORY = "Out of video memory. Close other GPU apps and try again."
 _SLICE_SECONDS = 0.25
 _SOCKET_CONNECT_SECONDS = 5.0
+# Share of the progress bar for Pixal3D and the judge when a refiner follows.
+_FIRST_GRAPH_SHARE = 0.4
 
 
 class GenerationError(RuntimeError):
@@ -32,6 +37,8 @@ class GenerationCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
 class MeshResult:
     glb: Path
     crop: Path
+    refiner: Refiner | None = None
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,7 +47,7 @@ class TextureResult:
     maps: dict[MapKind, Path]
 
 
-def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-only knobs for tests
+def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only knobs
     client: ComfyClient,
     graph: Graph,
     image: Path,
@@ -48,19 +55,88 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-
     report: Report,
     cancelled: Cancelled,
     *,
+    refine_with: Callable[[Refiner], RefineGraph] | None = None,
     timeout: float = 900.0,
     poll_seconds: float = 1.0,
 ) -> MeshResult:
+    first_report = report if refine_with is None else _scaled(report, 0.0, _FIRST_GRAPH_SHARE)
     _check_cancel(cancelled)
-    report(0.0, "Uploading the image")
-    nodes = _filled(graph.nodes, "LoadImage", "image", client.upload_image(image))
+    first_report(0.0, "Uploading the image")
+    uploaded = client.upload_image(image)
+    nodes = _filled(graph.nodes, "LoadImage", "image", uploaded)
     outputs = run_graph(
-        client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
+        client,
+        nodes,
+        graph.weights,
+        first_report,
+        cancelled,
+        timeout=timeout,
+        poll_seconds=poll_seconds,
     )
-    return MeshResult(
+    result = MeshResult(
         glb=output_file(outputs, graph.mesh_node, ("3d", "images"), "mesh", output_root),
         crop=output_file(outputs, graph.crop_node, ("images",), "crop", output_root),
     )
+    if refine_with is None:
+        return result
+
+    refiner = _verdict(outputs, graph.judge_node)
+    try:
+        client.free()
+        refined = _refine(
+            client,
+            refine_with(refiner),
+            uploaded,
+            result.glb,
+            output_root,
+            _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
+            cancelled,
+            timeout=timeout,
+            poll_seconds=poll_seconds,
+        )
+    except (GenerationError, EngineError) as error:
+        # The clean mesh is already made; a failed refiner should not cost the user the whole run.
+        return replace(
+            result,
+            warning=f"Refining with {refiner.label} failed, kept the unrefined mesh: {error}",
+        )
+    return replace(result, glb=refined, refiner=refiner)
+
+
+def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs
+    client: ComfyClient,
+    graph: RefineGraph,
+    image: str,
+    mesh: Path,
+    output_root: Path,
+    report: Report,
+    cancelled: Cancelled,
+    *,
+    timeout: float,
+    poll_seconds: float,
+) -> Path:
+    _check_cancel(cancelled)
+    report(0.0, "Uploading the mesh")
+    nodes = _filled(graph.nodes, "LoadImage", "image", image)
+    nodes = _filled(nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
+    outputs = run_graph(
+        client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
+    )
+    return output_file(outputs, graph.mesh_node, ("3d", "images"), "refined mesh", output_root)
+
+
+def _verdict(outputs: dict, judge_node: str | None) -> Refiner:
+    text = (outputs.get(judge_node) or {}).get("text") if judge_node is not None else None
+    if isinstance(text, list):
+        text = text[0] if text else None
+    return parse_verdict(text if isinstance(text, str) else None)
+
+
+def _scaled(report: Report, start: float, end: float) -> Report:
+    def scaled(fraction: float, message: str) -> None:
+        report(start + (end - start) * fraction, message)
+
+    return scaled
 
 
 def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keyword-only knobs for tests

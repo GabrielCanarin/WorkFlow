@@ -92,3 +92,22 @@ def test_extra_model_paths_yaml_ignores_files_the_manifest_no_longer_lists():
     assert "/data" in text
     assert "gone" not in text
     assert "odd" not in text
+
+
+def test_candidates_match_a_nested_target_by_its_folder_too():
+    files = [wanted("dino", "ComfyUI/models/clip_vision/dinov2-large/model.safetensors", 100)]
+    nested = found("/a/clip_vision/dinov2-large/model.safetensors", 100)
+    elsewhere = found("/b/clip_vision/clip-vit-large-patch14/model.safetensors", 100)
+
+    assert candidates(files, [nested, elsewhere]) == {"dino": [nested]}
+
+
+def test_extra_model_paths_yaml_lists_the_kind_folder_of_a_nested_target():
+    # ComfyUI names a file by its path below the listed folder, so the graph's "dinov2-large/..."
+    # only resolves when the folder above the nested subfolder is listed.
+    targets = {"dino": "ComfyUI/models/clip_vision/dinov2-large/model.safetensors"}
+    reused = {"dino": PureWindowsPath("D:\\Comfy\\clip_vision\\dinov2-large\\model.safetensors")}
+
+    text = extra_model_paths_yaml(reused, targets)
+
+    assert "    clip_vision: |\n        D:/Comfy/clip_vision\n" in text

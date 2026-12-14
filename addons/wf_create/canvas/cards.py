@@ -13,6 +13,7 @@ from bpy.props import (
 )
 
 from .. import state
+from ..core.refine import REFINER_KEY, Refiner
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh
 
@@ -160,6 +161,11 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     bl_icon = "MESH_MONKEY"
     bl_width_default = 240
 
+    refine: BoolProperty(
+        name="Refine",
+        description="Add fine detail with Hi3D or Direct3D, chosen for the object by the AI",
+        default=True,
+    )
     final_faces: IntProperty(
         name="Final faces",
         description="Face count of the generated mesh",
@@ -189,8 +195,13 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         self.outputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
-        layout.prop(self, "final_faces")
+        layout.prop(self, "refine")
+        if not self.refine:
+            layout.prop(self, "final_faces")
         layout.prop(self, "target_height")
+        refiner = self.last_mesh.get(REFINER_KEY) if self.last_mesh is not None else None
+        if refiner in Refiner:
+            layout.label(text=f"Refined with {Refiner(refiner).label}", icon="MODIFIER")
         self.draw_run(layout, GENERATE_ID)
 
 

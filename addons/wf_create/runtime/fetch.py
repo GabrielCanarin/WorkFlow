@@ -38,10 +38,13 @@ def download(
     partial = target.with_name(target.name + ".part")
     target.parent.mkdir(parents=True, exist_ok=True)
     pinned = bool(file.sha256) or file.size != 0
+    source = target.with_name(target.name + ".url")
 
     action, offset = plan_download(_size(target), _size(partial), file.size)
     if action is Action.SKIP:
-        if not pinned or sha256_file(target, cancelled) == file.sha256:
+        if pinned and sha256_file(target, cancelled) == file.sha256:
+            return target
+        if not pinned and _read_source(source) == file.url:
             return target
         action, offset = plan_download(None, _size(partial), file.size)
     if action is Action.RESTART:
@@ -55,7 +58,17 @@ def download(
     if pinned:
         _verify(file, partial, digest)
     replace_file(partial, target)
+    if not pinned:
+        # A commit-pinned archive keeps its name when the pin moves; the URL tells the copies apart.
+        source.write_text(file.url, encoding="utf-8")
     return target
+
+
+def _read_source(source: Path) -> str | None:
+    try:
+        return source.read_text(encoding="utf-8")
+    except OSError:
+        return None
 
 
 def extract(archive: Path, destination: Path) -> None:
