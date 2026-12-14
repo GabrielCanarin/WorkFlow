@@ -23,15 +23,16 @@ class _Pending:
 
 
 def fill_rows(card: WF_CreateNodeParts, names: list[str]) -> None:
-    # Rows with points or a Part card hold the user's work; the other rows give way to the list.
+    # Only untouched rows from an earlier suggestion give way; anything the user typed, marked or
+    # generated stays.
     for index in reversed(range(len(card.items))):
         item = card.items[index]
-        if not len(item.points) and not item.card:
+        if item.suggested and not len(item.points) and not item.card:
             card.items.remove(index)
     present = {item.name.strip().lower() for item in card.items}
     for name in names:
         if name.lower() not in present:
-            card.add_part(name)
+            card.add_part(name).suggested = True
     card.active_part = 0
 
 

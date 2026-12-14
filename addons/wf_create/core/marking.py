@@ -26,13 +26,13 @@ def to_pixel(view: Pair, size: tuple[int, int]) -> tuple[int, int] | None:
     if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
         return None
     width, height = size
-    return round(u * width), round((1.0 - v) * height)
+    return min(int(u * width), width - 1), min(int((1.0 - v) * height), height - 1)
 
 
-def nearest_point(points: list[Pair], target: Pair, radius: float) -> int | None:
+def nearest_point[K](points: dict[K, Pair], target: Pair, radius: float) -> K | None:
     best, best_distance = None, radius
-    for index, point in enumerate(points):
+    for key, point in points.items():
         distance = math.dist(point, target)
         if distance <= best_distance:
-            best, best_distance = index, distance
+            best, best_distance = key, distance
     return best

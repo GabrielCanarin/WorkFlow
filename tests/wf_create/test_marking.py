@@ -5,7 +5,7 @@ from wf_create.core.marking import PART_COLORS, nearest_point, part_color, to_pi
 
 @pytest.mark.parametrize(
     ("view", "pixel"),
-    [((0.0, 1.0), (0, 0)), ((1.0, 0.0), (200, 100)), ((0.5, 0.25), (100, 75))],
+    [((0.0, 1.0), (0, 0)), ((1.0, 0.0), (199, 99)), ((0.5, 0.25), (100, 75))],
 )
 def test_to_pixel_maps_editor_coordinates_to_image_pixels_from_the_top_left(view, pixel):
     assert to_pixel(view, (200, 100)) == pixel
@@ -17,11 +17,11 @@ def test_to_pixel_outside_the_image_is_none(view):
 
 
 def test_nearest_point_picks_the_closest_within_the_radius():
-    points = [(0.0, 0.0), (10.0, 0.0), (30.0, 0.0)]
+    points = {(0, 0): (0.0, 0.0), (0, 1): (10.0, 0.0), (1, 0): (13.0, 0.0)}
 
-    assert nearest_point(points, (12.0, 1.0), 5.0) == 1
+    assert nearest_point(points, (12.0, 1.0), 5.0) == (1, 0)
     assert nearest_point(points, (20.0, 0.0), 5.0) is None
-    assert nearest_point([], (0.0, 0.0), 5.0) is None
+    assert nearest_point({}, (0.0, 0.0), 5.0) is None
 
 
 def test_part_color_cycles_through_distinct_colors():

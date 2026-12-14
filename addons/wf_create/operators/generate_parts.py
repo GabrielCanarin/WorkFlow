@@ -35,6 +35,7 @@ class _Pending:
     tree: str
     node: str
     rows: tuple[int, ...]
+    names: tuple[str, ...]
     redo: int | None
     run: state.Run[list[list[Path]]]
 
@@ -81,10 +82,18 @@ def finish_parts(pending: _Pending, finished: JobState) -> None:
     if not _ended(card, pending, finished):
         return
     tree = card.id_data
-    for row, images in zip(pending.rows, pending.run.result, strict=True):
-        if row < len(card.items):
-            show_part(tree, card, row, images)
+    for row, name, images in zip(pending.rows, pending.names, pending.run.result, strict=True):
+        found = _row_named(card, row, name)
+        if found is not None:
+            show_part(tree, card, found, images)
     _undo_step("Generate Parts")
+
+
+def _row_named(card: WF_CreateNodeParts, row: int, name: str) -> int | None:
+    # Rows may move while the job runs; the part's name finds its row again.
+    if row < len(card.items) and card.items[row].name.strip() == name:
+        return row
+    return next((i for i, item in enumerate(card.items) if item.name.strip() == name), None)
 
 
 def finish_redo(pending: _Pending, finished: JobState) -> None:
@@ -144,7 +153,8 @@ class WF_CREATE_OT_generate_parts(_RunOperator, bpy.types.Operator):
 
         parts.run_token = token
         parts.error = ""
-        pending = _Pending(token, parts.id_data.name, parts.name, tuple(rows), None, run)
+        names = tuple(parts.items[row].name.strip() for row in rows)
+        pending = _Pending(token, parts.id_data.name, parts.name, tuple(rows), names, None, run)
         completion.watch(functools.partial(finish_parts, pending))
         if note is not None:
             self.report({"WARNING"}, note)
@@ -179,7 +189,8 @@ class WF_CREATE_OT_redo_part(_RunOperator, bpy.types.Operator):
         card.run_token = token
         card.error = ""
         redo = self.index if self.index >= 0 else None
-        pending = _Pending(token, card.id_data.name, card.name, (row,), redo, run)
+        name = parts.items[row].name.strip()
+        pending = _Pending(token, card.id_data.name, card.name, (row,), (name,), redo, run)
         completion.watch(functools.partial(finish_redo, pending))
         if note is not None:
             self.report({"WARNING"}, note)
