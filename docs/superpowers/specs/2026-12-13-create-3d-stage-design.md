@@ -211,7 +211,8 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 4. The
 | Direct3D | Native ComfyUI nodes. `Direct3DV3Conditioning` with DINOv3 ViT-H, `KSampler` 8 steps, cfg 4, euler simple at 1024, `Direct3DV3UpsampleStage` to 1536 and the same sampler, `Direct3DV3Decode` |
 | Result | Only the refined mesh goes to `High Poly`; the Pixal3D mesh is discarded. The object carries `obj["wf_refiner"]` (`hi3d` or `direct3d`, local to `wf_create`). The 3D card shows "Refined with Hi3D" or "Refined with Direct3D" after the run |
 | Models | Core tier: Hi3D transformer 512, VAE and their configs (hi3d-official/Hi3Dv1.0, own licence, not gated), DINOv2-large (Apache-2.0), CLIP ViT-L/14 (MIT) on every profile; Direct3D 1024 and 1536 int8 and DINOv3 ViT-H (MIT) and the judge on Standard and Strong; Hi3D transformer 1024 and its config on Strong. About 19 GB on Strong |
-| Texture | The Texture card works unchanged on refined meshes. Measured: 2K, all maps, on a 1M-face mesh in 159 s with a cold engine |
+| Texture | The Texture card works unchanged on refined meshes. Measured: 2K, all maps, on a 1M-face mesh in 159 s with a cold engine and 49 s with a warm one |
+| Measured | On a real Windows PC (RTX 5070 12 GB, Standard profile, warm engine) the judge chose right on all 4 test images: lantern and car with Direct3D (car 346 s, about 1M faces), witch and shark with Hi3D (51 s and 61 s). Direct3D-V3 1.1 weights need ComfyUI with Comfy-Org/ComfyUI#18397, so the engine pin moved to that commit |
 
 Out of phase 4: a judge per part (parts arrive in phase 5), measuring the mesh when the judge is unsure, and a menu to override the judge.
 
