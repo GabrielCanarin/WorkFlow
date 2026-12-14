@@ -216,6 +216,25 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 4. The
 
 Out of phase 4: a judge per part (parts arrive in phase 5), measuring the mesh when the judge is unsure, and a menu to override the judge.
 
+## Phase 5a decisions (parts)
+
+Decided with the maintainer on 2026-12-14, in the brainstorming for phase 5. Phase 5 ships in three pull requests: 5a Parts, 5b Variations and choice on the whole image, 5c Qwen views. These rows replace the parts rows above where the two differ. The flow follows the canvas of the maintainer's earlier add-on (Image, Parts, one Part card per part, wired by hand to 3D), with a cleaner look, code and speed.
+
+| Topic | Decision |
+|---|---|
+| Parts card | Takes an Image card. A list of rows, one part name per row, each with an on/off box, its point colour, a generate-only-this-part button and a remove button; **Add Part** adds an empty row. **Suggest Parts** asks the AI for the list and fills the rows, which the user then edits or removes. **Variations** (1 to 8, default 2). **Generate N Parts** makes every ticked row |
+| Marking | Optional. **Mark on Image** opens one copy of the image in an Image Editor window. The user picks a row on the card (or presses 1 to 9 in the window) and clicks points on the image: left click adds a point to that part, right click removes the nearest one, Esc or Enter closes. Every part has its own colour and all parts are marked on the same image. The source file is never changed |
+| Finding a part | A row with points is found by its points (SAM3 point prompts, no refinement passes, which left specks in the tests); a row without points by its name (SAM3 text prompt, 2 refinement passes). Names are read by the AI in English |
+| Completing a part | Faithful mode: the part is cut out on white (`ImageCropToMask`, 1024, 15 % margin) and FLUX.2 Klein 9B base + distill LoRA, 4 steps, redraws it whole on white from that crop (`ReferenceLatent`), keeping what is visible and filling what was hidden. The variations are one latent batch, so N variations cost one model load |
+| Part cards | Generate creates one Part card per part, wired from the Parts card's Parts output, stacked to its right; generating again refreshes the same cards. A Part card shows its variations in a grid with **Choose** and **Redo** (redraws that one variation) and **Redo All**. Its Image output is the chosen variation, wired by hand to a 3D card (or Views in 5c) |
+| 3D from a part | The 3D card accepts an Image or a Part card. A part image is on white, so its background is always removed; the mesh's `wf_source_image` is the chosen part image, so the Texture card paints with it |
+| Suggest | Qwen3-VL 4B (the phase 4 judge) through `TextGenerate`, sampling off, 96 tokens, asked for at most 8 short English names, one per line, no body parts. Measured: witch "Hat, Cloak, Corset, Tights, Boots, Staff ...", car "Wheels, Mirrors, Grill, Headlights ...", 1 to 4 s |
+| Runs | One engine job at a time, as before. Generate makes all ticked parts in one graph (one image upload, SAM3 and Klein loaded once). Files stay in the engine output folder (`wf_create/<run>/`) |
+| Models | Core tier, every profile: SAM 3.1 (`Comfy-Org/sam3.1`, SAM License, not gated, 1.7 GB, in `checkpoints/`) and the Klein 9B text encoder `qwen_3_8b_fp8mixed` (`Comfy-Org/Flux-2-Klein-9B`, 8.7 GB). Klein 9B, its distill LoRA and the Flux.2 VAE are already in the core set (UltraTex). The judge model moves to every profile, because Suggest needs it on Light too |
+| Measured | Real Windows PC, RTX 5070 12 GB, test ComfyUI: dress, hat, wheel and lantern glass with 2 variations each, 23 s cold and about 15 s warm per part; the wheel came out whole and front-facing, the dress whole without the body |
+
+Out of phase 5a: the Variations card for the whole image (5b), the Views card (5c), a part type menu, an automatic judge that redoes weak parts, and putting parts back on the whole model.
+
 ## Delivery phases
 
 Each phase ships in its own pull requests and closes only when it meets its done criterion.

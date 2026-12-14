@@ -24,6 +24,7 @@ from .core.install_plan import (
 )
 from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
 from .core.model_match import extra_model_paths_yaml
+from .core.parts_graph import PartsRequest, parts_graph, suggest_graph
 from .core.profiles import Profile
 from .core.refine import refine_graph
 from .core.texture_graph import TextureRequest, texture_graph
@@ -42,6 +43,8 @@ from .runtime.generation import (
     MeshResult,
     TextureResult,
     run_mesh,
+    run_parts,
+    run_suggest,
     run_texture,
 )
 from .runtime.install_state import read_state
@@ -321,6 +324,32 @@ def start_texture(
         image,
         lambda client, root, report, cancelled: run_texture(
             client, graph, mesh, image, root, report, cancelled
+        ),
+    )
+
+
+def start_parts(
+    request: PartsRequest, image: Path, profile: Profile, token: str
+) -> tuple[Run[list[list[Path]]], str | None]:
+    graph = parts_graph(request)
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_parts(
+            client, graph, image, root, report, cancelled
+        ),
+    )
+
+
+def start_suggest(image: Path, profile: Profile, token: str) -> tuple[Run[list[str]], str | None]:
+    graph = suggest_graph()
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_suggest(
+            client, graph, image, report, cancelled
         ),
     )
 

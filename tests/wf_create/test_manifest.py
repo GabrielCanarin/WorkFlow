@@ -297,7 +297,7 @@ REFINE_PROFILES = {
     "direct3d_1024": frozenset({Profile.STANDARD, Profile.STRONG}),
     "direct3d_1536": frozenset({Profile.STANDARD, Profile.STRONG}),
     "dinov3_vit_h": frozenset({Profile.STANDARD, Profile.STRONG}),
-    "judge_qwen3vl_4b": frozenset({Profile.STANDARD, Profile.STRONG}),
+    "judge_qwen3vl_4b": frozenset(Profile),
 }
 
 
@@ -311,6 +311,23 @@ def test_shipped_engine_manifest_pins_the_refinement_models_per_profile():
     assert all("/resolve/" in model.url for model in refine.values())
     assert all(len(revision) == 40 for revision in revisions)
     assert all(model.tier is Tier.CORE for model in refine.values())
+
+
+PARTS_MODELS = {
+    "sam3": "ComfyUI/models/checkpoints/sam3.1_multiplex_fp16.safetensors",
+    "klein9b_text_encoder": "ComfyUI/models/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+}
+
+
+def test_shipped_engine_manifest_pins_the_parts_models_on_every_profile():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+
+    parts = {model.id: model for model in manifest.models if model.id in PARTS_MODELS}
+
+    assert {model_id: model.target for model_id, model in parts.items()} == PARTS_MODELS
+    assert all(model.profiles == frozenset(Profile) for model in parts.values())
+    assert all(model.tier is Tier.CORE for model in parts.values())
+    assert all(len(model.url.split("/")[6]) == 40 for model in parts.values())
 
 
 def test_shipped_engine_manifest_installs_hi3d_with_its_requirements():
