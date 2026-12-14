@@ -1,6 +1,6 @@
 # Create 3D phase 4: automatic refinement implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** With Refine on (default), the 3D card makes the Pixal3D mesh, lets a judge pick Hi3D (organic) or Direct3D (hard), refines the mesh with it up to 1,000,000 faces and puts only the refined mesh in `High Poly`.
 
@@ -31,44 +31,44 @@
 
 **Files:** `addons/wf_create/engine.toml`, `tests/wf_create/test_manifest.py`.
 
-- [ ] Add the `ComfyUI-Hi3D` node (codeload zip of github.com/Susanoo1337/ComfyUi-Hi3Dv1.0 at `dc7addcca2c15f7a792a5b4073d48176a558810d`, `requirements = true`, licence "Hi3D Open License 1.0").
-- [ ] Add the models, tier `CORE`, pinned by revision, with size and SHA-256 (values in the spec's research notes): Hi3D transformer 512 + config, VAE + config, DINOv2-large, CLIP ViT-L/14 on every profile; Direct3D 1024 and 1536 int8, DINOv3 ViT-H and the judge on Standard and Strong; Hi3D transformer 1024 + config on Strong. Targets follow the Hi3D README folders (`diffusion_models/hi3d/transformer_512/model.safetensors` ...).
-- [ ] Test: counts per profile and that every new file is pinned by revision. Commit `feat(wf_create): pin the refinement models`.
+- [x] Add the `ComfyUI-Hi3D` node (codeload zip of github.com/Susanoo1337/ComfyUi-Hi3Dv1.0 at `dc7addcca2c15f7a792a5b4073d48176a558810d`, `requirements = true`, licence "Hi3D Open License 1.0").
+- [x] Add the models, tier `CORE`, pinned by revision, with size and SHA-256 (values in the spec's research notes): Hi3D transformer 512 + config, VAE + config, DINOv2-large, CLIP ViT-L/14 on every profile; Direct3D 1024 and 1536 int8, DINOv3 ViT-H and the judge on Standard and Strong; Hi3D transformer 1024 + config on Strong. Targets follow the Hi3D README folders (`diffusion_models/hi3d/transformer_512/model.safetensors` ...).
+- [x] Test: counts per profile and that every new file is pinned by revision. Commit `feat(wf_create): pin the refinement models`.
 
 ### Task 2: Engine node schemas
 
 **Files:** `tests/wf_create/data/object_info.json`.
 
-- [ ] Capture `TextGenerate`, `PreviewAny`, `Direct3DV3Conditioning`, `Direct3DV3UpsampleStage`, `Direct3DV3Decode`, `Hi3DConditioning`, `Hi3DTransformerLoader`, `Hi3DVAELoader`, `Hi3DRefineMesh` from an engine with the node installed; fill model combos with the manifest names. Commit with Task 3.
+- [x] Capture `TextGenerate`, `PreviewAny`, `Direct3DV3Conditioning`, `Direct3DV3UpsampleStage`, `Direct3DV3Decode`, `Hi3DConditioning`, `Hi3DTransformerLoader`, `Hi3DVAELoader`, `Hi3DRefineMesh` from an engine with the node installed; fill model combos with the manifest names. Commit with Task 3.
 
 ### Task 3: Judge and refine graphs
 
 **Files:** `addons/wf_create/core/refine.py` (new), `addons/wf_create/core/graphs.py`, tests `test_refine_graph.py`, `test_graphs.py`.
 
-- [ ] `Refiner` StrEnum (`HI3D`, `DIRECT3D`), `parse_verdict(text) -> Refiner`, `uses_judge(profile)`.
-- [ ] `MeshRequest.refine: bool`. With refine, `image_to_mesh` skips `DecimateMesh`, saves the clean mesh and, when the profile uses the judge, adds `CLIPLoader` + `TextGenerate` on the cleaned image and a `PreviewAny`; `Graph.judge_node` names it.
-- [ ] `refine_graph(request, refiner) -> Graph` for graph 2 per the spec, with `DecimateMesh` to the cap after Direct3D.
-- [ ] Tests: Light has no judge; refine off equals phase 2; every graph passes `check_graph`. Commit `feat(wf_create): build the judge and refine graphs`.
+- [x] `Refiner` StrEnum (`HI3D`, `DIRECT3D`), `parse_verdict(text) -> Refiner`, `uses_judge(profile)`.
+- [x] `MeshRequest.refine: bool`. With refine, `image_to_mesh` skips `DecimateMesh`, saves the clean mesh and, when the profile uses the judge, adds `CLIPLoader` + `TextGenerate` on the cleaned image and a `PreviewAny`; `Graph.judge_node` names it.
+- [x] `refine_graph(request, refiner) -> Graph` for graph 2 per the spec, with `DecimateMesh` to the cap after Direct3D.
+- [x] Tests: Light has no judge; refine off equals phase 2; every graph passes `check_graph`. Commit `feat(wf_create): build the judge and refine graphs`.
 
 ### Task 4: Two-graph run
 
 **Files:** `addons/wf_create/runtime/comfy.py`, `addons/wf_create/runtime/generation.py`, `addons/wf_create/state.py`, tests `test_comfy.py`, `test_generation.py`.
 
-- [ ] `ComfyClient.free()` posts `/free` with `unload_models` and `free_memory`.
-- [ ] `run_mesh` with refine: graph 1 (progress 0 to 0.4), read the judge text, `free()`, upload the clean mesh, graph 2 (0.4 to 1); `MeshResult.refiner`.
-- [ ] Tests with the fake engine: both graphs queued in order, free called between, cancel between graphs imports nothing. Commit `feat(wf_create): run the judge and the refiner`.
+- [x] `ComfyClient.free()` posts `/free` with `unload_models` and `free_memory`.
+- [x] `run_mesh` with refine: graph 1 (progress 0 to 0.4), read the judge text, `free()`, upload the clean mesh, graph 2 (0.4 to 1); `MeshResult.refiner`.
+- [x] Tests with the fake engine: both graphs queued in order, free called between, cancel between graphs imports nothing. Commit `feat(wf_create): run the judge and the refiner`.
 
 ### Task 5: Refine on the 3D card
 
 **Files:** `addons/wf_create/canvas/cards.py`, `addons/wf_create/operators/generate.py`, tests `test_canvas.py`, `test_generate.py`.
 
-- [ ] `refine` BoolProperty (default on), `last_refiner` StringProperty; Final Faces drawn only with Refine off; label "Refined with Hi3D/Direct3D".
-- [ ] The operator passes `refine`, sets `obj["wf_refiner"]` and `card.last_refiner`. Commit `feat(wf_create): refine from the 3D card`.
+- [x] `refine` BoolProperty (default on), `last_refiner` StringProperty; Final Faces drawn only with Refine off; label "Refined with Hi3D/Direct3D".
+- [x] The operator passes `refine`, sets `obj["wf_refiner"]` and `card.last_refiner`. Commit `feat(wf_create): refine from the 3D card`.
 
 ### Task 6: Docs
 
-- [ ] `docs/pipeline.md`, `docs/guides/getting-started.md`. Commit `docs(wf_create): describe refinement`.
+- [x] `docs/pipeline.md`, `docs/guides/getting-started.md`. Commit `docs(wf_create): describe refinement`.
 
 ### Task 7: Real PC
 
-- [ ] Install, let the new models download or be reused, generate the 4 test images with Refine on, check the judge's choice, faces, time and that nothing freezes on 12 GB; texture one refined mesh. Report the numbers in the PR.
+- [x] Install, let the new models download or be reused, generate the 4 test images with Refine on, check the judge's choice, faces, time and that nothing freezes on 12 GB; texture one refined mesh. Report the numbers in the PR.
