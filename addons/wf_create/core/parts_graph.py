@@ -94,18 +94,21 @@ def part_prompt(name: str, known: tuple[str, ...] = ()) -> str:
     name = name.strip()
     others = [o.strip() for o in known if o.strip() and o.strip().lower() != name.lower()]
     role = part_role(name)
+    removed = "".join(f"the {other}, " for other in others)
     if role is Role.BODY:
+        worn = "".join(f"the {other}, " for other in others if part_role(other) is Role.ITEM)
         return (
-            "Show the same character with all clothing, hair, hat, shoes and accessories removed: "
-            "only the bare base body wearing plain tight light gray underwear, bald head, "
-            "barefoot, in exactly the same pose." + _KEEP
+            f"Show the same character with {worn}all clothing, hair, hat, shoes, accessories "
+            "and anything held in the hands removed: only the bare base body wearing a plain "
+            "tight light gray sports top and shorts, bald head with the same face, eyes and "
+            "expression, barefoot, empty open hands. Arms, hands, legs and feet stay exactly "
+            "where they are in the reference image." + _KEEP
         )
     if role is Role.HEAD:
         return (
             "Show only the character's head and neck, completely bald with no hair, no hat and "
             "no accessories, same face and expression. Remove the body and everything else." + _KEEP
         )
-    removed = "".join(f"the {other}, " for other in others)
     return (
         f"Show only the {name} and nothing else, as if worn or held by an invisible body. "
         f"Remove {removed}any person, body, skin, face and every other object. Fill in every "

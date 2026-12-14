@@ -106,11 +106,13 @@ def test_part_role_reads_the_name(name, role):
 
 
 def test_body_prompt_takes_off_everything_and_keeps_the_pose():
-    prompt = part_prompt("Body", ("Hair", "Dress"))
+    prompt = part_prompt("Body", ("Head", "Hair", "Staff"))
 
-    assert "clothing, hair" in prompt
+    assert "with the Hair, the Staff, all clothing" in prompt
+    assert "anything held in the hands" in prompt
     assert "bald" in prompt
-    assert "same pose" in prompt
+    assert "same face" in prompt
+    assert "Arms, hands, legs and feet stay" in prompt
 
 
 def test_head_prompt_asks_for_a_bald_head():
