@@ -292,7 +292,9 @@ def start_generation(
     request: MeshRequest, image: Path, profile: Profile, token: str
 ) -> tuple[Run[MeshResult], str | None]:
     graph = image_to_mesh(request)
-    refine_with = functools.partial(refine_graph, request) if request.refine else None
+    refine_with = (
+        functools.partial(refine_graph, request, separator=os.sep) if request.refine else None
+    )
     return _start_run(
         token,
         profile,

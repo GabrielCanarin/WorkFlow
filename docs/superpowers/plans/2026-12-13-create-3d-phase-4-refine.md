@@ -47,7 +47,7 @@
 
 - [x] `Refiner` StrEnum (`HI3D`, `DIRECT3D`), `parse_verdict(text) -> Refiner`, `uses_judge(profile)`.
 - [x] `MeshRequest.refine: bool`. With refine, `image_to_mesh` skips `DecimateMesh`, saves the clean mesh and, when the profile uses the judge, adds `CLIPLoader` + `TextGenerate` on the cleaned image and a `PreviewAny`; `Graph.judge_node` names it.
-- [x] `refine_graph(request, refiner) -> Graph` for graph 2 per the spec, with `DecimateMesh` to the cap after Direct3D.
+- [x] `refine_graph(request, refiner, separator) -> RefineGraph` for graph 2 per the spec (model subfolders named with the engine's path separator), with `DecimateMesh` to the cap after Direct3D.
 - [x] Tests: Light has no judge; refine off equals phase 2; every graph passes `check_graph`. Commit `feat(wf_create): build the judge and refine graphs`.
 
 ### Task 4: Two-graph run
@@ -62,8 +62,8 @@
 
 **Files:** `addons/wf_create/canvas/cards.py`, `addons/wf_create/operators/generate.py`, tests `test_canvas.py`, `test_generate.py`.
 
-- [x] `refine` BoolProperty (default on), `last_refiner` StringProperty; Final Faces drawn only with Refine off; label "Refined with Hi3D/Direct3D".
-- [x] The operator passes `refine`, sets `obj["wf_refiner"]` and `card.last_refiner`. Commit `feat(wf_create): refine from the 3D card`.
+- [x] `refine` BoolProperty (default on); Final Faces drawn only with Refine off; label "Refined with Hi3D/Direct3D", read from `wf_refiner` on the card's newest mesh.
+- [x] The operator passes `refine` and sets `obj["wf_refiner"]`. When the refiner fails, the unrefined mesh is kept and the card says why. Commit `feat(wf_create): refine from the 3D card`.
 
 ### Task 6: Docs
 

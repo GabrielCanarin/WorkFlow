@@ -1,5 +1,6 @@
 # The refiner step after Pixal3D: the judge's verdict and the ComfyUI graph that refines the clean
 # mesh with Hi3D (organic shapes) or Direct3D (hard shapes), capped at a million faces.
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -20,7 +21,6 @@ REFINER_KEY = "wf_refiner"
 _HI3D_STEPS = 25
 _DIRECT3D_STEPS = 8
 _HI3D_AXES = "Y-up (glTF, Trellis2, Pixal3D, Load 3D)"
-_HI3D_TRANSFORMER = "hi3d\\transformer_{}\\model.safetensors"
 _DIRECT3D_MODEL = "direct3d_v3_1.1_{}_int8_convrot.safetensors"
 
 
@@ -44,12 +44,15 @@ class RefineGraph:
 
 
 def parse_verdict(text: str | None) -> Refiner:
-    # No judge (the Light profile) or no answer counts as organic, like any other answer.
-    words = (text or "").strip().upper().split()
-    return Refiner.DIRECT3D if words and words[0].strip(".,!:") == "HARD" else Refiner.HI3D
+    # The first of the two answer words decides, whatever wraps it; no judge (the Light profile)
+    # or no answer word counts as organic.
+    words = re.findall(r"[A-Z]+", (text or "").upper())
+    verdict = next((word for word in words if word in {"HARD", "ORGANIC"}), None)
+    return Refiner.DIRECT3D if verdict == "HARD" else Refiner.HI3D
 
 
-def refine_graph(request: MeshRequest, refiner: Refiner) -> RefineGraph:
+def refine_graph(request: MeshRequest, refiner: Refiner, separator: str) -> RefineGraph:
+    # ComfyUI names a model in a subfolder with the engine's path separator.
     builder = GraphBuilder()
     # The run fills in the uploaded image and clean mesh before queueing the graph.
     image = builder.add("LoadImage", {"image": ""})
@@ -59,19 +62,29 @@ def refine_graph(request: MeshRequest, refiner: Refiner) -> RefineGraph:
     )
     mesh = builder.add("Get3DComponents", {"model_3d": [loaded, 0]})
     if refiner is Refiner.HI3D:
-        refined = _hi3d(builder, [image, 0], mask, [mesh, 0], request)
+        refined = _hi3d(builder, [image, 0], mask, [mesh, 0], request, separator)
     else:
         refined = _direct3d(builder, [image, 0], mask, [mesh, 0], request.seed)
     glb = save_mesh(builder, refined, request.prefix, "refined")
     return RefineGraph(builder.nodes, builder.normalized_weights(), glb)
 
 
-def _hi3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, request: MeshRequest) -> Link:
+def _hi3d(  # noqa: PLR0913, PLR0917 - the refiner's inputs plus the engine's separator
+    builder: GraphBuilder,
+    image: Link,
+    mask: Link,
+    mesh: Link,
+    request: MeshRequest,
+    separator: str,
+) -> Link:
     strong = request.profile is Profile.STRONG
     dtype = "fp8_e4m3fn" if strong else "default"
-    dino = _vision(builder, "dinov2-large\\model.safetensors")
-    clip = _vision(builder, "clip-vit-large-patch14\\model.safetensors")
-    vae = builder.add("Hi3DVAELoader", {"vae_name": "hi3d\\model.safetensors", "dtype": "fp32"})
+    dino = _vision(builder, separator.join(("dinov2-large", "model.safetensors")))
+    clip = _vision(builder, separator.join(("clip-vit-large-patch14", "model.safetensors")))
+    vae = builder.add(
+        "Hi3DVAELoader",
+        {"vae_name": separator.join(("hi3d", "model.safetensors")), "dtype": "fp32"},
+    )
     conditioning = builder.add(
         "Hi3DConditioning",
         {"dino_model": [dino, 0], "clip_model": [clip, 0], "image": image, "mask": mask},
@@ -79,7 +92,7 @@ def _hi3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, request: M
         "Reading the image",
     )
     inputs: dict = {
-        "transformer_512": [_hi3d_transformer(builder, 512, dtype), 0],
+        "transformer_512": [_hi3d_transformer(builder, 512, dtype, separator), 0],
         "vae": [vae, 0],
         "conditioning": [conditioning, 0],
         "mesh": mesh,
@@ -93,7 +106,7 @@ def _hi3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, request: M
         "scheduler": "heun",
     }
     if strong:
-        inputs["transformer_1024"] = [_hi3d_transformer(builder, 1024, dtype), 0]
+        inputs["transformer_1024"] = [_hi3d_transformer(builder, 1024, dtype, separator), 0]
     refined = builder.add("Hi3DRefineMesh", inputs, 40 if strong else 20, "Refining the detail")
     return [refined, 0]
 
@@ -102,10 +115,11 @@ def _vision(builder: GraphBuilder, name: str) -> str:
     return builder.add("CLIPVisionLoader", {"clip_name": name}, 1, "Loading the AI")
 
 
-def _hi3d_transformer(builder: GraphBuilder, resolution: int, dtype: str) -> str:
+def _hi3d_transformer(builder: GraphBuilder, resolution: int, dtype: str, separator: str) -> str:
+    name = separator.join(("hi3d", f"transformer_{resolution}", "model.safetensors"))
     return builder.add(
         "Hi3DTransformerLoader",
-        {"transformer_name": _HI3D_TRANSFORMER.format(resolution), "weight_dtype": dtype},
+        {"transformer_name": name, "weight_dtype": dtype},
         2,
         "Loading the AI",
     )
