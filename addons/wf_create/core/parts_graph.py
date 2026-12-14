@@ -155,7 +155,13 @@ def parse_parts(text: str | None) -> list[str]:
         name = _LIST_MARK.sub("", line).strip().strip(".,;:").strip()
         if not name or len(name) >= _MAX_NAME_LENGTH or name.lower() in seen:
             continue
-        if kind == "PERSON" and part_role(name) is not Role.ITEM:
+        name = name[0].upper() + name[1:]
+        if part_role(name) is not Role.ITEM:
+            if kind == "PERSON":
+                continue
+            # An object's "body" is its shell, not a bare character body.
+            name = f"Main {name.lower()}"
+        if name.lower() in seen:
             continue
         seen.add(name.lower())
         names.append(name)

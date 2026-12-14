@@ -167,7 +167,14 @@ def test_parse_parts_puts_body_head_and_hair_first_for_a_person():
 
 
 def test_parse_parts_of_an_object_drops_the_kind_line_only():
-    assert parse_parts("Object.\nWheels\nGlass") == ["Wheels", "Glass"]
+    assert parse_parts("Object.\nwheels\nGlass") == ["Wheels", "Glass"]
+
+
+def test_parse_parts_never_gives_an_object_a_character_body():
+    names = parse_parts("OBJECT\nbody\nhandle\nHead")
+
+    assert names == ["Main body", "Handle", "Main head"]
+    assert all(part_role(name) is Role.ITEM for name in names)
 
 
 def test_parse_parts_keeps_short_unique_names_in_order():
