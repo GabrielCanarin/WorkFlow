@@ -115,9 +115,9 @@ def test_run_parts_redraws_only_the_failed_images_once(fake_comfy, files):
         for n in second.values()
         if n["class_type"] == "EmptySD3LatentImage"
     ]
-    assert latents == [1, 1]
+    assert latents == [1, 1, 1, 1]
     seeds = [n["inputs"]["seed"] for n in second.values() if n["class_type"] == "KSampler"]
-    assert seeds == [1005, 1006]
+    assert seeds == [1005, 1005, 1006, 1006]
     assert reports == sorted(reports)
     assert len(fake_comfy.uploads) == 1
 

@@ -96,6 +96,23 @@ def uses_base_body(name: str, subject: Subject) -> bool:
     return subject.kind is Kind.PERSON and part_role(name) is Role.BODY
 
 
+def needs_cleanup(name: str, subject: Subject) -> bool:
+    return subject.kind is not Kind.OBJECT and part_role(name) is Role.ITEM
+
+
+def cleanup_prompt(name: str, subject: Subject) -> str:
+    # Worn items drawn in the pose kept hands in open sleeves and skin in cutouts in about half of
+    # the variations; a second edit of the drawn item removes them and keeps the rest (real PC).
+    part = plain_name(name)
+    return (
+        f"Image 1 shows {_a(part)} on an invisible {subject.name}. Erase every visible bit of "
+        "skin and body: the hands at the ends of the sleeves, and any skin, arms, legs or feet at "
+        "the neckline, shoulders, cutouts or openings. Each opening ends empty and dark, and "
+        f"where skin was, show the inside lining of the {part}. Change nothing else: the same "
+        "pose, sleeves, shape, design, colors and details." + _view(subject)
+    )
+
+
 def part_prompt(name: str, subject: Subject, known: tuple[str, ...] = ()) -> str:
     part = plain_name(name)
     others = _others(part, subject, known)

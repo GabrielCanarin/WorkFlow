@@ -159,10 +159,12 @@ def test_generate_parts_describes_the_subject_suggest_parts_found(canvas, engine
     finish_job()
 
     prompt = fake_comfy.prompts[0]["prompt"]
-    (text,) = [
-        node for node in prompt.values() if node["class_type"] == "TextEncodeQwenImageEditPlus"
+    texts = [
+        node["inputs"]["prompt"]
+        for node in prompt.values()
+        if node["class_type"] == "TextEncodeQwenImageEditPlus"
     ]
-    assert text["inputs"]["prompt"].startswith("Image 1 shows a wolf. Draw only its Saddle")
+    assert texts[0].startswith("Image 1 shows a wolf. Draw only its Saddle")
 
 
 def test_generate_parts_again_refreshes_the_same_card(canvas, engine, fake_comfy):
