@@ -39,10 +39,90 @@ SUGGEST_PROMPT = (
     "First line: what the main subject is in 2 to 4 English words, then ' | ', then PERSON if it "
     "is a human or humanoid character, CREATURE if it is an animal or another creature, otherwise "
     "OBJECT. Then list the separate parts of the main subject that a 3D artist would model as "
-    "their own pieces: for a person or creature everything it wears, carries or holds; for an "
-    "object its pieces (for example shell, wheels, windows, handles). Do not list body parts. "
-    f"Answer with one short English name per line, at most {MAX_SUGGESTED} lines, no colors, no "
-    "numbering, no extra words."
+    "their own pieces: for a person or creature only what could be taken off it (what it wears, "
+    "carries or holds, and its hair); for an object its solid pieces (for example shell, wheels, "
+    "windows, handles). Never list anatomy (arms, legs, wings, tail, beak, eyes, ears, horns) or "
+    "surface details (runes, engravings, patterns, logos). If nothing can be taken off, write "
+    f"nothing after the first line. Answer with one short English name per line, at most "
+    f"{MAX_SUGGESTED} lines, no colors, no numbering, no extra words."
+)
+# The model lists anatomy and surface details even when told not to (real PC tests), so the code
+# drops a name whose last word is one of them.
+_ANATOMY = frozenset(
+    [
+        "arm",
+        "arms",
+        "leg",
+        "legs",
+        "foot",
+        "feet",
+        "hand",
+        "hands",
+        "finger",
+        "fingers",
+        "toe",
+        "toes",
+        "wing",
+        "wings",
+        "tail",
+        "tails",
+        "beak",
+        "eye",
+        "eyes",
+        "ear",
+        "ears",
+        "horn",
+        "horns",
+        "claw",
+        "claws",
+        "paw",
+        "paws",
+        "fur",
+        "tooth",
+        "teeth",
+        "tentacle",
+        "tentacles",
+        "antenna",
+        "antennae",
+        "antennas",
+        "nose",
+        "mouth",
+        "whisker",
+        "whiskers",
+        "fin",
+        "fins",
+        "scale",
+        "scales",
+        "feather",
+        "feathers",
+        "neck",
+        "torso",
+        "belly",
+        "skin",
+        "abdomen",
+        "thorax",
+    ]
+)
+_DETAILS = frozenset(
+    [
+        "rune",
+        "runes",
+        "engraving",
+        "engravings",
+        "carving",
+        "carvings",
+        "pattern",
+        "patterns",
+        "logo",
+        "logos",
+        "decal",
+        "decals",
+        "stitching",
+        "marking",
+        "markings",
+        "texture",
+        "textures",
+    ]
 )
 # The model skips the body even when asked (real PC tests), so the code adds what a kind needs.
 _ADDED = {
@@ -243,14 +323,31 @@ def parse_suggestion(text: str | None) -> Suggestion:
         if not name or len(name) >= _MAX_NAME_LENGTH or name.lower() in seen:
             continue
         name = name[0].upper() + name[1:]
-        role = part_role(name)
-        if role is not Role.ITEM and (
-            subject is None or subject.kind is not Kind.OBJECT or role is Role.BODY
-        ):
+        if not _kept(name, subject):
             continue
         seen.add(name.lower())
         names.append(name)
+    # A creature or object with nothing to take off goes to 3D whole: redrawing its "body" alone
+    # only changed it (an owl came back as another owl in real PC tests).
+    if (
+        subject is not None
+        and subject.kind is not Kind.PERSON
+        and names == list(_ADDED[subject.kind])
+    ):
+        names = []
     return Suggestion(subject, tuple(names[:MAX_SUGGESTED]))
+
+
+def _kept(name: str, subject: Subject | None) -> bool:
+    role = part_role(name)
+    last = name.lower().split()[-1]
+    if subject is None:
+        return role is Role.ITEM
+    if subject.kind is Kind.OBJECT:
+        return role is not Role.BODY and last not in _DETAILS
+    if role is Role.HAIR:
+        return True
+    return role is Role.ITEM and last not in _ANATOMY and last not in _DETAILS
 
 
 def _subject(line: str) -> Subject | None:

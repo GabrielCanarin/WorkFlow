@@ -188,3 +188,26 @@ def test_characters_face_front_and_objects_keep_their_view():
     assert "same front view" in part_prompt("Body", WITCH, ("Body", "Hat"))
     assert "same front view" in part_prompt("Hat", WOLF, ("Body", "Hat"))
     assert "same view and camera angle" in part_prompt("Wheel", CAR, ("Main body", "Wheel"))
+
+
+def test_a_suggestion_drops_anatomy_and_surface_details():
+    owl = parse_suggestion("owl | CREATURE\nWings\nFeet\nBeak\nTail\nSaddle\nArm ribbon")
+    axe = parse_suggestion("axe | OBJECT\nBlade\nCarved runes\nHandle\nMetal bands")
+
+    assert owl.names == ("Body", "Saddle", "Arm ribbon")
+    assert axe.names == ("Main body", "Blade", "Handle", "Metal bands")
+
+
+def test_a_creature_keeps_its_hair_when_suggested():
+    demon = parse_suggestion("demon | CREATURE\nMask\nLong hair\nHorns")
+
+    assert demon.names == ("Body", "Mask", "Long hair")
+
+
+@pytest.mark.parametrize("text", ["owl | CREATURE\nWings\nBeak", "vase | OBJECT", "cat | CREATURE"])
+def test_a_creature_or_object_with_nothing_to_take_off_gets_no_rows(text):
+    assert parse_suggestion(text).names == ()
+
+
+def test_a_person_with_nothing_to_take_off_still_gets_body_head_and_hair():
+    assert parse_suggestion("mannequin | PERSON").names == ("Body", "Head", "Hair")
