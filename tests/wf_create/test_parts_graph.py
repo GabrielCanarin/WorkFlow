@@ -156,8 +156,18 @@ def test_suggest_graph_asks_the_vision_model_without_sampling():
     assert graph.nodes[graph.text_node]["class_type"] == "PreviewAny"
 
 
-def test_suggest_prompt_asks_for_body_head_and_hair_first_on_characters():
-    assert "start with Body, then Head, then Hair" in SUGGEST_PROMPT
+def test_suggest_prompt_asks_whether_the_subject_is_a_person():
+    assert SUGGEST_PROMPT.startswith("First line: PERSON")
+
+
+def test_parse_parts_puts_body_head_and_hair_first_for_a_person():
+    text = "PERSON\nHat\nhead\nHair\nBoots\nBase body\n"
+
+    assert parse_parts(text) == ["Body", "Head", "Hair", "Hat", "Boots"]
+
+
+def test_parse_parts_of_an_object_drops_the_kind_line_only():
+    assert parse_parts("Object.\nWheels\nGlass") == ["Wheels", "Glass"]
 
 
 def test_parse_parts_keeps_short_unique_names_in_order():
