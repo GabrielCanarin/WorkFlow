@@ -74,7 +74,10 @@ def test_an_object_piece_is_detached_from_the_object():
 def test_an_object_body_is_the_object_without_its_pieces():
     prompt = part_prompt("Main body", CAR, ("Main body", "Wheels", "Windows"))
 
-    assert prompt.startswith("Show the car in image 1 with these separate parts removed: Wheels")
+    assert prompt.startswith(
+        "Take the car in image 1 apart: completely remove these parts from it: Wheels"
+    )
+    assert "None of them may appear anywhere" in prompt
     assert "empty opening" in prompt
 
 
@@ -133,8 +136,8 @@ def test_a_creature_suggestion_starts_with_the_body():
     assert suggestion.names == ("Body", "Saddle")
 
 
-def test_an_object_suggestion_keeps_its_main_body():
-    suggestion = parse_suggestion("red sports car | OBJECT\nMain body\nwheels\nGlass")
+def test_an_object_suggestion_starts_with_one_main_body():
+    suggestion = parse_suggestion("red sports car | OBJECT\nBody\nwheels\nGlass")
 
     assert suggestion.subject == Subject("sports car", Kind.OBJECT)
     assert suggestion.names == ("Main body", "Wheels", "Glass")
@@ -178,5 +181,10 @@ def test_no_prompt_names_the_back_view():
         for subject in (WITCH, WOLF, CAR)
     ]
 
-    assert all("front view" in prompt for prompt in prompts)
     assert not any("its back" in prompt for prompt in prompts)
+
+
+def test_characters_face_front_and_objects_keep_their_view():
+    assert "same front view" in part_prompt("Body", WITCH, ("Body", "Hat"))
+    assert "same front view" in part_prompt("Hat", WOLF, ("Body", "Hat"))
+    assert "same view and camera angle" in part_prompt("Wheel", CAR, ("Main body", "Wheel"))
