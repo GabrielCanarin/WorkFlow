@@ -1,5 +1,6 @@
 # The Image, Parts, Part, 3D and Texture cards. Drawing only reads values; the operators change
 # them.
+import uuid
 from pathlib import Path
 
 import bpy
@@ -56,9 +57,12 @@ def close_previews() -> None:
 
 
 def thumbnail(path: str) -> int:
+    # 0 when the file is missing; a loaded preview skips the file check on later redraws.
     if _previews is None or not path:
         return 0
     if path not in _previews:
+        if not Path(path).is_file():
+            return 0
         _previews.load(path, path, "IMAGE")
     return _previews[path].icon_id
 
@@ -199,11 +203,16 @@ class WF_CREATE_PG_part_point(bpy.types.PropertyGroup):
     y: IntProperty(name="Y", description="Pixels from the image's top edge", min=0)
 
 
+def _row_edited(item: bpy.types.PropertyGroup, context: bpy.types.Context) -> None:
+    item.suggested = False
+
+
 class WF_CREATE_PG_part(bpy.types.PropertyGroup):
     name: StringProperty(
         name="Part",
         description="What to cut out, in English (for example hat, dress, wheel)",
         default="",
+        update=_row_edited,
     )
     use: BoolProperty(name="Use", description="Generate this part", default=True)
     color: FloatVectorProperty(
@@ -216,7 +225,14 @@ class WF_CREATE_PG_part(bpy.types.PropertyGroup):
         default=(1.0, 1.0, 1.0),
     )
     points: CollectionProperty(type=WF_CREATE_PG_part_point)
-    card: StringProperty(name="Part card", description="The Part card this row fills", default="")
+    card: StringProperty(
+        name="Part card", description="Id of the Part card this row fills", default=""
+    )
+    suggested: BoolProperty(
+        name="Suggested",
+        description="The AI wrote this row and nobody changed it; Suggest Parts may replace it",
+        default=False,
+    )
 
 
 class WF_CREATE_PG_part_image(bpy.types.PropertyGroup):
@@ -252,6 +268,12 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
         self.outputs.new(WF_CreateSocketParts.bl_idname, "Parts")
+
+    def copy(self, node: bpy.types.Node) -> None:
+        # A duplicated Parts card makes Part cards of its own instead of taking over these.
+        for item in self.items:
+            item.card = ""
+        self.run_token = ""
 
     def add_part(self, name: str = "") -> bpy.types.PropertyGroup:
         item = self.items.add()
@@ -321,7 +343,9 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
         one = line.row(align=True)
         one.enabled = not locked and bool(item.name.strip())
         _indexed(one, GENERATE_PARTS_ID, "", "PLAY", index, **names)
-        _indexed(line, REMOVE_PART_ID, "", "X", index, **names)
+        remove = line.row(align=True)
+        remove.enabled = not self.running_here()
+        _indexed(remove, REMOVE_PART_ID, "", "X", index, **names)
 
 
 class WF_CreateNodePart(RunningCard, bpy.types.Node):
@@ -331,14 +355,22 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
     bl_width_default = 320
 
     part: StringProperty(name="Part", description="The part these images show", default="")
+    uid: StringProperty(
+        name="Id", description="Names this card for its Parts row, whatever its label", default=""
+    )
     images: CollectionProperty(type=WF_CREATE_PG_part_image)
     chosen: IntProperty(
         name="Chosen", description="The variation sent on to the next card", default=0, min=0
     )
 
     def init(self, context: bpy.types.Context) -> None:
+        self.uid = uuid.uuid4().hex
         self.inputs.new(WF_CreateSocketParts.bl_idname, "Parts")
         self.outputs.new(WF_CreateSocketImage.bl_idname, "Image")
+
+    def copy(self, node: bpy.types.Node) -> None:
+        self.uid = uuid.uuid4().hex
+        self.run_token = ""
 
     def draw_label(self) -> str:
         return self.part or "Part"
@@ -356,7 +388,7 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
         scale = max(4.0, self.width / (24.0 * columns))
         for index, item in enumerate(self.images):
             column = grid.column(align=True)
-            icon = thumbnail(item.path) if Path(item.path).is_file() else 0
+            icon = thumbnail(item.path)
             if icon:
                 column.template_icon(icon_value=icon, scale=scale)
             else:
@@ -505,7 +537,7 @@ def parts_row(card: WF_CreateNodePart) -> tuple[WF_CreateNodeParts, int] | None:
     parts = upstream(card, WF_CreateNodeParts)
     if parts is None:
         return None
-    index = next((i for i, item in enumerate(parts.items) if item.card == card.name), None)
+    index = next((i for i, item in enumerate(parts.items) if item.card == card.uid), None)
     return None if index is None else (parts, index)
 
 

@@ -16,12 +16,12 @@ def show_part(
 ) -> bpy.types.Node:
     item = parts.items[row]
     card = part_card(tree, item.card)
-    if card is None:
+    if card is None or _wired_elsewhere(card, parts):
         top = _next_slot(tree, parts)
         card = tree.nodes.new(PART_CARD_ID)
         card.location = (parts.location.x + parts.width + _GAP, top)
-        item.card = card.name
-    if not any(link.from_node == parts for link in card.inputs[0].links):
+        item.card = card.uid
+    if not card.inputs[0].links:
         tree.links.new(parts.outputs[0], card.inputs[0])
     card.part = item.name.strip()
     card.images.clear()
@@ -50,6 +50,13 @@ def replace_image(card: bpy.types.Node, index: int, path: Path) -> None:
     card.images[index].path = str(path)
 
 
-def part_card(tree: bpy.types.NodeTree, name: str) -> bpy.types.Node | None:
-    node = tree.nodes.get(name) if name else None
-    return node if node is not None and node.bl_idname == PART_CARD_ID else None
+def part_card(tree: bpy.types.NodeTree, uid: str) -> bpy.types.Node | None:
+    if not uid:
+        return None
+    return next(
+        (node for node in tree.nodes if node.bl_idname == PART_CARD_ID and node.uid == uid), None
+    )
+
+
+def _wired_elsewhere(card: bpy.types.Node, parts: bpy.types.Node) -> bool:
+    return any(link.from_node != parts for link in card.inputs[0].links)

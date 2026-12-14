@@ -7,7 +7,7 @@ from engine_doubles import FakeSession, install_fake_engine
 from fake_comfy import PROMPT_ID, event
 
 from wf_create import completion, state
-from wf_create.canvas.cards import image_source, removes_background, wired_image
+from wf_create.canvas.cards import image_source, part_blocked, removes_background, wired_image
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.marking import part_color
 from wf_create.core.parts_graph import PartSpec, PartsRequest, parts_graph, suggest_graph
@@ -121,7 +121,7 @@ def test_generate_parts_creates_one_wired_part_card_per_ticked_row(canvas, engin
         [str(path) for path in files] for files in made
     ]
     assert all(card.inputs[0].links[0].from_node == parts for card in cards)
-    assert [parts.items[row].card for row in (0, 2)] == [card.name for card in cards]
+    assert [parts.items[row].card for row in (0, 2)] == [card.uid for card in cards]
     assert cards[0].location.y == pytest.approx(parts.location.y)
     assert cards[1].location.y < cards[0].location.y
     assert cards[0].location.y - cards[1].location.y < 400
@@ -216,15 +216,69 @@ def test_suggest_parts_fills_the_rows(canvas, engine, fake_comfy):
     assert parts.error == ""
 
 
-def test_fill_rows_keeps_marked_and_generated_rows(canvas):
+def test_fill_rows_replaces_only_untouched_suggestions(canvas):
     _, parts = canvas
-    parts.add_part("plain")
-    parts.add_part("staff").points.add()
-    parts.add_part("hat").card = "Part"
+    fill_rows(parts, ["Cloak", "Staff", "Hat", "Belt"])
+    parts.items[1].points.add()
+    parts.items[2].card = "some-card"
+    parts.items[3].name = "Belt Buckle"
+    parts.add_part("typed")
 
     fill_rows(parts, ["Hat", "Boots"])
 
-    assert names(parts) == ["staff", "hat", "Boots"]
+    assert names(parts) == ["Staff", "Hat", "Belt Buckle", "typed", "Boots"]
+    assert [item.suggested for item in parts.items] == [True, True, False, False, True]
+
+
+def test_generate_parts_puts_images_on_the_row_with_that_name(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    for name in ("hat", "dress", "shoes"):
+        parts.add_part(name)
+    parts.items[0].use = False
+    serve_parts(fake_comfy, [1, 1])
+
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    parts.items.remove(0)
+    finish_job()
+
+    assert [card.part for card in part_cards(tree)] == ["dress", "shoes"]
+    assert [bool(item.card) for item in parts.items] == [True, True]
+
+
+def test_a_renamed_part_card_still_belongs_to_its_row(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    parts.add_part("hat")
+    serve_parts(fake_comfy, [1], "first")
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+    card = part_cards(tree)[0]
+    card.name = "My Hat"
+    serve_parts(fake_comfy, [1], "second")
+
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+
+    assert part_cards(tree) == [card]
+    assert part_blocked(card) is None
+
+
+def test_a_parts_card_wired_to_another_part_card_gets_its_own(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    parts.add_part("hat")
+    serve_parts(fake_comfy, [1], "first")
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+    other = tree.nodes.new("WF_CreateNodeParts")
+    tree.links.new(parts.inputs[0].links[0].from_node.outputs[0], other.inputs[0])
+    other.add_part("hat").card = parts.items[0].card
+    serve_parts(fake_comfy, [1], "second")
+
+    bpy.ops.wf_create.generate_parts(node_name=other.name)
+    finish_job()
+
+    first, second = part_cards(tree)
+    assert first.inputs[0].links[0].from_node == parts
+    assert second.inputs[0].links[0].from_node == other
 
 
 def test_three_d_card_takes_the_chosen_part_image(canvas, tmp_path):

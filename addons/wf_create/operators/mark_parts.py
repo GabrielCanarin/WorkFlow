@@ -127,11 +127,16 @@ class WF_CREATE_OT_mark_points(bpy.types.Operator):
             point = points.add()
             point.x, point.y = pixel
         else:
-            placed = [_to_region(region, (point.x, point.y), size) for point in points]
-            index = nearest_point(placed, spot, _PICK_RADIUS)
-            if index is None:
+            placed = {
+                (row, index): _to_region(region, (point.x, point.y), size)
+                for row, item in enumerate(card.items)
+                for index, point in enumerate(item.points)
+            }
+            found = nearest_point(placed, spot, _PICK_RADIUS)
+            if found is None:
                 return {"RUNNING_MODAL"}
-            points.remove(index)
+            row, index = found
+            card.items[row].points.remove(index)
         self._refresh()
         return {"RUNNING_MODAL"}
 
@@ -200,7 +205,7 @@ class WF_CREATE_OT_mark_parts(bpy.types.Operator):
         if window is None:
             self.report({"ERROR"}, "Blender did not open a new window.")
             return {"CANCELLED"}
-        area = window.screen.areas[0]
+        area = max(window.screen.areas, key=lambda area: area.width * area.height)
         area.type = "IMAGE_EDITOR"
         area.spaces.active.image = image
         region = next(region for region in area.regions if region.type == "WINDOW")
