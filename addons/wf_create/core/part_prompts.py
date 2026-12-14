@@ -1,0 +1,231 @@
+# What the Parts card asks the image editor: one plain template per kind of part, never per
+# subject, so a witch, a car and a lantern share the same few sentences (real PC tests: short
+# prompts fail and subject-specific ones only work on the subjects they were written for).
+import re
+from dataclasses import dataclass
+from enum import Enum
+
+MAX_SUGGESTED = 8
+_MAX_NAME_LENGTH = 40
+_MAX_SUBJECT_LENGTH = 40
+
+
+class Kind(Enum):
+    PERSON = "PERSON"
+    CREATURE = "CREATURE"
+    OBJECT = "OBJECT"
+
+
+class Role(Enum):
+    BODY = "body"
+    HEAD = "head"
+    HAIR = "hair"
+    ITEM = "item"
+
+
+@dataclass(frozen=True)
+class Subject:
+    name: str
+    kind: Kind
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    subject: Subject | None
+    names: tuple[str, ...]
+
+
+SUGGEST_PROMPT = (
+    "First line: what the main subject is in 2 to 4 English words, then ' | ', then PERSON if it "
+    "is a human or humanoid character, CREATURE if it is an animal or another creature, otherwise "
+    "OBJECT. Then list the separate parts of the main subject that a 3D artist would model as "
+    "their own pieces: for a person or creature everything it wears, carries or holds; for an "
+    "object its pieces (for example shell, wheels, windows, handles). Do not list body parts. "
+    f"Answer with one short English name per line, at most {MAX_SUGGESTED} lines, no colors, no "
+    "numbering, no extra words."
+)
+# The model skips the body even when asked (real PC tests), so the code adds what a kind needs.
+_ADDED = {Kind.PERSON: ("Body", "Head", "Hair"), Kind.CREATURE: ("Body",), Kind.OBJECT: ()}
+_ROLE_NAMES = {
+    Role.BODY: {"body", "base body", "bare body", "full body", "main body", "corpo"},
+    Role.HEAD: {"head", "face", "bald head", "cabeça", "cabeca", "rosto"},
+    Role.HAIR: {"hair", "hairstyle", "cabelo"},
+}
+# Colour words pull the editor to that colour even when the image disagrees (a dark dress named
+# "green dress" came out green), so prompts name parts without them.
+_COLORS = re.compile(
+    r"\b(?:black|white|gr[ae]y|silver|gold(?:en)?|red|crimson|orange|yellow|green|blue|navy|"
+    r"purple|violet|pink|brown|beige|tan|dark|light|bright|pale)\b",
+    re.IGNORECASE,
+)
+_LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
+_VIEW = (
+    " Keep exactly the same camera angle and perspective as image 1: do not rotate it and never "
+    "show its back or its side. Show it large and centered. Pure white background, soft even "
+    "light, no shadow, no floor, no text."
+)
+
+
+def part_role(name: str) -> Role:
+    key = " ".join(name.lower().split())
+    return next((role for role, names in _ROLE_NAMES.items() if key in names), Role.ITEM)
+
+
+def plain_name(name: str) -> str:
+    return " ".join(_COLORS.sub(" ", name).split()) or name.strip()
+
+
+def guess_subject(names: tuple[str, ...]) -> Subject:
+    # Rows typed by hand with no suggestion: a body, head or hair row means a character.
+    person = any(part_role(name) is not Role.ITEM for name in names)
+    return Subject("character", Kind.PERSON) if person else Subject("object", Kind.OBJECT)
+
+
+def uses_base_body(name: str, subject: Subject) -> bool:
+    return subject.kind is Kind.PERSON and part_role(name) is Role.BODY
+
+
+def part_prompt(name: str, subject: Subject, known: tuple[str, ...] = ()) -> str:
+    part = plain_name(name)
+    others = _others(part, subject, known)
+    role = part_role(name)
+    if role is Role.BODY:
+        return _body(subject, others)
+    if role is Role.HEAD and subject.kind is not Kind.OBJECT:
+        return _head(subject)
+    if role is Role.HAIR and subject.kind is not Kind.OBJECT:
+        return _hair(subject)
+    if subject.kind is Kind.OBJECT:
+        return _piece(part, subject, others)
+    return _worn(part, subject, others)
+
+
+def _others(part: str, subject: Subject, known: tuple[str, ...]) -> list[str]:
+    seen = {part.lower()}
+    others = []
+    for name in known:
+        plain = plain_name(name)
+        if not plain or plain.lower() in seen:
+            continue
+        if subject.kind is not Kind.OBJECT and part_role(name) in {Role.BODY, Role.HEAD}:
+            continue
+        seen.add(plain.lower())
+        others.append(plain)
+    return others
+
+
+def _listed(others: list[str]) -> str:
+    return f" ({', '.join(others)})" if others else ""
+
+
+def _body(subject: Subject, others: list[str]) -> str:
+    if subject.kind is Kind.OBJECT:
+        removed = ", ".join(others) or "its separate pieces"
+        return (
+            f"Show the {subject.name} in image 1 with these separate parts removed: {removed}. "
+            "Keep everything else exactly the same: shape, size, colors, materials and details. "
+            "Where a removed part was attached, show the plain bare surface or empty opening it "
+            "left." + _VIEW
+        )
+    if subject.kind is Kind.CREATURE:
+        return (
+            f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
+            f"carries or holds{_listed(others)}. Keep exactly the same body shape, proportions, "
+            "pose, colors, skin, fur or scales, face and art style as in image 1." + _VIEW
+        )
+    return (
+        f"Turn the {subject.name} in image 1 into its bare base body for 3D modeling, shaped like "
+        "the mannequin in image 2: remove all clothes, shoes, socks, gloves, hair, hats and "
+        f"accessories{_listed(others)}. Keep exactly the same body shape, proportions, pose, skin "
+        f"color, face and art style as the {subject.name} in image 1, completely bald, with "
+        "smooth simple bare skin like a doll, without anatomical details, and simple bare hands "
+        "and feet." + _VIEW
+    )
+
+
+def _head(subject: Subject) -> str:
+    return (
+        f"Show only the head of the {subject.name} in image 1, completely bald: a smooth bald "
+        "scalp with the natural head shape, with no hair at all and nothing on or attached to the "
+        "head (no hat, helmet, hood, headband, earring, glasses or mask). Keep exactly the same "
+        "face, eyes, eyebrows, nose, mouth, expression, skin and art style. If the face is "
+        f"covered in image 1, draw a plain face that fits the {subject.name}. Cut cleanly at the "
+        "neck, leaving only a short bare neck: no collar, clothing or shoulders." + _VIEW
+    )
+
+
+def _hair(subject: Subject) -> str:
+    return (
+        f"From image 1, draw only the hair of the {subject.name}, by itself: exactly the same "
+        "hairstyle, shape, length, volume, strands and color, like an empty wig with no head "
+        "inside, with the bangs and front locks visible, and where the face would be you see the "
+        "inside of the hair at the back of the head, never a face, skin or white background. No "
+        "face, no head, no neck, no body, no hat, no clothes." + _VIEW
+    )
+
+
+def _worn(part: str, subject: Subject, others: list[str]) -> str:
+    return (
+        f"Image 1 shows {_a(subject.name)}. Draw only its {part}, by itself, exactly as it is in "
+        "image 1: the same pose, angle, shape, proportions, colors, materials, details and art "
+        "style. If it is worn, it keeps the shape it has when worn, as if on an invisible body, "
+        "with every sleeve, strap and hem in the same place and direction as in image 1, and its "
+        "openings are empty: no skin, head, arms, hands, legs or feet inside. If it is held, no "
+        "hand holds it. If it is one of a pair, draw only one. " + _whole(part, subject, others)
+    )
+
+
+def _piece(part: str, subject: Subject, others: list[str]) -> str:
+    return (
+        f"Image 1 shows {_a(subject.name)}. Draw only its {part}, by itself, exactly as it is in "
+        "image 1: the same angle, shape, proportions, colors, materials, details and art style. "
+        f"It is detached from the {subject.name}, with nothing else attached to it. If there are "
+        "several of them, draw only one. " + _whole(part, subject, others)
+    )
+
+
+def _a(name: str) -> str:
+    return f"an {name}" if name[:1].lower() in "aeiou" else f"a {name}"
+
+
+def _whole(part: str, subject: Subject, others: list[str]) -> str:
+    return (
+        f"Draw the whole {part} as one complete piece, including what is hidden behind other "
+        f"things in image 1. The picture shows only the {part}: not the {subject.name} and none "
+        f"of its other pieces{_listed(others)}." + _VIEW
+    )
+
+
+def parse_suggestion(text: str | None) -> Suggestion:
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    subject = _subject(lines[0]) if lines else None
+    if subject is not None:
+        lines = lines[1:]
+    names: list[str] = list(_ADDED[subject.kind]) if subject is not None else []
+    seen = {name.lower() for name in names}
+    for line in lines:
+        name = _LIST_MARK.sub("", line).strip().strip(".,;:").strip()
+        name = plain_name(name) if name else ""
+        if not name or len(name) >= _MAX_NAME_LENGTH or name.lower() in seen:
+            continue
+        name = name[0].upper() + name[1:]
+        if part_role(name) is not Role.ITEM and (
+            subject is None or subject.kind is not Kind.OBJECT
+        ):
+            continue
+        seen.add(name.lower())
+        names.append(name)
+    return Suggestion(subject, tuple(names[:MAX_SUGGESTED]))
+
+
+def _subject(line: str) -> Subject | None:
+    head, _, tail = _LIST_MARK.sub("", line).partition("|")
+    word = (tail or head).strip().strip(".:").upper()
+    try:
+        kind = Kind(word)
+    except ValueError:
+        return None
+    name = plain_name(head.strip().strip(".:")) if tail else ""
+    if not name or len(name) >= _MAX_SUBJECT_LENGTH or name.upper() == kind.value:
+        name = {Kind.PERSON: "character", Kind.CREATURE: "creature", Kind.OBJECT: "object"}[kind]
+    return Subject(name.lower(), kind)

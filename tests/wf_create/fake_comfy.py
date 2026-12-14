@@ -66,6 +66,8 @@ class FakeComfy:
         self.script: list[dict | bytes] = []
         self.after_script = "finish"
         self.history_entry: dict | None = None
+        # One entry per queued prompt, in order, for runs that queue several graphs.
+        self.history_entries: list[dict] = []
         self.history_misses = 0
         self.refuse_socket = False
         self.bad_accept = False
@@ -123,9 +125,12 @@ class FakeComfy:
     def _history(self, prompt_id: str) -> dict:
         self.history_requests += 1
         ready = self.finished.is_set() and self.history_requests > self.history_misses
-        if not ready or self.history_entry is None or prompt_id != PROMPT_ID:
+        entry = self.history_entry
+        if self.history_entries:
+            entry = self.history_entries[min(len(self.prompts), len(self.history_entries)) - 1]
+        if not ready or entry is None or prompt_id != PROMPT_ID:
             return {}
-        return {PROMPT_ID: self.history_entry}
+        return {PROMPT_ID: entry}
 
     def _upload(self, content_type: str, body: bytes) -> dict:
         message = BytesParser(policy=default).parsebytes(

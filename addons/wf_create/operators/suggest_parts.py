@@ -10,6 +10,7 @@ from bpy.props import StringProperty
 from .. import completion, state
 from ..canvas.cards import SUGGEST_PARTS_ID, WF_CreateNodeParts, image_source, wired_image
 from ..canvas.tree import find_card
+from ..core.part_prompts import Suggestion
 from ..core.profiles import Profile
 from ..runtime.jobs import JobState, Outcome
 
@@ -19,7 +20,7 @@ class _Pending:
     token: str
     tree: str
     node: str
-    run: state.Run[list[str]]
+    run: state.Run[Suggestion]
 
 
 def fill_rows(card: WF_CreateNodeParts, names: list[str]) -> None:
@@ -42,11 +43,14 @@ def finish_suggest(pending: _Pending, finished: JobState) -> None:
     card.run_token = ""
     if finished.outcome is Outcome.CANCELLED:
         return
-    names = pending.run.result if finished.outcome is Outcome.DONE else None
-    if not names:
+    suggestion = pending.run.result if finished.outcome is Outcome.DONE else None
+    if suggestion is not None and suggestion.subject is not None:
+        card.subject = suggestion.subject.name
+        card.subject_kind = suggestion.subject.kind.value
+    if suggestion is None or not suggestion.names:
         card.error = finished.error or "The AI found no parts; add them by hand."
         return
-    fill_rows(card, names)
+    fill_rows(card, list(suggestion.names))
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Suggest Parts")
 

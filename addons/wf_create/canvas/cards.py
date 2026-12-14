@@ -16,6 +16,7 @@ from bpy.props import (
 )
 
 from .. import state
+from ..core.part_prompts import Kind, Subject
 from ..core.parts_graph import MAX_VARIATIONS
 from ..core.refine import REFINER_KEY, Refiner
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
@@ -226,6 +227,16 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     bl_width_default = 340
 
     items: CollectionProperty(type=WF_CREATE_PG_part)
+    subject: StringProperty(
+        name="Subject",
+        description="What the image shows, as Suggest Parts read it (for example witch, car)",
+        default="",
+    )
+    subject_kind: StringProperty(
+        name="Subject kind",
+        description="PERSON, CREATURE or OBJECT, as Suggest Parts read it",
+        default="",
+    )
     variations: IntProperty(
         name="Variations",
         description="How many versions of each part the AI draws for you to choose from",
@@ -248,6 +259,13 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
         item = self.items.add()
         item.name = name
         return item
+
+    def described(self) -> Subject | None:
+        try:
+            kind = Kind(self.subject_kind)
+        except ValueError:
+            return None
+        return Subject(self.subject.strip() or kind.value.lower(), kind)
 
     def chosen_rows(self) -> list[int]:
         return [index for index, item in enumerate(self.items) if item.use and item.name.strip()]
