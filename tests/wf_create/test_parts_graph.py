@@ -16,6 +16,7 @@ from wf_create.core.parts_graph import (
 
 OBJECT_INFO = json.loads((Path(__file__).parent / "data" / "object_info.json").read_text())
 WITCH = Subject("witch", Kind.PERSON)
+CAR = Subject("car", Kind.OBJECT)
 
 
 def request(*parts: str, **changes) -> PartsRequest:
@@ -44,7 +45,7 @@ def test_parts_graph_passes_the_engine_check(parts):
 
 
 def test_parts_graph_loads_the_image_and_the_models_once():
-    graph = parts_graph(request())
+    graph = parts_graph(request(subject=CAR))
 
     for class_type in ("UNETLoader", "CLIPLoader", "VAELoader", "VAEEncode", "CFGNorm"):
         assert len(nodes_of(graph.nodes, class_type)) == 1
@@ -54,7 +55,7 @@ def test_parts_graph_loads_the_image_and_the_models_once():
 
 
 def test_parts_graph_references_the_subject_cut_out_on_white():
-    graph = parts_graph(request())
+    graph = parts_graph(request(subject=CAR))
 
     (encode,) = nodes_of(graph.nodes, "VAEEncode")
     subject = source(graph, encode, "pixels")
@@ -67,7 +68,7 @@ def test_parts_graph_references_the_subject_cut_out_on_white():
 
 
 def test_parts_graph_draws_every_variation_of_a_part_in_one_batch():
-    graph = parts_graph(request(variations=3))
+    graph = parts_graph(request(variations=3, subject=CAR))
 
     samplers = nodes_of(graph.nodes, "KSampler")
     assert [source(graph, s, "latent_image")["inputs"]["batch_size"] for s in samplers] == [3, 3]
@@ -76,7 +77,7 @@ def test_parts_graph_draws_every_variation_of_a_part_in_one_batch():
 
 
 def test_parts_graph_draws_its_own_count_per_part_when_given():
-    graph = parts_graph(request(counts=(1, 2)))
+    graph = parts_graph(request(counts=(1, 2), subject=CAR))
 
     latents = nodes_of(graph.nodes, "EmptySD3LatentImage")
     assert [latent["inputs"]["batch_size"] for latent in latents] == [1, 2]
@@ -86,7 +87,9 @@ def test_parts_graph_names_each_part_in_its_prompt_and_saves_it_apart():
     graph = parts_graph(request())
 
     first, second = (
-        n["inputs"]["prompt"] for n in nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+        n["inputs"]["prompt"]
+        for n in nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+        if "Draw only" in n["inputs"]["prompt"]
     )
     assert "Draw only its dress" in first
     assert "(hat, Boots)" in first
@@ -96,7 +99,7 @@ def test_parts_graph_names_each_part_in_its_prompt_and_saves_it_apart():
 
 
 def test_parts_graph_saves_a_tiny_raw_copy_for_the_checks():
-    graph = parts_graph(request("wheel"))
+    graph = parts_graph(request("wheel", subject=CAR))
 
     (check,) = (graph.nodes[node] for node in graph.check_nodes)
     assert check["inputs"]["filename_prefix"] == f"wf_create/run_1/{CHECK_FOLDER}wheel"
@@ -106,7 +109,7 @@ def test_parts_graph_saves_a_tiny_raw_copy_for_the_checks():
 
 
 def test_parts_graph_frames_each_drawn_part_on_white():
-    graph = parts_graph(request("wheel"))
+    graph = parts_graph(request("wheel", subject=CAR))
 
     (part,) = (graph.nodes[node] for node in graph.part_nodes)
     framed = source(graph, part, "images")
@@ -118,9 +121,10 @@ def test_parts_graph_frames_each_drawn_part_on_white():
 def test_parts_graph_shows_the_mannequin_only_to_a_person_body():
     graph = parts_graph(request("Body", "hat"))
 
-    body, hat = nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+    body, hat, *cleanups = nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
     assert body["inputs"]["image2"] == [graph.body_node, 0]
     assert "image2" not in hat["inputs"]
+    assert all("image2" not in cleanup["inputs"] for cleanup in cleanups)
     assert graph.nodes[graph.body_node]["class_type"] == "LoadImage"
 
 
@@ -168,3 +172,32 @@ def test_suggest_graph_asks_the_vision_model_without_sampling():
 )
 def test_part_slug_is_a_safe_file_name(name, slug):
     assert part_slug(name) == slug
+
+
+def test_parts_graph_cleans_each_worn_variation_on_its_own():
+    graph = parts_graph(request("dress"))
+
+    (part,) = (graph.nodes[node] for node in graph.part_nodes)
+    (check,) = (graph.nodes[node] for node in graph.check_nodes)
+    joined = source(graph, source(graph, part, "images"), "images")
+    assert joined["class_type"] == "ImageBatch"
+    assert source(graph, source(graph, check, "images"), "image") is joined
+    splits = nodes_of(graph.nodes, "ImageFromBatch")
+    assert [split["inputs"]["batch_index"] for split in splits] == [0, 1]
+    drawn = {split["inputs"]["image"][0] for split in splits}
+    assert [graph.nodes[node]["class_type"] for node in drawn] == ["VAEDecode"]
+    cleanups = [
+        n
+        for n in nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+        if n["inputs"]["prompt"].startswith("Image 1 shows a dress on an invisible witch")
+    ]
+    assert [source(graph, n, "image1") for n in cleanups] == splits
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+
+
+@pytest.mark.parametrize(("part", "subject"), [("Body", WITCH), ("Hair", WITCH), ("wheel", CAR)])
+def test_parts_graph_cleans_only_worn_items(part, subject):
+    graph = parts_graph(request(part, subject=subject))
+
+    assert nodes_of(graph.nodes, "ImageFromBatch") == []
+    assert len(nodes_of(graph.nodes, "KSampler")) == 1

@@ -5,7 +5,15 @@ import re
 from dataclasses import dataclass
 
 from .graphs import JUDGE_MODEL, GraphBuilder
-from .part_prompts import SUGGEST_PROMPT, Subject, guess_subject, part_prompt, uses_base_body
+from .part_prompts import (
+    SUGGEST_PROMPT,
+    Subject,
+    cleanup_prompt,
+    guess_subject,
+    needs_cleanup,
+    part_prompt,
+    uses_base_body,
+)
 
 MAX_VARIATIONS = 8
 PART_SIZE = 1024
@@ -153,6 +161,81 @@ def parts_graph(request: PartsRequest) -> PartsGraph:
     )
 
 
+def _edit(  # noqa: PLR0913, PLR0917 - one Qwen edit: prompt, images, reference and batch
+    builder: GraphBuilder,
+    shared: _Shared,
+    text: str,
+    images: dict,
+    reference: str,
+    count: int,
+    seed: int,
+    label: str,
+) -> str:
+    prompt = builder.add(
+        "TextEncodeQwenImageEditPlus", {"clip": [shared.encoder, 0], "prompt": text} | images
+    )
+    referenced = builder.add(
+        "ReferenceLatent", {"conditioning": [prompt, 0], "latent": [reference, 0]}
+    )
+    positive = builder.add(
+        "FluxKontextMultiReferenceLatentMethod",
+        {"conditioning": [referenced, 0], "reference_latents_method": "index_timestep_zero"},
+    )
+    negative = builder.add("ConditioningZeroOut", {"conditioning": [prompt, 0]})
+    latent = builder.add(
+        "EmptySD3LatentImage", {"width": PART_SIZE, "height": PART_SIZE, "batch_size": count}
+    )
+    return builder.add(
+        "KSampler",
+        {
+            "model": [shared.model, 0],
+            "positive": [positive, 0],
+            "negative": [negative, 0],
+            "latent_image": [latent, 0],
+            "seed": seed,
+            "steps": _STEPS,
+            "cfg": 1.0,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "denoise": 1.0,
+        },
+        2 + 2 * count,
+        label,
+    )
+
+
+def _clean(
+    builder: GraphBuilder, shared: _Shared, request: PartsRequest, index: int, drawn: str
+) -> str:
+    # Each variation is its own reference, so the batch is split and cleaned one image at a time.
+    name = request.parts[index].strip()
+    text = cleanup_prompt(name, request.described)
+    seed = request.seed + index
+    cleaned = None
+    for variation in range(request.count(index)):
+        image = builder.add(
+            "ImageFromBatch", {"image": [drawn, 0], "batch_index": variation, "length": 1}
+        )
+        reference = builder.add("VAEEncode", {"pixels": [image, 0], "vae": [shared.vae, 0]})
+        sampled = _edit(
+            builder,
+            shared,
+            text,
+            {"image1": [image, 0]},
+            reference,
+            1,
+            seed + variation,
+            f"Cleaning the {name}",
+        )
+        decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [shared.vae, 0]})
+        cleaned = (
+            decoded
+            if cleaned is None
+            else builder.add("ImageBatch", {"image1": [cleaned, 0], "image2": [decoded, 0]})
+        )
+    return cleaned
+
+
 def _cut_out(builder: GraphBuilder, image: list, remover: str, pad: float) -> str:
     mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": image})
     return builder.add(
@@ -179,40 +262,20 @@ def _draw(
         images["image2"] = [shared.body, 0]
     # Without the VAE the images only guide the text; the subject alone is the latent reference,
     # so the mannequin shapes the body without being copied into it.
-    prompt = builder.add(
-        "TextEncodeQwenImageEditPlus",
-        {"clip": [shared.encoder, 0], "prompt": part_prompt(name, subject, request.known)} | images,
-    )
-    referenced = builder.add(
-        "ReferenceLatent", {"conditioning": [prompt, 0], "latent": [shared.reference, 0]}
-    )
-    positive = builder.add(
-        "FluxKontextMultiReferenceLatentMethod",
-        {"conditioning": [referenced, 0], "reference_latents_method": "index_timestep_zero"},
-    )
-    negative = builder.add("ConditioningZeroOut", {"conditioning": [prompt, 0]})
     count = request.count(index)
-    latent = builder.add(
-        "EmptySD3LatentImage", {"width": PART_SIZE, "height": PART_SIZE, "batch_size": count}
-    )
-    sampled = builder.add(
-        "KSampler",
-        {
-            "model": [shared.model, 0],
-            "positive": [positive, 0],
-            "negative": [negative, 0],
-            "latent_image": [latent, 0],
-            "seed": request.seed + index,
-            "steps": _STEPS,
-            "cfg": 1.0,
-            "sampler_name": "euler",
-            "scheduler": "simple",
-            "denoise": 1.0,
-        },
-        2 + 2 * count,
+    sampled = _edit(
+        builder,
+        shared,
+        part_prompt(name, subject, request.known),
+        images,
+        shared.reference,
+        count,
+        request.seed + index,
         f"Drawing the {name}",
     )
     decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [shared.vae, 0]})
+    if needs_cleanup(name, subject):
+        decoded = _clean(builder, shared, request, index, decoded)
     framed = _cut_out(builder, [decoded, 0], shared.remover, _PART_PAD)
     slug = part_slug(name)
     part = builder.add(

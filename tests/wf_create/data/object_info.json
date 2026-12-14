@@ -665,6 +665,20 @@
    }
   }
  },
+ "ImageBatch": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "image1": {
+    "type": "IMAGE"
+   },
+   "image2": {
+    "type": "IMAGE"
+   }
+  }
+ },
  "ImageCropToMask": {
   "optional": {},
   "output": [
@@ -690,6 +704,23 @@
     "type": "FLOAT"
    },
    "width": {
+    "type": "INT"
+   }
+  }
+ },
+ "ImageFromBatch": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "batch_index": {
+    "type": "INT"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "length": {
     "type": "INT"
    }
   }
