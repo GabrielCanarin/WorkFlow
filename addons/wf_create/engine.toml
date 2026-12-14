@@ -21,7 +21,7 @@ license = "MIT OR Apache-2.0"
 target = "downloads/uv-0.13.15-linux-x86_64.whl"
 
 [comfyui]
-url = "https://codeload.github.com/Comfy-Org/ComfyUI/zip/96489a738aa2b10cf8505d63348543d5d9e0595a"
+url = "https://codeload.github.com/Comfy-Org/ComfyUI/zip/6e6edc6617abd25c22ee730eee65404aa7dd7236"
 size = 0
 sha256 = ""
 license = "GPL-3.0"
