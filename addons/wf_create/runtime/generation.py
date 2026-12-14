@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core.graphs import Graph
+from ..core.parts_graph import PartsGraph, SuggestGraph, parse_parts
 from ..core.refine import RefineGraph, Refiner, parse_verdict
 from ..core.texture_graph import MapKind, TextureGraph
 from .comfy import ComfyClient
@@ -126,10 +127,7 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
 
 
 def _verdict(outputs: dict, judge_node: str | None) -> Refiner:
-    text = (outputs.get(judge_node) or {}).get("text") if judge_node is not None else None
-    if isinstance(text, list):
-        text = text[0] if text else None
-    return parse_verdict(text if isinstance(text, str) else None)
+    return parse_verdict(_text(outputs, judge_node))
 
 
 def _scaled(report: Report, start: float, end: float) -> Report:
@@ -171,6 +169,67 @@ def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keywo
     if graph.mesh_node is not None:
         glb = output_file(outputs, graph.mesh_node, ("3d", "images"), "unwrapped mesh", output_root)
     return TextureResult(glb=glb, maps=maps)
+
+
+def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-only knobs for tests
+    client: ComfyClient,
+    graph: PartsGraph,
+    image: Path,
+    output_root: Path,
+    report: Report,
+    cancelled: Cancelled,
+    *,
+    timeout: float = 900.0,
+    poll_seconds: float = 1.0,
+) -> list[list[Path]]:
+    outputs = _run_on_image(
+        client, graph.nodes, graph.weights, image, report, cancelled, timeout, poll_seconds
+    )
+    return [
+        output_files(outputs, node, ("images",), f"part {index + 1}", output_root)
+        for index, node in enumerate(graph.part_nodes)
+    ]
+
+
+def run_suggest(  # noqa: PLR0913 - one run's context plus two keyword-only knobs for tests
+    client: ComfyClient,
+    graph: SuggestGraph,
+    image: Path,
+    report: Report,
+    cancelled: Cancelled,
+    *,
+    timeout: float = 300.0,
+    poll_seconds: float = 1.0,
+) -> list[str]:
+    outputs = _run_on_image(
+        client, graph.nodes, graph.weights, image, report, cancelled, timeout, poll_seconds
+    )
+    return parse_parts(_text(outputs, graph.text_node))
+
+
+def _run_on_image(  # noqa: PLR0913, PLR0917 - one run's context
+    client: ComfyClient,
+    nodes: dict[str, dict],
+    weights: dict[str, tuple[float, str]],
+    image: Path,
+    report: Report,
+    cancelled: Cancelled,
+    timeout: float,
+    poll_seconds: float,
+) -> dict:
+    _check_cancel(cancelled)
+    report(0.0, "Uploading the image")
+    nodes = _filled(nodes, "LoadImage", "image", client.upload_image(image))
+    return run_graph(
+        client, nodes, weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
+    )
+
+
+def _text(outputs: dict, node: str | None) -> str | None:
+    text = (outputs.get(node) or {}).get("text") if node is not None else None
+    if isinstance(text, list):
+        text = text[0] if text else None
+    return text if isinstance(text, str) else None
 
 
 def run_graph(  # noqa: PLR0913 - one run's context plus two keyword-only knobs for tests
@@ -401,6 +460,12 @@ def _checked(entry: dict) -> dict:
 def output_file(
     outputs: dict, node_id: str, keys: tuple[str, ...], what: str, output_root: Path
 ) -> Path:
+    return output_files(outputs, node_id, keys, what, output_root)[0]
+
+
+def output_files(
+    outputs: dict, node_id: str, keys: tuple[str, ...], what: str, output_root: Path
+) -> list[Path]:
     node_output = outputs.get(node_id)
     items = [
         item
@@ -411,9 +476,14 @@ def output_file(
     ]
     if not items:
         raise GenerationError(f"The engine did not save the {what}.")
-    filename, subfolder = str(items[0]["filename"]), str(items[0].get("subfolder") or "")
+    real_root = Path(os.path.realpath(output_root))
+    return [_saved_path(item, what, output_root, real_root) for item in items]
+
+
+def _saved_path(item: dict, what: str, output_root: Path, real_root: Path) -> Path:
+    filename, subfolder = str(item["filename"]), str(item.get("subfolder") or "")
     path = output_root / subfolder / filename
-    if not inside_real_root(path, Path(os.path.realpath(output_root))):
+    if not inside_real_root(path, real_root):
         raise GenerationError(
             f"The engine reported a {what} outside its output folder: {subfolder}/{filename}."
         )

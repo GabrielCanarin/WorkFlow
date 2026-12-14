@@ -14,6 +14,7 @@ from ..canvas.cards import (
     GENERATE_ID,
     WF_CreateNodeMesh,
     image_source,
+    removes_background,
     wired_image,
 )
 from ..canvas.tree import find_card
@@ -39,8 +40,9 @@ class _Pending:
 
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
     # A missing file is reported by the engine checks with a clearer message.
-    if not image.remove_background or not path.is_file():
-        return image.remove_background
+    wanted = removes_background(image)
+    if not wanted or not path.is_file():
+        return wanted
     return not has_transparency(path)
 
 

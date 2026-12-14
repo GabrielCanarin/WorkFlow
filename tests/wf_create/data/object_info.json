@@ -147,7 +147,8 @@
   "required": {
    "clip_name": {
     "combo": [
-     "qwen3vl_4b_fp8_scaled.safetensors"
+     "qwen3vl_4b_fp8_scaled.safetensors",
+     "qwen_3_8b_fp8mixed.safetensors"
     ]
    },
    "type": {
@@ -189,6 +190,20 @@
    }
   }
  },
+ "CLIPTextEncode": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "clip": {
+    "type": "CLIP"
+   },
+   "text": {
+    "type": "STRING"
+   }
+  }
+ },
  "CLIPVisionLoader": {
   "optional": {},
   "output": [
@@ -205,6 +220,21 @@
    }
   }
  },
+ "CheckpointLoaderSimple": {
+  "optional": {},
+  "output": [
+   "MODEL",
+   "CLIP",
+   "VAE"
+  ],
+  "required": {
+   "ckpt_name": {
+    "combo": [
+     "sam3.1_multiplex_fp16.safetensors"
+    ]
+   }
+  }
+ },
  "ConditioningLoader": {
   "optional": {},
   "output": [
@@ -215,6 +245,17 @@
     "combo": [
      "flux-2-klein-9b_empty_prompt.safetensors"
     ]
+   }
+  }
+ },
+ "ConditioningZeroOut": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning": {
+    "type": "CONDITIONING"
    }
   }
  },
@@ -611,6 +652,32 @@
    }
   }
  },
+ "ImageScaleToTotalPixels": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "image": {
+    "type": "IMAGE"
+   },
+   "megapixels": {
+    "type": "FLOAT"
+   },
+   "resolution_steps": {
+    "type": "INT"
+   },
+   "upscale_method": {
+    "combo": [
+     "nearest-exact",
+     "bilinear",
+     "area",
+     "bicubic",
+     "lanczos"
+    ]
+   }
+  }
+ },
  "InvertMask": {
   "optional": {},
   "output": [
@@ -914,6 +981,21 @@
    }
   }
  },
+ "ReferenceLatent": {
+  "optional": {
+   "latent": {
+    "type": "LATENT"
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning": {
+    "type": "CONDITIONING"
+   }
+  }
+ },
  "RemeshMesh": {
   "optional": {},
   "output": [
@@ -1066,6 +1148,43 @@
    },
    "target_width": {
     "type": "INT"
+   }
+  }
+ },
+ "SAM3_Detect": {
+  "optional": {
+   "bboxes": {
+    "type": "BOUNDING_BOX"
+   },
+   "conditioning": {
+    "type": "CONDITIONING"
+   },
+   "negative_coords": {
+    "type": "STRING"
+   },
+   "positive_coords": {
+    "type": "STRING"
+   }
+  },
+  "output": [
+   "MASK",
+   "BOUNDING_BOX"
+  ],
+  "required": {
+   "image": {
+    "type": "IMAGE"
+   },
+   "individual_masks": {
+    "type": "BOOLEAN"
+   },
+   "model": {
+    "type": "MODEL"
+   },
+   "refine_iterations": {
+    "type": "INT"
+   },
+   "threshold": {
+    "type": "FLOAT"
    }
   }
  },
@@ -1316,6 +1435,20 @@
   "required": {
    "samples": {
     "type": "LATENT"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  }
+ },
+ "VAEEncode": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "pixels": {
+    "type": "IMAGE"
    },
    "vae": {
     "type": "VAE"
