@@ -220,21 +220,6 @@
    }
   }
  },
- "CheckpointLoaderSimple": {
-  "optional": {},
-  "output": [
-   "MODEL",
-   "CLIP",
-   "VAE"
-  ],
-  "required": {
-   "ckpt_name": {
-    "combo": [
-     "sam3.1_multiplex_fp16.safetensors"
-    ]
-   }
-  }
- },
  "ConditioningLoader": {
   "optional": {},
   "output": [
@@ -1105,6 +1090,20 @@
    }
   }
  },
+ "RepeatLatentBatch": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "amount": {
+    "type": "INT"
+   },
+   "samples": {
+    "type": "LATENT"
+   }
+  }
+ },
  "RescaleCFG": {
   "optional": {},
   "output": [
@@ -1148,43 +1147,6 @@
    },
    "target_width": {
     "type": "INT"
-   }
-  }
- },
- "SAM3_Detect": {
-  "optional": {
-   "bboxes": {
-    "type": "BOUNDING_BOX"
-   },
-   "conditioning": {
-    "type": "CONDITIONING"
-   },
-   "negative_coords": {
-    "type": "STRING"
-   },
-   "positive_coords": {
-    "type": "STRING"
-   }
-  },
-  "output": [
-   "MASK",
-   "BOUNDING_BOX"
-  ],
-  "required": {
-   "image": {
-    "type": "IMAGE"
-   },
-   "individual_masks": {
-    "type": "BOOLEAN"
-   },
-   "model": {
-    "type": "MODEL"
-   },
-   "refine_iterations": {
-    "type": "INT"
-   },
-   "threshold": {
-    "type": "FLOAT"
    }
   }
  },

@@ -1,6 +1,6 @@
 import bpy
 
-from . import edit_parts, generate_parts, mark_parts, suggest_parts
+from . import edit_parts, generate_parts, suggest_parts
 from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_stop_downloads
 from .cancel_generation import WF_CREATE_OT_cancel_generation
 from .cancel_install import WF_CREATE_OT_cancel_install
@@ -32,7 +32,6 @@ classes = (
     *edit_parts.classes,
     *suggest_parts.classes,
     *generate_parts.classes,
-    *mark_parts.classes,
 )
 register, _unregister_classes = bpy.utils.register_classes_factory(classes)
 

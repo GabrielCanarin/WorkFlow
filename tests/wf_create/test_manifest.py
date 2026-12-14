@@ -314,7 +314,6 @@ def test_shipped_engine_manifest_pins_the_refinement_models_per_profile():
 
 
 PARTS_MODELS = {
-    "sam3": "ComfyUI/models/checkpoints/sam3.1_multiplex_fp16.safetensors",
     "klein9b_text_encoder": "ComfyUI/models/text_encoders/qwen_3_8b_fp8mixed.safetensors",
 }
 

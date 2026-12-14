@@ -10,14 +10,12 @@ from bpy.props import (
     CollectionProperty,
     EnumProperty,
     FloatProperty,
-    FloatVectorProperty,
     IntProperty,
     PointerProperty,
     StringProperty,
 )
 
 from .. import state
-from ..core.marking import part_color
 from ..core.parts_graph import MAX_VARIATIONS
 from ..core.refine import REFINER_KEY, Refiner
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
@@ -32,9 +30,6 @@ SUGGEST_PARTS_ID = "wf_create.suggest_parts"
 ADD_PART_ID = "wf_create.add_part"
 REMOVE_PART_ID = "wf_create.remove_part"
 GENERATE_PARTS_ID = "wf_create.generate_parts"
-MARK_PARTS_ID = "wf_create.mark_parts"
-PICK_PART_ID = "wf_create.pick_part"
-CLEAR_POINTS_ID = "wf_create.clear_part_points"
 CHOOSE_PART_IMAGE_ID = "wf_create.choose_part_image"
 REDO_PART_ID = "wf_create.redo_part"
 _THUMBNAIL_SCALE = 8.0
@@ -198,11 +193,6 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         layout.prop(self, "remove_background")
 
 
-class WF_CREATE_PG_part_point(bpy.types.PropertyGroup):
-    x: IntProperty(name="X", description="Pixels from the image's left edge", min=0)
-    y: IntProperty(name="Y", description="Pixels from the image's top edge", min=0)
-
-
 def _row_edited(item: bpy.types.PropertyGroup, context: bpy.types.Context) -> None:
     item.suggested = False
 
@@ -210,21 +200,11 @@ def _row_edited(item: bpy.types.PropertyGroup, context: bpy.types.Context) -> No
 class WF_CREATE_PG_part(bpy.types.PropertyGroup):
     name: StringProperty(
         name="Part",
-        description="What to cut out, in English (for example hat, dress, wheel)",
+        description="The part to draw alone, in English (for example body, head, hair, wheel)",
         default="",
         update=_row_edited,
     )
     use: BoolProperty(name="Use", description="Generate this part", default=True)
-    color: FloatVectorProperty(
-        name="Color",
-        description="Colour of this part's points on the marking image",
-        subtype="COLOR_GAMMA",
-        size=3,
-        min=0.0,
-        max=1.0,
-        default=(1.0, 1.0, 1.0),
-    )
-    points: CollectionProperty(type=WF_CREATE_PG_part_point)
     card: StringProperty(
         name="Part card", description="Id of the Part card this row fills", default=""
     )
@@ -253,17 +233,6 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
         min=1,
         max=MAX_VARIATIONS,
     )
-    mark: BoolProperty(
-        name="Mark on Image",
-        description="Click points on a copy of the image to show where each part is",
-        default=False,
-    )
-    active_part: IntProperty(
-        name="Marking",
-        description="The part that new points go to",
-        default=0,
-        min=0,
-    )
 
     def init(self, context: bpy.types.Context) -> None:
         self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
@@ -278,7 +247,6 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     def add_part(self, name: str = "") -> bpy.types.PropertyGroup:
         item = self.items.add()
         item.name = name
-        item.color = part_color(len(self.items) - 1)
         return item
 
     def chosen_rows(self) -> list[int]:
@@ -303,12 +271,6 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
         for index, item in enumerate(self.items):
             self._draw_row(column, index, item, busy or source is None, names)
         _operator(layout, ADD_PART_ID, "Add Part", "ADD", **names)
-        row = layout.row(align=True)
-        row.prop(self, "mark", toggle=True, icon="RESTRICT_SELECT_OFF")
-        if self.mark:
-            sub = row.row(align=True)
-            sub.enabled = source is not None
-            _operator(sub, MARK_PARTS_ID, "Open Image", "IMAGE_DATA", **names)
         layout.prop(self, "variations")
         count = len(self.chosen_rows())
         blocked = "Connect an Image card." if source is None else None
@@ -327,19 +289,9 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     ) -> None:
         line = layout.row(align=True)
         line.prop(item, "use", text="")
-        if self.mark:
-            swatch = line.row(align=True)
-            swatch.ui_units_x = 1.2
-            swatch.prop(item, "color", text="")
         name = line.row(align=True)
         name.active = item.use
         name.prop(item, "name", text="")
-        if self.mark:
-            picked = index == self.active_part
-            icon = "RADIOBUT_ON" if picked else "RADIOBUT_OFF"
-            _operator(line, PICK_PART_ID, str(len(item.points)), icon, picked, index=index, **names)
-            if len(item.points):
-                _indexed(line, CLEAR_POINTS_ID, "", "BRUSH_DATA", index, **names)
         one = line.row(align=True)
         one.enabled = not locked and bool(item.name.strip())
         _indexed(one, GENERATE_PARTS_ID, "", "PLAY", index, **names)
@@ -586,7 +538,6 @@ def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) ->
 
 
 classes = (
-    WF_CREATE_PG_part_point,
     WF_CREATE_PG_part,
     WF_CREATE_PG_part_image,
     WF_CreateNodeImage,
