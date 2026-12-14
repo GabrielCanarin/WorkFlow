@@ -63,21 +63,21 @@ def test_the_same_item_template_serves_any_subject():
     assert witch.replace("witch", "wolf") == wolf
 
 
-def test_an_object_piece_is_detached_from_the_object():
+def test_an_object_piece_is_taken_apart_from_the_object():
     prompt = part_prompt("Wheel", CAR, ("Main body", "Wheel", "Windows"))
 
-    assert "detached from the car" in prompt
+    assert prompt.startswith(
+        "Image 1 shows a car. Take it apart and keep only its Wheel: remove the Windows and "
+        "everything else"
+    )
     assert "If there are several of them, draw only one" in prompt
-    assert "(Main body, Windows)" in prompt
 
 
 def test_an_object_body_is_the_object_without_its_pieces():
     prompt = part_prompt("Main body", CAR, ("Main body", "Wheels", "Windows"))
 
-    assert prompt.startswith(
-        "Take the car in image 1 apart: completely remove these parts from it: Wheels"
-    )
-    assert "None of them may appear anywhere" in prompt
+    assert prompt.startswith("Image 1 shows a car. Take it apart: remove its Wheels, Windows")
+    assert "None of the removed parts may appear anywhere" in prompt
     assert "empty opening" in prompt
 
 

@@ -145,8 +145,7 @@ def test_generate_parts_names_every_other_row_for_the_ai_to_remove(canvas, engin
     (text,) = [
         node for node in prompt.values() if node["class_type"] == "TextEncodeQwenImageEditPlus"
     ]
-    assert "Draw only its staff" in text["inputs"]["prompt"]
-    assert "none of its other pieces (hat)" in text["inputs"]["prompt"]
+    assert "keep only its staff: remove the hat and everything else" in text["inputs"]["prompt"]
 
 
 def test_generate_parts_describes_the_subject_suggest_parts_found(canvas, engine, fake_comfy):
