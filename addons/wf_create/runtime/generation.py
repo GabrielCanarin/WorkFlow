@@ -6,7 +6,7 @@ import os
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core.graphs import Graph
@@ -38,6 +38,7 @@ class MeshResult:
     glb: Path
     crop: Path
     refiner: Refiner | None = None
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -80,19 +81,26 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
         return result
 
     refiner = _verdict(outputs, graph.judge_node)
-    client.free()
-    refined = _refine(
-        client,
-        refine_with(refiner),
-        uploaded,
-        result.glb,
-        output_root,
-        _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
-        cancelled,
-        timeout=timeout,
-        poll_seconds=poll_seconds,
-    )
-    return MeshResult(glb=refined, crop=result.crop, refiner=refiner)
+    try:
+        client.free()
+        refined = _refine(
+            client,
+            refine_with(refiner),
+            uploaded,
+            result.glb,
+            output_root,
+            _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
+            cancelled,
+            timeout=timeout,
+            poll_seconds=poll_seconds,
+        )
+    except (GenerationError, EngineError) as error:
+        # The clean mesh is already made; a failed refiner should not cost the user the whole run.
+        return replace(
+            result,
+            warning=f"Refining with {refiner.label} failed, kept the unrefined mesh: {error}",
+        )
+    return replace(result, glb=refined, refiner=refiner)
 
 
 def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs

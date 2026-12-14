@@ -397,3 +397,15 @@ def test_refined_run_cancelled_between_graphs_queues_nothing_more(fake_comfy, im
         run_refined(fake_comfy, image, cancelled=lambda: bool(fake_comfy.frees))
 
     assert len(fake_comfy.prompts) == 1
+
+
+def test_refined_run_keeps_the_clean_mesh_when_the_refiner_fails(fake_comfy, image, finished):
+    finished["outputs"]["5"] = {"text": ["ORGANIC"]}
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, chosen = run_refined(fake_comfy, image)
+
+    assert chosen == [Refiner.HI3D]
+    assert result.glb == fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb"
+    assert result.refiner is None
+    assert "refined mesh" in result.warning

@@ -10,6 +10,8 @@ from wf_create.core.refine import (
     refine_graph,
 )
 
+WINDOWS = "\\"
+
 
 @pytest.mark.parametrize(
     ("text", "refiner"),
@@ -21,6 +23,10 @@ from wf_create.core.refine import (
         ("", Refiner.HI3D),
         ("I am not sure", Refiner.HI3D),
         ("HARDWARE", Refiner.HI3D),
+        ('"HARD"', Refiner.DIRECT3D),
+        ("**Hard**", Refiner.DIRECT3D),
+        ("Answer: HARD", Refiner.DIRECT3D),
+        ("ORGANIC, not hard", Refiner.HI3D),
         (None, Refiner.HI3D),
     ],
 )
@@ -73,14 +79,16 @@ def test_mesh_graph_without_refine_has_no_judge():
 @pytest.mark.parametrize("refiner", list(Refiner))
 @pytest.mark.parametrize("remove_background", [True, False])
 def test_refine_graph_passes_the_engine_check(profile, refiner, remove_background):
-    graph = refine_graph(request(profile=profile, remove_background=remove_background), refiner)
+    graph = refine_graph(
+        request(profile=profile, remove_background=remove_background), refiner, WINDOWS
+    )
     assert check_graph(graph.nodes, OBJECT_INFO) == []
     assert graph.nodes[graph.mesh_node]["class_type"] == "SaveGLB"
     assert sum(weight for weight, _ in graph.weights.values()) == pytest.approx(1.0)
 
 
 def test_refine_graph_leaves_the_image_and_mesh_names_to_the_upload():
-    graph = refine_graph(request(), Refiner.HI3D)
+    graph = refine_graph(request(), Refiner.HI3D, WINDOWS)
     assert only(graph.nodes, "LoadImage")["inputs"]["image"] == ""
     assert only(graph.nodes, "Load3DAdvanced")["inputs"]["model_file"] == ""
 
@@ -94,7 +102,7 @@ def test_refine_graph_leaves_the_image_and_mesh_names_to_the_upload():
     ],
 )
 def test_hi3d_resolution_and_precision_follow_the_profile(profile, resolution, transformers, dtype):
-    graph = refine_graph(request(profile=profile), Refiner.HI3D)
+    graph = refine_graph(request(profile=profile), Refiner.HI3D, WINDOWS)
     refine = only(graph.nodes, "Hi3DRefineMesh")["inputs"]
     loaders = nodes_of(graph.nodes, "Hi3DTransformerLoader")
     assert refine["resolution"] == resolution
@@ -105,7 +113,7 @@ def test_hi3d_resolution_and_precision_follow_the_profile(profile, resolution, t
 
 
 def test_direct3d_runs_1024_then_1536_and_decimates_to_the_cap():
-    graph = refine_graph(request(), Refiner.DIRECT3D)
+    graph = refine_graph(request(), Refiner.DIRECT3D, WINDOWS)
     models = [node["inputs"]["unet_name"] for node in nodes_of(graph.nodes, "UNETLoader")]
     assert models == [
         "direct3d_v3_1.1_1024_int8_convrot.safetensors",
@@ -115,3 +123,20 @@ def test_direct3d_runs_1024_then_1536_and_decimates_to_the_cap():
     saved = graph.nodes[graph.mesh_node]
     assert saved["inputs"]["mesh"] == [node_id(graph.nodes, "DecimateMesh"), 0]
     assert saved["inputs"]["filename_prefix"] == "wf_create/run_1/refined"
+
+
+def test_refine_graph_names_subfolder_models_with_the_engine_separator():
+    graph = refine_graph(request(profile=Profile.STRONG), Refiner.HI3D, "/")
+    names = [
+        value
+        for node in graph.nodes.values()
+        for key, value in node["inputs"].items()
+        if key in {"clip_name", "transformer_name", "vae_name"}
+    ]
+    assert names == [
+        "dinov2-large/model.safetensors",
+        "clip-vit-large-patch14/model.safetensors",
+        "hi3d/model.safetensors",
+        "hi3d/transformer_512/model.safetensors",
+        "hi3d/transformer_1024/model.safetensors",
+    ]
