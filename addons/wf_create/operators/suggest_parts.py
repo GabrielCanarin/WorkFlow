@@ -48,7 +48,10 @@ def finish_suggest(pending: _Pending, finished: JobState) -> None:
         card.subject = suggestion.subject.name
         card.subject_kind = suggestion.subject.kind.value
     if suggestion is None or not suggestion.names:
-        card.error = finished.error or "The AI found no parts; add them by hand."
+        card.error = finished.error or (
+            "Nothing to take apart: wire the Image card straight to a 3D card, or add parts "
+            "by hand."
+        )
         return
     fill_rows(card, list(suggestion.names))
     if bpy.ops.ed.undo_push.poll():
