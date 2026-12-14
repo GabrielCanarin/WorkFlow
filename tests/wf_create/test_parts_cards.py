@@ -122,6 +122,9 @@ def test_generate_parts_creates_one_wired_part_card_per_ticked_row(canvas, engin
     ]
     assert all(card.inputs[0].links[0].from_node == parts for card in cards)
     assert [parts.items[row].card for row in (0, 2)] == [card.name for card in cards]
+    assert cards[0].location.y == pytest.approx(parts.location.y)
+    assert cards[1].location.y < cards[0].location.y
+    assert cards[0].location.y - cards[1].location.y < 400
     assert parts.items[1].card == ""
     assert parts.run_token == ""
 

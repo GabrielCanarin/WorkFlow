@@ -6,7 +6,9 @@ import bpy
 
 PART_CARD_ID = "WF_CreateNodePart"
 _GAP = 60.0
-_ROW_SPACING = 420.0
+_STACK_GAP = 40.0
+# A card not drawn yet has no size; this is about the height of a Part card with two variations.
+_CARD_HEIGHT = 260.0
 
 
 def show_part(
@@ -15,11 +17,9 @@ def show_part(
     item = parts.items[row]
     card = part_card(tree, item.card)
     if card is None:
+        top = _next_slot(tree, parts)
         card = tree.nodes.new(PART_CARD_ID)
-        card.location = (
-            parts.location.x + parts.width + _GAP,
-            parts.location.y - row * _ROW_SPACING,
-        )
+        card.location = (parts.location.x + parts.width + _GAP, top)
         item.card = card.name
     if not any(link.from_node == parts for link in card.inputs[0].links):
         tree.links.new(parts.outputs[0], card.inputs[0])
@@ -29,6 +29,19 @@ def show_part(
         card.images.add().path = str(path)
     card.chosen = 0
     return card
+
+
+def _next_slot(tree: bpy.types.NodeTree, parts: bpy.types.Node) -> float:
+    # Part cards stack under each other to the right of their Parts card, with no holes.
+    cards = [card for item in parts.items if (card := part_card(tree, item.card)) is not None]
+    if not cards:
+        return parts.location.y
+    lowest = min(cards, key=lambda card: card.location.y - _height(card))
+    return lowest.location.y - _height(lowest) - _STACK_GAP
+
+
+def _height(card: bpy.types.Node) -> float:
+    return card.dimensions.y or _CARD_HEIGHT
 
 
 def replace_image(card: bpy.types.Node, index: int, path: Path) -> None:
