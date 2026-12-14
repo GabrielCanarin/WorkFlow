@@ -45,7 +45,11 @@ SUGGEST_PROMPT = (
     "numbering, no extra words."
 )
 # The model skips the body even when asked (real PC tests), so the code adds what a kind needs.
-_ADDED = {Kind.PERSON: ("Body", "Head", "Hair"), Kind.CREATURE: ("Body",), Kind.OBJECT: ()}
+_ADDED = {
+    Kind.PERSON: ("Body", "Head", "Hair"),
+    Kind.CREATURE: ("Body",),
+    Kind.OBJECT: ("Main body",),
+}
 _ROLE_NAMES = {
     Role.BODY: {"body", "base body", "bare body", "full body", "main body", "corpo"},
     Role.HEAD: {"head", "face", "bald head", "cabeça", "cabeca", "rosto"},
@@ -60,11 +64,17 @@ _COLORS = re.compile(
 )
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
 # Naming the back, even to forbid it, turned most bodies and dresses around (real PC tests);
-# asking for the front view keeps them facing the camera.
-_VIEW = (
-    " Keep exactly the same front view and camera angle as image 1. Show it large and centered. "
-    "Pure white background, soft even light, no shadow, no floor, no text."
+# asking for the front view keeps them facing the camera, but it also turned a car seen from
+# three quarters to face the camera, so objects only keep their view.
+_LOOK = (
+    " Show it large and centered. Pure white background, soft even light, no shadow, no floor, "
+    "no text."
 )
+
+
+def _view(subject: Subject) -> str:
+    front = "" if subject.kind is Kind.OBJECT else " front"
+    return f" Keep exactly the same{front} view and camera angle as image 1." + _LOOK
 
 
 def part_role(name: str) -> Role:
@@ -123,16 +133,16 @@ def _body(subject: Subject, others: list[str]) -> str:
     if subject.kind is Kind.OBJECT:
         removed = ", ".join(others) or "its separate pieces"
         return (
-            f"Show the {subject.name} in image 1 with these separate parts removed: {removed}. "
-            "Keep everything else exactly the same: shape, size, colors, materials and details. "
-            "Where a removed part was attached, show the plain bare surface or empty opening it "
-            "left." + _VIEW
+            f"Take the {subject.name} in image 1 apart: completely remove these parts from it: "
+            f"{removed}. None of them may appear anywhere in the picture. Where a removed part "
+            "was attached, show the plain bare surface or empty opening it left. Keep everything "
+            "else exactly the same: shape, size, colors, materials and details." + _view(subject)
         )
     if subject.kind is Kind.CREATURE:
         return (
             f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
             f"carries or holds{_listed(others)}. Keep exactly the same body shape, proportions, "
-            "pose, colors, skin, fur or scales, face and art style as in image 1." + _VIEW
+            "pose, colors, skin, fur or scales, face and art style as in image 1." + _view(subject)
         )
     return (
         f"Turn the {subject.name} in image 1 into its bare base body for 3D modeling, shaped like "
@@ -140,7 +150,7 @@ def _body(subject: Subject, others: list[str]) -> str:
         f"accessories{_listed(others)}. Keep exactly the same body shape, proportions, pose, skin "
         f"color, face and art style as the {subject.name} in image 1, completely bald, with "
         "smooth simple bare skin like a doll, without anatomical details, and simple bare hands "
-        "and feet." + _VIEW
+        "and feet." + _view(subject)
     )
 
 
@@ -151,7 +161,7 @@ def _head(subject: Subject) -> str:
         "head (no hat, helmet, hood, headband, earring, glasses or mask). Keep exactly the same "
         "face, eyes, eyebrows, nose, mouth, expression, skin and art style. If the face is "
         f"covered in image 1, draw a plain face that fits the {subject.name}. Cut cleanly at the "
-        "neck, leaving only a short bare neck: no collar, clothing or shoulders." + _VIEW
+        "neck, leaving only a short bare neck: no collar, clothing or shoulders." + _view(subject)
     )
 
 
@@ -161,7 +171,7 @@ def _hair(subject: Subject) -> str:
         "hairstyle, shape, length, volume, strands and color, like an empty wig with no head "
         "inside, with the bangs and front locks visible, and where the face would be you see the "
         "inside of the hair at the back of the head, never a face, skin or white background. No "
-        "face, no head, no neck, no body, no hat, no clothes." + _VIEW
+        "face, no head, no neck, no body, no hat, no clothes." + _view(subject)
     )
 
 
@@ -199,7 +209,7 @@ def _whole(part: str, subject: Subject, others: list[str]) -> str:
     return (
         f"Draw the whole {part} as one complete piece, including what is hidden behind other "
         f"things in image 1. The picture shows only the {part}: not the {subject.name} and none "
-        f"of its other pieces{_listed(others)}." + _VIEW
+        f"of its other pieces{_listed(others)}." + _view(subject)
     )
 
 
@@ -216,8 +226,9 @@ def parse_suggestion(text: str | None) -> Suggestion:
         if not name or len(name) >= _MAX_NAME_LENGTH or name.lower() in seen:
             continue
         name = name[0].upper() + name[1:]
-        if part_role(name) is not Role.ITEM and (
-            subject is None or subject.kind is not Kind.OBJECT
+        role = part_role(name)
+        if role is not Role.ITEM and (
+            subject is None or subject.kind is not Kind.OBJECT or role is Role.BODY
         ):
             continue
         seen.add(name.lower())
