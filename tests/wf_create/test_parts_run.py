@@ -39,7 +39,7 @@ class Engine:
             if node["class_type"] == "SaveImage":
                 prefix = node["inputs"]["filename_prefix"]
                 folder, _, name = prefix.rpartition("/")
-                count = self._batch(nodes)
+                count = self._batch(nodes, node)
                 outputs[node_id] = {
                     "images": [
                         self.fake_comfy.write_output(
@@ -57,9 +57,13 @@ class Engine:
         return {"outputs": outputs, "status": {"status_str": "success", "completed": True}}
 
     @staticmethod
-    def _batch(nodes: dict[str, dict]) -> int:
-        latents = [n for n in nodes.values() if n["class_type"] == "EmptySD3LatentImage"]
-        return latents[0]["inputs"]["batch_size"] if latents else 1
+    def _batch(nodes: dict[str, dict], save: dict) -> int:
+        # SaveImage <- VAEDecode <- KSampler <- EmptySD3LatentImage, for a drawing.
+        decoded = nodes[save["inputs"]["images"][0]]
+        if decoded["class_type"] != "VAEDecode":
+            return 1
+        sampler = nodes[decoded["inputs"]["samples"][0]]
+        return nodes[sampler["inputs"]["latent_image"][0]]["inputs"]["batch_size"]
 
 
 def run(fake_comfy, request, files, reports=None, cancelled=lambda: False):
@@ -109,6 +113,23 @@ def test_run_parts_draws_checks_and_frames_every_variation(fake_comfy, files):
     assert reports[0] == (0.0, "Reading the image")
     assert reports[-1] == (1.0, "Done")
     assert [f for f, _ in reports] == sorted(f for f, _ in reports)
+
+
+def test_run_parts_draws_all_parts_in_one_graph(fake_comfy, files):
+    Engine(fake_comfy)
+    request = PartsRequest(("Hat", "Dress", "Hat"), 2, 5, "run/", ("Hat", "Dress"), WITCH)
+
+    hat, dress, other_hat = run(fake_comfy, request, files)
+
+    assert [len(images) for images in (hat, dress, other_hat)] == [2, 2, 2]
+    assert dress[0].name.startswith("dress_")
+    assert len(set(hat + other_hat)) == 4
+    drawing_graphs = [
+        body
+        for body in fake_comfy.prompts
+        if any(n["class_type"] == "KSampler" for n in body["prompt"].values())
+    ]
+    assert len(drawing_graphs) == 1
 
 
 def test_run_parts_sends_the_mannequin_for_a_person_body(fake_comfy, files):
