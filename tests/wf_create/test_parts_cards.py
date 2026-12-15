@@ -1,3 +1,4 @@
+import functools
 from pathlib import Path
 
 import bpy
@@ -5,12 +6,12 @@ import pytest
 from blend_builders import save_image
 from engine_doubles import FakeSession, install_fake_engine
 from fake_comfy import PROMPT_ID, event
-from png_files import centered, write_png
 
 from wf_create import completion, state
 from wf_create.canvas.cards import image_source, part_blocked, removes_background, wired_image
 from wf_create.canvas.tree import ensure_canvas
-from wf_create.core.parts_graph import PartsRequest, parts_graph, suggest_graph
+from wf_create.core.part_prompts import Kind, Subject
+from wf_create.core.parts_graph import suggest_graph
 from wf_create.operators.suggest_parts import fill_rows
 
 pytestmark = pytest.mark.blender
@@ -34,6 +35,8 @@ def engine(registered, monkeypatch, fake_comfy):
     monkeypatch.setattr(state, "session", session)
     fake_comfy.output_root = state.engine_paths().output
     fake_comfy.output_root.mkdir(parents=True, exist_ok=True)
+    fake_comfy.parts_requests = []
+    monkeypatch.setattr(state, "run_parts", functools.partial(_run_parts, fake_comfy))
     return session
 
 
@@ -42,34 +45,21 @@ def names(parts: bpy.types.Node) -> list[str]:
 
 
 def serve_parts(fake_comfy, counts: list[int], tag: str = "a") -> list[list[Path]]:
-    graph = parts_graph(PartsRequest(tuple("x" for _ in counts), 1, 1, "p/"))
+    # The parts loop has its own tests; here the run hands back files, as the engine would.
     folder = fake_comfy.output_root / "wf_create" / tag
-    folder.mkdir(parents=True, exist_ok=True)
-    outputs, made = {}, []
-    nodes = zip(graph.part_nodes, graph.check_nodes, counts, strict=True)
-    for index, (node, check_node, count) in enumerate(nodes):
-        files = [save_image(folder / f"part_{index}_{n}.png", 4, 4) for n in range(count)]
-        checks = [
-            write_png(folder / "check" / f"part_{index}_{n}.png", 16, 16, centered())
-            for n in range(count)
-        ]
-        made.append(files)
-        outputs[node] = _saved(files, f"wf_create/{tag}")
-        outputs[check_node] = _saved(checks, f"wf_create/{tag}/check")
-    fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
-    fake_comfy.history_entry = {
-        "outputs": outputs,
-        "status": {"status_str": "success", "completed": True, "messages": []},
-    }
+    made = [
+        [save_image(folder / f"part_{index}_{n}.png", 4, 4) for n in range(count)]
+        for index, count in enumerate(counts)
+    ]
+    fake_comfy.parts_made = made
     return made
 
 
-def _saved(files: list[Path], subfolder: str) -> dict:
-    return {
-        "images": [
-            {"filename": path.name, "subfolder": subfolder, "type": "output"} for path in files
-        ]
-    }
+def _run_parts(fake_comfy, client, request, *args):
+    fake_comfy.parts_requests.append(request)
+    report = args[3]
+    report(1.0, "Done")
+    return fake_comfy.parts_made
 
 
 def finish_job() -> None:
@@ -131,7 +121,7 @@ def test_generate_parts_creates_one_wired_part_card_per_ticked_row(canvas, engin
     assert parts.run_token == ""
 
 
-def test_generate_parts_names_every_other_row_for_the_ai_to_remove(canvas, engine, fake_comfy):
+def test_generate_parts_sends_the_ticked_rows_and_every_named_row(canvas, engine, fake_comfy):
     _, parts = canvas
     for name in ("staff", "hat", " "):
         parts.add_part(name)
@@ -141,11 +131,9 @@ def test_generate_parts_names_every_other_row_for_the_ai_to_remove(canvas, engin
     bpy.ops.wf_create.generate_parts(node_name=parts.name)
     finish_job()
 
-    prompt = fake_comfy.prompts[0]["prompt"]
-    (text,) = [
-        node for node in prompt.values() if node["class_type"] == "TextEncodeQwenImageEditPlus"
-    ]
-    assert "keep only its staff: remove the hat and everything else" in text["inputs"]["prompt"]
+    (request,) = fake_comfy.parts_requests
+    assert request.parts == ("staff",)
+    assert request.known == ("staff", "hat")
 
 
 def test_generate_parts_describes_the_subject_suggest_parts_found(canvas, engine, fake_comfy):
@@ -157,13 +145,8 @@ def test_generate_parts_describes_the_subject_suggest_parts_found(canvas, engine
     bpy.ops.wf_create.generate_parts(node_name=parts.name)
     finish_job()
 
-    prompt = fake_comfy.prompts[0]["prompt"]
-    texts = [
-        node["inputs"]["prompt"]
-        for node in prompt.values()
-        if node["class_type"] == "TextEncodeQwenImageEditPlus"
-    ]
-    assert texts[0].startswith("Image 1 shows a wolf. Draw only its Saddle")
+    (request,) = fake_comfy.parts_requests
+    assert request.subject == Subject("wolf", Kind.CREATURE)
 
 
 def test_generate_parts_again_refreshes_the_same_card(canvas, engine, fake_comfy):
@@ -206,12 +189,7 @@ def test_redo_part_replaces_only_that_variation(canvas, engine, fake_comfy):
     finish_job()
 
     assert [item.path for item in card.images] == [str(first[0][0]), str(again[0][0])]
-    (latent,) = [
-        node
-        for node in fake_comfy.prompts[-1]["prompt"].values()
-        if node["class_type"] == "EmptySD3LatentImage"
-    ]
-    assert latent["inputs"]["batch_size"] == 1
+    assert fake_comfy.parts_requests[-1].variations == 1
 
 
 def test_redo_part_refuses_a_card_without_its_parts_card(canvas, engine):

@@ -1,24 +1,15 @@
-# ComfyUI API graphs of the Parts card: the vision model suggests the parts, then Qwen Image Edit
-# draws each part alone from the subject cut out on white, every variation in one batch. Each
-# part also saves a tiny copy of its raw drawing for the quick checks that decide what to redo.
+# ComfyUI API graphs of the Parts card, small on purpose: the loop runs many of them in a row. One
+# frames the subject on white, one asks the vision model a batch of questions, one has Qwen Image
+# Edit draw, and one frames the finished parts for the cards. The suggestion has its own graph.
 import re
 from dataclasses import dataclass
 
 from .graphs import JUDGE_MODEL, GraphBuilder
-from .part_prompts import (
-    SUGGEST_PROMPT,
-    Subject,
-    cleanup_prompt,
-    guess_subject,
-    needs_cleanup,
-    part_prompt,
-    uses_base_body,
-)
+from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
 PART_SIZE = 1024
-CHECK_SIZE = 96
-CHECK_FOLDER = "check/"
+CHECK_SIZE = 960
 _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 _TEXT_ENCODER = "qwen_2.5_vl_7b_fp8_scaled.safetensors"
@@ -29,6 +20,8 @@ _SHIFT = 3.1
 # A little room around the subject, so the editor sees its whole outline.
 _SUBJECT_PAD = 1.12
 _PART_PAD = 1.1
+_CHECK_PAD = 1.04
+_PAIR_SIZE = 640
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -38,11 +31,10 @@ class PartsRequest:
     variations: int
     seed: int
     prefix: str
-    # Every part on the card, so each prompt can name what to leave out.
+    # Every part on the card, so each part's prompt can name the others to leave out.
     known: tuple[str, ...] = ()
+    # Found by Suggest Parts; without it the vision model says what the image shows.
     subject: Subject | None = None
-    # How many images each part draws, when they differ (redoing only the failed ones).
-    counts: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.parts:
@@ -51,27 +43,34 @@ class PartsRequest:
             raise ValueError("Every part needs a name.")
         if not 1 <= self.variations <= MAX_VARIATIONS:
             raise ValueError(f"Variations must be 1 to {MAX_VARIATIONS}, got {self.variations}.")
-        if self.counts and len(self.counts) != len(self.parts):
-            raise ValueError(f"Got {len(self.counts)} counts for {len(self.parts)} parts.")
-        if any(not 1 <= count <= MAX_VARIATIONS for count in self.counts):
-            raise ValueError(f"Each count must be 1 to {MAX_VARIATIONS}, got {self.counts}.")
-
-    @property
-    def described(self) -> Subject:
-        return self.subject or guess_subject(self.known or self.parts)
-
-    def count(self, index: int) -> int:
-        return self.counts[index] if self.counts else self.variations
 
 
 @dataclass(frozen=True)
-class PartsGraph:
+class Question:
+    text: str
+    # (x, y, width, height) of a close-up of the framed drawing, or None for the whole picture.
+    region: tuple[int, int, int, int] | None = None
+    # Beside the subject's picture, for questions that compare the two.
+    paired: bool = False
+    # Room for the answer: a yes or no needs a few tokens, a list of items many more.
+    tokens: int = 8
+
+
+@dataclass(frozen=True)
+class ImageGraph:
+    nodes: dict[str, dict]
+    weights: dict[str, tuple[float, str]]
+    loads: tuple[str, ...]
+    saves: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AskGraph:
     nodes: dict[str, dict]
     weights: dict[str, tuple[float, str]]
     image_node: str
-    body_node: str | None
-    part_nodes: tuple[str, ...]
-    check_nodes: tuple[str, ...]
+    reference_node: str | None
+    answer_nodes: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -94,12 +93,7 @@ def suggest_graph() -> SuggestGraph:
         "ImageScaleToTotalPixels",
         {"image": [image, 0], "upscale_method": "area", "megapixels": 1.0, "resolution_steps": 1},
     )
-    model = builder.add(
-        "CLIPLoader",
-        {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"},
-        2,
-        "Loading the AI",
-    )
+    model = _vision_model(builder)
     answer = builder.add(
         "TextGenerate",
         {
@@ -116,23 +110,23 @@ def suggest_graph() -> SuggestGraph:
     return SuggestGraph(builder.nodes, builder.normalized_weights(), text)
 
 
-@dataclass(frozen=True)
-class _Shared:
-    model: str
-    encoder: str
-    vae: str
-    remover: str
-    reference: str
-    subject: str
-    body: str | None
-
-
-def parts_graph(request: PartsRequest) -> PartsGraph:
+def frame_graph(prefix: str) -> ImageGraph:
+    # The subject cut out and framed on white: every drawing and question starts from it.
     builder = GraphBuilder()
-    # The engine names the uploaded images; the run fills them in before queueing the graph.
     image = builder.add("LoadImage", {"image": ""})
-    remover = builder.add("LoadBackgroundRemovalModel", {"bg_removal_name": _BACKGROUND_MODEL})
-    subject = _cut_out(builder, [image, 0], remover, _SUBJECT_PAD)
+    remover = _remover(builder)
+    framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _SUBJECT_PAD)
+    save = builder.add(
+        "SaveImage", {"images": [framed, 0], "filename_prefix": f"{prefix}source"}, 1, "Framing"
+    )
+    return ImageGraph(builder.nodes, builder.normalized_weights(), (image,), (save,))
+
+
+def edit_graph(  # noqa: PLR0913 - one Qwen edit: prompt, batch, seed, files and the second image
+    prompt: str, count: int, seed: int, prefix: str, label: str, *, second: bool = False
+) -> ImageGraph:
+    builder = GraphBuilder()
+    image = builder.add("LoadImage", {"image": ""})
     unet = builder.add(
         "UNETLoader", {"unet_name": _UNET, "weight_dtype": "default"}, 2, "Loading the AI"
     )
@@ -146,49 +140,33 @@ def parts_graph(request: PartsRequest) -> PartsGraph:
         "CLIPLoader", {"clip_name": _TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
     )
     vae = builder.add("VAELoader", {"vae_name": _VAE})
-    reference = builder.add("VAEEncode", {"pixels": [subject, 0], "vae": [vae, 0]})
-    needs_body = any(uses_base_body(name, request.described) for name in request.parts)
-    body = builder.add("LoadImage", {"image": ""}) if needs_body else None
-    shared = _Shared(model, encoder, vae, remover, reference, subject, body)
-    saved = [_draw(builder, request, index, shared) for index in range(len(request.parts))]
-    return PartsGraph(
-        builder.nodes,
-        builder.normalized_weights(),
-        image,
-        body,
-        tuple(part for part, _ in saved),
-        tuple(check for _, check in saved),
-    )
-
-
-def _edit(  # noqa: PLR0913, PLR0917 - one Qwen edit: prompt, images, reference and batch
-    builder: GraphBuilder,
-    shared: _Shared,
-    text: str,
-    images: dict,
-    reference: str,
-    count: int,
-    seed: int,
-    label: str,
-) -> str:
-    prompt = builder.add(
-        "TextEncodeQwenImageEditPlus", {"clip": [shared.encoder, 0], "prompt": text} | images
+    images = {"image1": [image, 0]}
+    loads = [image]
+    if second:
+        # Without the VAE the second image only guides the text; the first stays the only latent
+        # reference, so a mannequin shapes the body without being copied into it.
+        extra = builder.add("LoadImage", {"image": ""})
+        images["image2"] = [extra, 0]
+        loads.append(extra)
+    reference = builder.add("VAEEncode", {"pixels": [image, 0], "vae": [vae, 0]})
+    text = builder.add(
+        "TextEncodeQwenImageEditPlus", {"clip": [encoder, 0], "prompt": prompt} | images
     )
     referenced = builder.add(
-        "ReferenceLatent", {"conditioning": [prompt, 0], "latent": [reference, 0]}
+        "ReferenceLatent", {"conditioning": [text, 0], "latent": [reference, 0]}
     )
     positive = builder.add(
         "FluxKontextMultiReferenceLatentMethod",
         {"conditioning": [referenced, 0], "reference_latents_method": "index_timestep_zero"},
     )
-    negative = builder.add("ConditioningZeroOut", {"conditioning": [prompt, 0]})
+    negative = builder.add("ConditioningZeroOut", {"conditioning": [text, 0]})
     latent = builder.add(
         "EmptySD3LatentImage", {"width": PART_SIZE, "height": PART_SIZE, "batch_size": count}
     )
-    return builder.add(
+    sampled = builder.add(
         "KSampler",
         {
-            "model": [shared.model, 0],
+            "model": [model, 0],
             "positive": [positive, 0],
             "negative": [negative, 0],
             "latent_image": [latent, 0],
@@ -202,49 +180,91 @@ def _edit(  # noqa: PLR0913, PLR0917 - one Qwen edit: prompt, images, reference 
         2 + 2 * count,
         label,
     )
+    decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [vae, 0]})
+    save = builder.add("SaveImage", {"images": [decoded, 0], "filename_prefix": prefix})
+    return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), (save,))
 
 
-def _clean(
-    builder: GraphBuilder, shared: _Shared, request: PartsRequest, index: int, drawn: str
-) -> str:
-    # Each variation is its own reference, so the batch is split and cleaned one image at a time.
-    name = request.parts[index].strip()
-    text = cleanup_prompt(name, request.described)
-    seed = request.seed + index
-    cleaned = None
-    for variation in range(request.count(index)):
-        image = builder.add(
-            "ImageFromBatch", {"image": [drawn, 0], "batch_index": variation, "length": 1}
-        )
-        reference = builder.add("VAEEncode", {"pixels": [image, 0], "vae": [shared.vae, 0]})
-        sampled = _edit(
-            builder,
-            shared,
-            text,
-            {"image1": [image, 0]},
-            reference,
+def ask_graph(questions: tuple[Question, ...], *, framed: bool) -> AskGraph:
+    # Every question about one picture in one graph, so the vision model loads once.
+    if not questions:
+        raise ValueError("Ask at least one question.")
+    builder = GraphBuilder()
+    image = builder.add("LoadImage", {"image": ""})
+    picture = [image, 0]
+    if framed:
+        remover = _remover(builder)
+        picture = [_cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
+    model = _vision_model(builder)
+    reference = None
+    pair = None
+    if any(question.paired for question in questions):
+        reference = builder.add("LoadImage", {"image": ""})
+        pair = [_side_by_side(builder, [reference, 0], picture), 0]
+    answers = []
+    for question in questions:
+        source = pair if question.paired else picture
+        if question.region is not None:
+            x, y, width, height = question.region
+            crop = builder.add(
+                "ImageCrop", {"image": picture, "width": width, "height": height, "x": x, "y": y}
+            )
+            source = [crop, 0]
+        answer = builder.add(
+            "TextGenerate",
+            {
+                "clip": [model, 0],
+                "prompt": question.text,
+                "max_length": question.tokens,
+                "sampling_mode": "off",
+                "image": source,
+            },
             1,
-            seed + variation,
-            f"Cleaning the {name}",
+            "Checking",
         )
-        decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [shared.vae, 0]})
-        cleaned = (
-            decoded
-            if cleaned is None
-            else builder.add("ImageBatch", {"image1": [cleaned, 0], "image2": [decoded, 0]})
-        )
-    return cleaned
+        answers.append(builder.add("PreviewAny", {"source": [answer, 0]}))
+    return AskGraph(builder.nodes, builder.normalized_weights(), image, reference, tuple(answers))
 
 
-def _cut_out(builder: GraphBuilder, image: list, remover: str, pad: float) -> str:
+def finish_graph(count: int, prefix: str) -> ImageGraph:
+    # Each finished drawing framed on its own, saved under the part's name for the Part card.
+    builder = GraphBuilder()
+    remover = _remover(builder)
+    loads, saves = [], []
+    for _ in range(count):
+        image = builder.add("LoadImage", {"image": ""})
+        framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
+        loads.append(image)
+        saves.append(
+            builder.add(
+                "SaveImage", {"images": [framed, 0], "filename_prefix": prefix}, 1, "Framing"
+            )
+        )
+    return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
+
+
+def _vision_model(builder: GraphBuilder) -> str:
+    return builder.add(
+        "CLIPLoader",
+        {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"},
+        2,
+        "Loading the AI",
+    )
+
+
+def _remover(builder: GraphBuilder) -> str:
+    return builder.add("LoadBackgroundRemovalModel", {"bg_removal_name": _BACKGROUND_MODEL})
+
+
+def _cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:
     mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": image})
     return builder.add(
         "ImageCropToMask",
         {
             "images": image,
             "masks": [mask, 0],
-            "width": PART_SIZE,
-            "height": PART_SIZE,
+            "width": size,
+            "height": size,
             "pad_factor": pad,
             "grow_mask": 0,
             "background": "#ffffff",
@@ -252,47 +272,28 @@ def _cut_out(builder: GraphBuilder, image: list, remover: str, pad: float) -> st
     )
 
 
-def _draw(
-    builder: GraphBuilder, request: PartsRequest, index: int, shared: _Shared
-) -> tuple[str, str]:
-    name = request.parts[index].strip()
-    subject = request.described
-    images = {"image1": [shared.subject, 0]}
-    if shared.body is not None and uses_base_body(name, subject):
-        images["image2"] = [shared.body, 0]
-    # Without the VAE the images only guide the text; the subject alone is the latent reference,
-    # so the mannequin shapes the body without being copied into it.
-    count = request.count(index)
-    sampled = _edit(
-        builder,
-        shared,
-        part_prompt(name, subject, request.known),
-        images,
-        shared.reference,
-        count,
-        request.seed + index,
-        f"Drawing the {name}",
-    )
-    decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [shared.vae, 0]})
-    if needs_cleanup(name, subject):
-        decoded = _clean(builder, shared, request, index, decoded)
-    framed = _cut_out(builder, [decoded, 0], shared.remover, _PART_PAD)
-    slug = part_slug(name)
-    part = builder.add(
-        "SaveImage", {"images": [framed, 0], "filename_prefix": f"{request.prefix}{slug}"}
-    )
-    small = builder.add(
-        "ImageScale",
+def _side_by_side(builder: GraphBuilder, left: list, right: list) -> str:
+    scaled = [
+        builder.add(
+            "ImageScale",
+            {
+                "image": image,
+                "upscale_method": "area",
+                "width": _PAIR_SIZE,
+                "height": _PAIR_SIZE,
+                "crop": "disabled",
+            },
+        )
+        for image in (left, right)
+    ]
+    return builder.add(
+        "ImageStitch",
         {
-            "image": [decoded, 0],
-            "upscale_method": "area",
-            "width": CHECK_SIZE,
-            "height": CHECK_SIZE,
-            "crop": "disabled",
+            "image1": [scaled[0], 0],
+            "image2": [scaled[1], 0],
+            "direction": "right",
+            "match_image_size": True,
+            "spacing_width": 16,
+            "spacing_color": "white",
         },
     )
-    check = builder.add(
-        "SaveImage",
-        {"images": [small, 0], "filename_prefix": f"{request.prefix}{CHECK_FOLDER}{slug}"},
-    )
-    return part, check
