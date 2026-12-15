@@ -1,10 +1,13 @@
 # The Parts card's loop: the vision model reads the image, the editor draws each part, the vision
 # model checks every drawing against a fixed menu of problems, and each problem has one fix (a
-# sentence for the next drawing, or a second edit of the drawing itself). The engine work goes
-# through the Tools passed in, so the loop is tested without an engine.
+# sentence for the next drawing, or a second edit of the drawing itself). Each part is a generator
+# that yields the engine work it needs next; the scheduler runs the waiting work of all parts as
+# one batch of drawings or one batch of questions, so the editor and the vision model each load
+# once per step instead of once per part. The engine sits behind Tools, so the loop is tested
+# without one.
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -64,13 +67,39 @@ _NOTHING = frozenset(["none", "no", "nothing", "n/a"])
 class Tools(Protocol):
     def reference(self) -> Path: ...
 
-    def edit(
-        self, image: Path, prompt: str, count: int, seed: int, second: Path | None = None
-    ) -> list[Path]: ...
-
-    def ask(self, image: Path, questions: Sequence[Question], *, framed: bool) -> list[str]: ...
-
     def mannequin(self) -> Path: ...
+
+    # One result per request, in order: each drawing's images, each picture's answers.
+    def edit(self, edits: Sequence["Edit"]) -> list[list[Path]]: ...
+
+    def ask(self, asks: Sequence["Ask"]) -> list[list[str]]: ...
+
+
+@dataclass(frozen=True)
+class Edit:
+    image: Path
+    prompt: str
+    count: int
+    seed: int
+    label: str
+    second: Path | None = None
+
+
+@dataclass(frozen=True)
+class Ask:
+    image: Path
+    questions: tuple[Question, ...]
+    framed: bool
+
+
+@dataclass(frozen=True)
+class Wait:
+    # Another task's result, such as the head that both the bald head and the hair start from.
+    task: str
+
+
+Request = list[Edit] | list[Ask] | Wait
+Task = Generator[Request, object, list[Path]]
 
 
 @dataclass(frozen=True)
@@ -78,10 +107,6 @@ class Plan:
     subject: Subject
     erase: tuple[str, ...]
     worn: bool
-
-
-Judge = Callable[[Path], tuple[str, ...]]
-Repair = Callable[[Path, int], Path]
 
 
 def yes(answer: str) -> bool:
@@ -97,46 +122,46 @@ def items(text: str) -> list[str]:
     return found
 
 
-def subject_of(tools: Tools, given: Subject | None) -> Subject:
-    if given is not None:
-        return given
-    (answer,) = tools.ask(tools.reference(), [Question(SUBJECT_QUESTION, tokens=24)], framed=False)
-    return parse_subject(answer) or Subject("character", Kind.PERSON)
-
-
-def worn_list(tools: Tools, subject: Subject) -> list[str]:
-    if subject.kind is Kind.OBJECT:
-        return []
-    (answer,) = tools.ask(tools.reference(), [Question(WORN_QUESTION, tokens=90)], framed=False)
-    return items(answer)
+def read_subject(tools: Tools, given: Subject | None) -> tuple[Subject, list[str]]:
+    # The subject (unless the card knows it) and everything it wears, in one question batch.
+    questions = [Question(WORN_QUESTION, tokens=90)]
+    if given is None:
+        questions.insert(0, Question(SUBJECT_QUESTION, tokens=24))
+    (answers,) = tools.ask([Ask(tools.reference(), tuple(questions), framed=False)])
+    subject = given or parse_subject(answers[0]) or Subject("character", Kind.PERSON)
+    seen = items(answers[-1]) if subject.kind is not Kind.OBJECT else []
+    return subject, seen
 
 
 def plan_item(
-    tools: Tools, subject: Subject, part: str, seen: Sequence[str], known: Sequence[str]
-) -> Plan:
+    reference: Path, subject: Subject, part: str, seen: Sequence[str], known: Sequence[str]
+) -> Generator[Request, object, Plan]:
     # What to erase: everything worn or held, what touches the part and the card's other rows,
     # less anatomy and anything the vision model calls a piece of the part itself (the armor's
     # breastplate, the dress's belt).
-    reference = tools.reference()
-    near, worn = tools.ask(
-        reference,
-        [Question(near_question(part), tokens=60), Question(worn_question(part))],
-        framed=False,
-    )
+    ((near, worn),) = yield [
+        Ask(
+            reference,
+            (Question(near_question(part), tokens=60), Question(worn_question(part))),
+            False,
+        )
+    ]
     words = set(part.lower().split())
     others = [name.lower() for name in known if part_role(name) is Role.ITEM]
-    candidates = []
+    candidates: list[str] = []
     for item in [*seen, *items(near), *others]:
         if item.split()[-1] in ANATOMY or words & set(item.split()) or item in candidates:
             continue
         candidates.append(item)
     candidates = candidates[:MAX_ERASED]
     if candidates:
-        answers = tools.ask(
-            reference,
-            [Question(piece_of_question(item, part)) for item in candidates],
-            framed=False,
-        )
+        (answers,) = yield [
+            Ask(
+                reference,
+                tuple(Question(piece_of_question(item, part)) for item in candidates),
+                False,
+            )
+        ]
         candidates = [
             item for item, answer in zip(candidates, answers, strict=True) if not yes(answer)
         ]
@@ -144,7 +169,25 @@ def plan_item(
     return Plan(subject, tuple(candidates), wearable)
 
 
-def item_judge(tools: Tools, plan: Plan, part: str) -> Judge:
+@dataclass(frozen=True)
+class Judge:
+    questions: tuple[Question, ...]
+    tags: tuple[str, ...]
+    # Tags whose question asks if something is right (the same colors) rather than wrong.
+    flipped: frozenset[str] = frozenset()
+
+    def ask(self, image: Path) -> Ask:
+        return Ask(image, self.questions, framed=True)
+
+    def problems(self, answers: Sequence[str]) -> tuple[str, ...]:
+        found: list[str] = []
+        for tag, answer in zip(self.tags, answers, strict=True):
+            if yes(answer) != (tag in self.flipped) and tag not in found:
+                found.append(tag)
+        return tuple(found)
+
+
+def item_judge(plan: Plan, part: str) -> Judge:
     questions = [Question(skin_question(part), tile) for tile in TILES] if plan.worn else []
     tags = [SKIN_PROBLEM] * len(questions)
     for item in plan.erase[:_ASKED_ITEMS]:
@@ -155,21 +198,7 @@ def item_judge(tools: Tools, plan: Plan, part: str) -> Judge:
         Question(missing_question(part), paired=True),
     ]
     tags += [COLOR_PROBLEM, MISSING_PROBLEM]
-    # The color question asks if it is the same, the others if something is wrong.
-    flipped = {COLOR_PROBLEM}
-    return _judge(tools, questions, tags, flipped)
-
-
-def _judge(tools: Tools, questions: list[Question], tags: list[str], flipped: set[str]) -> Judge:
-    def judge(image: Path) -> tuple[str, ...]:
-        answers = tools.ask(image, questions, framed=True)
-        problems: list[str] = []
-        for tag, answer in zip(tags, answers, strict=True):
-            if yes(answer) != (tag in flipped) and tag not in problems:
-                problems.append(tag)
-        return tuple(problems)
-
-    return judge
+    return Judge(tuple(questions), tuple(tags), frozenset({COLOR_PROBLEM}))
 
 
 def score(problems: Sequence[str]) -> int:
@@ -177,29 +206,32 @@ def score(problems: Sequence[str]) -> int:
     return sum(weights.get(p, 2 if p.startswith(ITEM_PROBLEM) else 1) for p in problems)
 
 
+Repair = Callable[[Path, int], Edit]
+
+
 @dataclass(frozen=True)
 class Attempt:
     # How to draw: count and round give the images; the fixes are the sentences learned so far.
-    draw: Callable[[int, int, str], list[Path]]
-    judge: Judge
-    # A problem fixed by editing the drawing itself (skin, hair), with the edit that fixes it.
-    repairs: dict[str, Repair]
+    draw: Callable[[int, int, str], Edit]
+    judge: Judge | None
     part: str
+    # A problem fixed by editing the drawing itself (skin, hair), with the edit that fixes it.
+    repairs: dict[str, Repair] = field(default_factory=dict)
 
 
-def best_of(attempt: Attempt, count: int, report: Callable[[str], None]) -> list[Path]:
+def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Path]]:
     # Draws count images, then draws again only the ones the judge failed, with the fixes for what
     # it found, keeping whichever drawing of each slot has the fewest problems.
-    report(f"Drawing the {attempt.part}")
-    slots = _checked(attempt, attempt.draw(count, 0, ""), report)
+    (drawn,) = yield [attempt.draw(count, 0, "")]
+    slots = yield from _checked(attempt, drawn)
     for round_ in range(1, ROUNDS):
         failed = [index for index, (_, problems) in enumerate(slots) if problems]
         if not failed:
             break
         found = {p for index in failed for p in slots[index][1] if p not in attempt.repairs}
         fixes = "".join(sorted(fix_sentence(p, attempt.part) for p in found))
-        report(f"Drawing the {attempt.part} again")
-        again = _checked(attempt, attempt.draw(len(failed), round_, fixes), report)
+        (again_drawn,) = yield [attempt.draw(len(failed), round_, fixes)]
+        again = yield from _checked(attempt, again_drawn)
         for index, trial in zip(failed, again, strict=False):
             if score(trial[1]) < score(slots[index][1]):
                 slots[index] = trial
@@ -207,22 +239,33 @@ def best_of(attempt: Attempt, count: int, report: Callable[[str], None]) -> list
 
 
 def _checked(
-    attempt: Attempt, images: list[Path], report: Callable[[str], None]
-) -> list[tuple[Path, tuple[str, ...]]]:
-    report(f"Checking the {attempt.part}")
-    checked = []
-    for number, drawn in enumerate(images):
-        image, problems = drawn, attempt.judge(drawn)
-        for problem, repair in attempt.repairs.items():
-            if problem not in problems:
-                continue
-            report(f"Cleaning the {attempt.part}")
-            fixed = repair(image, number)
-            fixed_problems = attempt.judge(fixed)
-            if score(fixed_problems) < score(problems):
-                image, problems = fixed, fixed_problems
-        checked.append((image, problems))
+    attempt: Attempt, images: list[Path]
+) -> Generator[Request, object, list[tuple[Path, tuple[str, ...]]]]:
+    judge = attempt.judge
+    if judge is None:
+        return [(image, ()) for image in images]
+    answers = yield [judge.ask(image) for image in images]
+    checked = [(image, judge.problems(said)) for image, said in zip(images, answers, strict=True)]
+    for problem, repair in attempt.repairs.items():
+        broken = [index for index, (_, problems) in enumerate(checked) if problem in problems]
+        if not broken:
+            continue
+        fixed = yield [repair(checked[index][0], index) for index in broken]
+        fixed_images = [images[0] for images in fixed]
+        fixed_answers = yield [judge.ask(image) for image in fixed_images]
+        for index, image, said in zip(broken, fixed_images, fixed_answers, strict=True):
+            problems = judge.problems(said)
+            if score(problems) < score(checked[index][1]):
+                checked[index] = (image, problems)
     return checked
+
+
+HEAD_TASK = "head with hair"
+
+
+def part_key(name: str, index: int) -> str:
+    # Two rows may share a name; the index keeps their tasks apart.
+    return f"{name}#{index}"
 
 
 class Drawer:
@@ -231,69 +274,78 @@ class Drawer:
         self, tools: Tools, subject: Subject | None, known: Sequence[str], seed: int
     ) -> None:
         self.tools = tools
-        self.subject = subject_of(tools, subject)
+        self.reference = tools.reference()
+        self.subject, self.seen = read_subject(tools, subject)
         self.known = tuple(known)
         self.seed = seed
-        self._seen: list[str] | None = None
-        self._head: Path | None = None
 
-    def draw(self, name: str, index: int, count: int, report: Callable[[str], None]) -> list[Path]:
-        part = plain_name(name)
-        role = part_role(name)
-        seed = self.seed + 100 * index
-        if self.subject.kind is not Kind.OBJECT and role is Role.HEAD:
-            return best_of(self._bald_head(part, seed, report), count, report)
-        if self.subject.kind is not Kind.OBJECT and role is Role.HAIR:
-            return best_of(self._hair(part, seed, report), count, report)
-        if role is Role.BODY:
-            return best_of(self._body(part, seed), count, report)
-        return best_of(self._item(part, seed), count, report)
-
-    def _seen_items(self) -> list[str]:
-        if self._seen is None:
-            self._seen = worn_list(self.tools, self.subject)
-        return self._seen
+    def tasks(self, names: Sequence[str], count: int) -> dict[str, Task]:
+        # One task per part, keyed by part_key, plus the shared head when head or hair is asked.
+        roles = [part_role(name) for name in names]
+        living = self.subject.kind is not Kind.OBJECT
+        tasks: dict[str, Task] = {}
+        if living and {Role.HEAD, Role.HAIR} & set(roles):
+            tasks[HEAD_TASK] = self._head_with_hair(self.seed + 70)
+        for index, (name, role) in enumerate(zip(names, roles, strict=True)):
+            part = plain_name(name)
+            seed = self.seed + 100 * index
+            if living and role is Role.HEAD:
+                tasks[part_key(name, index)] = self._from_head(
+                    part, BALD_PROMPT, _bald_judge(), seed, count
+                )
+            elif living and role is Role.HAIR:
+                tasks[part_key(name, index)] = self._from_head(
+                    part, HAIR_PROMPT, _hair_judge(), seed, count
+                )
+            elif role is Role.BODY:
+                tasks[part_key(name, index)] = best_of(self._body(part, seed), count)
+            else:
+                tasks[part_key(name, index)] = self._item(part, seed, count)
+        return tasks
 
     def _draws(
-        self, image: Path, prompt: str, seed: int, second: Path | None = None
-    ) -> Callable[[int, int, str], list[Path]]:
-        def draw(count: int, round_: int, fixes: str) -> list[Path]:
-            return self.tools.edit(image, prompt + fixes, count, seed + 13 * round_, second)
+        self, image: Path, prompt: str, seed: int, part: str, second: Path | None = None
+    ) -> Callable[[int, int, str], Edit]:
+        def draw(count: int, round_: int, fixes: str) -> Edit:
+            label = f"Drawing the {part}"
+            return Edit(image, prompt + fixes, count, seed + 13 * round_, label, second)
 
         return draw
 
-    def _edit_one(self, prompt: str, seed: int) -> Repair:
-        def repair(image: Path, number: int) -> Path:
-            return self.tools.edit(image, prompt, 1, seed + number)[0]
+    def _edit_one(self, prompt: str, seed: int, part: str) -> Repair:
+        def repair(image: Path, number: int) -> Edit:
+            return Edit(image, prompt, 1, seed + number, f"Cleaning the {part}")
 
         return repair
 
-    def _item(self, part: str, seed: int) -> Attempt:
-        plan = plan_item(self.tools, self.subject, part, self._seen_items(), self.known)
+    def _item(self, part: str, seed: int, count: int) -> Task:
+        plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
         prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
         repairs = (
-            {SKIN_PROBLEM: self._edit_one(cleanup_prompt(self.subject, part), seed + 50)}
+            {SKIN_PROBLEM: self._edit_one(cleanup_prompt(self.subject, part), seed + 50, part)}
             if plan.worn
             else {}
         )
-        return Attempt(
-            self._draws(self.tools.reference(), prompt, seed),
-            item_judge(self.tools, plan, part),
-            repairs,
-            part,
+        attempt = Attempt(
+            self._draws(self.reference, prompt, seed, part), item_judge(plan, part), part, repairs
         )
+        return (yield from best_of(attempt, count))
 
     def _body(self, part: str, seed: int) -> Attempt:
         if self.subject.kind is Kind.OBJECT:
             pieces = tuple(name.lower() for name in self.known if part_role(name) is Role.ITEM)
-            plan = Plan(self.subject, pieces, worn=False)
-            questions = [Question(item_question(item)) for item in pieces[:_ASKED_ITEMS]]
-            tags = [ITEM_PROBLEM + item for item in pieces[:_ASKED_ITEMS]]
-            judge = _judge(self.tools, questions, tags, set()) if questions else _no_problems
-            prompt = body_prompt(self.subject, plan.erase)
-            return Attempt(self._draws(self.tools.reference(), prompt, seed), judge, {}, part)
-        erase = tuple(self._seen_items()[:MAX_ERASED])
-        prompt = body_prompt(self.subject, erase)
+            asked = pieces[:_ASKED_ITEMS]
+            judge = (
+                Judge(
+                    tuple(Question(item_question(item)) for item in asked),
+                    tuple(ITEM_PROBLEM + item for item in asked),
+                )
+                if asked
+                else None
+            )
+            prompt = body_prompt(self.subject, pieces)
+            return Attempt(self._draws(self.reference, prompt, seed, part), judge, part)
+        prompt = body_prompt(self.subject, tuple(self.seen[:MAX_ERASED]))
         questions = [Question(DRESSED_QUESTION)]
         tags = [DRESSED_PROBLEM]
         repairs: dict[str, Repair] = {}
@@ -304,35 +356,87 @@ class Drawer:
             second = self.tools.mannequin()
             questions.append(Question(HAIR_QUESTION, _TOP))
             tags.append(HAIR_PROBLEM)
-            repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50)
-        judge = _judge(self.tools, questions, tags, set())
+            repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50, part)
+        judge = Judge(tuple(questions), tuple(tags))
         return Attempt(
-            self._draws(self.tools.reference(), prompt, seed, second), judge, repairs, part
+            self._draws(self.reference, prompt, seed, part, second), judge, part, repairs
         )
 
-    def _head_with_hair(self, seed: int, report: Callable[[str], None]) -> Path:
-        if self._head is None:
-            report("Drawing the head")
-            attempt = Attempt(
-                self._draws(self.tools.reference(), head_prompt(self.subject), seed),
-                _judge(self.tools, [Question(COVERED_QUESTION)], [COVERED_PROBLEM], set()),
-                {},
-                "head",
-            )
-            self._head = best_of(attempt, 1, report)[0]
-        return self._head
+    def _head_with_hair(self, seed: int) -> Task:
+        judge = Judge((Question(COVERED_QUESTION),), (COVERED_PROBLEM,))
+        prompt = head_prompt(self.subject)
+        attempt = Attempt(self._draws(self.reference, prompt, seed, "head"), judge, "head")
+        return (yield from best_of(attempt, 1))
 
-    def _bald_head(self, part: str, seed: int, report: Callable[[str], None]) -> Attempt:
-        head = self._head_with_hair(seed + 70, report)
-        judge = _judge(self.tools, [Question(HAIR_QUESTION, _TOP)], [HAIR_PROBLEM], set())
-        return Attempt(self._draws(head, BALD_PROMPT, seed), judge, {}, part)
-
-    def _hair(self, part: str, seed: int, report: Callable[[str], None]) -> Attempt:
-        head = self._head_with_hair(seed + 70, report)
-        questions = [Question(FACE_QUESTION, tile) for tile in TILES]
-        judge = _judge(self.tools, questions, [SKIN_PROBLEM] * len(questions), set())
-        return Attempt(self._draws(head, HAIR_PROMPT, seed), judge, {}, part)
+    def _from_head(self, part: str, prompt: str, judge: Judge, seed: int, count: int) -> Task:
+        (head,) = yield Wait(HEAD_TASK)
+        return (
+            yield from best_of(Attempt(self._draws(head, prompt, seed, part), judge, part), count)
+        )
 
 
-def _no_problems(image: Path) -> tuple[str, ...]:
-    return ()
+def _bald_judge() -> Judge:
+    return Judge((Question(HAIR_QUESTION, _TOP),), (HAIR_PROBLEM,))
+
+
+def _hair_judge() -> Judge:
+    questions = tuple(Question(FACE_QUESTION, tile) for tile in TILES)
+    return Judge(questions, (SKIN_PROBLEM,) * len(questions))
+
+
+Progress = Callable[[int, str], None]
+
+
+def run_tasks(tools: Tools, tasks: dict[str, Task], progress: Progress) -> dict[str, list[Path]]:
+    # Steps every task to its next request, then runs all waiting requests of one kind together.
+    # It keeps to the same kind (and so the same loaded model) while any task still wants it.
+    done: dict[str, list[Path]] = {}
+    waiting: dict[str, Request] = {}
+    for name, task in tasks.items():
+        _advance(name, task, None, waiting, done)
+    kind: type = Ask
+    while waiting:
+        _resolve_waits(tasks, waiting, done)
+        ready = {name: request for name, request in waiting.items() if isinstance(request, list)}
+        if not ready:
+            raise RuntimeError("The parts are waiting on each other.")
+        if not any(isinstance(request[0], kind) for request in ready.values()):
+            kind = Edit if kind is Ask else Ask
+        batch = {name: request for name, request in ready.items() if isinstance(request[0], kind)}
+        flat = [item for request in batch.values() for item in request]
+        verb = "Drawing" if kind is Edit else "Checking"
+        progress(sum(name != HEAD_TASK for name in done), f"{verb} the {_names(batch)}")
+        results = tools.edit(flat) if kind is Edit else tools.ask(flat)
+        start = 0
+        for name, request in batch.items():
+            answer = results[start : start + len(request)]
+            start += len(request)
+            _advance(name, tasks[name], answer, waiting, done)
+    return done
+
+
+def _resolve_waits(
+    tasks: dict[str, Task], waiting: dict[str, Request], done: dict[str, list[Path]]
+) -> None:
+    for name, request in list(waiting.items()):
+        if isinstance(request, Wait) and request.task in done:
+            _advance(name, tasks[name], done[request.task], waiting, done)
+
+
+def _advance(
+    name: str,
+    task: Task,
+    answer: object,
+    waiting: dict[str, Request],
+    done: dict[str, list[Path]],
+) -> None:
+    try:
+        waiting[name] = task.send(answer)
+    except StopIteration as stop:
+        waiting.pop(name, None)
+        done[name] = stop.value
+
+
+def _names(batch: dict[str, Request]) -> str:
+    names = [name.rpartition("#")[0] for name in batch if name != HEAD_TASK] or ["head"]
+    return ", ".join(dict.fromkeys(names))

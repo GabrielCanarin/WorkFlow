@@ -1,7 +1,9 @@
-# ComfyUI API graphs of the Parts card, small on purpose: the loop runs many of them in a row. One
-# frames the subject on white, one asks the vision model a batch of questions, one has Qwen Image
-# Edit draw, and one frames the finished parts for the cards. The suggestion has its own graph.
+# ComfyUI API graphs of the Parts card. One frames the subject on white, one has Qwen Image Edit
+# draw every waiting picture, one asks the vision model every waiting question, and one frames the
+# finished parts for the cards. Each runs all the work of its kind at once, so a model loads once
+# per step instead of once per part. The suggestion has its own graph.
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .graphs import JUDGE_MODEL, GraphBuilder
@@ -57,10 +59,22 @@ class Question:
 
 
 @dataclass(frozen=True)
+class EditSpec:
+    prompt: str
+    count: int
+    seed: int
+    prefix: str
+    label: str
+    # A second picture beside image 1, the mannequin for a person's body.
+    second: bool = False
+
+
+@dataclass(frozen=True)
 class ImageGraph:
     nodes: dict[str, dict]
     weights: dict[str, tuple[float, str]]
-    loads: tuple[str, ...]
+    # Per job: the LoadImage nodes to fill and the SaveImage node of its images.
+    loads: tuple[tuple[str, ...], ...]
     saves: tuple[str, ...]
 
 
@@ -68,9 +82,10 @@ class ImageGraph:
 class AskGraph:
     nodes: dict[str, dict]
     weights: dict[str, tuple[float, str]]
-    image_node: str
+    image_nodes: tuple[str, ...]
     reference_node: str | None
-    answer_nodes: tuple[str, ...]
+    # Per picture, one answer node per question.
+    answer_nodes: tuple[tuple[str, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -119,14 +134,15 @@ def frame_graph(prefix: str) -> ImageGraph:
     save = builder.add(
         "SaveImage", {"images": [framed, 0], "filename_prefix": f"{prefix}source"}, 1, "Framing"
     )
-    return ImageGraph(builder.nodes, builder.normalized_weights(), (image,), (save,))
+    return ImageGraph(builder.nodes, builder.normalized_weights(), ((image,),), (save,))
 
 
-def edit_graph(  # noqa: PLR0913 - one Qwen edit: prompt, batch, seed, files and the second image
-    prompt: str, count: int, seed: int, prefix: str, label: str, *, second: bool = False
-) -> ImageGraph:
+def edit_graph(edits: Sequence[EditSpec]) -> ImageGraph:
+    # Every drawing waiting in one graph: the editor and its text encoder load once for all of
+    # them instead of swapping with the vision model between parts.
+    if not edits:
+        raise ValueError("Draw at least one picture.")
     builder = GraphBuilder()
-    image = builder.add("LoadImage", {"image": ""})
     unet = builder.add(
         "UNETLoader", {"unet_name": _UNET, "weight_dtype": "default"}, 2, "Loading the AI"
     )
@@ -140,9 +156,21 @@ def edit_graph(  # noqa: PLR0913 - one Qwen edit: prompt, batch, seed, files and
         "CLIPLoader", {"clip_name": _TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
     )
     vae = builder.add("VAELoader", {"vae_name": _VAE})
+    loads, saves = [], []
+    for edit in edits:
+        job_loads, save = _edit(builder, edit, model, encoder, vae)
+        loads.append(job_loads)
+        saves.append(save)
+    return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
+
+
+def _edit(
+    builder: GraphBuilder, edit: EditSpec, model: str, encoder: str, vae: str
+) -> tuple[tuple[str, ...], str]:
+    image = builder.add("LoadImage", {"image": ""})
     images = {"image1": [image, 0]}
     loads = [image]
-    if second:
+    if edit.second:
         # Without the VAE the second image only guides the text; the first stays the only latent
         # reference, so a mannequin shapes the body without being copied into it.
         extra = builder.add("LoadImage", {"image": ""})
@@ -150,7 +178,7 @@ def edit_graph(  # noqa: PLR0913 - one Qwen edit: prompt, batch, seed, files and
         loads.append(extra)
     reference = builder.add("VAEEncode", {"pixels": [image, 0], "vae": [vae, 0]})
     text = builder.add(
-        "TextEncodeQwenImageEditPlus", {"clip": [encoder, 0], "prompt": prompt} | images
+        "TextEncodeQwenImageEditPlus", {"clip": [encoder, 0], "prompt": edit.prompt} | images
     )
     referenced = builder.add(
         "ReferenceLatent", {"conditioning": [text, 0], "latent": [reference, 0]}
@@ -161,7 +189,8 @@ def edit_graph(  # noqa: PLR0913 - one Qwen edit: prompt, batch, seed, files and
     )
     negative = builder.add("ConditioningZeroOut", {"conditioning": [text, 0]})
     latent = builder.add(
-        "EmptySD3LatentImage", {"width": PART_SIZE, "height": PART_SIZE, "batch_size": count}
+        "EmptySD3LatentImage",
+        {"width": PART_SIZE, "height": PART_SIZE, "batch_size": edit.count},
     )
     sampled = builder.add(
         "KSampler",
@@ -170,76 +199,91 @@ def edit_graph(  # noqa: PLR0913 - one Qwen edit: prompt, batch, seed, files and
             "positive": [positive, 0],
             "negative": [negative, 0],
             "latent_image": [latent, 0],
-            "seed": seed,
+            "seed": edit.seed,
             "steps": _STEPS,
             "cfg": 1.0,
             "sampler_name": "euler",
             "scheduler": "simple",
             "denoise": 1.0,
         },
-        2 + 2 * count,
-        label,
+        2 * edit.count,
+        edit.label,
     )
     decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [vae, 0]})
-    save = builder.add("SaveImage", {"images": [decoded, 0], "filename_prefix": prefix})
-    return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), (save,))
+    save = builder.add("SaveImage", {"images": [decoded, 0], "filename_prefix": edit.prefix})
+    return tuple(loads), save
 
 
-def ask_graph(questions: tuple[Question, ...], *, framed: bool) -> AskGraph:
-    # Every question about one picture in one graph, so the vision model loads once.
-    if not questions:
+def ask_graph(asks: Sequence[tuple[Sequence[Question], bool]]) -> AskGraph:
+    # Every question about every waiting picture in one graph, so the vision model loads once.
+    # Each ask is its questions and whether the picture is cut out and framed first.
+    if not asks or not all(questions for questions, _ in asks):
         raise ValueError("Ask at least one question.")
     builder = GraphBuilder()
-    image = builder.add("LoadImage", {"image": ""})
-    picture = [image, 0]
-    if framed:
-        remover = _remover(builder)
-        picture = [_cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
     model = _vision_model(builder)
+    remover = _remover(builder) if any(framed for _, framed in asks) else None
     reference = None
-    pair = None
-    if any(question.paired for question in questions):
+    if any(question.paired for questions, _ in asks for question in questions):
         reference = builder.add("LoadImage", {"image": ""})
-        pair = [_side_by_side(builder, [reference, 0], picture), 0]
-    answers = []
-    for question in questions:
-        source = pair if question.paired else picture
-        if question.region is not None:
-            x, y, width, height = question.region
-            crop = builder.add(
-                "ImageCrop", {"image": picture, "width": width, "height": height, "x": x, "y": y}
-            )
-            source = [crop, 0]
-        answer = builder.add(
-            "TextGenerate",
-            {
-                "clip": [model, 0],
-                "prompt": question.text,
-                "max_length": question.tokens,
-                "sampling_mode": "off",
-                "image": source,
-            },
-            1,
-            "Checking",
+    images, answers = [], []
+    for questions, framed in asks:
+        image = builder.add("LoadImage", {"image": ""})
+        images.append(image)
+        picture = [image, 0]
+        if framed and remover is not None:
+            picture = [_cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
+        pair = None
+        if reference is not None and any(question.paired for question in questions):
+            pair = [_side_by_side(builder, [reference, 0], picture), 0]
+        answers.append(
+            tuple(_answer(builder, model, question, picture, pair) for question in questions)
         )
-        answers.append(builder.add("PreviewAny", {"source": [answer, 0]}))
-    return AskGraph(builder.nodes, builder.normalized_weights(), image, reference, tuple(answers))
+    return AskGraph(
+        builder.nodes, builder.normalized_weights(), tuple(images), reference, tuple(answers)
+    )
 
 
-def finish_graph(count: int, prefix: str) -> ImageGraph:
-    # Each finished drawing framed on its own, saved under the part's name for the Part card.
+def _answer(
+    builder: GraphBuilder, model: str, question: Question, picture: list, pair: list | None
+) -> str:
+    source = pair if question.paired else picture
+    if question.region is not None:
+        x, y, width, height = question.region
+        crop = builder.add(
+            "ImageCrop", {"image": picture, "width": width, "height": height, "x": x, "y": y}
+        )
+        source = [crop, 0]
+    answer = builder.add(
+        "TextGenerate",
+        {
+            "clip": [model, 0],
+            "prompt": question.text,
+            "max_length": question.tokens,
+            "sampling_mode": "off",
+            "image": source,
+        },
+        1,
+        "Checking",
+    )
+    return builder.add("PreviewAny", {"source": [answer, 0]})
+
+
+def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
+    # Each finished drawing framed on its own, saved under its part's name for the Part card.
+    # A job is the part's image count and file prefix; one save per image, in order.
     builder = GraphBuilder()
     remover = _remover(builder)
     loads, saves = [], []
-    for _ in range(count):
-        image = builder.add("LoadImage", {"image": ""})
-        framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
-        loads.append(image)
-        saves.append(
-            builder.add(
-                "SaveImage", {"images": [framed, 0], "filename_prefix": prefix}, 1, "Framing"
+    for count, prefix in jobs:
+        for _ in range(count):
+            image = builder.add("LoadImage", {"image": ""})
+            framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
+            loads.append((image,))
+            saves.append(
+                builder.add(
+                    "SaveImage", {"images": [framed, 0], "filename_prefix": prefix}, 1, "Framing"
+                )
             )
-        )
     return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
 
 

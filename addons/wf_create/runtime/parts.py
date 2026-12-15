@@ -1,13 +1,13 @@
 # Runs the Parts card on the engine: the loop in part_agent decides what to draw and ask, and the
-# tools here turn each step into a small graph. Every picture a step needs is uploaded once.
+# tools here turn each batch into one graph. Every picture is uploaded once.
 from collections.abc import Sequence
 from pathlib import Path
 
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
+    EditSpec,
     ImageGraph,
     PartsRequest,
-    Question,
     SuggestGraph,
     ask_graph,
     edit_graph,
@@ -19,7 +19,7 @@ from .comfy import ComfyClient
 from .files import Cancelled
 from .generation import GenerationCancelled, output_files, run_graph, text_output
 from .jobs import Report
-from .part_agent import Drawer
+from .part_agent import Ask, Drawer, Edit, part_key, run_tasks
 
 DRAFT_FOLDER = "drafts/"
 
@@ -42,7 +42,6 @@ class EngineTools:
         self.prefix = prefix
         self.cancelled = cancelled
         self.knobs = knobs
-        self.message = "Working"
         self._uploaded: dict[Path, str] = {}
         self._reference: Path | None = None
         self._edits = 0
@@ -50,44 +49,60 @@ class EngineTools:
     def reference(self) -> Path:
         if self._reference is None:
             graph = frame_graph(f"{self.prefix}{DRAFT_FOLDER}")
-            (self._reference,) = self._images(graph, [self.image], "framed subject")
+            (self._reference,) = self._images(graph, [[self.image]], "framed subject")[0]
         return self._reference
 
     def mannequin(self) -> Path:
         return self.base_body
 
-    def edit(
-        self, image: Path, prompt: str, count: int, seed: int, second: Path | None = None
-    ) -> list[Path]:
-        self._edits += 1
-        prefix = f"{self.prefix}{DRAFT_FOLDER}edit_{self._edits}"
-        graph = edit_graph(prompt, count, seed, prefix, self.message, second=second is not None)
-        return self._images(graph, [image] if second is None else [image, second], "drawing")
+    def edit(self, edits: Sequence[Edit]) -> list[list[Path]]:
+        specs = []
+        for edit in edits:
+            self._edits += 1
+            prefix = f"{self.prefix}{DRAFT_FOLDER}edit_{self._edits}"
+            specs.append(
+                EditSpec(
+                    edit.prompt, edit.count, edit.seed, prefix, edit.label, edit.second is not None
+                )
+            )
+        images = [
+            [edit.image] if edit.second is None else [edit.image, edit.second] for edit in edits
+        ]
+        return self._images(edit_graph(specs), images, "drawing")
 
-    def ask(self, image: Path, questions: Sequence[Question], *, framed: bool) -> list[str]:
-        graph = ask_graph(tuple(questions), framed=framed)
-        nodes = _with_image(graph.nodes, graph.image_node, self._upload(image))
+    def ask(self, asks: Sequence[Ask]) -> list[list[str]]:
+        graph = ask_graph([(ask.questions, ask.framed) for ask in asks])
+        nodes = graph.nodes
+        for node, ask in zip(graph.image_nodes, asks, strict=True):
+            nodes = _with_image(nodes, node, self._upload(ask.image))
         if graph.reference_node is not None:
             nodes = _with_image(nodes, graph.reference_node, self._upload(self.reference()))
         outputs = self._run(nodes, graph.weights)
-        return [text_output(outputs, node) or "" for node in graph.answer_nodes]
+        return [
+            [text_output(outputs, node) or "" for node in answers] for answers in graph.answer_nodes
+        ]
 
-    def finish(self, images: list[Path], name: str) -> list[Path]:
-        graph = finish_graph(len(images), f"{self.prefix}{part_slug(name)}")
-        return self._images(graph, images, f"{name} image")
+    def finish(self, parts: Sequence[tuple[str, list[Path]]]) -> list[list[Path]]:
+        # Every part's drawings framed in one graph; the result keeps the parts' order.
+        jobs = [(len(images), f"{self.prefix}{part_slug(name)}") for name, images in parts]
+        loads = [[image] for _, images in parts for image in images]
+        framed = iter(self._images(finish_graph(jobs), loads, "part image"))
+        return [[next(framed)[0] for _ in images] for _, images in parts]
 
-    def _images(self, graph: ImageGraph, images: list[Path], what: str) -> list[Path]:
+    def _images(
+        self, graph: ImageGraph, images: Sequence[Sequence[Path]], what: str
+    ) -> list[list[Path]]:
         nodes = graph.nodes
-        for node, image in zip(graph.loads, images, strict=True):
-            nodes = _with_image(nodes, node, self._upload(image))
+        for job_nodes, job_images in zip(graph.loads, images, strict=True):
+            for node, image in zip(job_nodes, job_images, strict=True):
+                nodes = _with_image(nodes, node, self._upload(image))
         outputs = self._run(nodes, graph.weights)
         return [
-            path
-            for node in graph.saves
-            for path in output_files(outputs, node, ("images",), what, self.output_root)
+            output_files(outputs, node, ("images",), what, self.output_root) for node in graph.saves
         ]
 
     def _run(self, nodes: dict[str, dict], weights: dict[str, tuple[float, str]]) -> dict:
+        _check(self.cancelled)
         return run_graph(
             self.client, nodes, weights, lambda f, m: None, self.cancelled, **self.knobs
         )
@@ -113,21 +128,19 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     _check(cancelled)
     knobs = {"timeout": timeout, "poll_seconds": poll_seconds}
     tools = EngineTools(client, image, base_body, output_root, request.prefix, cancelled, knobs)
-    total = len(request.parts)
+    names = [name.strip() for name in request.parts]
+    total = len(names) + 1
     report(0.0, "Reading the image")
     drawer = Drawer(tools, request.subject, request.known, request.seed)
-    results = []
-    for index, name in enumerate(request.parts):
-        part = name.strip()
-
-        def step(message: str, index: int = index) -> None:
-            _check(cancelled)
-            tools.message = message
-            report(index / total, message)
-
-        drawn = drawer.draw(part, index, request.variations, step)
-        step(f"Framing the {part}")
-        results.append(tools.finish(drawn, part))
+    drawn = run_tasks(
+        tools,
+        drawer.tasks(names, request.variations),
+        lambda finished, message: report(finished / total, message),
+    )
+    report(len(names) / total, "Framing the parts")
+    results = tools.finish(
+        [(name, drawn[part_key(name, index)]) for index, name in enumerate(names)]
+    )
     report(1.0, "Done")
     return results
 
