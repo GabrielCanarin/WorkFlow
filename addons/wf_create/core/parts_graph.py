@@ -10,7 +10,9 @@ from .graphs import JUDGE_MODEL, GraphBuilder
 from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
-PART_SIZE = 1024
+# 768 drew the witch's parts as well as 1024 in about two thirds of the time on a 12 GB card
+# (real PC tests); 640 started losing cloth. The 3D card frames the part at its own size anyway.
+PART_SIZE = 768
 CHECK_SIZE = 960
 _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
