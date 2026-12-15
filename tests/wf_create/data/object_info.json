@@ -679,6 +679,29 @@
    }
   }
  },
+ "ImageCrop": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "height": {
+    "type": "INT"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "width": {
+    "type": "INT"
+   },
+   "x": {
+    "type": "INT"
+   },
+   "y": {
+    "type": "INT"
+   }
+  }
+ },
  "ImageCropToMask": {
   "optional": {},
   "output": [
@@ -780,6 +803,44 @@
      "bicubic",
      "lanczos"
     ]
+   }
+  }
+ },
+ "ImageStitch": {
+  "optional": {
+   "image2": {
+    "type": "IMAGE"
+   }
+  },
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "direction": {
+    "combo": [
+     "right",
+     "down",
+     "left",
+     "up"
+    ]
+   },
+   "image1": {
+    "type": "IMAGE"
+   },
+   "match_image_size": {
+    "type": "BOOLEAN"
+   },
+   "spacing_color": {
+    "combo": [
+     "white",
+     "black",
+     "red",
+     "green",
+     "blue"
+    ]
+   },
+   "spacing_width": {
+    "type": "INT"
    }
   }
  },

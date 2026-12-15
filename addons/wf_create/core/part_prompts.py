@@ -1,6 +1,7 @@
-# What the Parts card asks the image editor: one plain template per kind of part, never per
-# subject, so a witch, a car and a lantern share the same few sentences (real PC tests: short
-# prompts fail and subject-specific ones only work on the subjects they were written for).
+# Every sentence the Parts card sends to the AIs: the suggestion, the questions the vision model
+# answers, and the image editor's prompts. One plain template per kind of part, never per subject;
+# the editor copies the part from the image itself, since written descriptions of it brought wrong
+# colors and shapes into the drawing (real PC tests).
 import re
 from dataclasses import dataclass
 from enum import Enum
@@ -48,7 +49,7 @@ SUGGEST_PROMPT = (
 )
 # The model lists anatomy and surface details even when told not to (real PC tests), so the code
 # drops a name whose last word is one of them.
-_ANATOMY = frozenset(
+ANATOMY = frozenset(
     [
         "arm",
         "arms",
@@ -143,18 +144,6 @@ _COLORS = re.compile(
     re.IGNORECASE,
 )
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
-# Naming the back, even to forbid it, turned most bodies and dresses around (real PC tests);
-# asking for the front view keeps them facing the camera, but it also turned a car seen from
-# three quarters to face the camera, so objects only keep their view.
-_LOOK = (
-    " Show it large and centered. Pure white background, soft even light, no shadow, no floor, "
-    "no text."
-)
-
-
-def _view(subject: Subject) -> str:
-    front = "" if subject.kind is Kind.OBJECT else " front"
-    return f" Keep exactly the same{front} view and camera angle as image 1." + _LOOK
 
 
 def part_role(name: str) -> Role:
@@ -166,164 +155,214 @@ def plain_name(name: str) -> str:
     return " ".join(_COLORS.sub(" ", name).split()) or name.strip()
 
 
-def guess_subject(names: tuple[str, ...]) -> Subject:
-    # Rows typed by hand with no suggestion: a body, head or hair row means a character.
-    person = any(part_role(name) is not Role.ITEM for name in names)
-    return Subject("character", Kind.PERSON) if person else Subject("object", Kind.OBJECT)
+SUBJECT_QUESTION = (
+    "What is the main subject of this picture? Answer in one line: what it is in 2 to 4 English "
+    "words, then ' | ', then PERSON if it is a human or humanoid character, CREATURE if it is an "
+    "animal or another creature, otherwise OBJECT."
+)
+WORN_QUESTION = (
+    "List everything this character wears, holds or carries, from the top of the head down to "
+    "the feet: every piece of clothing, armor, cloth, strap, belt, sock, stocking, glove, "
+    "jewelry, and every held or carried item. Write only short names separated by commas."
+)
+_LOOK = " Plain white background, soft even light, no shadow, no floor, no text."
+# The judge is a small vision model: it misses small hands on a whole picture but finds them in
+# close-ups, and it answers yes or no far better than it describes what is wrong (real PC tests).
+YES_NO = " Answer only YES or NO."
 
 
-def uses_base_body(name: str, subject: Subject) -> bool:
-    return subject.kind is Kind.PERSON and part_role(name) is Role.BODY
-
-
-def needs_cleanup(name: str, subject: Subject) -> bool:
-    return subject.kind is not Kind.OBJECT and part_role(name) is Role.ITEM
-
-
-def cleanup_prompt(name: str, subject: Subject) -> str:
-    # Worn items drawn in the pose kept hands in open sleeves and skin in cutouts in about half of
-    # the variations; a second edit of the drawn item removes them and keeps the rest (real PC).
-    part = plain_name(name)
+def near_question(part: str) -> str:
     return (
-        f"Image 1 shows {_a(part)} on an invisible {subject.name}. Erase every visible bit of "
-        "skin and body: the hands at the ends of the sleeves, and any skin, arms, legs or feet at "
-        "the neckline, shoulders, cutouts or openings. Each opening ends empty and dark, and "
-        f"where skin was, show the inside lining of the {part}. Change nothing else: the same "
-        "pose, sleeves, shape, design, colors and details." + _view(subject)
+        f"Which other items touch, cover or overlap the {part} in this picture? Write only short "
+        "names separated by commas, or NONE."
     )
 
 
-def part_prompt(name: str, subject: Subject, known: tuple[str, ...] = ()) -> str:
-    part = plain_name(name)
-    others = _others(part, subject, known)
-    role = part_role(name)
-    if role is Role.BODY:
-        return _body(subject, others)
-    if role is Role.HEAD and subject.kind is not Kind.OBJECT:
-        return _head(subject)
-    if role is Role.HAIR and subject.kind is not Kind.OBJECT:
-        return _hair(subject)
+def piece_of_question(item: str, part: str) -> str:
+    return (
+        f"In this picture, is the {item} a piece of the {part} itself (attached to it or part of "
+        "the same garment or object)?" + YES_NO
+    )
+
+
+def worn_question(part: str) -> str:
+    return (
+        f"Is the {part} worn on the body, like clothing, armor, shoes or jewelry, rather than "
+        "held, carried or grown?" + YES_NO
+    )
+
+
+def item_prompt(subject: Subject, part: str, erase: tuple[str, ...], worn: bool) -> str:
+    # "Erase everything else and keep only the part in place" kept the pose and angle of tails,
+    # sleeves and swords; "draw the part" or "extract the part" curled tails and dropped sleeves.
     if subject.kind is Kind.OBJECT:
-        return _piece(part, subject, others)
-    return _worn(part, subject, others)
+        return _object_piece(subject, part, erase)
+    removed = ", ".join(erase) or "everything else"
+    prompt = (
+        f"Erase the {subject.name} from image 1 and keep ONLY the {part}, in exactly the same "
+        f"place, pose, size and shape as in image 1. Erase the body and the {removed}. The "
+        f"{part}: copy it exactly as it looks in image 1, with the same colors, materials and "
+        f"every detail. Anything that was in front of the {part} is removed, and the {part} "
+        "behind it is completed the way it continues, never with the removed things painted on it."
+    )
+    if worn:
+        prompt += (
+            f" It keeps exactly the shape it has on the body in image 1. Where the body was inside "
+            f"it, show the dark inside lining of the {part}: every opening is empty, no skin "
+            "anywhere."
+        )
+    return prompt + _LOOK
 
 
-def _others(part: str, subject: Subject, known: tuple[str, ...]) -> list[str]:
-    seen = {part.lower()}
-    others = []
-    for name in known:
-        plain = plain_name(name)
-        if not plain or plain.lower() in seen:
-            continue
-        if subject.kind is not Kind.OBJECT and part_role(name) in {Role.BODY, Role.HEAD}:
-            continue
-        seen.add(plain.lower())
-        others.append(plain)
-    return others
+def _object_piece(subject: Subject, part: str, erase: tuple[str, ...]) -> str:
+    # "Take it apart and keep only" isolates a piece; "draw only its X" brought back the whole
+    # object for an axe handle and a lantern handle (real PC tests).
+    removed = (
+        f"remove the {', '.join(erase)} and everything else"
+        if erase
+        else ("remove everything else")
+    )
+    return (
+        f"Image 1 shows {_a(subject.name)}. Take it apart and keep only its {part}: {removed}, so "
+        f"that only the {part} is left, in exactly the same place, angle and size as in image 1. "
+        f"Copy the {part} exactly as it looks in image 1, with the same shape, colors, materials "
+        "and every detail, including what was hidden behind the removed pieces. If there are "
+        "several of them, keep only one." + _LOOK
+    )
 
 
-def _listed(others: list[str]) -> str:
-    return f" ({', '.join(others)})" if others else ""
-
-
-def _body(subject: Subject, others: list[str]) -> str:
+def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
+    removed = f" ({', '.join(erase)})" if erase else ""
     if subject.kind is Kind.OBJECT:
-        removed = ", ".join(others) or "separate pieces"
+        pieces = ", ".join(erase) or "separate pieces"
         return (
-            f"Image 1 shows {_a(subject.name)}. Take it apart: remove its {removed} completely, as "
-            "if they were unbolted and taken away. Draw what is left, the bare "
-            f"{subject.name} body, exactly as it is in image 1: the same angle, shape, size, "
-            "colors and materials. Where a removed part was, show the empty opening or bare "
-            "mounting surface it left. None of the removed parts may appear anywhere."
-            + _view(subject)
+            f"Image 1 shows {_a(subject.name)}. Take it apart: remove its {pieces} completely, as "
+            "if they were unbolted and taken away. Keep what is left, the bare "
+            f"{subject.name} body, exactly as it is in image 1: the same place, angle, shape, "
+            "size, colors and materials. Where a removed part was, show the empty opening or bare "
+            "mounting surface it left. None of the removed parts may appear anywhere." + _LOOK
         )
     if subject.kind is Kind.CREATURE:
         return (
             f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
-            f"carries or holds{_listed(others)}. Keep exactly the same body shape, proportions, "
-            "pose, colors, skin, fur or scales, face and art style as in image 1." + _view(subject)
+            f"carries or holds{removed}. Keep exactly the same body shape, proportions, pose, "
+            "colors, skin, fur or scales, face and art style as in image 1." + _LOOK
         )
     return (
         f"Turn the {subject.name} in image 1 into its bare base body for 3D modeling, shaped like "
-        "the mannequin in image 2: remove all clothes, shoes, socks, gloves, hair, hats and "
-        f"accessories{_listed(others)}. Keep exactly the same body shape, proportions, pose, skin "
-        f"color, face and art style as the {subject.name} in image 1, completely bald, with "
-        "smooth simple bare skin like a doll, without anatomical details, and simple bare hands "
-        "and feet." + _view(subject)
+        "the mannequin in image 2: remove all clothes, armor, shoes, socks, gloves, hats and "
+        f"accessories{removed}. Keep exactly the same body shape, proportions, height, pose with "
+        f"the arms where they are in image 1, skin color, face and art style as the {subject.name} "
+        "in image 1. Smooth simple bare skin like a doll, without anatomical details, simple bare "
+        "hands and feet. Same front view." + _LOOK
     )
 
 
-def _head(subject: Subject) -> str:
+def head_prompt(subject: Subject) -> str:
+    # The head is drawn once with its hair; the bald head and the hair alone both come from it, so
+    # neither is drawn straight from the whole figure (which kept the hair on the bald head).
     return (
-        f"Show only the head of the {subject.name} in image 1, completely bald: a smooth bald "
-        "scalp with the natural head shape, with no hair at all and nothing on or attached to the "
-        "head (no hat, helmet, hood, headband, earring, glasses or mask). Keep exactly the same "
-        "face, eyes, eyebrows, nose, mouth, expression, skin and art style. If the face is "
-        f"covered in image 1, draw a plain face that fits the {subject.name}. Cut cleanly at the "
-        "neck, leaving only a short bare neck: no collar, clothing or shoulders." + _view(subject)
+        f"Show only the head of the {subject.name} in image 1, with its hair exactly as it is, but "
+        "with nothing on the head: no hat, helmet, hood, headband or mask. Keep exactly the same "
+        "face, eyes, expression, hairstyle, hair color, skin and art style. If the face is covered "
+        f"in image 1, draw a plain face that fits the {subject.name}. Cut cleanly at the neck: no "
+        "collar, clothing, armor or shoulders. Front view, the whole head and hair centered with "
+        "white space around it." + _LOOK
     )
 
 
-def _hair(subject: Subject) -> str:
+BALD_PROMPT = (
+    "Make the person in image 1 completely bald: remove all of the hair, showing a smooth bald "
+    "scalp with the natural round head shape and the ears. Keep the face, eyes, eyebrows, "
+    "expression, skin, body, pose and art style exactly the same. Change nothing else." + _LOOK
+)
+HAIR_PROMPT = (
+    "Erase the face, head, ears and neck of the person in image 1 and keep ONLY the hair, in "
+    "exactly the same place, shape, length, volume, strands and color. Draw it like an empty wig "
+    "with no head inside: the bangs and front locks stay visible, and where the face and scalp "
+    "were you see the dark inside of the hair at the back, never a face or skin." + _LOOK
+)
+
+
+def cleanup_prompt(subject: Subject, part: str) -> str:
+    # Worn items kept hands in open sleeves and skin in cutouts in about half of the drawings; a
+    # second edit of the drawn item removes them and keeps the rest (real PC tests).
     return (
-        f"From image 1, draw only the hair of the {subject.name}, by itself: exactly the same "
-        "hairstyle, shape, length, volume, strands and color, like an empty wig with no head "
-        "inside, with the bangs and front locks visible, and where the face would be you see the "
-        "inside of the hair at the back of the head, never a face, skin or white background. No "
-        "face, no head, no neck, no body, no hat, no clothes." + _view(subject)
+        f"Image 1 shows {_a(part)} on an invisible {subject.name}. Erase every visible bit of skin "
+        "and body: the hands at the ends of the sleeves, and any skin, arms, legs or feet at the "
+        "neckline, shoulders, cutouts or openings. Each opening ends empty, and where skin was, "
+        f"show the inside lining of the {part}. Change nothing else: keep the same shape, pose, "
+        "colors and details." + _LOOK
     )
 
 
-def _worn(part: str, subject: Subject, others: list[str]) -> str:
-    # "As if it became invisible" and the sleeve rule keep worn items in the pose of image 1;
-    # without them most dresses came out with their sleeves hanging down (real PC tests).
-    name = subject.name
+def skin_question(part: str) -> str:
     return (
-        f"Image 1 shows {_a(name)}. Draw only its {part}, exactly as it is on the {name} in "
-        f"image 1, as if the {name} became invisible: the same pose, the same angle and the same "
-        "direction as in image 1. Every sleeve, leg and strap keeps exactly the direction and "
-        "angle of the limb inside it in image 1 (arms held out to the sides make sleeves held out "
-        "to the sides); never lower the sleeves, fold it, hang it or lay it flat. Copy it from "
-        "image 1: exactly the same design, shape, proportions, colors, materials and details, in "
-        "the same art style. Nothing is inside it: no skin, head, arms, hands, legs or feet. If it "
-        "is held, no hand holds it. If it is one of a pair, draw only one. "
-        + _whole(part, subject, others)
+        f"This is a close-up of part of {_a(part)}. Is there a human hand, fingers, face, or bare "
+        "human skin in it?" + YES_NO
     )
 
 
-def _piece(part: str, subject: Subject, others: list[str]) -> str:
-    # "Take it apart and keep only" isolates a piece; "draw only its X" brought back the whole
-    # object for an axe handle and a lantern handle (real PC tests).
-    pieces = [other for other in others if part_role(other) is not Role.BODY]
-    removed = (
-        f"remove the {', '.join(pieces)} and everything else"
-        if pieces
-        else "remove everything else"
-    )
+def item_question(item: str) -> str:
+    return f"Is there {_a(item)} anywhere in this picture?" + YES_NO
+
+
+def color_question(part: str) -> str:
     return (
-        f"Image 1 shows {_a(subject.name)}. Take it apart and keep only its {part}: {removed}, "
-        f"so that only the {part} is left. Draw the {part} by itself, exactly as it is in image 1: "
-        "the same angle, shape, proportions, colors, materials, details and art style, including "
-        "what was hidden behind the removed pieces. If there are several of them, draw only one."
-        + _view(subject)
+        f"Left: the original. Right: {_a(part)} drawn alone. Does the right {part} have the same "
+        f"colors as the {part} in the original on the left?" + YES_NO
     )
+
+
+def missing_question(part: str) -> str:
+    return (
+        f"Left: the original. Right: {_a(part)} drawn alone. Is a piece of the {part} missing or "
+        "cut off on the right, compared with the left?" + YES_NO
+    )
+
+
+HAIR_QUESTION = "Is there any hair on this head?" + YES_NO
+FACE_QUESTION = (
+    "This is a close-up of part of a wig. Is there a human face, eye, nose, mouth or bare skin in "
+    "it?" + YES_NO
+)
+COVERED_QUESTION = (
+    "Is there a hat, helmet, hood, armor, collar or clothing in this picture?" + YES_NO
+)
+DRESSED_QUESTION = (
+    "Is this body wearing any clothes, armor, shoes, socks, hat, helmet or jewelry?" + YES_NO
+)
+
+
+SKIN_PROBLEM = "skin"
+HAIR_PROBLEM = "hair"
+COLOR_PROBLEM = "color"
+MISSING_PROBLEM = "missing"
+DRESSED_PROBLEM = "dressed"
+COVERED_PROBLEM = "covered"
+ITEM_PROBLEM = "item:"
+
+
+def fix_sentence(problem: str, part: str) -> str:
+    # Each problem the judge can find has one fixed sentence for the next drawing.
+    if problem.startswith(ITEM_PROBLEM):
+        item = problem.removeprefix(ITEM_PROBLEM)
+        return f" The {item} must be erased completely and must not appear anywhere."
+    return {
+        COLOR_PROBLEM: f" The {part} keeps exactly the same colors as in image 1.",
+        MISSING_PROBLEM: f" Draw the whole {part}, complete, with no piece missing or cut off.",
+        DRESSED_PROBLEM: " Nothing may be worn: no clothes, armor, shoes, socks or jewelry.",
+        COVERED_PROBLEM: " Nothing may cover the head or neck: no hat, helmet, hood or collar.",
+    }.get(problem, "")
 
 
 def _a(name: str) -> str:
     return f"an {name}" if name[:1].lower() in "aeiou" else f"a {name}"
 
 
-def _whole(part: str, subject: Subject, others: list[str]) -> str:
-    return (
-        f"Draw the whole {part} as one complete piece, including what is hidden behind other "
-        f"things in image 1. The picture shows only the {part}: not the {subject.name} and none "
-        f"of its other pieces{_listed(others)}." + _view(subject)
-    )
-
-
 def parse_suggestion(text: str | None) -> Suggestion:
     lines = [line for line in (text or "").splitlines() if line.strip()]
-    subject = _subject(lines[0]) if lines else None
+    subject = parse_subject(lines[0]) if lines else None
     if subject is not None:
         lines = lines[1:]
     names: list[str] = list(_ADDED[subject.kind]) if subject is not None else []
@@ -358,10 +397,10 @@ def _kept(name: str, subject: Subject | None) -> bool:
         return role is not Role.BODY and last not in _DETAILS
     if role is Role.HAIR:
         return True
-    return role is Role.ITEM and last not in _ANATOMY and last not in _DETAILS
+    return role is Role.ITEM and last not in ANATOMY and last not in _DETAILS
 
 
-def _subject(line: str) -> Subject | None:
+def parse_subject(line: str) -> Subject | None:
     head, _, tail = _LIST_MARK.sub("", line).partition("|")
     word = (tail or head).strip().strip(".:").upper()
     try:
