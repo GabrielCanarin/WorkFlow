@@ -154,7 +154,9 @@ def part_role(name: str) -> Role:
 
 
 def plain_name(name: str) -> str:
-    return " ".join(_COLORS.sub(" ", name).split()) or name.strip()
+    # Colour words bias the drawing, but the last word names the part ("tail light" stays).
+    *words, last = name.split() or [""]
+    return " ".join([word for word in words if not _COLORS.fullmatch(word)] + [last])
 
 
 SUBJECT_QUESTION = (
