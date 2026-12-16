@@ -11,14 +11,16 @@ LONG_UPSAMPLE_ABOVE = 1024
 _RESOLUTIONS = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1536}
 _REMESH = {Profile.LIGHT: 512, Profile.STANDARD: 768, Profile.STRONG: 1024}
 _STRUCTURE_SEED_OFFSET = 14
-# Shorter than the template (12 / 20 / 12): same meshes on a real PC, about 25 % faster.
-_STRUCTURE_STEPS = 8
-_SHAPE_STEPS = 12
-_UPSAMPLE_STEPS = 8
+# The template's schedule: 8 / 12 / 8 saved only a few seconds and left thin cloth full of holes
+# once refined (real PC tests).
+_STRUCTURE_STEPS = 12
+_SHAPE_STEPS = 20
+_UPSAMPLE_STEPS = 12
 # Seeds stay below the signed 32-bit range once the structure offset is added.
 SEED_LIMIT = 2**31 - _STRUCTURE_SEED_OFFSET
 _SAMPLER = {"cfg": 7.5, "sampler_name": "euler", "denoise": 1.0}
 JUDGE_MODEL = "qwen3vl_4b_fp8_scaled.safetensors"
+BACKGROUND_MODEL = "birefnet.safetensors"
 JUDGE_PROMPT = (
     "Look at the object in the image. Answer with one word: HARD if it is mostly rigid "
     "manufactured parts with flat faces, sharp edges or mechanical detail (vehicles, tools, "
@@ -58,6 +60,8 @@ class Graph:
     mesh_node: str
     crop_node: str
     judge_node: str | None = None
+    # The 512 mesh as an open surface, saved when refining: Hi3D tears thin parts of a closed one.
+    coarse_node: str | None = None
 
 
 def uses_judge(profile: Profile) -> bool:
@@ -101,7 +105,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     crop_save = builder.add(
         "SaveImage", {"images": [crop, 0], "filename_prefix": f"{request.prefix}crop"}
     )
-    latent, shape_vae = _shape_latent(builder, crop, request)
+    coarse, latent, shape_vae = _shape_latent(builder, crop, request)
     mesh = builder.add(
         "VaeDecodeShapeTrellis", {"samples": latent, "vae": shape_vae}, 4, "Building the mesh"
     )
@@ -109,23 +113,24 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     if request.refine:
         judge = _judge(builder, crop) if uses_judge(request.profile) else None
         glb = save_mesh(builder, [clean, 0], request.prefix)
-        return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge)
+        raw = mesh
+        if coarse is not None:
+            raw = builder.add(
+                "VaeDecodeShapeTrellis",
+                {"samples": coarse, "vae": shape_vae},
+                2,
+                "Building the mesh",
+            )
+        surface = _surface_mesh(builder, [raw, 0])
+        coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
+        return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge, coarse_glb)
 
-    decimate = builder.add(
-        "DecimateMesh",
-        {
-            "mesh": [clean, 0],
-            "target_face_count": request.final_faces,
-            "placement_mode": "midpoint",
-        },
-        2,
-        "Simplifying the mesh",
-    )
+    decimate = decimate_mesh(builder, [clean, 0], request.final_faces)
     glb = save_mesh(builder, [decimate, 0], request.prefix)
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
 
 
-def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int, band: float = 1.0) -> str:
+def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
     # One watertight solid: double shells go and small holes and cracks close (AZE's clean step).
     return builder.add(
         "RemeshMesh",
@@ -135,7 +140,7 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int, band: float =
             "sign_mode": "solid",
             "sign_mode.fill": 20.0,
             "sign_mode.qef": False,
-            "band": band,
+            "band": 1.0,
             "project_back": 0.0,
             "fix_poles": False,
             "smooth_iters": 20,
@@ -143,6 +148,30 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int, band: float =
             "precluster_max_verts": 20_000_000,
         },
         6,
+        "Cleaning the mesh",
+    )
+
+
+def _surface_mesh(builder: GraphBuilder, mesh: Link) -> str:
+    # Hi3D's input: the raw mesh rebuilt as an open surface. Raw, Hi3D drew flat plates in a
+    # skirt's slit; closed as a solid, it tore the thin cloth (real PC tests).
+    return builder.add(
+        "RemeshMesh",
+        {
+            "mesh": mesh,
+            "resolution": UPSAMPLE_ABOVE,
+            "sign_mode": "udf",
+            "sign_mode.qef": False,
+            "sign_mode.drop_inverted_components": False,
+            "sign_mode.drop_enclosed_components": False,
+            "band": 1.0,
+            "project_back": 0.0,
+            "fix_poles": False,
+            "smooth_iters": 20,
+            "drop_small_components": 0.01,
+            "precluster_max_verts": 20_000_000,
+        },
+        3,
         "Cleaning the mesh",
     )
 
@@ -158,37 +187,61 @@ def save_mesh(builder: GraphBuilder, mesh: Link, prefix: str, name: str = "mesh"
 
 
 def _judge(builder: GraphBuilder, crop: str) -> str:
-    model = builder.add(
-        "CLIPLoader",
-        {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"},
-        2,
-        "Choosing the refiner",
+    model = vision_model(builder, "Choosing the refiner")
+    return ask_text(builder, model, JUDGE_PROMPT, [crop, 0], 8, 3, "Choosing the refiner")
+
+
+def vision_model(builder: GraphBuilder, message: str) -> str:
+    return builder.add(
+        "CLIPLoader", {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"}, 2, message
     )
+
+
+def ask_text(  # noqa: PLR0913, PLR0917 - one TextGenerate call and its progress share
+    builder: GraphBuilder,
+    model: str,
+    prompt: str,
+    image: Link,
+    tokens: int,
+    weight: float,
+    message: str,
+) -> str:
+    # The vision model's greedy answer about one image, read back through a PreviewAny node.
     answer = builder.add(
         "TextGenerate",
         {
             "clip": [model, 0],
-            "prompt": JUDGE_PROMPT,
-            "max_length": 8,
+            "prompt": prompt,
+            "max_length": tokens,
             "sampling_mode": "off",
-            "image": [crop, 0],
+            "image": image,
         },
-        3,
-        "Choosing the refiner",
+        weight,
+        message,
     )
     return builder.add("PreviewAny", {"source": [answer, 0]})
+
+
+def background_remover(builder: GraphBuilder, weight: float = 0.0, message: str = "") -> str:
+    return builder.add(
+        "LoadBackgroundRemovalModel", {"bg_removal_name": BACKGROUND_MODEL}, weight, message
+    )
+
+
+def decimate_mesh(builder: GraphBuilder, mesh: Link, faces: int) -> str:
+    return builder.add(
+        "DecimateMesh",
+        {"mesh": mesh, "target_face_count": faces, "placement_mode": "midpoint"},
+        2,
+        "Simplifying the mesh",
+    )
 
 
 def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> Link:
     if not remove_background:
         # LoadImage gives 1 - alpha, so the subject is 0 until it is inverted.
         return [builder.add("InvertMask", {"mask": [image, 1]}), 0]
-    model = builder.add(
-        "LoadBackgroundRemovalModel",
-        {"bg_removal_name": "birefnet.safetensors"},
-        1,
-        "Removing the background",
-    )
+    model = background_remover(builder, 1, "Removing the background")
     remover = builder.add(
         "RemoveBackground",
         {"bg_removal_model": [model, 0], "image": [image, 0]},
@@ -198,7 +251,10 @@ def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> 
     return [remover, 0]
 
 
-def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tuple[Link, Link]:
+def _shape_latent(
+    builder: GraphBuilder, crop: str, request: MeshRequest
+) -> tuple[Link | None, Link, Link]:
+    # The 512 shape latent when the profile upsamples it (None on Light), the final one and the VAE.
     unet = builder.add(
         "UNETLoader",
         {"unet_name": "pixal3d_bf16.safetensors", "weight_dtype": "default"},
@@ -247,7 +303,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     )
     resolution = _RESOLUTIONS[request.profile]
     if resolution <= UPSAMPLE_ABOVE:
-        return [shape_sampler, 0], [vae, 0]
+        return None, [shape_sampler, 0], [vae, 0]
 
     upsample = builder.add(
         "Trellis2UpsampleStage",
@@ -265,7 +321,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
         16 if resolution > LONG_UPSAMPLE_ABOVE else 10,
         "Refining the shape",
     )
-    return [upsample_sampler, 0], [vae, 0]
+    return [shape_sampler, 0], [upsample_sampler, 0], [vae, 0]
 
 
 def _conditioning(builder: GraphBuilder, crop: str, dino: str) -> str:
@@ -319,7 +375,7 @@ def _guided_models(builder: GraphBuilder, unet: str) -> tuple[Link, Link]:
     return [structure_model, 0], [shape_model, 0]
 
 
-def stage_outputs(stage: str) -> tuple[Link, Link, Link]:
+def stage_outputs(stage: str) -> tuple[Link | None, Link, Link]:
     return [stage, 0], [stage, 1], [stage, 2]
 
 

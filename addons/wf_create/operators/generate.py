@@ -62,28 +62,30 @@ def _import_mesh(
     if result is None:
         raise RuntimeError("The engine finished without a result.")
     objects = import_glb(context, result.glb, scene)
-    if result.unrefined is not None and _torn(context, objects, result.unrefined, scene):
-        discard_imported(objects)
-        objects = import_glb(context, result.unrefined, scene)
-        generated = place_mesh(objects, card, scene, pending.placement)
-        return generated, TORN_WARNING.format(result.refiner.label)
+    warning, refiner = result.warning, result.refiner
+    unrefined = _import_unrefined(context, result.unrefined, scene)
+    if unrefined is not None:
+        if tore(_tunnels(unrefined), _tunnels(objects)):
+            discard_imported(objects)
+            objects, warning, refiner = unrefined, TORN_WARNING.format(refiner.label), None
+        else:
+            discard_imported(unrefined)
     generated = place_mesh(objects, card, scene, pending.placement)
-    if result.refiner is not None:
-        generated[REFINER_KEY] = result.refiner.value
-    return generated, result.warning
+    if refiner is not None:
+        generated[REFINER_KEY] = refiner.value
+    return generated, warning
 
 
-def _torn(
-    context: bpy.types.Context,
-    refined: list[bpy.types.Object],
-    unrefined: Path,
-    scene: bpy.types.Scene,
-) -> bool:
-    before = import_glb(context, unrefined, scene)
+def _import_unrefined(
+    context: bpy.types.Context, path: Path | None, scene: bpy.types.Scene
+) -> list[bpy.types.Object] | None:
+    # Only for the tear check: if it cannot be read, the refined mesh is kept unchecked.
+    if path is None:
+        return None
     try:
-        return tore(_tunnels(before), _tunnels(refined))
-    finally:
-        discard_imported(before)
+        return import_glb(context, path, scene)
+    except RuntimeError:
+        return None
 
 
 def _tunnels(objects: list[bpy.types.Object]) -> int:

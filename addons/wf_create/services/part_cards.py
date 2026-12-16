@@ -1,5 +1,6 @@
 # Puts the images of a generated part on its Part card: one card per Parts row, created and wired
 # from the Parts card the first time, refreshed in place afterwards.
+from collections.abc import Sequence
 from pathlib import Path
 
 import bpy
@@ -24,11 +25,15 @@ def show_part(
     if not card.inputs[0].links:
         tree.links.new(parts.outputs[0], card.inputs[0])
     card.part = item.name.strip()
+    set_images(card, images)
+    return card
+
+
+def set_images(card: bpy.types.Node, images: Sequence[Path]) -> None:
     card.images.clear()
     for path in images:
         card.images.add().path = str(path)
     card.chosen = 0
-    return card
 
 
 def _next_slot(tree: bpy.types.NodeTree, parts: bpy.types.Node) -> float:

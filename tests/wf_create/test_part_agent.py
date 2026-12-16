@@ -11,6 +11,7 @@ from wf_create.core.part_prompts import (
     SKIN_PROBLEM,
     Kind,
     Subject,
+    parse_items,
 )
 from wf_create.core.parts_graph import ITEM_SIZE, PART_SIZE
 from wf_create.runtime import part_agent
@@ -21,7 +22,6 @@ from wf_create.runtime.part_agent import (
     Edit,
     Judge,
     best_of,
-    items,
     part_key,
     plan_item,
     read_subject,
@@ -93,13 +93,14 @@ def run_one(tools: FakeTools, task):
     [
         ("A pointed hat, a dress, the boots, NONE", ["pointed hat", "dress", "boots"]),
         ("1. Hat\n- belt; hat\n", ["hat", "belt"]),
+        ("3 buttons, - cape", ["3 buttons", "cape"]),
         ("NONE", []),
         ("No.", []),
         ("", []),
     ],
 )
 def test_items_reads_a_list_answer(text, found):
-    assert items(text) == found
+    assert parse_items(text) == found
 
 
 def test_read_subject_keeps_the_card_subject_or_asks_with_the_worn_list():

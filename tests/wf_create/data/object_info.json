@@ -209,20 +209,6 @@
    }
   }
  },
- "CLIPTextEncode": {
-  "optional": {},
-  "output": [
-   "CONDITIONING"
-  ],
-  "required": {
-   "clip": {
-    "type": "CLIP"
-   },
-   "text": {
-    "type": "STRING"
-   }
-  }
- },
  "CLIPVisionLoader": {
   "optional": {},
   "output": [
@@ -665,20 +651,6 @@
    }
   }
  },
- "ImageBatch": {
-  "optional": {},
-  "output": [
-   "IMAGE"
-  ],
-  "required": {
-   "image1": {
-    "type": "IMAGE"
-   },
-   "image2": {
-    "type": "IMAGE"
-   }
-  }
- },
  "ImageCrop": {
   "optional": {},
   "output": [
@@ -727,23 +699,6 @@
     "type": "FLOAT"
    },
    "width": {
-    "type": "INT"
-   }
-  }
- },
- "ImageFromBatch": {
-  "optional": {},
-  "output": [
-   "IMAGE"
-  ],
-  "required": {
-   "batch_index": {
-    "type": "INT"
-   },
-   "image": {
-    "type": "IMAGE"
-   },
-   "length": {
     "type": "INT"
    }
   }
@@ -1290,20 +1245,6 @@
    },
    "width": {
     "type": "INT"
-   }
-  }
- },
- "RepeatLatentBatch": {
-  "optional": {},
-  "output": [
-   "LATENT"
-  ],
-  "required": {
-   "amount": {
-    "type": "INT"
-   },
-   "samples": {
-    "type": "LATENT"
    }
   }
  },

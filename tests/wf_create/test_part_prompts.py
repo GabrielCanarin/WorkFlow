@@ -43,7 +43,14 @@ def test_part_role_reads_the_name(name, role):
 
 @pytest.mark.parametrize(
     ("name", "plain"),
-    [("Green dress", "dress"), ("dark  Grey boots", "boots"), ("Wheel", "Wheel"), ("Red", "Red")],
+    [
+        ("Green dress", "dress"),
+        ("dark  Grey boots", "boots"),
+        ("Wheel", "Wheel"),
+        ("Red", "Red"),
+        ("Tail light", "Tail light"),
+        ("Red brake light", "brake light"),
+    ],
 )
 def test_plain_name_drops_colour_words(name, plain):
     assert plain_name(name) == plain
