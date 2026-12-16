@@ -19,7 +19,9 @@ REFINED_FACE_CAP = 1_000_000
 # Local to this stage: which refiner made the mesh, read back by the 3D card's label.
 REFINER_KEY = "wf_refiner"
 _HI3D_STEPS = 25
-_DIRECT3D_STEPS = 8
+# 8 steps left pits and torn-looking dents on a lantern's cap; 20 smoothed them at about the
+# same total time, since decoding and simplifying the mesh take most of it (real PC tests).
+_DIRECT3D_STEPS = 20
 _HI3D_AXES = "Y-up (glTF, Trellis2, Pixal3D, Load 3D)"
 _DIRECT3D_MODEL = "direct3d_v3_1.1_{}_int8_convrot.safetensors"
 
