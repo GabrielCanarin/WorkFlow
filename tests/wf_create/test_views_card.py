@@ -130,6 +130,24 @@ def test_generate_views_refuses_the_users_own_side(canvas, engine):
     assert not state.job_running()
 
 
+def test_views_made_for_another_side_or_image_are_out_of_date(canvas, engine, fake_comfy, tmp_path):
+    image, views, _ = canvas
+    serve_views(fake_comfy, (View.BACK,))
+    bpy.ops.wf_create.generate_views(tree_name=views.id_data.name, node_name=views.name)
+    finish_job()
+    fresh = views.ready_views()
+
+    views.reference = "RIGHT"
+    after_turn = views.ready_views()
+    views.reference = "FRONT"
+    image.image_path = str(save_image(tmp_path / "other.png", 10, 20))
+    after_swap = views.ready_views()
+
+    assert [view for view, _ in fresh] == [View.BACK]
+    assert after_turn == []
+    assert after_swap == []
+
+
 def test_clear_view_drops_the_image_but_keeps_the_file(canvas, tmp_path):
     _, views, _ = canvas
     back = save_image(tmp_path / "back.png", 4, 4)
@@ -146,6 +164,7 @@ def test_3d_card_sends_the_ready_views_in_walking_order(canvas, engine, fake_com
     views.reference = "BACK"
     views.slot(View.FRONT).use = True
     views.slot(View.FRONT).path = str(save_image(tmp_path / "front.png", 4, 4))
+    views.slot(View.FRONT).made_from = views.stamp()
     request = MeshRequest(True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
     request = MeshRequest(**{**request.__dict__, "views": (View.FRONT, View.BACK)})
     graph = image_to_mesh(request)
