@@ -218,6 +218,9 @@ class LayoutDouble:
     def column(self, align: bool = False) -> "LayoutDouble":
         return self
 
+    def box(self) -> "LayoutDouble":
+        return self
+
     def prop(self, data: object, name: str, **options: object) -> None:
         self.calls.append(("prop", name))
 
@@ -243,7 +246,8 @@ def test_mesh_card_draws_generate_without_an_engine_job(canvas_file, monkeypatch
     mesh.draw_buttons(bpy.context, layout)
 
     assert ("operator", "wf_create.generate") in layout.calls
-    assert ("label", mesh.error) in layout.calls
+    labels = [text for kind, text in layout.calls if kind == "label"]
+    assert " ".join(labels[-2:]) == mesh.error
 
 
 def draw_mesh_card(canvas_file, monkeypatch, **values) -> list[tuple[str, object]]:
@@ -276,10 +280,22 @@ def test_mesh_card_without_refine_draws_the_final_faces_over_the_height(canvas_f
 )
 def test_mesh_card_names_the_refiner_of_its_last_mesh(canvas_file, monkeypatch, refiner, label):
     mesh = bpy.data.objects.new("Refined", bpy.data.meshes.new("Refined"))
+    bpy.context.scene.collection.objects.link(mesh)
     mesh["wf_refiner"] = refiner
     calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
 
     assert ("label", label) in calls
+    assert ("label", "Refined  ·  0 faces") in calls
+    assert ("operator", "wf_create.select_mesh") in calls
+
+
+def test_mesh_card_hides_a_mesh_removed_from_the_scene(canvas_file, monkeypatch):
+    mesh = bpy.data.objects.new("Gone", bpy.data.meshes.new("Gone"))
+    mesh["wf_refiner"] = "hi3d"
+    calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
+
+    assert ("operator", "wf_create.select_mesh") not in calls
+    assert ("label", "Refined with Hi3D") not in calls
 
 
 def test_mesh_card_names_no_refiner_for_an_unrefined_mesh(canvas_file, monkeypatch):
@@ -353,7 +369,9 @@ def test_image_card_loads_the_thumbnail_of_its_file(canvas_file, make_image, mon
     image.draw_buttons(bpy.context, layout)
 
     assert loaded == [str(path)]
-    assert ("prop", "image_path") in layout.calls
+    assert ("label", "shark.png") in layout.calls
+    assert ("operator", "wf_create.load_image") in layout.calls
+    assert ("operator", "wf_create.paste_image") in layout.calls
 
 
 def test_texture_card_draws_size_maps_and_its_own_generate(canvas_file, monkeypatch):

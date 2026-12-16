@@ -23,10 +23,10 @@ from ..canvas.cards import (
 )
 from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT
-from ..core.parts_graph import PartsRequest
+from ..core.parts_graph import MAX_VARIATIONS, PartsRequest
 from ..core.profiles import Profile
 from ..runtime.jobs import JobState, Outcome
-from ..services.part_cards import replace_image, set_images, show_part
+from ..services.part_cards import add_image, replace_image, set_images, show_part
 
 
 @dataclass(frozen=True)
@@ -101,6 +101,8 @@ def finish_redo(pending: _Pending, finished: JobState) -> None:
     images = pending.run.result[0]
     if pending.redo is None:
         set_images(card, images)
+    elif pending.redo == len(card.images):
+        add_image(card, images[0])
     else:
         try:
             replace_image(card, pending.redo, images[0])
@@ -160,7 +162,7 @@ class WF_CREATE_OT_generate_parts(_RunOperator, bpy.types.Operator):
 class WF_CREATE_OT_redo_part(_RunOperator, bpy.types.Operator):
     bl_idname = REDO_PART_ID
     bl_label = "Redo"
-    bl_description = "Draw this part again: one variation, or all of them"
+    bl_description = "Draw this part again: one variation, all of them, or one more"
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         card = find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodePart)
@@ -173,8 +175,11 @@ class WF_CREATE_OT_redo_part(_RunOperator, bpy.types.Operator):
                 raise ValueError(blocked)
             # A card that is not blocked has its Parts row.
             parts, row = parts_row(card)
-            if self.index >= len(card.images):
+            # One past the last variation adds a new one.
+            if self.index > len(card.images):
                 raise ValueError(f"The Part card has no variation {self.index + 1}.")
+            if self.index >= MAX_VARIATIONS:
+                raise ValueError(f"A Part card holds up to {MAX_VARIATIONS} variations.")
             variations = 1 if self.index >= 0 else parts.variations
             token, run, note = _start(context, parts, [row], variations)
         except (RuntimeError, ValueError, OSError) as error:

@@ -111,6 +111,18 @@ def test_paste_image_prefers_the_active_image_card(canvas, canvas_area, clipboar
     assert second.image_path.endswith(".png")
 
 
+def test_paste_image_from_a_card_button_fills_that_card(canvas, canvas_area, clipboard):
+    first = image_cards(canvas)[0]
+    second = canvas.nodes.new("WF_CreateNodeImage")
+    canvas.nodes.active = first
+
+    with bpy.context.temp_override(area=canvas_area, region=window_region(canvas_area)):
+        bpy.ops.wf_create.paste_image(tree_name=canvas.name, node_name=second.name)
+
+    assert first.image_path == ""
+    assert second.image_path.endswith(".png")
+
+
 def test_paste_image_without_an_image_on_the_clipboard_warns_and_changes_nothing(
     canvas, canvas_area, monkeypatch, capfd
 ):
