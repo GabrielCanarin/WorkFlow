@@ -10,9 +10,10 @@ from .graphs import JUDGE_MODEL, GraphBuilder
 from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
-# 768 drew the witch's parts as well as 1024 in about two thirds of the time on a 12 GB card
-# (real PC tests); 640 started losing cloth. The 3D card frames the part at its own size anyway.
-PART_SIZE = 768
+# The body, head and hair keep 1024: at 768 the body lost shape (real PC tests). Worn and held
+# items drew as well at 768 in about two thirds of the time on a 12 GB card; 640 lost cloth.
+PART_SIZE = 1024
+ITEM_SIZE = 768
 CHECK_SIZE = 960
 _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
@@ -69,6 +70,7 @@ class EditSpec:
     label: str
     # A second picture beside image 1, the mannequin for a person's body.
     second: bool = False
+    size: int = PART_SIZE
 
 
 @dataclass(frozen=True)
@@ -192,7 +194,7 @@ def _edit(
     negative = builder.add("ConditioningZeroOut", {"conditioning": [text, 0]})
     latent = builder.add(
         "EmptySD3LatentImage",
-        {"width": PART_SIZE, "height": PART_SIZE, "batch_size": edit.count},
+        {"width": edit.size, "height": edit.size, "batch_size": edit.count},
     )
     sampled = builder.add(
         "KSampler",

@@ -12,6 +12,7 @@ from wf_create.core.part_prompts import (
     Kind,
     Subject,
 )
+from wf_create.core.parts_graph import ITEM_SIZE, PART_SIZE
 from wf_create.runtime import part_agent
 from wf_create.runtime.part_agent import (
     Ask,
@@ -248,3 +249,13 @@ def test_skin_and_items_weigh_more_than_colour():
     assert part_agent.score((SKIN_PROBLEM,)) > part_agent.score((ITEM_PROBLEM + "x",))
     assert part_agent.score((ITEM_PROBLEM + "x",)) > part_agent.score((COLOR_PROBLEM,))
     assert part_agent.score(()) == 0
+
+
+def test_items_draw_smaller_than_the_body_head_and_hair():
+    tools = FakeTools()
+
+    draw(tools, ["Body", "Head", "Hat"])
+
+    sizes = {edit.prompt.split()[0]: edit.size for edit in tools.edits}
+    assert sizes["Turn"] == sizes["Show"] == PART_SIZE
+    assert sizes["Erase"] == ITEM_SIZE < PART_SIZE

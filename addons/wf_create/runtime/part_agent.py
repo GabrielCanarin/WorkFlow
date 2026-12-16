@@ -47,7 +47,7 @@ from ..core.part_prompts import (
     skin_question,
     worn_question,
 )
-from ..core.parts_graph import CHECK_SIZE, Question
+from ..core.parts_graph import CHECK_SIZE, ITEM_SIZE, PART_SIZE, Question
 
 ROUNDS = 3
 MAX_ERASED = 10
@@ -83,6 +83,7 @@ class Edit:
     seed: int
     label: str
     second: Path | None = None
+    size: int = PART_SIZE
 
 
 @dataclass(frozen=True)
@@ -303,18 +304,25 @@ class Drawer:
                 tasks[part_key(name, index)] = self._item(part, seed, count)
         return tasks
 
-    def _draws(
-        self, image: Path, prompt: str, seed: int, part: str, second: Path | None = None
+    def _draws(  # noqa: PLR0913 - one drawing: picture, prompt, seed, part, mannequin, size
+        self,
+        image: Path,
+        prompt: str,
+        seed: int,
+        part: str,
+        *,
+        second: Path | None = None,
+        size: int = PART_SIZE,
     ) -> Callable[[int, int, str], Edit]:
         def draw(count: int, round_: int, fixes: str) -> Edit:
             label = f"Drawing the {part}"
-            return Edit(image, prompt + fixes, count, seed + 13 * round_, label, second)
+            return Edit(image, prompt + fixes, count, seed + 13 * round_, label, second, size)
 
         return draw
 
-    def _edit_one(self, prompt: str, seed: int, part: str) -> Repair:
+    def _edit_one(self, prompt: str, seed: int, part: str, size: int = PART_SIZE) -> Repair:
         def repair(image: Path, number: int) -> Edit:
-            return Edit(image, prompt, 1, seed + number, f"Cleaning the {part}")
+            return Edit(image, prompt, 1, seed + number, f"Cleaning the {part}", size=size)
 
         return repair
 
@@ -322,12 +330,19 @@ class Drawer:
         plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
         prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
         repairs = (
-            {SKIN_PROBLEM: self._edit_one(cleanup_prompt(self.subject, part), seed + 50, part)}
+            {
+                SKIN_PROBLEM: self._edit_one(
+                    cleanup_prompt(self.subject, part), seed + 50, part, ITEM_SIZE
+                )
+            }
             if plan.worn
             else {}
         )
         attempt = Attempt(
-            self._draws(self.reference, prompt, seed, part), item_judge(plan, part), part, repairs
+            self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE),
+            item_judge(plan, part),
+            part,
+            repairs,
         )
         return (yield from best_of(attempt, count))
 
@@ -359,7 +374,7 @@ class Drawer:
             repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50, part)
         judge = Judge(tuple(questions), tuple(tags))
         return Attempt(
-            self._draws(self.reference, prompt, seed, part, second), judge, part, repairs
+            self._draws(self.reference, prompt, seed, part, second=second), judge, part, repairs
         )
 
     def _head_with_hair(self, seed: int) -> Task:

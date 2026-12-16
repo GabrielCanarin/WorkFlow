@@ -64,7 +64,13 @@ class EngineTools:
             prefix = f"{self.prefix}{DRAFT_FOLDER}edit_{self._edits}"
             specs.append(
                 EditSpec(
-                    edit.prompt, edit.count, edit.seed, prefix, edit.label, edit.second is not None
+                    edit.prompt,
+                    edit.count,
+                    edit.seed,
+                    prefix,
+                    edit.label,
+                    edit.second is not None,
+                    edit.size,
                 )
             )
         images = [
