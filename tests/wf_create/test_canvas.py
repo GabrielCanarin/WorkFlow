@@ -400,6 +400,21 @@ def test_views_card_draws_the_users_side_and_the_three_others(canvas_file, monke
     assert ("operator", "wf_create.load_view") in calls
 
 
+def test_mesh_card_says_how_many_views_it_uses(canvas_file, monkeypatch, tmp_path):
+    tree = ensure_canvas(canvas_file)
+    image, mesh = cards_of(tree)
+    views = tree.nodes.new(cards.WF_CreateNodeViews.bl_idname)
+    tree.links.new(image.outputs[0], views.inputs[0])
+    tree.links.new(views.outputs[0], mesh.inputs[0])
+    views.views[2].path = str(tmp_path / "back.png")
+    monkeypatch.setattr(cards.state, "job", None)
+    layout = LayoutDouble()
+
+    mesh.draw_buttons(bpy.context, layout)
+
+    assert ("label", "From your image and 1 more view(s)") in layout.calls
+
+
 def test_views_card_without_an_image_asks_for_one(canvas_file, monkeypatch):
     calls = draw_views_card(canvas_file, monkeypatch, wired=False)
 

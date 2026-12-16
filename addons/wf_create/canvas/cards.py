@@ -597,6 +597,10 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         self.add_sockets()
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        views = upstream(self, WF_CreateNodeViews)
+        ready = len(views.ready_views()) if views is not None else 0
+        if ready:
+            layout.label(text=f"From your image and {ready} more view(s)", icon="CAMERA_DATA")
         layout.prop(self, "refine")
         if not self.refine:
             layout.prop(self, "final_faces")
