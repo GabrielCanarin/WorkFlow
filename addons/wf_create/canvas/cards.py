@@ -39,7 +39,6 @@ CHOOSE_PART_IMAGE_ID = "wf_create.choose_part_image"
 REDO_PART_ID = "wf_create.redo_part"
 OPEN_PART_IMAGE_ID = "wf_create.open_part_image"
 GENERATE_VIEWS_ID = "wf_create.generate_views"
-LOAD_VIEW_ID = "wf_create.load_view"
 CLEAR_VIEW_ID = "wf_create.clear_view"
 # Template icons are sized in units of about 20 px: the chosen variation fills the card width and
 # the strip fits four small ones per row.
@@ -499,20 +498,17 @@ class WF_CreateNodeViews(RunningCard, bpy.types.Node):
             return
         item = self.slot(view)
         layout.prop(item, "use", text=view.label)
+        if not item.path:
+            layout.label(text="Not made yet")
+            return
         column = layout.column(align=True)
         column.active = item.use
-        if item.path:
-            _image(column, item.path, scale)
-        else:
-            column.label(text="Not made yet")
+        _image(column, item.path, scale)
         actions = layout.row(align=True)
         redo = actions.row(align=True)
         redo.enabled = source is not None and not state.job_running()
-        _indexed(redo, GENERATE_VIEWS_ID, "", "FILE_REFRESH", index, **names)
-        _indexed(actions, LOAD_VIEW_ID, "", "FILEBROWSER", index, **names)
-        clear = actions.row(align=True)
-        clear.enabled = bool(item.path)
-        _indexed(clear, CLEAR_VIEW_ID, "", "X", index, **names)
+        _indexed(redo, GENERATE_VIEWS_ID, "Redo", "FILE_REFRESH", index, **names)
+        _indexed(actions, CLEAR_VIEW_ID, "", "X", index, **names)
 
 
 def _source_path(source: bpy.types.Node | None) -> str:
