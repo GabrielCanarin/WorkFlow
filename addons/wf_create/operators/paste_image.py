@@ -1,10 +1,11 @@
 import uuid
 
 import bpy
+from bpy.props import StringProperty
 
 from .. import state
-from ..canvas.cards import TREE_ID
-from ..canvas.tree import paste_card
+from ..canvas.cards import TREE_ID, WF_CreateNodeImage
+from ..canvas.tree import find_card, paste_card
 from ..core.engine_location import pasted_image_path
 from ..services.pasted_image import save_pasted_image
 
@@ -51,13 +52,18 @@ class WF_CREATE_OT_paste_image(bpy.types.Operator):
     bl_description = "Paste the image copied to the clipboard on the Image card"
     bl_options = {"REGISTER", "UNDO"}
 
+    tree_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    node_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         tree = _canvas_tree(context)
         return tree is not None and paste_card(tree) is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        card = paste_card(_canvas_tree(context))
+        # The Paste button on a card names it; Ctrl+V pastes on the active card.
+        card = find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodeImage)
+        card = card or paste_card(_canvas_tree(context))
         image = paste_from_clipboard(context)
         if image is None:
             self.report({"WARNING"}, NO_IMAGE)
