@@ -33,7 +33,7 @@ Every model below downloads directly, without an account. Times were measured on
 | Remove background | BiRefNet (Comfy-Org) | none | seconds | MIT |
 | Split parts | Native `SAM3_Detect` + `CPT_IsolatePart` | none | about 6 s per image | SAM (Meta), to check |
 | Complete part and variations | FLUX.2 Klein 9B base int8 + distillation LoRA, 4 steps | Klein 4B on weak GPUs (about 5 s) | 7 to 14 s per image | FLUX Non-Commercial (4B: Apache 2.0) |
-| Extra views | Qwen-Image-Edit 2511 int8 + Lightning 4 steps + angles LoRA | none | about 25 s per view | Apache 2.0 (angles LoRA to check) |
+| Extra views | Qwen-Image-Edit 2511 int8 + Lightning 4 steps + angles LoRA | none | about 20 s per view | Apache 2.0 |
 | Base mesh | Pixal3D (TRELLIS.2 nodes) | none | about 63 s | to check |
 | Organic refinement | Hi3D fp8, 1024, 300k faces | Hi3D 512 on weak GPUs | plus 6 min | own license, to read |
 | Hard-surface refinement | Direct3D-V3 (Comfy-Org weights) + decimation | none | to measure | MIT |
@@ -234,6 +234,21 @@ Decided with the maintainer on 2026-12-14, in the brainstorming for phase 5. Pha
 | Measured | Real Windows PC, RTX 5070 12 GB: witch body, head, hair, dress and hat in one run, 67 s with a cold engine; 6 parts with 2 variations each (witch, car wheel, lantern glass) in 108 s. Every part came out alone, whole and in the reference pose in one pass |
 
 Out of phase 5a: marking parts with points, the Variations card for the whole image (5b), the Views card (5c), a part type menu, an automatic judge that redoes weak parts, and putting parts back on the whole model.
+
+### Phase 5c: Views card
+
+Decided with the maintainer on 2026-12-16, after a test on the real PC. These rows replace the Views rows above where the two differ.
+
+| Topic | Decision |
+|---|---|
+| Test | Dress and car, Qwen views against one image (Pixal3D, same seed). Four generated views lost the front: the dress's diagonal drape went, the car's grille smeared, and the two side views both faced the same way. Front plus a generated back kept the front, cleaned the back and left fewer holes (dress 227 against 266), for about 6 s more |
+| Card | Wired between an Image or Part card and the 3D card. **Your image shows the** Front, Right, Back or Left. Below, one cell per side: the user's side shows the image; each other side has a tick, its picture (or "Not made yet"), redo, load a file of your own and clear. **Generate N Views** draws every ticked side. A new card ticks only the back, the side the AI drew best |
+| Drawing | Qwen Image Edit 2511 int8 + Lightning 4 steps + the camera angles LoRA (`fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA`, Apache 2.0, 0.9) on the user's image scaled to 1 MP. The prompt turns the camera from the side the image shows (front, right side, back or left side view). Every ticked side is one graph, so the editor loads once |
+| 3D from views | The 3D card wired to a Views card sends the user's image and every ticked view that has a picture. Each view is cut out on black and all are framed by one box around all of them, so the object keeps one scale; Pixal3D's multi-view conditioning takes them in walking order (front, right, back, left), the first one is the pose, and MoGe measures the camera on it. Without ready views the 3D card uses the image alone |
+| Right and left | "Right" is the viewer's right when facing the object's front, which is the object's own left for Pixal3D |
+| Measured | Real Windows PC: the back of the dress in 51 s with a cold engine; dress mesh from front and back with Hi3D refine in 86 s |
+
+Out of phase 5c: views from any angle in between, a judge that checks the generated views, and views as extra references for the texture.
 
 ## Delivery phases
 
