@@ -9,6 +9,7 @@ from .graphs import (
     Link,
     MeshRequest,
     close_mesh,
+    decimate_mesh,
     remesh_resolution,
     sampler,
     save_mesh,
@@ -26,10 +27,8 @@ _HI3D_STEPS = 25
 _DIRECT3D_STEPS = 20
 _HI3D_AXES = "Y-up (glTF, Trellis2, Pixal3D, Load 3D)"
 _DIRECT3D_MODEL = "direct3d_v3_1.1_{}_int8_convrot.safetensors"
-# Both refiners leave thin cloth full of holes; closing the result as a solid, with a wider
-# closing radius than the base mesh, took a dress from about 4,100 tunnels to 130 (125 before
-# refining) and a lantern from 400 to 22 without losing its detail, in about 2 s (real PC tests).
-_CLOSING_BAND = 2.0
+# Both refiners leave small holes in thin parts; closing the result as a solid, as AZE did,
+# brings a refined dress near its unrefined tunnel count in about 2 s (real PC tests).
 # Hi3D's own grid sets the closing grid, as in AZE; Direct3D follows the profile like the base mesh.
 _HI3D_CLOSING = {512: 512, 1024: 768}
 
@@ -76,13 +75,8 @@ def refine_graph(request: MeshRequest, refiner: Refiner, separator: str) -> Refi
     else:
         refined = _direct3d(builder, [image, 0], mask, [mesh, 0], request.seed)
         resolution = remesh_resolution(request.profile)
-    closed = close_mesh(builder, refined, resolution, _CLOSING_BAND)
-    decimated = builder.add(
-        "DecimateMesh",
-        {"mesh": [closed, 0], "target_face_count": REFINED_FACE_CAP, "placement_mode": "midpoint"},
-        2,
-        "Simplifying the mesh",
-    )
+    closed = close_mesh(builder, refined, resolution)
+    decimated = decimate_mesh(builder, [closed, 0], REFINED_FACE_CAP)
     glb = save_mesh(builder, [decimated, 0], request.prefix, "refined")
     return RefineGraph(builder.nodes, builder.normalized_weights(), glb)
 

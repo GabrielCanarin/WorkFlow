@@ -67,3 +67,18 @@ The first version cut each part out with SAM3 and redrew the crop; on the real P
 - [x] Remove marking: `core/marking.py`, `operators/mark_parts.py`, the pick and clear operators, point and colour properties, the Mark toggle, and SAM 3.1 from `engine.toml`.
 - [x] Tests: whole-image edit, roles and prompts, other rows named, suggest prompt; object info gains `RepeatLatentBatch` and loses `SAM3_Detect` and `CheckpointLoaderSimple`.
 - [x] Real Windows PC: witch body, head, hair, dress and hat in 67 s cold; witch boots, hair and dress, car wheel and lantern glass with 2 variations in 108 s.
+
+### Task 8: Qwen Image Edit and the prompt-and-review loop
+
+The Klein redraws lost the style, left skin on clothes and broke the T-pose. A rewrite learned from the AZE flow and its mistakes.
+
+- [x] Qwen Image Edit 2511 (int8) + Lightning 4 steps, the Qwen 2.5 VL text encoder and VAE in `engine.toml`; Klein, `RepeatLatentBatch` and `CLIPTextEncode` dropped from the parts graphs.
+- [x] `runtime/part_agent.py`: the loop per part as a generator (list what to erase, confirm each item is not a piece of the part, draw with "erase everything but", judge with a closed menu by 3x3 zoom, fixed fix per problem); body, head and hair from one chain; `run_tasks` batches every part's drawings into one graph and every question into another. `runtime/parts.py` runs the batches on the engine.
+- [x] `core/part_prompts.py`: prompts per role, subject and list parsing (`parse_subject`, `parse_items`, `parse_suggestion` with three kinds: person, creature, object).
+- [x] Body, head and hair at 1024, items at 768; the bar moves per batch.
+- [x] Real Windows PC: witch, knight, fox, car and lantern; witch 7 parts from 300 s to about 155 to 270 s.
+
+### Task 9: Refiner fixes found while testing the parts in 3D
+
+- [x] Direct3D at 20 steps; `services/mesh_data.tunnels` and `core/refine.tore`: a refined mesh that tore is replaced by the unrefined one, with a warning on the card.
+- [x] Hi3D refines the 512 Pixal3D mesh rebuilt as an open surface (`RemeshMesh` udf), both refiners close their result as a solid and decimate to the cap, and Pixal3D is back on the template's 12 / 20 / 12 steps. Dress: 43 to 49 s, no plate and no visible holes, against 190 s for the AZE flow.

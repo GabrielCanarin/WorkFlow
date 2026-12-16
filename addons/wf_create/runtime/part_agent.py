@@ -5,7 +5,6 @@
 # one batch of drawings or one batch of questions, so the editor and the vision model each load
 # once per step instead of once per part. The engine sits behind Tools, so the loop is tested
 # without one.
-import re
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +39,7 @@ from ..core.part_prompts import (
     item_question,
     missing_question,
     near_question,
+    parse_items,
     parse_subject,
     part_role,
     piece_of_question,
@@ -57,11 +57,6 @@ _TILE = 400
 _STEP = 280
 TILES = tuple((x * _STEP, y * _STEP, _TILE, _TILE) for y in range(3) for x in range(3))
 _TOP = (0, 0, CHECK_SIZE, 380)
-_LIST_SPLIT = re.compile(r"[,\n;]")
-_LIST_MARK = re.compile(r"^[\s\-*•\d.)]+")
-_ARTICLE = re.compile(r"^(?:a|an|the|her|his|its|their)\s+")
-_MAX_ITEM_LENGTH = 40
-_NOTHING = frozenset(["none", "no", "nothing", "n/a"])
 
 
 class Tools(Protocol):
@@ -105,22 +100,12 @@ Task = Generator[Request, object, list[Path]]
 
 @dataclass(frozen=True)
 class Plan:
-    subject: Subject
     erase: tuple[str, ...]
     worn: bool
 
 
 def yes(answer: str) -> bool:
     return answer.strip().upper().startswith("YES")
-
-
-def items(text: str) -> list[str]:
-    found: list[str] = []
-    for raw in _LIST_SPLIT.split(text or ""):
-        item = _ARTICLE.sub("", _LIST_MARK.sub("", raw).strip(" .").lower())
-        if item and item not in _NOTHING and item not in found and len(item) < _MAX_ITEM_LENGTH:
-            found.append(item)
-    return found
 
 
 def read_subject(tools: Tools, given: Subject | None) -> tuple[Subject, list[str]]:
@@ -130,7 +115,7 @@ def read_subject(tools: Tools, given: Subject | None) -> tuple[Subject, list[str
         questions.insert(0, Question(SUBJECT_QUESTION, tokens=24))
     (answers,) = tools.ask([Ask(tools.reference(), tuple(questions), framed=False)])
     subject = given or parse_subject(answers[0]) or Subject("character", Kind.PERSON)
-    seen = items(answers[-1]) if subject.kind is not Kind.OBJECT else []
+    seen = parse_items(answers[-1]) if subject.kind is not Kind.OBJECT else []
     return subject, seen
 
 
@@ -150,7 +135,7 @@ def plan_item(
     words = set(part.lower().split())
     others = [name.lower() for name in known if part_role(name) is Role.ITEM]
     candidates: list[str] = []
-    for item in [*seen, *items(near), *others]:
+    for item in [*seen, *parse_items(near), *others]:
         if item.split()[-1] in ANATOMY or words & set(item.split()) or item in candidates:
             continue
         candidates.append(item)
@@ -167,7 +152,7 @@ def plan_item(
             item for item, answer in zip(candidates, answers, strict=True) if not yes(answer)
         ]
     wearable = subject.kind is not Kind.OBJECT and yes(worn)
-    return Plan(subject, tuple(candidates), wearable)
+    return Plan(tuple(candidates), wearable)
 
 
 @dataclass(frozen=True)

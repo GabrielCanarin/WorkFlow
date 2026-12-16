@@ -51,7 +51,29 @@ def test_refining_mesh_graph_saves_the_clean_mesh_without_decimating():
     graph = image_to_mesh(request(refine=True))
     assert nodes_of(graph.nodes, "DecimateMesh") == []
     saved = graph.nodes[graph.mesh_node]
-    assert saved["inputs"]["mesh"] == [node_id(graph.nodes, "RemeshMesh"), 0]
+    clean = graph.nodes[saved["inputs"]["mesh"][0]]
+    assert clean["class_type"] == "RemeshMesh"
+    assert clean["inputs"]["sign_mode"] == "solid"
+
+
+@pytest.mark.parametrize("profile", list(Profile))
+def test_refining_mesh_graph_also_saves_the_512_mesh_cleaned_as_a_surface_for_hi3d(profile):
+    graph = image_to_mesh(request(refine=True, profile=profile))
+    coarse = graph.nodes[graph.coarse_node]
+    assert coarse["class_type"] == "SaveGLB"
+    assert coarse["inputs"]["filename_prefix"] == "wf_create/run_1/coarse"
+    clean = graph.nodes[coarse["inputs"]["mesh"][0]]
+    assert clean["class_type"] == "RemeshMesh"
+    assert clean["inputs"]["sign_mode"] == "udf"
+    assert clean["inputs"]["resolution"] == 512
+    decoder = graph.nodes[clean["inputs"]["mesh"][0]]
+    assert decoder["class_type"] == "VaeDecodeShapeTrellis"
+    shape = graph.nodes[decoder["inputs"]["samples"][0]]
+    assert graph.nodes[shape["inputs"]["positive"][0]]["class_type"] == "Trellis2ShapeStage"
+
+
+def test_mesh_graph_without_refine_saves_no_raw_mesh():
+    assert image_to_mesh(request()).coarse_node is None
 
 
 def test_refining_mesh_graph_judges_the_crop_on_standard_and_strong():
@@ -131,7 +153,7 @@ def test_refined_mesh_is_closed_as_a_solid_then_decimated_to_the_cap(refiner):
     close = only(graph.nodes, "RemeshMesh")["inputs"]
     assert close["mesh"] == [refined, 0]
     assert close["sign_mode"] == "solid"
-    assert close["band"] == 2.0
+    assert close["band"] == 1.0
     decimate = only(graph.nodes, "DecimateMesh")["inputs"]
     assert decimate["mesh"] == [node_id(graph.nodes, "RemeshMesh"), 0]
     assert decimate["target_face_count"] == REFINED_FACE_CAP

@@ -62,10 +62,10 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
     poll_seconds: float = 1.0,
 ) -> MeshResult:
     first_report = report if refine_with is None else _scaled(report, 0.0, _FIRST_GRAPH_SHARE)
-    _check_cancel(cancelled)
+    check_cancel(cancelled)
     first_report(0.0, "Uploading the image")
     uploaded = client.upload_image(image)
-    nodes = _filled(graph.nodes, "LoadImage", "image", uploaded)
+    nodes = filled(graph.nodes, "LoadImage", "image", uploaded)
     outputs = run_graph(
         client,
         nodes,
@@ -84,12 +84,15 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
 
     refiner = _verdict(outputs, graph.judge_node)
     try:
+        source = result.glb
+        if refiner is Refiner.HI3D and graph.coarse_node is not None:
+            source = output_file(outputs, graph.coarse_node, ("3d",), "raw mesh", output_root)
         client.free()
         refined = _refine(
             client,
             refine_with(refiner),
             uploaded,
-            result.glb,
+            source,
             output_root,
             _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
             cancelled,
@@ -117,10 +120,10 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
     timeout: float,
     poll_seconds: float,
 ) -> Path:
-    _check_cancel(cancelled)
+    check_cancel(cancelled)
     report(0.0, "Uploading the mesh")
-    nodes = _filled(graph.nodes, "LoadImage", "image", image)
-    nodes = _filled(nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
+    nodes = filled(graph.nodes, "LoadImage", "image", image)
+    nodes = filled(nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
     outputs = run_graph(
         client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
     )
@@ -150,15 +153,15 @@ def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keywo
     timeout: float = 1800.0,
     poll_seconds: float = 1.0,
 ) -> TextureResult:
-    _check_cancel(cancelled)
+    check_cancel(cancelled)
     report(0.0, "Uploading the mesh")
-    nodes = _filled(graph.nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
+    nodes = filled(graph.nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
     if any(node["class_type"] == "LoadImage" for node in nodes.values()):
         if image is None:
             raise GenerationError("Painting needs the mesh's source image.")
-        _check_cancel(cancelled)
+        check_cancel(cancelled)
         report(0.0, "Uploading the image")
-        nodes = _filled(nodes, "LoadImage", "image", client.upload_image(image))
+        nodes = filled(nodes, "LoadImage", "image", client.upload_image(image))
     outputs = run_graph(
         client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
     )
@@ -193,7 +196,7 @@ def run_graph(  # noqa: PLR0913 - one run's context plus two keyword-only knobs 
     client_id = uuid.uuid4().hex
     progress = _open_socket(client.port, client_id)
     try:
-        _check_cancel(cancelled)
+        check_cancel(cancelled)
         prompt_id = client.queue(nodes, client_id)
         report(0.0, "Waiting for the engine")
         run = _Run(
@@ -212,12 +215,12 @@ def run_graph(  # noqa: PLR0913 - one run's context plus two keyword-only knobs 
     return outputs if isinstance(outputs, dict) else {}
 
 
-def _check_cancel(cancelled: Cancelled) -> None:
+def check_cancel(cancelled: Cancelled) -> None:
     if cancelled():
         raise GenerationCancelled("Generation cancelled.")
 
 
-def _filled(nodes: dict[str, dict], class_type: str, field: str, value: str) -> dict[str, dict]:
+def filled(nodes: dict[str, dict], class_type: str, field: str, value: str) -> dict[str, dict]:
     targets = [node_id for node_id, node in nodes.items() if node["class_type"] == class_type]
     if not targets:
         raise ValueError(f"The graph has no {class_type} node to receive the upload.")
