@@ -63,8 +63,8 @@ def _import_mesh(
         raise RuntimeError("The engine finished without a result.")
     objects = import_glb(context, result.glb, scene)
     warning, refiner = result.warning, result.refiner
-    if result.unrefined is not None:
-        unrefined = import_glb(context, result.unrefined, scene)
+    unrefined = _import_unrefined(context, result.unrefined, scene)
+    if unrefined is not None:
         if tore(_tunnels(unrefined), _tunnels(objects)):
             discard_imported(objects)
             objects, warning, refiner = unrefined, TORN_WARNING.format(refiner.label), None
@@ -74,6 +74,18 @@ def _import_mesh(
     if refiner is not None:
         generated[REFINER_KEY] = refiner.value
     return generated, warning
+
+
+def _import_unrefined(
+    context: bpy.types.Context, path: Path | None, scene: bpy.types.Scene
+) -> list[bpy.types.Object] | None:
+    # Only for the tear check: if it cannot be read, the refined mesh is kept unchecked.
+    if path is None:
+        return None
+    try:
+        return import_glb(context, path, scene)
+    except RuntimeError:
+        return None
 
 
 def _tunnels(objects: list[bpy.types.Object]) -> int:

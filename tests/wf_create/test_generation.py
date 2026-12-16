@@ -432,3 +432,15 @@ def test_refined_run_keeps_the_clean_mesh_when_the_refiner_fails(fake_comfy, ima
     assert result.glb == fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb"
     assert result.refiner is None
     assert "refined mesh" in result.warning
+
+
+def test_refined_run_keeps_the_clean_mesh_when_the_raw_mesh_is_missing(fake_comfy, image, refined):
+    refined["outputs"]["5"] = {"text": ["ORGANIC"]}
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, _ = run_refined(fake_comfy, image, graph=COARSE)
+
+    assert result.glb == fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb"
+    assert result.refiner is None
+    assert "raw mesh" in result.warning
+    assert len(fake_comfy.prompts) == 1
