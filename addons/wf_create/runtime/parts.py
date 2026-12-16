@@ -17,7 +17,7 @@ from ..core.parts_graph import (
 )
 from .comfy import ComfyClient
 from .files import Cancelled
-from .generation import GenerationCancelled, output_files, run_graph, text_output
+from .generation import check_cancel, filled, output_files, run_graph, text_output
 from .jobs import Report
 from .part_agent import Ask, Drawer, Edit, part_key, run_tasks
 
@@ -110,7 +110,6 @@ class EngineTools:
         ]
 
     def _run(self, nodes: dict[str, dict], weights: dict[str, tuple[float, str]]) -> dict:
-        _check(self.cancelled)
         return run_graph(self.client, nodes, weights, self.report, self.cancelled, **self.knobs)
 
     def _upload(self, path: Path) -> str:
@@ -131,7 +130,7 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     timeout: float = 900.0,
     poll_seconds: float = 1.0,
 ) -> list[list[Path]]:
-    _check(cancelled)
+    check_cancel(cancelled)
     knobs = {"timeout": timeout, "poll_seconds": poll_seconds}
     tools = EngineTools(client, image, base_body, output_root, request.prefix, cancelled, knobs)
     names = [name.strip() for name in request.parts]
@@ -139,7 +138,7 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     bar.step(0, "Reading the image")
     drawer = Drawer(tools, request.subject, request.known, request.seed)
     drawn = run_tasks(tools, drawer.tasks(names, request.variations), bar.step)
-    bar.step(_FRAMING, "Framing the parts")
+    bar.stretch(_FRAMING_START, 1.0, "Framing the parts")
     results = tools.finish(
         [(name, drawn[part_key(name, index)]) for index, name in enumerate(names)]
     )
@@ -150,7 +149,6 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
 # The parts finish together near the end, so the bar follows the batches instead: each one moves
 # it part of the way that is left, and the running graph's progress fills that stretch.
 _SHARE = 0.25
-_FRAMING = -1
 _FRAMING_START = 0.95
 
 
@@ -158,16 +156,16 @@ class _Bar:
     def __init__(self, report: Report, tools: EngineTools) -> None:
         self.report = report
         self.tools = tools
-        self.start = 0.0
 
     def step(self, batches: int, message: str) -> None:
-        if batches == _FRAMING:
-            start, end = _FRAMING_START, 1.0
-        else:
-            start = _FRAMING_START * (1 - (1 - _SHARE) ** batches)
-            end = _FRAMING_START * (1 - (1 - _SHARE) ** (batches + 1))
-        start = max(start, self.start)
-        self.start = start
+        left = 1 - _SHARE
+        self.stretch(
+            _FRAMING_START * (1 - left**batches),
+            _FRAMING_START * (1 - left ** (batches + 1)),
+            message,
+        )
+
+    def stretch(self, start: float, end: float, message: str) -> None:
         self.report(start, message)
 
         def inside(fraction: float, _: str) -> None:
@@ -186,9 +184,9 @@ def run_suggest(  # noqa: PLR0913 - one run's context plus two keyword-only knob
     timeout: float = 300.0,
     poll_seconds: float = 1.0,
 ) -> Suggestion:
-    _check(cancelled)
+    check_cancel(cancelled)
     report(0.0, "Uploading the image")
-    nodes = _with_image(graph.nodes, _load_node(graph.nodes), client.upload_image(image))
+    nodes = filled(graph.nodes, "LoadImage", "image", client.upload_image(image))
     outputs = run_graph(
         client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
     )
@@ -198,12 +196,3 @@ def run_suggest(  # noqa: PLR0913 - one run's context plus two keyword-only knob
 def _with_image(nodes: dict[str, dict], node_id: str, name: str) -> dict[str, dict]:
     node = nodes[node_id]
     return nodes | {node_id: {**node, "inputs": {**node["inputs"], "image": name}}}
-
-
-def _load_node(nodes: dict[str, dict]) -> str:
-    return next(node_id for node_id, node in nodes.items() if node["class_type"] == "LoadImage")
-
-
-def _check(cancelled: Cancelled) -> None:
-    if cancelled():
-        raise GenerationCancelled("Generation cancelled.")

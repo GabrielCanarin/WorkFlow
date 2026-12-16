@@ -9,6 +9,7 @@ from .graphs import (
     Link,
     MeshRequest,
     close_mesh,
+    decimate_mesh,
     remesh_resolution,
     sampler,
     save_mesh,
@@ -75,12 +76,7 @@ def refine_graph(request: MeshRequest, refiner: Refiner, separator: str) -> Refi
         refined = _direct3d(builder, [image, 0], mask, [mesh, 0], request.seed)
         resolution = remesh_resolution(request.profile)
     closed = close_mesh(builder, refined, resolution)
-    decimated = builder.add(
-        "DecimateMesh",
-        {"mesh": [closed, 0], "target_face_count": REFINED_FACE_CAP, "placement_mode": "midpoint"},
-        2,
-        "Simplifying the mesh",
-    )
+    decimated = decimate_mesh(builder, [closed, 0], REFINED_FACE_CAP)
     glb = save_mesh(builder, [decimated, 0], request.prefix, "refined")
     return RefineGraph(builder.nodes, builder.normalized_weights(), glb)
 

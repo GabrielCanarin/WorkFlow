@@ -42,15 +42,16 @@ def _welded(mesh: bpy.types.Mesh) -> numpy.ndarray:
 def _edges(
     mesh: bpy.types.Mesh, welded: numpy.ndarray, vertices: int
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    loops = numpy.empty(len(mesh.loops), dtype=numpy.int64)
+    # Blender keeps these as int32; a matching buffer lets foreach_get copy instead of convert.
+    loops = numpy.empty(len(mesh.loops), dtype=numpy.int32)
     mesh.loops.foreach_get("vertex_index", loops)
-    starts = numpy.empty(len(mesh.polygons), dtype=numpy.int64)
-    totals = numpy.empty(len(mesh.polygons), dtype=numpy.int64)
+    starts = numpy.empty(len(mesh.polygons), dtype=numpy.int32)
+    totals = numpy.empty(len(mesh.polygons), dtype=numpy.int32)
     mesh.polygons.foreach_get("loop_start", starts)
     mesh.polygons.foreach_get("loop_total", totals)
     following = numpy.arange(1, len(loops) + 1)
     following[starts + totals - 1] = starts
-    ends = welded[loops]
+    ends = welded[loops].astype(numpy.int64)
     low = numpy.minimum(ends, ends[following])
     high = numpy.maximum(ends, ends[following])
     keys = numpy.unique(low * vertices + high)
