@@ -130,31 +130,15 @@ def test_generate_views_refuses_the_users_own_side(canvas, engine):
     assert not state.job_running()
 
 
-def test_load_view_uses_the_users_file_and_clear_view_drops_it(canvas, tmp_path):
+def test_clear_view_drops_the_image_but_keeps_the_file(canvas, tmp_path):
     _, views, _ = canvas
-    side = save_image(tmp_path / "side.png", 4, 4)
-    names = {"tree_name": views.id_data.name, "node_name": views.name, "index": 3}
+    back = save_image(tmp_path / "back.png", 4, 4)
+    views.slot(View.BACK).path = str(back)
 
-    bpy.ops.wf_create.load_view(filepath=str(side), **names)
-    loaded = (views.slot(View.LEFT).use, views.slot(View.LEFT).path)
-    bpy.ops.wf_create.clear_view(**names)
-
-    assert loaded == (True, str(side))
-    assert views.slot(View.LEFT).path == ""
-    assert side.is_file()
-
-
-def test_load_view_refuses_an_unsupported_file(canvas, tmp_path):
-    _, views, _ = canvas
-    text = tmp_path / "notes.txt"
-    text.write_text("hi")
-
-    with pytest.raises(RuntimeError, match="Unsupported"):
-        bpy.ops.wf_create.load_view(
-            filepath=str(text), tree_name=views.id_data.name, node_name=views.name, index=2
-        )
+    bpy.ops.wf_create.clear_view(tree_name=views.id_data.name, node_name=views.name, index=2)
 
     assert views.slot(View.BACK).path == ""
+    assert back.is_file()
 
 
 def test_3d_card_sends_the_ready_views_in_walking_order(canvas, engine, fake_comfy, tmp_path):

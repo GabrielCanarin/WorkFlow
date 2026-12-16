@@ -1,5 +1,5 @@
-# The Views card: generate the ticked views (or one) from the user's image, load a view from a file
-# instead, or clear one. Generated images reach the card on the main thread when the job ends.
+# The Views card: generate the ticked views (or one) from the user's image, or clear one. The
+# generated images reach the card on the main thread when the job ends.
 import functools
 import random
 import uuid
@@ -8,13 +8,11 @@ from pathlib import Path
 
 import bpy
 from bpy.props import IntProperty, StringProperty
-from bpy_extras.io_utils import ImportHelper
 
 from .. import completion, state
 from ..canvas.cards import (
     CLEAR_VIEW_ID,
     GENERATE_VIEWS_ID,
-    LOAD_VIEW_ID,
     WF_CreateNodeViews,
     image_source,
 )
@@ -22,7 +20,6 @@ from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT
 from ..core.profiles import Profile
 from ..core.sides import VIEW_ORDER, View
-from ..core.sources import FILE_FILTER, is_supported
 from ..core.views import ViewsRequest
 from ..runtime.jobs import JobState, Outcome
 
@@ -113,32 +110,6 @@ class WF_CREATE_OT_generate_views(_ViewOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
-class WF_CREATE_OT_load_view(_ViewOperator, bpy.types.Operator, ImportHelper):
-    bl_idname = LOAD_VIEW_ID
-    bl_label = "Load View"
-    bl_description = "Use an image of your own for this side of the object"
-
-    filter_glob: StringProperty(default=FILE_FILTER, options={"HIDDEN"})
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        card = self.card(context)
-        if card is None:
-            return {"CANCELLED"}
-        path = Path(self.filepath)
-        try:
-            view = self.view()
-            if not is_supported(path):
-                raise ValueError(f"Unsupported image type: {path.suffix or path.name}")
-        except ValueError as error:
-            self.report({"ERROR"}, str(error))
-            return {"CANCELLED"}
-        slot = card.slot(view)
-        slot.path = str(path)
-        slot.use = True
-        self.report({"INFO"}, f"{view.label} view loaded: {path.name}")
-        return {"FINISHED"}
-
-
 class WF_CREATE_OT_clear_view(_ViewOperator, bpy.types.Operator):
     bl_idname = CLEAR_VIEW_ID
     bl_label = "Clear View"
@@ -157,4 +128,4 @@ class WF_CREATE_OT_clear_view(_ViewOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
-classes = (WF_CREATE_OT_generate_views, WF_CREATE_OT_load_view, WF_CREATE_OT_clear_view)
+classes = (WF_CREATE_OT_generate_views, WF_CREATE_OT_clear_view)
