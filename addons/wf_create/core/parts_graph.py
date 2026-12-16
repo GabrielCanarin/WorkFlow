@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .graphs import JUDGE_MODEL, GraphBuilder
+from .graphs import GraphBuilder, ask_text, background_remover, vision_model
 from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
@@ -19,7 +19,6 @@ _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 _TEXT_ENCODER = "qwen_2.5_vl_7b_fp8_scaled.safetensors"
 _VAE = "qwen_image_vae.safetensors"
-_BACKGROUND_MODEL = "birefnet.safetensors"
 _STEPS = 4
 _SHIFT = 3.1
 # A little room around the subject, so the editor sees its whole outline.
@@ -112,20 +111,8 @@ def suggest_graph() -> SuggestGraph:
         "ImageScaleToTotalPixels",
         {"image": [image, 0], "upscale_method": "area", "megapixels": 1.0, "resolution_steps": 1},
     )
-    model = _vision_model(builder)
-    answer = builder.add(
-        "TextGenerate",
-        {
-            "clip": [model, 0],
-            "prompt": SUGGEST_PROMPT,
-            "max_length": 128,
-            "sampling_mode": "off",
-            "image": [scaled, 0],
-        },
-        3,
-        "Looking for parts",
-    )
-    text = builder.add("PreviewAny", {"source": [answer, 0]})
+    model = vision_model(builder, "Loading the AI")
+    text = ask_text(builder, model, SUGGEST_PROMPT, [scaled, 0], 128, 3, "Looking for parts")
     return SuggestGraph(builder.nodes, builder.normalized_weights(), text)
 
 
@@ -133,7 +120,7 @@ def frame_graph(prefix: str) -> ImageGraph:
     # The subject cut out and framed on white: every drawing and question starts from it.
     builder = GraphBuilder()
     image = builder.add("LoadImage", {"image": ""})
-    remover = _remover(builder)
+    remover = background_remover(builder)
     framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _SUBJECT_PAD)
     save = builder.add(
         "SaveImage", {"images": [framed, 0], "filename_prefix": f"{prefix}source"}, 1, "Framing"
@@ -224,8 +211,8 @@ def ask_graph(asks: Sequence[tuple[Sequence[Question], bool]]) -> AskGraph:
     if not asks or not all(questions for questions, _ in asks):
         raise ValueError("Ask at least one question.")
     builder = GraphBuilder()
-    model = _vision_model(builder)
-    remover = _remover(builder) if any(framed for _, framed in asks) else None
+    model = vision_model(builder, "Loading the AI")
+    remover = background_remover(builder) if any(framed for _, framed in asks) else None
     reference = None
     if any(question.paired for questions, _ in asks for question in questions):
         reference = builder.add("LoadImage", {"image": ""})
@@ -257,26 +244,14 @@ def _answer(
             "ImageCrop", {"image": picture, "width": width, "height": height, "x": x, "y": y}
         )
         source = [crop, 0]
-    answer = builder.add(
-        "TextGenerate",
-        {
-            "clip": [model, 0],
-            "prompt": question.text,
-            "max_length": question.tokens,
-            "sampling_mode": "off",
-            "image": source,
-        },
-        1,
-        "Checking",
-    )
-    return builder.add("PreviewAny", {"source": [answer, 0]})
+    return ask_text(builder, model, question.text, source, question.tokens, 1, "Checking")
 
 
 def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
     # Each finished drawing framed on its own, saved under its part's name for the Part card.
     # A job is the part's image count and file prefix; one save per image, in order.
     builder = GraphBuilder()
-    remover = _remover(builder)
+    remover = background_remover(builder)
     loads, saves = [], []
     for count, prefix in jobs:
         for _ in range(count):
@@ -289,19 +264,6 @@ def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
                 )
             )
     return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
-
-
-def _vision_model(builder: GraphBuilder) -> str:
-    return builder.add(
-        "CLIPLoader",
-        {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"},
-        2,
-        "Loading the AI",
-    )
-
-
-def _remover(builder: GraphBuilder) -> str:
-    return builder.add("LoadBackgroundRemovalModel", {"bg_removal_name": _BACKGROUND_MODEL})
 
 
 def _cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:

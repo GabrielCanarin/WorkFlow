@@ -20,6 +20,7 @@ _UPSAMPLE_STEPS = 12
 SEED_LIMIT = 2**31 - _STRUCTURE_SEED_OFFSET
 _SAMPLER = {"cfg": 7.5, "sampler_name": "euler", "denoise": 1.0}
 JUDGE_MODEL = "qwen3vl_4b_fp8_scaled.safetensors"
+BACKGROUND_MODEL = "birefnet.safetensors"
 JUDGE_PROMPT = (
     "Look at the object in the image. Answer with one word: HARD if it is mostly rigid "
     "manufactured parts with flat faces, sharp edges or mechanical detail (vehicles, tools, "
@@ -113,7 +114,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
         judge = _judge(builder, crop) if uses_judge(request.profile) else None
         glb = save_mesh(builder, [clean, 0], request.prefix)
         raw = mesh
-        if coarse != latent:
+        if coarse is not None:
             raw = builder.add(
                 "VaeDecodeShapeTrellis",
                 {"samples": coarse, "vae": shape_vae},
@@ -124,16 +125,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
         coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
         return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge, coarse_glb)
 
-    decimate = builder.add(
-        "DecimateMesh",
-        {
-            "mesh": [clean, 0],
-            "target_face_count": request.final_faces,
-            "placement_mode": "midpoint",
-        },
-        2,
-        "Simplifying the mesh",
-    )
+    decimate = decimate_mesh(builder, [clean, 0], request.final_faces)
     glb = save_mesh(builder, [decimate, 0], request.prefix)
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
 
@@ -195,37 +187,61 @@ def save_mesh(builder: GraphBuilder, mesh: Link, prefix: str, name: str = "mesh"
 
 
 def _judge(builder: GraphBuilder, crop: str) -> str:
-    model = builder.add(
-        "CLIPLoader",
-        {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"},
-        2,
-        "Choosing the refiner",
+    model = vision_model(builder, "Choosing the refiner")
+    return ask_text(builder, model, JUDGE_PROMPT, [crop, 0], 8, 3, "Choosing the refiner")
+
+
+def vision_model(builder: GraphBuilder, message: str) -> str:
+    return builder.add(
+        "CLIPLoader", {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"}, 2, message
     )
+
+
+def ask_text(  # noqa: PLR0913, PLR0917 - one TextGenerate call and its progress share
+    builder: GraphBuilder,
+    model: str,
+    prompt: str,
+    image: Link,
+    tokens: int,
+    weight: float,
+    message: str,
+) -> str:
+    # The vision model's greedy answer about one image, read back through a PreviewAny node.
     answer = builder.add(
         "TextGenerate",
         {
             "clip": [model, 0],
-            "prompt": JUDGE_PROMPT,
-            "max_length": 8,
+            "prompt": prompt,
+            "max_length": tokens,
             "sampling_mode": "off",
-            "image": [crop, 0],
+            "image": image,
         },
-        3,
-        "Choosing the refiner",
+        weight,
+        message,
     )
     return builder.add("PreviewAny", {"source": [answer, 0]})
+
+
+def background_remover(builder: GraphBuilder, weight: float = 0.0, message: str = "") -> str:
+    return builder.add(
+        "LoadBackgroundRemovalModel", {"bg_removal_name": BACKGROUND_MODEL}, weight, message
+    )
+
+
+def decimate_mesh(builder: GraphBuilder, mesh: Link, faces: int) -> str:
+    return builder.add(
+        "DecimateMesh",
+        {"mesh": mesh, "target_face_count": faces, "placement_mode": "midpoint"},
+        2,
+        "Simplifying the mesh",
+    )
 
 
 def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> Link:
     if not remove_background:
         # LoadImage gives 1 - alpha, so the subject is 0 until it is inverted.
         return [builder.add("InvertMask", {"mask": [image, 1]}), 0]
-    model = builder.add(
-        "LoadBackgroundRemovalModel",
-        {"bg_removal_name": "birefnet.safetensors"},
-        1,
-        "Removing the background",
-    )
+    model = background_remover(builder, 1, "Removing the background")
     remover = builder.add(
         "RemoveBackground",
         {"bg_removal_model": [model, 0], "image": [image, 0]},
@@ -237,8 +253,8 @@ def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> 
 
 def _shape_latent(
     builder: GraphBuilder, crop: str, request: MeshRequest
-) -> tuple[Link, Link, Link]:
-    # The 512 shape latent, the profile's final one (the same on Light) and the shape VAE.
+) -> tuple[Link | None, Link, Link]:
+    # The 512 shape latent when the profile upsamples it (None on Light), the final one and the VAE.
     unet = builder.add(
         "UNETLoader",
         {"unet_name": "pixal3d_bf16.safetensors", "weight_dtype": "default"},
@@ -287,7 +303,7 @@ def _shape_latent(
     )
     resolution = _RESOLUTIONS[request.profile]
     if resolution <= UPSAMPLE_ABOVE:
-        return [shape_sampler, 0], [shape_sampler, 0], [vae, 0]
+        return None, [shape_sampler, 0], [vae, 0]
 
     upsample = builder.add(
         "Trellis2UpsampleStage",
@@ -359,7 +375,7 @@ def _guided_models(builder: GraphBuilder, unet: str) -> tuple[Link, Link]:
     return [structure_model, 0], [shape_model, 0]
 
 
-def stage_outputs(stage: str) -> tuple[Link, Link, Link]:
+def stage_outputs(stage: str) -> tuple[Link | None, Link, Link]:
     return [stage, 0], [stage, 1], [stage, 2]
 
 

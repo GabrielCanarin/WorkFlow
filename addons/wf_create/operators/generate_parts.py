@@ -26,7 +26,7 @@ from ..core.graphs import SEED_LIMIT
 from ..core.parts_graph import PartsRequest
 from ..core.profiles import Profile
 from ..runtime.jobs import JobState, Outcome
-from ..services.part_cards import replace_image, show_part
+from ..services.part_cards import replace_image, set_images, show_part
 
 
 @dataclass(frozen=True)
@@ -100,10 +100,7 @@ def finish_redo(pending: _Pending, finished: JobState) -> None:
         return
     images = pending.run.result[0]
     if pending.redo is None:
-        card.images.clear()
-        for path in images:
-            card.images.add().path = str(path)
-        card.chosen = 0
+        set_images(card, images)
     else:
         try:
             replace_image(card, pending.redo, images[0])
@@ -170,12 +167,12 @@ class WF_CREATE_OT_redo_part(_RunOperator, bpy.types.Operator):
         if card is None:
             self.report({"ERROR"}, "Pick a Part card on the Create 3D canvas first.")
             return {"CANCELLED"}
-        blocked = part_blocked(card)
-        found = parts_row(card)
         try:
-            if blocked is not None or found is None:
-                raise ValueError(blocked or "Wire it from the Parts card that made it.")
-            parts, row = found
+            blocked = part_blocked(card)
+            if blocked is not None:
+                raise ValueError(blocked)
+            # A card that is not blocked has its Parts row.
+            parts, row = parts_row(card)
             if self.index >= len(card.images):
                 raise ValueError(f"The Part card has no variation {self.index + 1}.")
             variations = 1 if self.index >= 0 else parts.variations

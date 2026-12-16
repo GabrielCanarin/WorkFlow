@@ -8,7 +8,6 @@ from enum import Enum
 
 MAX_SUGGESTED = 8
 _MAX_NAME_LENGTH = 40
-_MAX_SUBJECT_LENGTH = 40
 
 
 class Kind(Enum):
@@ -144,6 +143,9 @@ _COLORS = re.compile(
     re.IGNORECASE,
 )
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
+_LIST_SPLIT = re.compile(r"[,\n;]")
+_ARTICLE = re.compile(r"^(?:a|an|the|her|his|its|their)\s+")
+_NOTHING = frozenset(["none", "no", "nothing", "n/a"])
 
 
 def part_role(name: str) -> Role:
@@ -360,6 +362,16 @@ def _a(name: str) -> str:
     return f"an {name}" if name[:1].lower() in "aeiou" else f"a {name}"
 
 
+def parse_items(text: str | None) -> list[str]:
+    # A list answer from the vision model: items in lower case, without marks or articles.
+    found: list[str] = []
+    for raw in _LIST_SPLIT.split(text or ""):
+        item = _ARTICLE.sub("", _LIST_MARK.sub("", raw).strip(" .").lower())
+        if item and item not in _NOTHING and item not in found and len(item) < _MAX_NAME_LENGTH:
+            found.append(item)
+    return found
+
+
 def parse_suggestion(text: str | None) -> Suggestion:
     lines = [line for line in (text or "").splitlines() if line.strip()]
     subject = parse_subject(lines[0]) if lines else None
@@ -408,6 +420,6 @@ def parse_subject(line: str) -> Subject | None:
     except ValueError:
         return None
     name = plain_name(head.strip().strip(".:")) if tail else ""
-    if not name or len(name) >= _MAX_SUBJECT_LENGTH or name.upper() == kind.value:
+    if not name or len(name) >= _MAX_NAME_LENGTH or name.upper() == kind.value:
         name = {Kind.PERSON: "character", Kind.CREATURE: "creature", Kind.OBJECT: "object"}[kind]
     return Subject(name.lower(), kind)

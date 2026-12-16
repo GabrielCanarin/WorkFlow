@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .graphs import GraphBuilder
+from .graphs import GraphBuilder, background_remover
 
 VIEW_SIZE = 1024
 TEXTURE_SIZES = (1024, 2048, 4096)
@@ -13,7 +13,6 @@ _ALBEDO = "ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors"
 _METAL_ROUGH = "ultratex_flux2_klein_9b_metallic_roughness_lora_bf16.safetensors"
 _EMPTY_PROMPT = "flux-2-klein-9b_empty_prompt.safetensors"
 _VAE = "ultratex_flux2_vae_fp32.safetensors"
-_BACKGROUND_MODEL = "birefnet.safetensors"
 _VIEWS = 6
 _COLOR_STEPS = 4
 _METAL_ROUGH_STEPS = 8
@@ -185,7 +184,7 @@ def _painted_maps(builder: GraphBuilder, request: TextureRequest, mesh: str) -> 
             "interpolation": "area",
         },
     )
-    remover = builder.add("LoadBackgroundRemovalModel", {"bg_removal_name": _BACKGROUND_MODEL})
+    remover = background_remover(builder)
     subject = builder.add(
         "RemoveBackground", {"bg_removal_model": [remover, 0], "image": [padded, 0]}
     )
