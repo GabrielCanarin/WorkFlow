@@ -398,7 +398,8 @@ def test_views_card_draws_the_users_side_and_the_three_others(canvas_file, monke
     assert "Front (your image)" in labels
     assert ("operator", "wf_create.generate_views") in calls
     assert ("operator", "wf_create.load_view") not in calls
-    assert labels.count("Not made yet") == 3
+    icons = [value for kind, value in calls if kind == "icon"]
+    assert len(icons) == 4
 
 
 def test_mesh_card_says_how_many_views_it_uses(canvas_file, monkeypatch, tmp_path):

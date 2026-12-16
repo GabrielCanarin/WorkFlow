@@ -46,6 +46,9 @@ _PREVIEW_UNIT = 22.0
 _STRIP_UNIT = 30.0
 _STRIP_SCALE = 3.0
 _STRIP_COLUMNS = 4
+_BLANK_ICON = (
+    bpy.types.UILayout.bl_rna.functions["prop"].parameters["icon"].enum_items["BLANK1"].value
+)
 
 # Thumbnails of the card images, like a keymap list: created in register, freed in unregister.
 _previews: bpy.utils.previews.ImagePreviewCollection | None = None
@@ -490,25 +493,33 @@ class WF_CreateNodeViews(RunningCard, bpy.types.Node):
         scale: float,
         names: dict[str, str],
     ) -> None:
+        # Every cell has a header, a picture area and a button row, so the four line up.
         if view.value == self.reference:
             layout.label(text=f"{view.label} (your image)", icon="IMAGE_DATA")
-            path = _source_path(source)
-            if path:
-                _image(layout, path, scale)
+            _picture(layout, _source_path(source), scale)
+            layout.label(text="")
             return
         item = self.slot(view)
         layout.prop(item, "use", text=view.label)
-        if not item.path:
-            layout.label(text="Not made yet")
-            return
-        column = layout.column(align=True)
-        column.active = item.use
-        _image(column, item.path, scale)
+        picture = layout.column(align=True)
+        picture.active = item.use
+        _picture(picture, item.path, scale)
         actions = layout.row(align=True)
         redo = actions.row(align=True)
         redo.enabled = source is not None and not state.job_running()
+        if not item.path:
+            _indexed(redo, GENERATE_VIEWS_ID, "Generate", "PLAY", index, **names)
+            return
         _indexed(redo, GENERATE_VIEWS_ID, "Redo", "FILE_REFRESH", index, **names)
         _indexed(actions, CLEAR_VIEW_ID, "", "X", index, **names)
+
+
+def _picture(layout: bpy.types.UILayout, path: str, scale: float) -> None:
+    # An empty square of the same size stands in until the view is drawn.
+    if path and thumbnail(path):
+        _image(layout, path, scale)
+    else:
+        layout.template_icon(icon_value=_BLANK_ICON, scale=scale)
 
 
 def _source_path(source: bpy.types.Node | None) -> str:
