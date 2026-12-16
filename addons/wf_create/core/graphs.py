@@ -59,7 +59,7 @@ class Graph:
     mesh_node: str
     crop_node: str
     judge_node: str | None = None
-    # The raw 512 mesh, saved when refining: Hi3D tears thin parts of a closed or upsampled mesh.
+    # The 512 mesh as an open surface, saved when refining: Hi3D tears thin parts of a closed one.
     coarse_node: str | None = None
 
 
@@ -120,7 +120,8 @@ def image_to_mesh(request: MeshRequest) -> Graph:
                 2,
                 "Building the mesh",
             )
-        coarse_glb = save_mesh(builder, [raw, 0], request.prefix, "coarse")
+        surface = _surface_mesh(builder, [raw, 0])
+        coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
         return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge, coarse_glb)
 
     decimate = builder.add(
@@ -155,6 +156,30 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
             "precluster_max_verts": 20_000_000,
         },
         6,
+        "Cleaning the mesh",
+    )
+
+
+def _surface_mesh(builder: GraphBuilder, mesh: Link) -> str:
+    # Hi3D's input: the raw mesh rebuilt as an open surface. Raw, Hi3D drew flat plates in a
+    # skirt's slit; closed as a solid, it tore the thin cloth (real PC tests).
+    return builder.add(
+        "RemeshMesh",
+        {
+            "mesh": mesh,
+            "resolution": UPSAMPLE_ABOVE,
+            "sign_mode": "udf",
+            "sign_mode.qef": False,
+            "sign_mode.drop_inverted_components": False,
+            "sign_mode.drop_enclosed_components": False,
+            "band": 1.0,
+            "project_back": 0.0,
+            "fix_poles": False,
+            "smooth_iters": 20,
+            "drop_small_components": 0.01,
+            "precluster_max_verts": 20_000_000,
+        },
+        3,
         "Cleaning the mesh",
     )
 
