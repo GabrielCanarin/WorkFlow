@@ -173,3 +173,14 @@ def _direct3d_sampler(  # noqa: PLR0913, PLR0917 - one sampler stage of the casc
     guidance = stage_outputs(stage)
     inputs = sampler([model, 0], seed, _DIRECT3D_STEPS, "simple", guidance) | {"cfg": 4.0}
     return builder.add("KSampler", inputs, weight, message)
+
+
+# Hi3D at 512 turned a dress's thin skirt into lace: about 4,000 new tunnels against 125 in the
+# unrefined mesh (real PC tests). Real detail such as a lantern's vents adds tens.
+_TORN_MARGIN = 500
+_TORN_FACTOR = 3
+
+
+def tore(before: int, after: int) -> bool:
+    # Whether refining punched holes through the mesh, from its tunnel counts before and after.
+    return after > max(before * _TORN_FACTOR, before + _TORN_MARGIN)
