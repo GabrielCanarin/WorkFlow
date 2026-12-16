@@ -112,17 +112,47 @@ def test_hi3d_resolution_and_precision_follow_the_profile(profile, resolution, t
     assert ("transformer_1024" in refine) is (transformers == 2)
 
 
-def test_direct3d_runs_1024_then_1536_and_decimates_to_the_cap():
+def test_direct3d_runs_1024_then_1536():
     graph = refine_graph(request(), Refiner.DIRECT3D, WINDOWS)
     models = [node["inputs"]["unet_name"] for node in nodes_of(graph.nodes, "UNETLoader")]
     assert models == [
         "direct3d_v3_1.1_1024_int8_convrot.safetensors",
         "direct3d_v3_1.1_1536_int8_convrot.safetensors",
     ]
-    assert only(graph.nodes, "DecimateMesh")["inputs"]["target_face_count"] == REFINED_FACE_CAP
+    saved = graph.nodes[graph.mesh_node]
+    assert saved["inputs"]["filename_prefix"] == "wf_create/run_1/refined"
+
+
+@pytest.mark.parametrize("refiner", list(Refiner))
+def test_refined_mesh_is_closed_as_a_solid_then_decimated_to_the_cap(refiner):
+    graph = refine_graph(request(), refiner, WINDOWS)
+    last = "Hi3DRefineMesh" if refiner is Refiner.HI3D else "Direct3DV3Decode"
+    refined = node_id(graph.nodes, last)
+    close = only(graph.nodes, "RemeshMesh")["inputs"]
+    assert close["mesh"] == [refined, 0]
+    assert close["sign_mode"] == "solid"
+    assert close["band"] == 2.0
+    decimate = only(graph.nodes, "DecimateMesh")["inputs"]
+    assert decimate["mesh"] == [node_id(graph.nodes, "RemeshMesh"), 0]
+    assert decimate["target_face_count"] == REFINED_FACE_CAP
     saved = graph.nodes[graph.mesh_node]
     assert saved["inputs"]["mesh"] == [node_id(graph.nodes, "DecimateMesh"), 0]
-    assert saved["inputs"]["filename_prefix"] == "wf_create/run_1/refined"
+
+
+@pytest.mark.parametrize(
+    ("profile", "refiner", "resolution"),
+    [
+        (Profile.LIGHT, Refiner.HI3D, 512),
+        (Profile.STANDARD, Refiner.HI3D, 512),
+        (Profile.STRONG, Refiner.HI3D, 768),
+        (Profile.LIGHT, Refiner.DIRECT3D, 512),
+        (Profile.STANDARD, Refiner.DIRECT3D, 768),
+        (Profile.STRONG, Refiner.DIRECT3D, 1024),
+    ],
+)
+def test_closing_resolution_follows_the_refiner_and_profile(profile, refiner, resolution):
+    graph = refine_graph(request(profile=profile), refiner, WINDOWS)
+    assert only(graph.nodes, "RemeshMesh")["inputs"]["resolution"] == resolution
 
 
 def test_refine_graph_names_subfolder_models_with_the_engine_separator():
