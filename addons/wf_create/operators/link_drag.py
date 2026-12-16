@@ -8,15 +8,17 @@ from gpu_extras.batch import batch_for_shader
 
 from ..canvas.cards import TREE_ID
 from ..core.wiring import Point, card_at, socket_at, socket_point, wire_points
-from ..services.canvas_wiring import cards_for, connect_to_card, hit_socket, read_canvas
+from ..services.canvas_wiring import (
+    cards_for,
+    connect_to_card,
+    find_socket,
+    hit_socket,
+    read_canvas,
+    ui_scale,
+)
 from .add_linked_card import WF_CREATE_OT_add_linked_card
 
 _WIRE_WIDTH = 3.0
-
-
-def ui_scale(context: bpy.types.Context) -> float:
-    # 0 without a window, as in background mode.
-    return context.preferences.system.ui_scale or 1.0
 
 
 def _draw_wire(operator: "WF_CREATE_OT_link_drag") -> None:
@@ -57,7 +59,7 @@ class WF_CREATE_OT_link_drag(bpy.types.Operator):
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         region = context.region
         tree = context.space_data.edit_tree
-        scale = ui_scale(context)
+        scale = ui_scale(context.preferences)
         press = region.view2d.region_to_view(
             event.mouse_prev_press_x - region.x, event.mouse_prev_press_y - region.y
         )
@@ -96,7 +98,13 @@ class WF_CREATE_OT_link_drag(bpy.types.Operator):
         if event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS":
             self._stop(context)
             return {"CANCELLED"}
-        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE", "MIDDLEMOUSE", "TRACKPADPAN"}:
+        if event.type in {
+            "WHEELUPMOUSE",
+            "WHEELDOWNMOUSE",
+            "MIDDLEMOUSE",
+            "TRACKPADPAN",
+            "TRACKPADZOOM",
+        }:
             return {"PASS_THROUGH"}
         return {"RUNNING_MODAL"}
 
@@ -104,23 +112,14 @@ class WF_CREATE_OT_link_drag(bpy.types.Operator):
         bpy.types.SpaceNodeEditor.draw_handler_remove(self.handle, "WINDOW")
         context.area.tag_redraw()
 
-    def _start_socket(self) -> tuple[bpy.types.NodeTree, bpy.types.NodeSocket] | None:
-        # Names, not datablocks: the tree may have changed while the wire was dragged.
-        tree = bpy.data.node_groups.get(self.tree_name)
-        node = tree.nodes.get(self.node_name) if tree is not None else None
-        if node is None:
-            return None
-        sockets = node.outputs if self.from_output else node.inputs
-        socket = next((item for item in sockets if item.identifier == self.socket_id), None)
-        return (tree, socket) if socket is not None else None
-
     def _drop(self, context: bpy.types.Context) -> set[str]:
-        found = self._start_socket()
-        if found is None:
+        start = find_socket(
+            context.blend_data, self.tree_name, self.node_name, self.socket_id, self.from_output
+        )
+        if start is None:
             return {"CANCELLED"}
-        tree, start = found
-        scale = ui_scale(context)
-        canvas = read_canvas(tree, scale)
+        scale = ui_scale(context.preferences)
+        canvas = read_canvas(start.id_data, scale)
         card = card_at(canvas.boxes, self.end, scale)
         if card is None:
             self._offer_cards(context, start, self.end)

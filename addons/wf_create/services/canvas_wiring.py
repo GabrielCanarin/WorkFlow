@@ -38,6 +38,27 @@ def read_canvas(tree: bpy.types.NodeTree, scale: float) -> Canvas:
     return Canvas(nodes, boxes)
 
 
+def ui_scale(preferences: bpy.types.Preferences) -> float:
+    # 0 without a window, as in background mode.
+    return preferences.system.ui_scale or 1.0
+
+
+def find_socket(
+    blend_data: bpy.types.BlendData,
+    tree_name: str,
+    node_name: str,
+    socket_id: str,
+    is_output: bool,
+) -> bpy.types.NodeSocket | None:
+    # Names, not datablocks: the tree may change between the drag and the menu click.
+    tree = blend_data.node_groups.get(tree_name)
+    node = tree.nodes.get(node_name) if tree is not None else None
+    if node is None:
+        return None
+    sockets = node.outputs if is_output else node.inputs
+    return next((socket for socket in sockets if socket.identifier == socket_id), None)
+
+
 def hit_socket(canvas: Canvas, hit: SocketHit) -> bpy.types.NodeSocket:
     node = canvas.nodes[hit.card]
     return _shown(node.outputs if hit.is_output else node.inputs)[hit.index]
@@ -80,12 +101,12 @@ def cards_for(kind: str, from_output: bool) -> list[type]:
 
 
 def add_linked_card(
-    tree: bpy.types.NodeTree,
     card_type: str,
     start: bpy.types.NodeSocket,
     drop: Point,
     scale: float,
 ) -> bpy.types.Node:
+    tree = start.id_data
     node = tree.nodes.new(card_type)
     node.location = new_card_location(drop, node.width * scale, start.is_output, scale)
     sockets = node.inputs if start.is_output else node.outputs
