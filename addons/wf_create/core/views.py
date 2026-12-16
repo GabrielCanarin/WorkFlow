@@ -2,15 +2,8 @@
 # user's image with Qwen Image Edit and its camera angles LoRA.
 from dataclasses import dataclass
 
-from .graphs import GraphBuilder
-from .parts_graph import (
-    EDIT_LIGHTNING,
-    EDIT_SHIFT,
-    EDIT_STEPS,
-    EDIT_TEXT_ENCODER,
-    EDIT_UNET,
-    EDIT_VAE,
-)
+from .graphs import GraphBuilder, scaled_to_megapixel
+from .parts_graph import EDIT_STEPS, image_editor
 from .sides import VIEW_ORDER, View
 
 ANGLES_LORA = "qwen-image-edit-2511-multiple-angles-lora.safetensors"
@@ -61,32 +54,8 @@ def views_graph(request: ViewsRequest) -> ViewsGraph:
     builder = GraphBuilder()
     # The engine names the uploaded image; the run fills it in before queueing the graph.
     image = builder.add("LoadImage", {"image": ""})
-    unet = builder.add(
-        "UNETLoader", {"unet_name": EDIT_UNET, "weight_dtype": "default"}, 2, "Loading the AI"
-    )
-    fast = builder.add(
-        "LoraLoaderModelOnly",
-        {"model": [unet, 0], "lora_name": EDIT_LIGHTNING, "strength_model": 1.0},
-    )
-    angles = builder.add(
-        "LoraLoaderModelOnly",
-        {"model": [fast, 0], "lora_name": ANGLES_LORA, "strength_model": _ANGLES_STRENGTH},
-    )
-    shifted = builder.add("ModelSamplingAuraFlow", {"model": [angles, 0], "shift": EDIT_SHIFT})
-    model = builder.add("CFGNorm", {"model": [shifted, 0], "strength": 1.0})
-    encoder = builder.add(
-        "CLIPLoader", {"clip_name": EDIT_TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
-    )
-    vae = builder.add("VAELoader", {"vae_name": EDIT_VAE})
-    scaled = builder.add(
-        "ImageScaleToTotalPixels",
-        {
-            "image": [image, 0],
-            "upscale_method": "lanczos",
-            "megapixels": 1.0,
-            "resolution_steps": 1,
-        },
-    )
+    model, encoder, vae = image_editor(builder, [(ANGLES_LORA, _ANGLES_STRENGTH)])
+    scaled = scaled_to_megapixel(builder, [image, 0])
     source = {"clip": [encoder, 0], "vae": [vae, 0], "image1": [scaled, 0]}
     negative = builder.add("TextEncodeQwenImageEditPlus", source | {"prompt": ""})
     latent = builder.add("VAEEncode", {"pixels": [scaled, 0], "vae": [vae, 0]})

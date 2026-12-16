@@ -423,6 +423,11 @@ class WF_CREATE_PG_view(bpy.types.PropertyGroup):
         default=False,
     )
     path: StringProperty(name="Image", default="", subtype="FILE_PATH")
+    made_from: StringProperty(
+        name="Made From",
+        description="The side and image this view was drawn from; another one makes it out of date",
+        default="",
+    )
 
 
 class WF_CreateNodeViews(RunningCard, bpy.types.Node):
@@ -462,9 +467,15 @@ class WF_CreateNodeViews(RunningCard, bpy.types.Node):
         reference = View(self.reference)
         return [view for view in VIEW_ORDER if view is not reference and self.slot(view).use]
 
+    def stamp(self) -> str:
+        # A view is drawn from one side of one image; the 3D card skips it once either changes.
+        return f"{self.reference}|{_source_path(view_source(self))}"
+
     def ready_views(self) -> list[tuple[View, str]]:
-        # The ticked views that have an image, besides the user's image.
-        return [(view, self.slot(view).path) for view in self.wanted() if self.slot(view).path]
+        # The ticked, up to date views that have an image, besides the user's image.
+        stamp = self.stamp()
+        slots = ((view, self.slot(view)) for view in self.wanted())
+        return [(view, slot.path) for view, slot in slots if slot.path and slot.made_from == stamp]
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         names = {"tree_name": self.id_data.name, "node_name": self.name}
@@ -500,7 +511,8 @@ class WF_CreateNodeViews(RunningCard, bpy.types.Node):
             layout.label(text="")
             return
         item = self.slot(view)
-        layout.prop(item, "use", text=view.label)
+        old = item.path and item.made_from != self.stamp()
+        layout.prop(item, "use", text=f"{view.label} (out of date)" if old else view.label)
         picture = layout.column(align=True)
         picture.active = item.use
         _picture(picture, item.path, scale)

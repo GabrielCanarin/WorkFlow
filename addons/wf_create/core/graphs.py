@@ -148,6 +148,13 @@ def _crop(builder: GraphBuilder, image: Link, mask: Link) -> str:
     )
 
 
+def scaled_to_megapixel(builder: GraphBuilder, image: Link) -> str:
+    return builder.add(
+        "ImageScaleToTotalPixels",
+        {"image": image, "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1},
+    )
+
+
 def _framed_views(
     builder: GraphBuilder, views: tuple[View, ...]
 ) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -157,15 +164,7 @@ def _framed_views(
     loads, cutouts, union = [], [], None
     for _ in views:
         image = builder.add("LoadImage", {"image": ""})
-        scaled = builder.add(
-            "ImageScaleToTotalPixels",
-            {
-                "image": [image, 0],
-                "upscale_method": "lanczos",
-                "megapixels": 1.0,
-                "resolution_steps": 1,
-            },
-        )
+        scaled = scaled_to_megapixel(builder, [image, 0])
         mask = builder.add(
             "RemoveBackground",
             {"bg_removal_model": [remover, 0], "image": [scaled, 0]},

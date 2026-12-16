@@ -29,6 +29,7 @@ class _Pending:
     token: str
     tree: str
     node: str
+    stamp: str
     run: state.Run[dict[View, Path]]
 
 
@@ -45,7 +46,9 @@ def finish_views(pending: _Pending, finished: JobState) -> None:
         return
     card.error = ""
     for view, path in pending.run.result.items():
-        card.slot(view).path = str(path)
+        slot = card.slot(view)
+        slot.path = str(path)
+        slot.made_from = pending.stamp
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Generate Views")
 
@@ -102,7 +105,7 @@ class WF_CREATE_OT_generate_views(_ViewOperator, bpy.types.Operator):
             card.slot(view).use = True
         card.run_token = token
         card.error = ""
-        pending = _Pending(token, card.id_data.name, card.name, run)
+        pending = _Pending(token, card.id_data.name, card.name, card.stamp(), run)
         completion.watch(functools.partial(finish_views, pending))
         if note is not None:
             self.report({"WARNING"}, note)

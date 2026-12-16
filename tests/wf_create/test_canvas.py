@@ -409,6 +409,7 @@ def test_mesh_card_says_how_many_views_it_uses(canvas_file, monkeypatch, tmp_pat
     tree.links.new(image.outputs[0], views.inputs[0])
     tree.links.new(views.outputs[0], mesh.inputs[0])
     views.views[2].path = str(tmp_path / "back.png")
+    views.views[2].made_from = views.stamp()
     monkeypatch.setattr(cards.state, "job", None)
     layout = LayoutDouble()
 
