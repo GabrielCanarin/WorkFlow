@@ -42,6 +42,8 @@ class EngineTools:
         self.prefix = prefix
         self.cancelled = cancelled
         self.knobs = knobs
+        # Where the running graph's own progress goes: the run's bar between two marks.
+        self.report: Report = lambda fraction, message: None
         self._uploaded: dict[Path, str] = {}
         self._reference: Path | None = None
         self._edits = 0
@@ -103,9 +105,7 @@ class EngineTools:
 
     def _run(self, nodes: dict[str, dict], weights: dict[str, tuple[float, str]]) -> dict:
         _check(self.cancelled)
-        return run_graph(
-            self.client, nodes, weights, lambda f, m: None, self.cancelled, **self.knobs
-        )
+        return run_graph(self.client, nodes, weights, self.report, self.cancelled, **self.knobs)
 
     def _upload(self, path: Path) -> str:
         if path not in self._uploaded:
@@ -129,20 +129,45 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     knobs = {"timeout": timeout, "poll_seconds": poll_seconds}
     tools = EngineTools(client, image, base_body, output_root, request.prefix, cancelled, knobs)
     names = [name.strip() for name in request.parts]
-    total = len(names) + 1
-    report(0.0, "Reading the image")
+    bar = _Bar(report, tools)
+    bar.step(0, "Reading the image")
     drawer = Drawer(tools, request.subject, request.known, request.seed)
-    drawn = run_tasks(
-        tools,
-        drawer.tasks(names, request.variations),
-        lambda finished, message: report(finished / total, message),
-    )
-    report(len(names) / total, "Framing the parts")
+    drawn = run_tasks(tools, drawer.tasks(names, request.variations), bar.step)
+    bar.step(_FRAMING, "Framing the parts")
     results = tools.finish(
         [(name, drawn[part_key(name, index)]) for index, name in enumerate(names)]
     )
     report(1.0, "Done")
     return results
+
+
+# The parts finish together near the end, so the bar follows the batches instead: each one moves
+# it part of the way that is left, and the running graph's progress fills that stretch.
+_SHARE = 0.25
+_FRAMING = -1
+_FRAMING_START = 0.95
+
+
+class _Bar:
+    def __init__(self, report: Report, tools: EngineTools) -> None:
+        self.report = report
+        self.tools = tools
+        self.start = 0.0
+
+    def step(self, batches: int, message: str) -> None:
+        if batches == _FRAMING:
+            start, end = _FRAMING_START, 1.0
+        else:
+            start = _FRAMING_START * (1 - (1 - _SHARE) ** batches)
+            end = _FRAMING_START * (1 - (1 - _SHARE) ** (batches + 1))
+        start = max(start, self.start)
+        self.start = start
+        self.report(start, message)
+
+        def inside(fraction: float, _: str) -> None:
+            self.report(start + (end - start) * fraction, message)
+
+        self.tools.report = inside
 
 
 def run_suggest(  # noqa: PLR0913 - one run's context plus two keyword-only knobs for tests

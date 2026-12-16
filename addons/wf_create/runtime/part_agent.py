@@ -384,6 +384,7 @@ def _hair_judge() -> Judge:
     return Judge(questions, (SKIN_PROBLEM,) * len(questions))
 
 
+# The number of batches run so far and what the next one does.
 Progress = Callable[[int, str], None]
 
 
@@ -395,6 +396,7 @@ def run_tasks(tools: Tools, tasks: dict[str, Task], progress: Progress) -> dict[
     for name, task in tasks.items():
         _advance(name, task, None, waiting, done)
     kind: type = Ask
+    batches = 0
     while waiting:
         _resolve_waits(tasks, waiting, done)
         ready = {name: request for name, request in waiting.items() if isinstance(request, list)}
@@ -405,7 +407,8 @@ def run_tasks(tools: Tools, tasks: dict[str, Task], progress: Progress) -> dict[
         batch = {name: request for name, request in ready.items() if isinstance(request[0], kind)}
         flat = [item for request in batch.values() for item in request]
         verb = "Drawing" if kind is Edit else "Checking"
-        progress(sum(name != HEAD_TASK for name in done), f"{verb} the {_names(batch)}")
+        batches += 1
+        progress(batches, f"{verb} the {_names(batch)}")
         results = tools.edit(flat) if kind is Edit else tools.ask(flat)
         start = 0
         for name, request in batch.items():

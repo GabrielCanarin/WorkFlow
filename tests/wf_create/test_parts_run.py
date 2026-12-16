@@ -113,6 +113,8 @@ def test_run_parts_draws_checks_and_frames_every_variation(fake_comfy, files):
     assert reports[0] == (0.0, "Reading the image")
     assert reports[-1] == (1.0, "Done")
     assert [f for f, _ in reports] == sorted(f for f, _ in reports)
+    # The bar moves with each batch, not only when a part is done.
+    assert any(0.2 < f < 0.95 and m.startswith("Drawing") for f, m in reports)
 
 
 def test_run_parts_draws_all_parts_in_one_graph(fake_comfy, files):
