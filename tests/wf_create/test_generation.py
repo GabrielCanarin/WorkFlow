@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 
 import pytest
 from fake_comfy import PROMPT_ID, event, output
@@ -363,6 +364,27 @@ def test_refined_run_follows_the_judge_and_frees_memory_between_graphs(fake_comf
         "shark.png",
         "wf_mesh_00001_.glb",
     ]
+
+
+COARSE = replace(
+    JUDGED, nodes={**JUDGED.nodes, "6": {"class_type": "SaveGLB", "inputs": {}}}, coarse_node="6"
+)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "uploaded"), [("ORGANIC", "wf_coarse_00001_.glb"), ("HARD", "wf_mesh_00001_.glb")]
+)
+def test_refined_run_gives_hi3d_the_raw_mesh_and_direct3d_the_clean_one(
+    fake_comfy, image, refined, verdict, uploaded
+):
+    refined["outputs"]["5"] = {"text": [verdict]}
+    refined["outputs"]["6"] = {"3d": [fake_comfy.write_output("wf_coarse_00001_.glb", b"c")]}
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, _ = run_refined(fake_comfy, image, graph=COARSE)
+
+    assert fake_comfy.uploads[-1]["filename"] == uploaded
+    assert result.unrefined == fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb"
 
 
 def test_refined_run_without_a_judge_uses_hi3d(fake_comfy, image, refined):
