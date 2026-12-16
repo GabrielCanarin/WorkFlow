@@ -221,6 +221,9 @@ class LayoutDouble:
     def box(self) -> "LayoutDouble":
         return self
 
+    def grid_flow(self, **options: object) -> "LayoutDouble":
+        return self
+
     def prop(self, data: object, name: str, **options: object) -> None:
         self.calls.append(("prop", name))
 
@@ -372,6 +375,36 @@ def test_image_card_loads_the_thumbnail_of_its_file(canvas_file, make_image, mon
     assert ("label", "shark.png") in layout.calls
     assert ("operator", "wf_create.load_image") in layout.calls
     assert ("operator", "wf_create.paste_image") in layout.calls
+
+
+def draw_views_card(canvas_file, monkeypatch, wired: bool = True) -> list[tuple[str, object]]:
+    tree = ensure_canvas(canvas_file)
+    image, _ = cards_of(tree)
+    views = tree.nodes.new(cards.WF_CreateNodeViews.bl_idname)
+    if wired:
+        tree.links.new(image.outputs[0], views.inputs[0])
+    monkeypatch.setattr(cards.state, "job", None)
+    layout = LayoutDouble()
+    views.draw_buttons(bpy.context, layout)
+    return layout.calls
+
+
+def test_views_card_draws_the_users_side_and_the_three_others(canvas_file, monkeypatch):
+    calls = draw_views_card(canvas_file, monkeypatch)
+
+    props = [name for kind, name in calls if kind == "prop"]
+    labels = [text for kind, text in calls if kind == "label"]
+    assert props == ["reference", "use", "use", "use"]
+    assert "Front (your image)" in labels
+    assert ("operator", "wf_create.generate_views") in calls
+    assert ("operator", "wf_create.load_view") in calls
+
+
+def test_views_card_without_an_image_asks_for_one(canvas_file, monkeypatch):
+    calls = draw_views_card(canvas_file, monkeypatch, wired=False)
+
+    labels = [text for kind, text in calls if kind == "label"]
+    assert "Connect an Image card" in labels
 
 
 def test_texture_card_draws_size_maps_and_its_own_generate(canvas_file, monkeypatch):

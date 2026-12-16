@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 from .profiles import Profile
+from .sides import View, ordered
 
 CROP_SIZE = 1024
 UPSAMPLE_ABOVE = 512
@@ -47,10 +48,14 @@ class MeshRequest:
     prefix: str
     profile: Profile
     refine: bool = False
+    # The sides of the object the images show, in walking order; the first is the pose.
+    views: tuple[View, ...] = ()
 
     def __post_init__(self) -> None:
         if self.final_faces <= 0:
             raise ValueError(f"Final faces must be positive, got {self.final_faces}.")
+        if self.views != ordered(self.views) or len(set(self.views)) != len(self.views):
+            raise ValueError(f"Views must be distinct and in walking order, got {self.views}.")
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,8 @@ class Graph:
     weights: dict[str, tuple[float, str]]
     mesh_node: str
     crop_node: str
+    # The LoadImage nodes, one per view in the request's order (one for a single image).
+    loads: tuple[str, ...]
     judge_node: str | None = None
     # The 512 mesh as an open surface, saved when refining: Hi3D tears thin parts of a closed one.
     coarse_node: str | None = None
@@ -87,25 +94,19 @@ class GraphBuilder:
 
 def image_to_mesh(request: MeshRequest) -> Graph:
     builder = GraphBuilder()
-    # The engine names the uploaded image; the run fills it in before queueing the graph.
-    image = builder.add("LoadImage", {"image": ""})
-    mask = subject_mask(builder, image, request.remove_background)
-    crop = builder.add(
-        "ImageCropToMask",
-        {
-            "images": [image, 0],
-            "masks": mask,
-            "width": CROP_SIZE,
-            "height": CROP_SIZE,
-            "pad_factor": 1.1,
-            "grow_mask": 0,
-            "background": "#000000",
-        },
-    )
+    if len(request.views) > 1:
+        loads, crops = _framed_views(builder, request.views)
+        crop = crops[request.views[0].pixal_input]
+    else:
+        # The engine names the uploaded image; the run fills it in before queueing the graph.
+        image = builder.add("LoadImage", {"image": ""})
+        loads, crops = (image,), None
+        mask = subject_mask(builder, image, request.remove_background)
+        crop = _crop(builder, [image, 0], mask)
     crop_save = builder.add(
         "SaveImage", {"images": [crop, 0], "filename_prefix": f"{request.prefix}crop"}
     )
-    coarse, latent, shape_vae = _shape_latent(builder, crop, request)
+    coarse, latent, shape_vae = _shape_latent(builder, crop, crops, request)
     mesh = builder.add(
         "VaeDecodeShapeTrellis", {"samples": latent, "vae": shape_vae}, 4, "Building the mesh"
     )
@@ -123,11 +124,85 @@ def image_to_mesh(request: MeshRequest) -> Graph:
             )
         surface = _surface_mesh(builder, [raw, 0])
         coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
-        return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge, coarse_glb)
+        return Graph(
+            builder.nodes, builder.normalized_weights(), glb, crop_save, loads, judge, coarse_glb
+        )
 
     decimate = decimate_mesh(builder, [clean, 0], request.final_faces)
     glb = save_mesh(builder, [decimate, 0], request.prefix)
-    return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
+    return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, loads)
+
+
+def _crop(builder: GraphBuilder, image: Link, mask: Link) -> str:
+    return builder.add(
+        "ImageCropToMask",
+        {
+            "images": image,
+            "masks": mask,
+            "width": CROP_SIZE,
+            "height": CROP_SIZE,
+            "pad_factor": 1.1,
+            "grow_mask": 0,
+            "background": "#000000",
+        },
+    )
+
+
+def _framed_views(
+    builder: GraphBuilder, views: tuple[View, ...]
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    # Every view cut out on black and framed by one box around all of them, so the object keeps
+    # one scale across the views as Pixal3D expects. Returns the loads and the crop per side.
+    remover = background_remover(builder, 1, "Removing the background")
+    loads, cutouts, union = [], [], None
+    for _ in views:
+        image = builder.add("LoadImage", {"image": ""})
+        scaled = builder.add(
+            "ImageScaleToTotalPixels",
+            {
+                "image": [image, 0],
+                "upscale_method": "lanczos",
+                "megapixels": 1.0,
+                "resolution_steps": 1,
+            },
+        )
+        mask = builder.add(
+            "RemoveBackground",
+            {"bg_removal_model": [remover, 0], "image": [scaled, 0]},
+            1,
+            "Removing the background",
+        )
+        alpha = builder.add("MaskToImage", {"mask": [mask, 0]})
+        black = builder.add(
+            "ImageBlend",
+            {
+                "image1": [scaled, 0],
+                "image2": [alpha, 0],
+                "blend_factor": 1.0,
+                "blend_mode": "multiply",
+            },
+        )
+        loads.append(image)
+        cutouts.append(black)
+        union = (
+            mask
+            if union is None
+            else builder.add(
+                "MaskComposite",
+                {
+                    "destination": [union, 0],
+                    "source": [mask, 0],
+                    "x": 0,
+                    "y": 0,
+                    "operation": "add",
+                },
+            )
+        )
+    crops = {
+        view.pixal_input: _crop(builder, [cutout, 0], [union, 0])
+        for view, cutout in zip(views, cutouts, strict=True)
+    }
+    return tuple(loads), crops
 
 
 def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
@@ -252,7 +327,7 @@ def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> 
 
 
 def _shape_latent(
-    builder: GraphBuilder, crop: str, request: MeshRequest
+    builder: GraphBuilder, crop: str, crops: dict[str, str] | None, request: MeshRequest
 ) -> tuple[Link | None, Link, Link]:
     # The 512 shape latent when the profile upsamples it (None on Light), the final one and the VAE.
     unet = builder.add(
@@ -268,7 +343,7 @@ def _shape_latent(
         "Loading the AI",
     )
     vae = builder.add("VAELoader", {"vae_name": "trellis_2_shape_vae_bf16.safetensors"})
-    conditioning = _conditioning(builder, crop, dino)
+    conditioning = _conditioning(builder, crop, crops, dino)
     positive, negative = [conditioning, 0], [conditioning, 1]
     structure_model, shape_model = _guided_models(builder, unet)
 
@@ -324,7 +399,8 @@ def _shape_latent(
     return [shape_sampler, 0], [upsample_sampler, 0], [vae, 0]
 
 
-def _conditioning(builder: GraphBuilder, crop: str, dino: str) -> str:
+def _conditioning(builder: GraphBuilder, crop: str, crops: dict[str, str] | None, dino: str) -> str:
+    # The camera is measured on the pose view; generated views copy its camera.
     moge = builder.add(
         "LoadMoGeModel",
         {"model_name": "moge_2_vitl_normal_fp16.safetensors"},
@@ -350,6 +426,14 @@ def _conditioning(builder: GraphBuilder, crop: str, dino: str) -> str:
         "MoGeGeometryToFOV",
         {"moge_geometry": [geometry, 0], "axis": "horizontal", "unit": "degrees"},
     )
+    if crops is not None:
+        return builder.add(
+            "Pixal3DMultiViewConditioning",
+            {"clip_vision_model": [dino, 0], "fov": [fov, 0]}
+            | {side: [node, 0] for side, node in crops.items()},
+            1,
+            "Reading the views",
+        )
     return builder.add(
         "Pixal3DConditioning",
         {"clip_vision_model": [dino, 0], "image": [crop, 0], "camera_angle_x": [fov, 0]},

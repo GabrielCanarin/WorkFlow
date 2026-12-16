@@ -25,6 +25,7 @@ GRAPH = Graph(
     weights={"2": (0.75, "Shaping"), "3": (0.25, "Saving")},
     mesh_node="3",
     crop_node="4",
+    loads=("1",),
 )
 
 
@@ -64,6 +65,15 @@ def run(fake_comfy, image, reports=None, cancelled=lambda: False, **options) -> 
         cancelled,
         **options,
     )
+
+
+VIEWS = Graph(
+    nodes={**GRAPH.nodes, "5": {"class_type": "LoadImage", "inputs": {"image": ""}}},
+    weights=GRAPH.weights,
+    mesh_node="3",
+    crop_node="4",
+    loads=("1", "5"),
+)
 
 
 def failure(**data: object) -> dict:
@@ -112,6 +122,39 @@ def test_run_mesh_queues_the_uploaded_image_with_the_socket_client_id(fake_comfy
     assert prompt["prompt"]["2"] == GRAPH.nodes["2"]
     assert prompt["client_id"] == fake_comfy.client_ids[0]
     assert GRAPH.nodes["1"]["inputs"]["image"] == "placeholder.png"
+
+
+def test_run_mesh_uploads_each_view_to_its_load(fake_comfy, image, finished, tmp_path):
+    back = tmp_path / "back.png"
+    back.write_bytes(b"png")
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    run_mesh(
+        ComfyClient(fake_comfy.port),
+        VIEWS,
+        image,
+        fake_comfy.output_root,
+        lambda fraction, message: None,
+        lambda: False,
+        views=(back,),
+        poll_seconds=0.05,
+    )
+
+    prompt = fake_comfy.prompts[0]["prompt"]
+    assert prompt["1"]["inputs"]["image"] == "wf_create/shark.png"
+    assert prompt["5"]["inputs"]["image"] == "wf_create/view1_back.png"
+
+
+def test_run_mesh_rejects_views_that_do_not_match_the_loads(fake_comfy, image):
+    with pytest.raises(GenerationError, match="2 images"):
+        run_mesh(
+            ComfyClient(fake_comfy.port),
+            VIEWS,
+            image,
+            fake_comfy.output_root,
+            lambda fraction, message: None,
+            lambda: False,
+        )
 
 
 def test_run_mesh_counts_cached_nodes_as_finished(fake_comfy, image, finished):
@@ -300,6 +343,7 @@ JUDGED = Graph(
     weights=GRAPH.weights,
     mesh_node="3",
     crop_node="4",
+    loads=("1",),
     judge_node="5",
 )
 REFINE = RefineGraph(

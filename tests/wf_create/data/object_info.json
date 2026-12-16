@@ -651,6 +651,33 @@
    }
   }
  },
+ "ImageBlend": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "blend_factor": {
+    "type": "FLOAT"
+   },
+   "blend_mode": {
+    "combo": [
+     "normal",
+     "multiply",
+     "screen",
+     "overlay",
+     "soft_light",
+     "difference"
+    ]
+   },
+   "image1": {
+    "type": "IMAGE"
+   },
+   "image2": {
+    "type": "IMAGE"
+   }
+  }
+ },
  "ImageCrop": {
   "optional": {},
   "output": [
@@ -991,6 +1018,7 @@
     "combo": [
      "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
      "flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors",
+     "qwen-image-edit-2511-multiple-angles-lora.safetensors",
      "ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors",
      "ultratex_flux2_klein_9b_metallic_roughness_lora_bf16.safetensors"
     ]
@@ -1000,6 +1028,47 @@
    },
    "strength_model": {
     "type": "FLOAT"
+   }
+  }
+ },
+ "MaskComposite": {
+  "optional": {},
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "destination": {
+    "type": "MASK"
+   },
+   "operation": {
+    "combo": [
+     "multiply",
+     "add",
+     "subtract",
+     "and",
+     "or",
+     "xor"
+    ]
+   },
+   "source": {
+    "type": "MASK"
+   },
+   "x": {
+    "type": "INT"
+   },
+   "y": {
+    "type": "INT"
+   }
+  }
+ },
+ "MaskToImage": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "mask": {
+    "type": "MASK"
    }
   }
  },
@@ -1110,6 +1179,34 @@
    },
    "image": {
     "type": "IMAGE"
+   }
+  }
+ },
+ "Pixal3DMultiViewConditioning": {
+  "optional": {
+   "back": {
+    "type": "IMAGE"
+   },
+   "front": {
+    "type": "IMAGE"
+   },
+   "left": {
+    "type": "IMAGE"
+   },
+   "right": {
+    "type": "IMAGE"
+   }
+  },
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING"
+  ],
+  "required": {
+   "clip_vision_model": {
+    "type": "CLIP_VISION"
+   },
+   "fov": {
+    "type": "FLOAT"
    }
   }
  },
