@@ -13,6 +13,7 @@ from .. import completion, state
 from ..canvas.cards import (
     GENERATE_ID,
     WF_CreateNodeMesh,
+    WF_CreateNodeViews,
     image_source,
     removes_background,
     wired_image,
@@ -21,6 +22,7 @@ from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
 from ..core.refine import REFINER_KEY, tore
+from ..core.sides import View, ordered
 from ..runtime.generation import MeshResult
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import MeshPlacement, discard_imported, place_mesh
@@ -45,6 +47,19 @@ def _removes_background(image: bpy.types.Node, path: Path) -> bool:
     if not wanted or not path.is_file():
         return wanted
     return not has_transparency(path)
+
+
+def _views(image: bpy.types.Node) -> tuple[tuple[View, ...], tuple[Path, ...]]:
+    # The sides and their files in walking order, the pose first; one plain image has no sides.
+    path = image_source(image)
+    if not isinstance(image, WF_CreateNodeViews):
+        return (), (path,)
+    found = dict(image.ready_views())
+    if not found:
+        return (), (path,)
+    found[View(image.reference)] = str(path)
+    views = ordered(list(found))
+    return views, tuple(Path(bpy.path.abspath(found[view])) for view in views)
 
 
 def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> MeshPlacement:
@@ -136,7 +151,8 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             return {"CANCELLED"}
         try:
             image = wired_image(card)
-            path = image_source(image)
+            views, paths = _views(image)
+            path = paths[0]
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex
             request = MeshRequest(
@@ -146,8 +162,9 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
                 prefix=state.run_folder(token),
                 profile=profile,
                 refine=card.refine,
+                views=views,
             )
-            run, note = state.start_generation(request, path, profile, token)
+            run, note = state.start_generation(request, path, profile, token, paths[1:])
         except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

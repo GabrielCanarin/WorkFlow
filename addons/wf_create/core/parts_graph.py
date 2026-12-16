@@ -15,12 +15,12 @@ MAX_VARIATIONS = 8
 PART_SIZE = 1024
 ITEM_SIZE = 768
 CHECK_SIZE = 960
-_UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
-_LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
-_TEXT_ENCODER = "qwen_2.5_vl_7b_fp8_scaled.safetensors"
-_VAE = "qwen_image_vae.safetensors"
-_STEPS = 4
-_SHIFT = 3.1
+EDIT_UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
+EDIT_LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+EDIT_TEXT_ENCODER = "qwen_2.5_vl_7b_fp8_scaled.safetensors"
+EDIT_VAE = "qwen_image_vae.safetensors"
+EDIT_STEPS = 4
+EDIT_SHIFT = 3.1
 # A little room around the subject, so the editor sees its whole outline.
 _SUBJECT_PAD = 1.12
 _PART_PAD = 1.1
@@ -135,18 +135,18 @@ def edit_graph(edits: Sequence[EditSpec]) -> ImageGraph:
         raise ValueError("Draw at least one picture.")
     builder = GraphBuilder()
     unet = builder.add(
-        "UNETLoader", {"unet_name": _UNET, "weight_dtype": "default"}, 2, "Loading the AI"
+        "UNETLoader", {"unet_name": EDIT_UNET, "weight_dtype": "default"}, 2, "Loading the AI"
     )
     fast = builder.add(
         "LoraLoaderModelOnly",
-        {"model": [unet, 0], "lora_name": _LIGHTNING, "strength_model": 1.0},
+        {"model": [unet, 0], "lora_name": EDIT_LIGHTNING, "strength_model": 1.0},
     )
-    shifted = builder.add("ModelSamplingAuraFlow", {"model": [fast, 0], "shift": _SHIFT})
+    shifted = builder.add("ModelSamplingAuraFlow", {"model": [fast, 0], "shift": EDIT_SHIFT})
     model = builder.add("CFGNorm", {"model": [shifted, 0], "strength": 1.0})
     encoder = builder.add(
-        "CLIPLoader", {"clip_name": _TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
+        "CLIPLoader", {"clip_name": EDIT_TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
     )
-    vae = builder.add("VAELoader", {"vae_name": _VAE})
+    vae = builder.add("VAELoader", {"vae_name": EDIT_VAE})
     loads, saves = [], []
     for edit in edits:
         job_loads, save = _edit(builder, edit, model, encoder, vae)
@@ -191,7 +191,7 @@ def _edit(
             "negative": [negative, 0],
             "latent_image": [latent, 0],
             "seed": edit.seed,
-            "steps": _STEPS,
+            "steps": EDIT_STEPS,
             "cfg": 1.0,
             "sampler_name": "euler",
             "scheduler": "simple",
