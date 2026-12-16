@@ -11,7 +11,8 @@ from wf_create import completion, state
 from wf_create.canvas.cards import image_source, part_blocked, removes_background, wired_image
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.part_prompts import Kind, Subject
-from wf_create.core.parts_graph import suggest_graph
+from wf_create.core.parts_graph import MAX_VARIATIONS, suggest_graph
+from wf_create.operators import edit_parts
 from wf_create.operators.suggest_parts import fill_rows
 
 pytestmark = pytest.mark.blender
@@ -116,7 +117,7 @@ def test_generate_parts_creates_one_wired_part_card_per_ticked_row(canvas, engin
     assert [parts.items[row].card for row in (0, 2)] == [card.uid for card in cards]
     assert cards[0].location.y == pytest.approx(parts.location.y)
     assert cards[1].location.y < cards[0].location.y
-    assert cards[0].location.y - cards[1].location.y < 400
+    assert cards[0].location.y - cards[1].location.y < 700
     assert parts.items[1].card == ""
     assert parts.run_token == ""
 
@@ -190,6 +191,52 @@ def test_redo_part_replaces_only_that_variation(canvas, engine, fake_comfy):
 
     assert [item.path for item in card.images] == [str(first[0][0]), str(again[0][0])]
     assert fake_comfy.parts_requests[-1].variations == 1
+
+
+def test_redo_part_past_the_last_variation_adds_one_and_chooses_it(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    parts.add_part("hat")
+    first = serve_parts(fake_comfy, [2], "first")
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+    card = part_cards(tree)[0]
+    added = serve_parts(fake_comfy, [1], "added")
+
+    bpy.ops.wf_create.redo_part(node_name=card.name, index=2)
+    finish_job()
+
+    assert [item.path for item in card.images] == [*map(str, first[0]), str(added[0][0])]
+    assert card.chosen == 2
+    assert fake_comfy.parts_requests[-1].variations == 1
+
+
+def test_redo_part_refuses_more_than_the_variation_limit(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    parts.add_part("hat")
+    serve_parts(fake_comfy, [MAX_VARIATIONS])
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+    card = part_cards(tree)[0]
+
+    with pytest.raises(RuntimeError, match=f"up to {MAX_VARIATIONS} variations"):
+        bpy.ops.wf_create.redo_part(node_name=card.name, index=MAX_VARIATIONS)
+
+    assert not state.job_running()
+
+
+def test_open_part_image_opens_that_variation_file(canvas, engine, fake_comfy, monkeypatch):
+    tree, parts = canvas
+    parts.add_part("hat")
+    made = serve_parts(fake_comfy, [2])
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+    card = part_cards(tree)[0]
+    opened: list[str] = []
+    monkeypatch.setattr(edit_parts, "open_file", opened.append)
+
+    bpy.ops.wf_create.open_part_image(node_name=card.name, index=1)
+
+    assert opened == [str(made[0][1])]
 
 
 def test_redo_part_refuses_a_card_without_its_parts_card(canvas, engine):

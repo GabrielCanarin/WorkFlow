@@ -8,8 +8,8 @@ import bpy
 PART_CARD_ID = "WF_CreateNodePart"
 _GAP = 60.0
 _STACK_GAP = 40.0
-# A card not drawn yet has no size; this is about the height of a Part card with two variations.
-_CARD_HEIGHT = 260.0
+# A card not drawn yet has no size; this is about the height of a Part card with its big preview.
+_CARD_HEIGHT = 560.0
 
 
 def show_part(
@@ -47,6 +47,11 @@ def _next_slot(tree: bpy.types.NodeTree, parts: bpy.types.Node) -> float:
 
 def _height(card: bpy.types.Node) -> float:
     return card.dimensions.y or _CARD_HEIGHT
+
+
+def add_image(card: bpy.types.Node, path: Path) -> None:
+    card.images.add().path = str(path)
+    card.chosen = len(card.images) - 1
 
 
 def replace_image(card: bpy.types.Node, index: int, path: Path) -> None:

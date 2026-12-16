@@ -33,7 +33,14 @@ REMOVE_PART_ID = "wf_create.remove_part"
 GENERATE_PARTS_ID = "wf_create.generate_parts"
 CHOOSE_PART_IMAGE_ID = "wf_create.choose_part_image"
 REDO_PART_ID = "wf_create.redo_part"
+OPEN_PART_IMAGE_ID = "wf_create.open_part_image"
 _THUMBNAIL_SCALE = 8.0
+# Template icons are sized in units of about 20 px: the chosen variation fills the card width and
+# the strip fits four small ones per row.
+_PREVIEW_UNIT = 22.0
+_STRIP_UNIT = 30.0
+_STRIP_SCALE = 3.0
+_STRIP_COLUMNS = 4
 
 # Thumbnails of the card images, like a keymap list: created in register, freed in unregister.
 _previews: bpy.utils.previews.ImagePreviewCollection | None = None
@@ -100,9 +107,19 @@ def _operator(
 
 
 class CanvasCard:
+    # (socket type, name) of the card's sockets, top to bottom; the wiring menu reads them too.
+    INPUTS: tuple[tuple[str, str], ...] = ()
+    OUTPUTS: tuple[tuple[str, str], ...] = ()
+
     @classmethod
     def poll(cls, tree: bpy.types.NodeTree) -> bool:
         return tree.bl_idname == TREE_ID
+
+    def add_sockets(self) -> None:
+        for kind, name in self.INPUTS:
+            self.inputs.new(kind, name)
+        for kind, name in self.OUTPUTS:
+            self.outputs.new(kind, name)
 
 
 class RunningCard(CanvasCard):
@@ -160,6 +177,7 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
     bl_label = "Image"
     bl_icon = "IMAGE_DATA"
     bl_width_default = 260
+    OUTPUTS = ((WF_CreateSocketImage.bl_idname, "Image"),)
 
     image_path: StringProperty(
         name="Image",
@@ -174,7 +192,7 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
     )
 
     def init(self, context: bpy.types.Context) -> None:
-        self.outputs.new(WF_CreateSocketImage.bl_idname, "Image")
+        self.add_sockets()
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         icon = thumbnail(_preview_path(self))
@@ -225,6 +243,8 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     bl_label = "Parts"
     bl_icon = "MOD_EXPLODE"
     bl_width_default = 340
+    INPUTS = ((WF_CreateSocketImage.bl_idname, "Image"),)
+    OUTPUTS = ((WF_CreateSocketParts.bl_idname, "Parts"),)
 
     items: CollectionProperty(type=WF_CREATE_PG_part)
     subject: StringProperty(
@@ -246,8 +266,7 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     )
 
     def init(self, context: bpy.types.Context) -> None:
-        self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
-        self.outputs.new(WF_CreateSocketParts.bl_idname, "Parts")
+        self.add_sockets()
 
     def copy(self, node: bpy.types.Node) -> None:
         # A duplicated Parts card makes Part cards of its own instead of taking over these.
@@ -323,6 +342,8 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
     bl_label = "Part"
     bl_icon = "IMAGE_PLANE"
     bl_width_default = 320
+    INPUTS = ((WF_CreateSocketParts.bl_idname, "Parts"),)
+    OUTPUTS = ((WF_CreateSocketImage.bl_idname, "Image"),)
 
     part: StringProperty(name="Part", description="The part these images show", default="")
     uid: StringProperty(
@@ -335,8 +356,7 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
 
     def init(self, context: bpy.types.Context) -> None:
         self.uid = uuid.uuid4().hex
-        self.inputs.new(WF_CreateSocketParts.bl_idname, "Parts")
-        self.outputs.new(WF_CreateSocketImage.bl_idname, "Image")
+        self.add_sockets()
 
     def copy(self, node: bpy.types.Node) -> None:
         self.uid = uuid.uuid4().hex
@@ -352,36 +372,42 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         names = {"tree_name": self.id_data.name, "node_name": self.name}
-        locked = state.job_running()
-        columns = 2 if len(self.images) > 1 else 1
-        grid = layout.grid_flow(row_major=True, columns=columns, even_columns=True, align=False)
-        scale = max(4.0, self.width / (24.0 * columns))
-        for index, item in enumerate(self.images):
-            column = grid.column(align=True)
-            icon = thumbnail(item.path)
-            if icon:
-                column.template_icon(icon_value=icon, scale=scale)
-            else:
-                column.label(text="Missing file", icon="ERROR")
-            row = column.row(align=True)
-            chosen = index == self.chosen
-            _operator(
-                row,
-                CHOOSE_PART_IMAGE_ID,
-                "Chosen" if chosen else "Choose",
-                "CHECKMARK" if chosen else "NONE",
-                chosen,
-                index=index,
-                **names,
-            )
-            redo = row.row(align=True)
-            redo.enabled = not locked
-            _indexed(redo, REDO_PART_ID, "", "FILE_REFRESH", index, **names)
         if not len(self.images):
             layout.label(text="Generate it on the Parts card", icon="INFO")
-        self.draw_run(
-            layout, REDO_PART_ID, part_blocked(self), "Redo All" if len(self.images) else "Generate"
-        )
+            self.draw_run(layout, REDO_PART_ID, part_blocked(self), "Generate")
+            return
+        _image(layout.box(), self.chosen_path(), self.width / _PREVIEW_UNIT)
+        self._draw_strip(layout, names)
+        actions = layout.row(align=True)
+        redo = actions.row(align=True)
+        redo.enabled = not state.job_running()
+        _indexed(redo, REDO_PART_ID, "Redo This One", "FILE_REFRESH", self.chosen, **names)
+        _indexed(actions, OPEN_PART_IMAGE_ID, "", "FULLSCREEN_ENTER", self.chosen, **names)
+        more = actions.row(align=True)
+        more.enabled = redo.enabled and len(self.images) < MAX_VARIATIONS
+        _indexed(more, REDO_PART_ID, "", "ADD", len(self.images), **names)
+        self.draw_run(layout, REDO_PART_ID, part_blocked(self), "Redo All")
+
+    def _draw_strip(self, layout: bpy.types.UILayout, names: dict[str, str]) -> None:
+        # Small numbered thumbnails under the big one; clicking a number chooses that variation.
+        columns = min(len(self.images), _STRIP_COLUMNS)
+        grid = layout.grid_flow(row_major=True, columns=columns, even_columns=True, align=True)
+        scale = min(_STRIP_SCALE, self.width / (_STRIP_UNIT * columns))
+        for index, item in enumerate(self.images):
+            column = grid.column(align=True)
+            _image(column, item.path, scale)
+            chosen = index == self.chosen
+            _operator(
+                column, CHOOSE_PART_IMAGE_ID, str(index + 1), "NONE", chosen, index=index, **names
+            )
+
+
+def _image(layout: bpy.types.UILayout, path: str, scale: float) -> None:
+    icon = thumbnail(path)
+    if icon:
+        layout.template_icon(icon_value=icon, scale=scale)
+    else:
+        layout.label(text="Missing file", icon="ERROR")
 
 
 class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
@@ -389,6 +415,8 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     bl_label = "3D"
     bl_icon = "MESH_MONKEY"
     bl_width_default = 240
+    INPUTS = ((WF_CreateSocketImage.bl_idname, "Image"),)
+    OUTPUTS = ((WF_CreateSocketMesh.bl_idname, "Mesh"),)
 
     refine: BoolProperty(
         name="Refine",
@@ -420,8 +448,7 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     )
 
     def init(self, context: bpy.types.Context) -> None:
-        self.inputs.new(WF_CreateSocketImage.bl_idname, "Image")
-        self.outputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
+        self.add_sockets()
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "refine")
@@ -439,6 +466,7 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
     bl_label = "Texture"
     bl_icon = "TEXTURE"
     bl_width_default = 240
+    INPUTS = ((WF_CreateSocketMesh.bl_idname, "Mesh"),)
 
     size: EnumProperty(
         name="Size",
@@ -458,7 +486,7 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
     )
 
     def init(self, context: bpy.types.Context) -> None:
-        self.inputs.new(WF_CreateSocketMesh.bl_idname, "Mesh")
+        self.add_sockets()
 
     def maps(self) -> frozenset[MapKind]:
         ticked = {
@@ -554,6 +582,9 @@ def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) ->
             return "The mesh has shape keys or vertex groups; give it a UV map to paint it."
     return None
 
+
+# The cards the user adds by hand; Part cards only come from the Parts card.
+ADDABLE_CARDS = (WF_CreateNodeImage, WF_CreateNodeParts, WF_CreateNodeMesh, WF_CreateNodeTexture)
 
 classes = (
     WF_CREATE_PG_part,

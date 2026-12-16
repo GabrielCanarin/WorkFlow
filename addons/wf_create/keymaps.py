@@ -1,7 +1,9 @@
-# The canvas shortcut: Ctrl+V over the Create 3D canvas pastes a copied image on the Image card.
-# The operator only polls on the canvas, so Blender's own node paste keeps working elsewhere.
+# The canvas shortcuts: Ctrl+V pastes a copied image on the Image card, and dragging from a card
+# socket draws a wire that can add the next card. Both only poll on the canvas, so Blender's own
+# node paste and drags keep working elsewhere.
 import bpy
 
+from .operators.link_drag import WF_CREATE_OT_link_drag
 from .operators.paste_image import WF_CREATE_OT_paste_image
 
 _items: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
@@ -13,8 +15,9 @@ def register() -> None:
     if keyconfig is None:
         return
     keymap = keyconfig.keymaps.new(name="Node Editor", space_type="NODE_EDITOR")
-    item = keymap.keymap_items.new(WF_CREATE_OT_paste_image.bl_idname, "V", "PRESS", ctrl=True)
-    _items.append((keymap, item))
+    paste = keymap.keymap_items.new(WF_CREATE_OT_paste_image.bl_idname, "V", "PRESS", ctrl=True)
+    drag = keymap.keymap_items.new(WF_CREATE_OT_link_drag.bl_idname, "LEFTMOUSE", "CLICK_DRAG")
+    _items.extend(((keymap, paste), (keymap, drag)))
 
 
 def unregister() -> None:
