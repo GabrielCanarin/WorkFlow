@@ -14,6 +14,7 @@ from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
 from wf_create.core.refine import Refiner, refine_graph
+from wf_create.operators import generate as generate_operator
 from wf_create.operators.generate import WF_CREATE_OT_generate
 from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
 from wf_create.runtime.jobs import Outcome
@@ -507,3 +508,26 @@ def test_generate_keeps_the_unrefined_mesh_and_says_why_when_refining_fails(
     assert "wf_refiner" not in generated
     assert mesh.last_mesh == generated
     assert mesh.error.startswith("Refining with Hi3D failed, kept the unrefined mesh")
+
+
+def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
+    canvas, engine, fake_comfy, monkeypatch
+):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
+    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    counted = []
+    monkeypatch.setattr(
+        generate_operator, "tore", lambda before, after: counted.append((before, after)) or True
+    )
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    [generated] = created_meshes()
+    assert counted == [(0, 0)]
+    assert "wf_refiner" not in generated
+    assert mesh.last_mesh == generated
+    assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
+    assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]

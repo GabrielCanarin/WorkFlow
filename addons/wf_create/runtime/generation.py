@@ -39,6 +39,8 @@ class MeshResult:
     crop: Path
     refiner: Refiner | None = None
     warning: str | None = None
+    # The mesh before refining, kept to fall back on if the refiner tore it.
+    unrefined: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -100,7 +102,7 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
             result,
             warning=f"Refining with {refiner.label} failed, kept the unrefined mesh: {error}",
         )
-    return replace(result, glb=refined, refiner=refiner)
+    return replace(result, glb=refined, refiner=refiner, unrefined=result.glb)
 
 
 def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs
