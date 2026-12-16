@@ -14,6 +14,7 @@ from .model_folders import WF_CREATE_OT_add_model_folder, WF_CREATE_OT_remove_mo
 from .open_canvas import WF_CREATE_OT_open_canvas, unregister_timer
 from .paste_image import WF_CREATE_OT_paste_image
 from .remove_engine import WF_CREATE_OT_remove_engine
+from .select_mesh import WF_CREATE_OT_select_mesh
 from .start_engine import WF_CREATE_OT_start_engine
 
 classes = (
@@ -29,6 +30,7 @@ classes = (
     WF_CREATE_OT_paste_image,
     WF_CREATE_OT_link_drag,
     WF_CREATE_OT_add_linked_card,
+    WF_CREATE_OT_select_mesh,
     WF_CREATE_OT_open_canvas,
     WF_CREATE_OT_generate,
     WF_CREATE_OT_generate_texture,
