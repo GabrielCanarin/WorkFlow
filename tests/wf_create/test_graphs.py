@@ -306,8 +306,8 @@ def test_check_graph_reports_a_missing_field_of_the_chosen_dynamic_key():
 
 
 @pytest.mark.parametrize("profile", list(Profile))
-def test_graph_uses_the_short_sampling_schedule(profile):
+def test_graph_uses_the_template_sampling_schedule(profile):
     graph = image_to_mesh(request(profile=profile))
 
     steps = [node["inputs"]["steps"] for node in nodes_of(graph.nodes, "KSampler")]
-    assert steps == ([8, 12, 8] if profile is not Profile.LIGHT else [8, 12])
+    assert steps == ([12, 20, 12] if profile is not Profile.LIGHT else [12, 20])

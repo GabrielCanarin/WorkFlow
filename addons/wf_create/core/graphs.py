@@ -11,10 +11,11 @@ LONG_UPSAMPLE_ABOVE = 1024
 _RESOLUTIONS = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1536}
 _REMESH = {Profile.LIGHT: 512, Profile.STANDARD: 768, Profile.STRONG: 1024}
 _STRUCTURE_SEED_OFFSET = 14
-# Shorter than the template (12 / 20 / 12): same meshes on a real PC, about 25 % faster.
-_STRUCTURE_STEPS = 8
-_SHAPE_STEPS = 12
-_UPSAMPLE_STEPS = 8
+# The template's schedule: 8 / 12 / 8 saved only a few seconds and left thin cloth full of holes
+# once refined (real PC tests).
+_STRUCTURE_STEPS = 12
+_SHAPE_STEPS = 20
+_UPSAMPLE_STEPS = 12
 # Seeds stay below the signed 32-bit range once the structure offset is added.
 SEED_LIMIT = 2**31 - _STRUCTURE_SEED_OFFSET
 _SAMPLER = {"cfg": 7.5, "sampler_name": "euler", "denoise": 1.0}
@@ -58,6 +59,8 @@ class Graph:
     mesh_node: str
     crop_node: str
     judge_node: str | None = None
+    # The raw 512 mesh, saved when refining: Hi3D tears thin parts of a closed or upsampled mesh.
+    coarse_node: str | None = None
 
 
 def uses_judge(profile: Profile) -> bool:
@@ -101,7 +104,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     crop_save = builder.add(
         "SaveImage", {"images": [crop, 0], "filename_prefix": f"{request.prefix}crop"}
     )
-    latent, shape_vae = _shape_latent(builder, crop, request)
+    coarse, latent, shape_vae = _shape_latent(builder, crop, request)
     mesh = builder.add(
         "VaeDecodeShapeTrellis", {"samples": latent, "vae": shape_vae}, 4, "Building the mesh"
     )
@@ -109,7 +112,16 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     if request.refine:
         judge = _judge(builder, crop) if uses_judge(request.profile) else None
         glb = save_mesh(builder, [clean, 0], request.prefix)
-        return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge)
+        raw = mesh
+        if coarse != latent:
+            raw = builder.add(
+                "VaeDecodeShapeTrellis",
+                {"samples": coarse, "vae": shape_vae},
+                2,
+                "Building the mesh",
+            )
+        coarse_glb = save_mesh(builder, [raw, 0], request.prefix, "coarse")
+        return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, judge, coarse_glb)
 
     decimate = builder.add(
         "DecimateMesh",
@@ -125,7 +137,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
 
 
-def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int, band: float = 1.0) -> str:
+def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
     # One watertight solid: double shells go and small holes and cracks close (AZE's clean step).
     return builder.add(
         "RemeshMesh",
@@ -135,7 +147,7 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int, band: float =
             "sign_mode": "solid",
             "sign_mode.fill": 20.0,
             "sign_mode.qef": False,
-            "band": band,
+            "band": 1.0,
             "project_back": 0.0,
             "fix_poles": False,
             "smooth_iters": 20,
@@ -198,7 +210,10 @@ def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> 
     return [remover, 0]
 
 
-def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tuple[Link, Link]:
+def _shape_latent(
+    builder: GraphBuilder, crop: str, request: MeshRequest
+) -> tuple[Link, Link, Link]:
+    # The 512 shape latent, the profile's final one (the same on Light) and the shape VAE.
     unet = builder.add(
         "UNETLoader",
         {"unet_name": "pixal3d_bf16.safetensors", "weight_dtype": "default"},
@@ -247,7 +262,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
     )
     resolution = _RESOLUTIONS[request.profile]
     if resolution <= UPSAMPLE_ABOVE:
-        return [shape_sampler, 0], [vae, 0]
+        return [shape_sampler, 0], [shape_sampler, 0], [vae, 0]
 
     upsample = builder.add(
         "Trellis2UpsampleStage",
@@ -265,7 +280,7 @@ def _shape_latent(builder: GraphBuilder, crop: str, request: MeshRequest) -> tup
         16 if resolution > LONG_UPSAMPLE_ABOVE else 10,
         "Refining the shape",
     )
-    return [upsample_sampler, 0], [vae, 0]
+    return [shape_sampler, 0], [upsample_sampler, 0], [vae, 0]
 
 
 def _conditioning(builder: GraphBuilder, crop: str, dino: str) -> str:

@@ -83,13 +83,16 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
         return result
 
     refiner = _verdict(outputs, graph.judge_node)
+    source = result.glb
+    if refiner is Refiner.HI3D and graph.coarse_node is not None:
+        source = output_file(outputs, graph.coarse_node, ("3d",), "raw mesh", output_root)
     try:
         client.free()
         refined = _refine(
             client,
             refine_with(refiner),
             uploaded,
-            result.glb,
+            source,
             output_root,
             _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
             cancelled,
