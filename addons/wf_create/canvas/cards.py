@@ -19,6 +19,7 @@ from .. import state
 from ..core.part_prompts import Kind, Subject
 from ..core.parts_graph import MAX_VARIATIONS
 from ..core.refine import REFINER_KEY, Refiner
+from ..core.text import wrap_lines
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh, WF_CreateSocketParts
 
@@ -27,6 +28,8 @@ GENERATE_ID = "wf_create.generate"
 GENERATE_TEXTURE_ID = "wf_create.generate_texture"
 CANCEL_ID = "wf_create.cancel_generation"
 LOAD_IMAGE_ID = "wf_create.load_image"
+PASTE_IMAGE_ID = "wf_create.paste_image"
+SELECT_MESH_ID = "wf_create.select_mesh"
 SUGGEST_PARTS_ID = "wf_create.suggest_parts"
 ADD_PART_ID = "wf_create.add_part"
 REMOVE_PART_ID = "wf_create.remove_part"
@@ -34,7 +37,6 @@ GENERATE_PARTS_ID = "wf_create.generate_parts"
 CHOOSE_PART_IMAGE_ID = "wf_create.choose_part_image"
 REDO_PART_ID = "wf_create.redo_part"
 OPEN_PART_IMAGE_ID = "wf_create.open_part_image"
-_THUMBNAIL_SCALE = 8.0
 # Template icons are sized in units of about 20 px: the chosen variation fills the card width and
 # the strip fits four small ones per row.
 _PREVIEW_UNIT = 22.0
@@ -167,9 +169,9 @@ class RunningCard(CanvasCard):
                 node_name=self.name,
             )
         if blocked is not None:
-            layout.label(text=blocked, icon="INFO")
+            _message(layout, blocked, "INFO", self.width)
         if self.error:
-            layout.label(text=self.error, icon="ERROR")
+            _message(layout, self.error, "ERROR", self.width)
 
 
 class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
@@ -195,20 +197,17 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         self.add_sockets()
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
-        icon = thumbnail(_preview_path(self))
-        if icon:
-            layout.template_icon(icon_value=icon, scale=_THUMBNAIL_SCALE)
+        names = {"tree_name": self.id_data.name, "node_name": self.name}
+        path = _preview_path(self)
+        box = layout.box()
+        if thumbnail(path):
+            _image(box, path, self.width / _PREVIEW_UNIT)
+        else:
+            box.label(text="Open or paste (Ctrl+V) an image", icon="IMAGE_DATA")
         row = layout.row(align=True)
-        row.prop(self, "image_path", text="")
-        _operator(
-            row,
-            LOAD_IMAGE_ID,
-            "",
-            "FILEBROWSER",
-            tree_name=self.id_data.name,
-            node_name=self.name,
-        )
-        layout.label(text="Ctrl+V pastes a copied image", icon="PASTEDOWN")
+        row.label(text=Path(path).name if path else "No image", icon="FILE_IMAGE")
+        _operator(row, LOAD_IMAGE_ID, "", "FILEBROWSER", **names)
+        _operator(row, PASTE_IMAGE_ID, "", "PASTEDOWN", **names)
         layout.prop(self, "remove_background")
 
 
@@ -402,6 +401,25 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
             )
 
 
+def _message(layout: bpy.types.UILayout, text: str, icon: str, width: float) -> None:
+    column = layout.column(align=True)
+    for index, line in enumerate(wrap_lines(text, width)):
+        column.label(text=line, icon=icon if index == 0 else "BLANK1")
+
+
+def _draw_mesh(layout: bpy.types.UILayout, obj: bpy.types.Object, card: bpy.types.Node) -> None:
+    row = layout.row(align=True)
+    row.label(text=f"{obj.name}  ·  {len(obj.data.polygons):,} faces", icon="MESH_DATA")
+    _operator(
+        row,
+        SELECT_MESH_ID,
+        "",
+        "RESTRICT_SELECT_OFF",
+        tree_name=card.id_data.name,
+        node_name=card.name,
+    )
+
+
 def _image(layout: bpy.types.UILayout, path: str, scale: float) -> None:
     icon = thumbnail(path)
     if icon:
@@ -455,9 +473,12 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         if not self.refine:
             layout.prop(self, "final_faces")
         layout.prop(self, "target_height")
-        refiner = self.last_mesh.get(REFINER_KEY) if self.last_mesh is not None else None
-        if refiner in Refiner:
-            layout.label(text=f"Refined with {Refiner(refiner).label}", icon="MODIFIER")
+        obj = self.last_mesh
+        if obj is not None and obj.users_scene:
+            _draw_mesh(layout, obj, self)
+            refiner = obj.get(REFINER_KEY)
+            if refiner in Refiner:
+                layout.label(text=f"Refined with {Refiner(refiner).label}", icon="MODIFIER")
         self.draw_run(layout, GENERATE_ID)
 
 
@@ -498,6 +519,9 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
         return frozenset(kind for kind, on in ticked.items() if on)
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        target = card_mesh(self)
+        if target is not None:
+            _draw_mesh(layout, target, self)
         layout.prop(self, "size", expand=True)
         row = layout.row(align=True)
         row.prop(self, "map_color", toggle=True)
@@ -505,9 +529,6 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
         row = layout.row(align=True)
         row.prop(self, "map_roughness", toggle=True)
         row.prop(self, "map_ao", toggle=True)
-        target = card_mesh(self)
-        if target is not None:
-            layout.label(text=target.name, icon="MESH_DATA")
         self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(self, target))
 
 
