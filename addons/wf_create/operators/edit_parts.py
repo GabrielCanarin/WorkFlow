@@ -1,11 +1,12 @@
-# Small edits on the Parts and Part cards: add and remove rows, choose a variation. Each one is
-# an undo step.
+# Small edits on the Parts and Part cards: add and remove rows, choose a variation, open one in
+# the system image viewer.
 import bpy
 from bpy.props import IntProperty, StringProperty
 
 from ..canvas.cards import (
     ADD_PART_ID,
     CHOOSE_PART_IMAGE_ID,
+    OPEN_PART_IMAGE_ID,
     REMOVE_PART_ID,
     WF_CreateNodePart,
     WF_CreateNodeParts,
@@ -80,8 +81,35 @@ class WF_CREATE_OT_choose_part_image(_CardEdit, bpy.types.Operator):
         return {"FINISHED"}
 
 
+def open_file(path: str) -> None:
+    bpy.ops.wm.path_open(filepath=path)
+
+
+class WF_CREATE_OT_open_part_image(_CardEdit, bpy.types.Operator):
+    bl_idname = OPEN_PART_IMAGE_ID
+    bl_label = "Open Image"
+    bl_description = "Open this variation full size in the system image viewer"
+    bl_options = {"REGISTER", "INTERNAL"}
+    card_kind = WF_CreateNodePart
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        card = self.card(context)
+        if card is None:
+            return {"CANCELLED"}
+        if not 0 <= self.index < len(card.images):
+            self.report({"ERROR"}, f"The Part card has no variation {self.index + 1}.")
+            return {"CANCELLED"}
+        try:
+            open_file(card.images[self.index].path)
+        except RuntimeError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 classes = (
     WF_CREATE_OT_add_part,
     WF_CREATE_OT_remove_part,
     WF_CREATE_OT_choose_part_image,
+    WF_CREATE_OT_open_part_image,
 )
