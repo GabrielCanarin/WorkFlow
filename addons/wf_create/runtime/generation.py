@@ -39,6 +39,8 @@ class MeshResult:
     crop: Path
     refiner: Refiner | None = None
     warning: str | None = None
+    # The mesh before refining, kept to fall back on if the refiner tore it.
+    unrefined: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -100,7 +102,7 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
             result,
             warning=f"Refining with {refiner.label} failed, kept the unrefined mesh: {error}",
         )
-    return replace(result, glb=refined, refiner=refiner)
+    return replace(result, glb=refined, refiner=refiner, unrefined=result.glb)
 
 
 def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs
@@ -126,10 +128,7 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
 
 
 def _verdict(outputs: dict, judge_node: str | None) -> Refiner:
-    text = (outputs.get(judge_node) or {}).get("text") if judge_node is not None else None
-    if isinstance(text, list):
-        text = text[0] if text else None
-    return parse_verdict(text if isinstance(text, str) else None)
+    return parse_verdict(text_output(outputs, judge_node))
 
 
 def _scaled(report: Report, start: float, end: float) -> Report:
@@ -171,6 +170,13 @@ def run_texture(  # noqa: PLR0913, PLR0917 - the plan's interface plus two keywo
     if graph.mesh_node is not None:
         glb = output_file(outputs, graph.mesh_node, ("3d", "images"), "unwrapped mesh", output_root)
     return TextureResult(glb=glb, maps=maps)
+
+
+def text_output(outputs: dict, node: str | None) -> str | None:
+    text = (outputs.get(node) or {}).get("text") if node is not None else None
+    if isinstance(text, list):
+        text = text[0] if text else None
+    return text if isinstance(text, str) else None
 
 
 def run_graph(  # noqa: PLR0913 - one run's context plus two keyword-only knobs for tests
@@ -401,6 +407,12 @@ def _checked(entry: dict) -> dict:
 def output_file(
     outputs: dict, node_id: str, keys: tuple[str, ...], what: str, output_root: Path
 ) -> Path:
+    return output_files(outputs, node_id, keys, what, output_root)[0]
+
+
+def output_files(
+    outputs: dict, node_id: str, keys: tuple[str, ...], what: str, output_root: Path
+) -> list[Path]:
     node_output = outputs.get(node_id)
     items = [
         item
@@ -411,9 +423,14 @@ def output_file(
     ]
     if not items:
         raise GenerationError(f"The engine did not save the {what}.")
-    filename, subfolder = str(items[0]["filename"]), str(items[0].get("subfolder") or "")
+    real_root = Path(os.path.realpath(output_root))
+    return [_saved_path(item, what, output_root, real_root) for item in items]
+
+
+def _saved_path(item: dict, what: str, output_root: Path, real_root: Path) -> Path:
+    filename, subfolder = str(item["filename"]), str(item.get("subfolder") or "")
     path = output_root / subfolder / filename
-    if not inside_real_root(path, Path(os.path.realpath(output_root))):
+    if not inside_real_root(path, real_root):
         raise GenerationError(
             f"The engine reported a {what} outside its output folder: {subfolder}/{filename}."
         )

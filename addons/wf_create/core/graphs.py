@@ -105,24 +105,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     mesh = builder.add(
         "VaeDecodeShapeTrellis", {"samples": latent, "vae": shape_vae}, 4, "Building the mesh"
     )
-    clean = builder.add(
-        "RemeshMesh",
-        {
-            "mesh": [mesh, 0],
-            "resolution": _REMESH[request.profile],
-            "sign_mode": "solid",
-            "sign_mode.fill": 20.0,
-            "sign_mode.qef": False,
-            "band": 1.0,
-            "project_back": 0.0,
-            "fix_poles": False,
-            "smooth_iters": 20,
-            "drop_small_components": 0.01,
-            "precluster_max_verts": 20_000_000,
-        },
-        6,
-        "Cleaning the mesh",
-    )
+    clean = close_mesh(builder, [mesh, 0], _REMESH[request.profile])
     if request.refine:
         judge = _judge(builder, crop) if uses_judge(request.profile) else None
         glb = save_mesh(builder, [clean, 0], request.prefix)
@@ -140,6 +123,32 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     )
     glb = save_mesh(builder, [decimate, 0], request.prefix)
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save)
+
+
+def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int, band: float = 1.0) -> str:
+    # One watertight solid: double shells go and small holes and cracks close (AZE's clean step).
+    return builder.add(
+        "RemeshMesh",
+        {
+            "mesh": mesh,
+            "resolution": resolution,
+            "sign_mode": "solid",
+            "sign_mode.fill": 20.0,
+            "sign_mode.qef": False,
+            "band": band,
+            "project_back": 0.0,
+            "fix_poles": False,
+            "smooth_iters": 20,
+            "drop_small_components": 0.01,
+            "precluster_max_verts": 20_000_000,
+        },
+        6,
+        "Cleaning the mesh",
+    )
+
+
+def remesh_resolution(profile: Profile) -> int:
+    return _REMESH[profile]
 
 
 def save_mesh(builder: GraphBuilder, mesh: Link, prefix: str, name: str = "mesh") -> str:

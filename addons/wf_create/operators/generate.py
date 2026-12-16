@@ -14,15 +14,17 @@ from ..canvas.cards import (
     GENERATE_ID,
     WF_CreateNodeMesh,
     image_source,
+    removes_background,
     wired_image,
 )
 from ..canvas.tree import find_card
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
-from ..core.refine import REFINER_KEY
+from ..core.refine import REFINER_KEY, tore
 from ..runtime.generation import MeshResult
 from ..runtime.jobs import JobState, Outcome
-from ..services.importer import MeshPlacement, place_mesh
+from ..services.importer import MeshPlacement, discard_imported, place_mesh
+from ..services.mesh_data import tunnels
 from ..services.transparency import has_transparency
 from .gltf import import_glb
 
@@ -39,8 +41,9 @@ class _Pending:
 
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
     # A missing file is reported by the engine checks with a clearer message.
-    if not image.remove_background or not path.is_file():
-        return image.remove_background
+    wanted = removes_background(image)
+    if not wanted or not path.is_file():
+        return wanted
     return not has_transparency(path)
 
 
@@ -49,17 +52,42 @@ def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> 
     return MeshPlacement(path, card.target_height, (x, y, 0.0))
 
 
+TORN_WARNING = "Refining with {} punched holes in this mesh, so it was kept unrefined."
+
+
 def _import_mesh(
     context: bpy.types.Context, card: bpy.types.Node, scene: bpy.types.Scene, pending: _Pending
-) -> bpy.types.Object:
+) -> tuple[bpy.types.Object, str | None]:
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
     objects = import_glb(context, result.glb, scene)
+    if result.unrefined is not None and _torn(context, objects, result.unrefined, scene):
+        discard_imported(objects)
+        objects = import_glb(context, result.unrefined, scene)
+        generated = place_mesh(objects, card, scene, pending.placement)
+        return generated, TORN_WARNING.format(result.refiner.label)
     generated = place_mesh(objects, card, scene, pending.placement)
     if result.refiner is not None:
         generated[REFINER_KEY] = result.refiner.value
-    return generated
+    return generated, result.warning
+
+
+def _torn(
+    context: bpy.types.Context,
+    refined: list[bpy.types.Object],
+    unrefined: Path,
+    scene: bpy.types.Scene,
+) -> bool:
+    before = import_glb(context, unrefined, scene)
+    try:
+        return tore(_tunnels(before), _tunnels(refined))
+    finally:
+        discard_imported(before)
+
+
+def _tunnels(objects: list[bpy.types.Object]) -> int:
+    return tunnels([obj.data for obj in objects if obj.type == "MESH"])
 
 
 def finish_generation(pending: _Pending, finished: JobState) -> None:
@@ -76,12 +104,12 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
         return
     scene = context.blend_data.scenes.get(pending.scene) or context.scene
     try:
-        generated = _import_mesh(context, card, scene, pending)
+        generated, warning = _import_mesh(context, card, scene, pending)
     except (RuntimeError, ValueError, OSError) as error:
         card.error = str(error)
         return
     card.last_mesh = generated
-    card.error = pending.run.result.warning or ""
+    card.error = warning or ""
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 

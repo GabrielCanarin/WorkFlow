@@ -24,6 +24,8 @@ from .core.install_plan import (
 )
 from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
 from .core.model_match import extra_model_paths_yaml
+from .core.part_prompts import Suggestion
+from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
 from .core.refine import refine_graph
 from .core.texture_graph import TextureRequest, texture_graph
@@ -46,10 +48,13 @@ from .runtime.generation import (
 )
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, Report
+from .runtime.parts import run_parts, run_suggest
 
 session: EngineSession | None = None
 job: Job | None = None
 background: BackgroundDownloads | None = None
+# A plain mannequin in the usual modeling pose: it shows the image editor what a bare base body is.
+BASE_BODY = Path(__file__).parent / "assets" / "base_body.png"
 
 
 def platform_name() -> str:
@@ -321,6 +326,31 @@ def start_texture(
         image,
         lambda client, root, report, cancelled: run_texture(
             client, graph, mesh, image, root, report, cancelled
+        ),
+    )
+
+
+def start_parts(
+    request: PartsRequest, image: Path, profile: Profile, token: str
+) -> tuple[Run[list[list[Path]]], str | None]:
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_parts(
+            client, request, image, BASE_BODY, root, report, cancelled
+        ),
+    )
+
+
+def start_suggest(image: Path, profile: Profile, token: str) -> tuple[Run[Suggestion], str | None]:
+    graph = suggest_graph()
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_suggest(
+            client, graph, image, report, cancelled
         ),
     )
 

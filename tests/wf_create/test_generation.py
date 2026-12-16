@@ -353,6 +353,7 @@ def test_refined_run_follows_the_judge_and_frees_memory_between_graphs(fake_comf
         glb=fake_comfy.output_root / "wf_refined_00001_.glb",
         crop=fake_comfy.output_root / "wf_crop_00001_.png",
         refiner=Refiner.DIRECT3D,
+        unrefined=fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb",
     )
     assert fake_comfy.frees == [(1, {"unload_models": True, "free_memory": True})]
     second = fake_comfy.prompts[1]["prompt"]

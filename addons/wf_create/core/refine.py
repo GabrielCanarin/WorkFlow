@@ -8,6 +8,8 @@ from .graphs import (
     GraphBuilder,
     Link,
     MeshRequest,
+    close_mesh,
+    remesh_resolution,
     sampler,
     save_mesh,
     stage_outputs,
@@ -19,9 +21,17 @@ REFINED_FACE_CAP = 1_000_000
 # Local to this stage: which refiner made the mesh, read back by the 3D card's label.
 REFINER_KEY = "wf_refiner"
 _HI3D_STEPS = 25
-_DIRECT3D_STEPS = 8
+# 8 steps left pits and torn-looking dents on a lantern's cap; 20 smoothed them at about the
+# same total time, since decoding and simplifying the mesh take most of it (real PC tests).
+_DIRECT3D_STEPS = 20
 _HI3D_AXES = "Y-up (glTF, Trellis2, Pixal3D, Load 3D)"
 _DIRECT3D_MODEL = "direct3d_v3_1.1_{}_int8_convrot.safetensors"
+# Both refiners leave thin cloth full of holes; closing the result as a solid, with a wider
+# closing radius than the base mesh, took a dress from about 4,100 tunnels to 130 (125 before
+# refining) and a lantern from 400 to 22 without losing its detail, in about 2 s (real PC tests).
+_CLOSING_BAND = 2.0
+# Hi3D's own grid sets the closing grid, as in AZE; Direct3D follows the profile like the base mesh.
+_HI3D_CLOSING = {512: 512, 1024: 768}
 
 
 class Refiner(StrEnum):
@@ -62,10 +72,18 @@ def refine_graph(request: MeshRequest, refiner: Refiner, separator: str) -> Refi
     )
     mesh = builder.add("Get3DComponents", {"model_3d": [loaded, 0]})
     if refiner is Refiner.HI3D:
-        refined = _hi3d(builder, [image, 0], mask, [mesh, 0], request, separator)
+        refined, resolution = _hi3d(builder, [image, 0], mask, [mesh, 0], request, separator)
     else:
         refined = _direct3d(builder, [image, 0], mask, [mesh, 0], request.seed)
-    glb = save_mesh(builder, refined, request.prefix, "refined")
+        resolution = remesh_resolution(request.profile)
+    closed = close_mesh(builder, refined, resolution, _CLOSING_BAND)
+    decimated = builder.add(
+        "DecimateMesh",
+        {"mesh": [closed, 0], "target_face_count": REFINED_FACE_CAP, "placement_mode": "midpoint"},
+        2,
+        "Simplifying the mesh",
+    )
+    glb = save_mesh(builder, [decimated, 0], request.prefix, "refined")
     return RefineGraph(builder.nodes, builder.normalized_weights(), glb)
 
 
@@ -76,8 +94,9 @@ def _hi3d(  # noqa: PLR0913, PLR0917 - the refiner's inputs plus the engine's se
     mesh: Link,
     request: MeshRequest,
     separator: str,
-) -> Link:
+) -> tuple[Link, int]:
     strong = request.profile is Profile.STRONG
+    grid = 1024 if strong else 512
     dtype = "fp8_e4m3fn" if strong else "default"
     dino = _vision(builder, separator.join(("dinov2-large", "model.safetensors")))
     clip = _vision(builder, separator.join(("clip-vit-large-patch14", "model.safetensors")))
@@ -96,7 +115,7 @@ def _hi3d(  # noqa: PLR0913, PLR0917 - the refiner's inputs plus the engine's se
         "vae": [vae, 0],
         "conditioning": [conditioning, 0],
         "mesh": mesh,
-        "resolution": "1024" if strong else "512",
+        "resolution": str(grid),
         "steps": _HI3D_STEPS,
         "seed": request.seed,
         "coarse_mesh_axes": _HI3D_AXES,
@@ -108,7 +127,7 @@ def _hi3d(  # noqa: PLR0913, PLR0917 - the refiner's inputs plus the engine's se
     if strong:
         inputs["transformer_1024"] = [_hi3d_transformer(builder, 1024, dtype, separator), 0]
     refined = builder.add("Hi3DRefineMesh", inputs, 40 if strong else 20, "Refining the detail")
-    return [refined, 0]
+    return [refined, 0], _HI3D_CLOSING[grid]
 
 
 def _vision(builder: GraphBuilder, name: str) -> str:
@@ -146,17 +165,7 @@ def _direct3d(builder: GraphBuilder, image: Link, mask: Link, mesh: Link, seed: 
     )
     fine = _direct3d_sampler(builder, 1536, upsample, seed, 10, "Refining the fine detail")
     decoded = builder.add("Direct3DV3Decode", {"samples": [fine, 0]}, 4, "Building the mesh")
-    decimated = builder.add(
-        "DecimateMesh",
-        {
-            "mesh": [decoded, 0],
-            "target_face_count": REFINED_FACE_CAP,
-            "placement_mode": "midpoint",
-        },
-        6,
-        "Simplifying the mesh",
-    )
-    return [decimated, 0]
+    return [decoded, 0]
 
 
 def _direct3d_sampler(  # noqa: PLR0913, PLR0917 - one sampler stage of the cascade
@@ -171,3 +180,14 @@ def _direct3d_sampler(  # noqa: PLR0913, PLR0917 - one sampler stage of the casc
     guidance = stage_outputs(stage)
     inputs = sampler([model, 0], seed, _DIRECT3D_STEPS, "simple", guidance) | {"cfg": 4.0}
     return builder.add("KSampler", inputs, weight, message)
+
+
+# Hi3D at 512 turned a dress's thin skirt into lace: about 4,000 new tunnels against 125 in the
+# unrefined mesh (real PC tests). Real detail such as a lantern's vents adds tens.
+_TORN_MARGIN = 500
+_TORN_FACTOR = 3
+
+
+def tore(before: int, after: int) -> bool:
+    # Whether refining punched holes through the mesh, from its tunnel counts before and after.
+    return after > max(before * _TORN_FACTOR, before + _TORN_MARGIN)

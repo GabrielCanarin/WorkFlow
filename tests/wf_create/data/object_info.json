@@ -112,6 +112,24 @@
    }
   }
  },
+ "CFGNorm": {
+  "optional": {
+   "pre_cfg": {
+    "type": "BOOLEAN"
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "model": {
+    "type": "MODEL"
+   },
+   "strength": {
+    "type": "FLOAT"
+   }
+  }
+ },
  "CFGOverride": {
   "optional": {},
   "output": [
@@ -147,7 +165,9 @@
   "required": {
    "clip_name": {
     "combo": [
-     "qwen3vl_4b_fp8_scaled.safetensors"
+     "qwen3vl_4b_fp8_scaled.safetensors",
+     "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "qwen_3_8b_fp8mixed.safetensors"
     ]
    },
    "type": {
@@ -189,6 +209,20 @@
    }
   }
  },
+ "CLIPTextEncode": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "clip": {
+    "type": "CLIP"
+   },
+   "text": {
+    "type": "STRING"
+   }
+  }
+ },
  "CLIPVisionLoader": {
   "optional": {},
   "output": [
@@ -215,6 +249,17 @@
     "combo": [
      "flux-2-klein-9b_empty_prompt.safetensors"
     ]
+   }
+  }
+ },
+ "ConditioningZeroOut": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning": {
+    "type": "CONDITIONING"
    }
   }
  },
@@ -431,6 +476,23 @@
    }
   }
  },
+ "EmptySD3LatentImage": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "batch_size": {
+    "type": "INT"
+   },
+   "height": {
+    "type": "INT"
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
  "EmptyTrellis2LatentStructure": {
   "optional": {},
   "output": [
@@ -439,6 +501,27 @@
   "required": {
    "batch_size": {
     "type": "INT"
+   }
+  }
+ },
+ "FluxKontextMultiReferenceLatentMethod": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning": {
+    "type": "CONDITIONING"
+   },
+   "reference_latents_method": {
+    "combo": [
+     "offset",
+     "index",
+     "uxo/uno",
+     "index_timestep_zero",
+     "index_timestep_zero_isolated",
+     "index_timestep_zero_text_start"
+    ]
    }
   }
  },
@@ -582,6 +665,43 @@
    }
   }
  },
+ "ImageBatch": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "image1": {
+    "type": "IMAGE"
+   },
+   "image2": {
+    "type": "IMAGE"
+   }
+  }
+ },
+ "ImageCrop": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "height": {
+    "type": "INT"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "width": {
+    "type": "INT"
+   },
+   "x": {
+    "type": "INT"
+   },
+   "y": {
+    "type": "INT"
+   }
+  }
+ },
  "ImageCropToMask": {
   "optional": {},
   "output": [
@@ -607,6 +727,119 @@
     "type": "FLOAT"
    },
    "width": {
+    "type": "INT"
+   }
+  }
+ },
+ "ImageFromBatch": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "batch_index": {
+    "type": "INT"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "length": {
+    "type": "INT"
+   }
+  }
+ },
+ "ImageScale": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "crop": {
+    "combo": [
+     "disabled",
+     "center"
+    ]
+   },
+   "height": {
+    "type": "INT"
+   },
+   "image": {
+    "type": "IMAGE"
+   },
+   "upscale_method": {
+    "combo": [
+     "nearest-exact",
+     "bilinear",
+     "area",
+     "bicubic",
+     "lanczos"
+    ]
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
+ "ImageScaleToTotalPixels": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "image": {
+    "type": "IMAGE"
+   },
+   "megapixels": {
+    "type": "FLOAT"
+   },
+   "resolution_steps": {
+    "type": "INT"
+   },
+   "upscale_method": {
+    "combo": [
+     "nearest-exact",
+     "bilinear",
+     "area",
+     "bicubic",
+     "lanczos"
+    ]
+   }
+  }
+ },
+ "ImageStitch": {
+  "optional": {
+   "image2": {
+    "type": "IMAGE"
+   }
+  },
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "direction": {
+    "combo": [
+     "right",
+     "down",
+     "left",
+     "up"
+    ]
+   },
+   "image1": {
+    "type": "IMAGE"
+   },
+   "match_image_size": {
+    "type": "BOOLEAN"
+   },
+   "spacing_color": {
+    "combo": [
+     "white",
+     "black",
+     "red",
+     "green",
+     "blue"
+    ]
+   },
+   "spacing_width": {
     "type": "INT"
    }
   }
@@ -801,6 +1034,7 @@
   "required": {
    "lora_name": {
     "combo": [
+     "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
      "flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors",
      "ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors",
      "ultratex_flux2_klein_9b_metallic_roughness_lora_bf16.safetensors"
@@ -871,6 +1105,27 @@
    }
   }
  },
+ "ModelSamplingAuraFlow": {
+  "optional": {
+   "sampling": {
+    "combo": [
+     "flow",
+     "img_to_img_velocity"
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "model": {
+    "type": "MODEL"
+   },
+   "shift": {
+    "type": "FLOAT"
+   }
+  }
+ },
  "ModelSamplingSD3": {
   "optional": {},
   "output": [
@@ -911,6 +1166,21 @@
   "required": {
    "source": {
     "type": "*"
+   }
+  }
+ },
+ "ReferenceLatent": {
+  "optional": {
+   "latent": {
+    "type": "LATENT"
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "conditioning": {
+    "type": "CONDITIONING"
    }
   }
  },
@@ -1023,6 +1293,20 @@
    }
   }
  },
+ "RepeatLatentBatch": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "amount": {
+    "type": "INT"
+   },
+   "samples": {
+    "type": "LATENT"
+   }
+  }
+ },
  "RescaleCFG": {
   "optional": {},
   "output": [
@@ -1106,6 +1390,33 @@
   "required": {
    "image": {
     "type": "IMAGE"
+   }
+  }
+ },
+ "TextEncodeQwenImageEditPlus": {
+  "optional": {
+   "image1": {
+    "type": "IMAGE"
+   },
+   "image2": {
+    "type": "IMAGE"
+   },
+   "image3": {
+    "type": "IMAGE"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "clip": {
+    "type": "CLIP"
+   },
+   "prompt": {
+    "type": "STRING"
    }
   }
  },
@@ -1316,6 +1627,20 @@
   "required": {
    "samples": {
     "type": "LATENT"
+   },
+   "vae": {
+    "type": "VAE"
+   }
+  }
+ },
+ "VAEEncode": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "pixels": {
+    "type": "IMAGE"
    },
    "vae": {
     "type": "VAE"
