@@ -367,3 +367,13 @@ def test_graph_with_one_view_is_the_single_image_graph():
 def test_mesh_request_rejects_views_out_of_order():
     with pytest.raises(ValueError, match="order"):
         request(views=(View.BACK, View.FRONT))
+
+
+@pytest.mark.parametrize("refine", [False, True])
+def test_graph_smooths_its_remeshes_lightly(refine):
+    # 20 smoothing passes turned the mesh to putty; 2 still clear the voxel steps.
+    graph = image_to_mesh(request(refine=refine))
+
+    remeshes = nodes_of(graph.nodes, "RemeshMesh")
+    assert remeshes
+    assert {node["inputs"]["smooth_iters"] for node in remeshes} == {2}

@@ -12,6 +12,9 @@ LONG_UPSAMPLE_ABOVE = 1024
 _RESOLUTIONS = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1536}
 _REMESH = {Profile.LIGHT: 512, Profile.STANDARD: 768, Profile.STRONG: 1024}
 _STRUCTURE_SEED_OFFSET = 14
+# Smoothing passes after each remesh: 2 clear the voxel steps, while 20 (the maximum) left a
+# refined dress like putty, its lacing and seams gone (real PC tests).
+_SMOOTHING = 2
 # The template's schedule: 8 / 12 / 8 saved only a few seconds and left thin cloth full of holes
 # once refined (real PC tests).
 _STRUCTURE_STEPS = 12
@@ -217,7 +220,7 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
             "band": 1.0,
             "project_back": 0.0,
             "fix_poles": False,
-            "smooth_iters": 20,
+            "smooth_iters": _SMOOTHING,
             "drop_small_components": 0.01,
             "precluster_max_verts": 20_000_000,
         },
@@ -241,7 +244,7 @@ def _surface_mesh(builder: GraphBuilder, mesh: Link) -> str:
             "band": 1.0,
             "project_back": 0.0,
             "fix_poles": False,
-            "smooth_iters": 20,
+            "smooth_iters": _SMOOTHING,
             "drop_small_components": 0.01,
             "precluster_max_verts": 20_000_000,
         },
