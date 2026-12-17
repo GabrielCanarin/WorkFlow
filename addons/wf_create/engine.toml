@@ -183,7 +183,7 @@ size = 3675679280
 sha256 = "a2ca5e44dde51cacecd59b42fceeb5f14e75d55e6dd047337752c4e6f281008c"
 license = "Hi3D Open License 1.0"
 target = "ComfyUI/models/diffusion_models/hi3d/transformer_1024/model.safetensors"
-profiles = ["STRONG"]
+profiles = ["STANDARD", "STRONG"]
 tier = "CORE"
 
 [[models]]
@@ -193,7 +193,7 @@ size = 1337
 sha256 = "2f96d851844e159523cb6cf5e5b29ddbc1354e222a333232612c19e1eaf278c2"
 license = "Hi3D Open License 1.0"
 target = "ComfyUI/models/diffusion_models/hi3d/transformer_1024/config.json"
-profiles = ["STRONG"]
+profiles = ["STANDARD", "STRONG"]
 tier = "CORE"
 
 [[models]]
