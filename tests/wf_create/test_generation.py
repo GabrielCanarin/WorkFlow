@@ -12,7 +12,10 @@ from wf_create.runtime.generation import (
     GenerationCancelled,
     GenerationError,
     MeshResult,
+    Shaped,
+    refine_mesh,
     run_mesh,
+    shape_mesh,
 )
 
 GRAPH = Graph(
@@ -516,3 +519,72 @@ def test_refined_run_keeps_the_simplified_clean_mesh_when_the_refiner_fails(
 
     assert result.glb == fake_comfy.output_root / "wf_fallback_00001_.glb"
     assert result.refiner is None
+
+
+def test_shape_mesh_keeps_what_the_refiner_needs_for_later(fake_comfy, image, refined):
+    refined["outputs"]["5"] = {"text": ["ORGANIC"]}
+    refined["outputs"]["6"] = {"3d": [fake_comfy.write_output("wf_coarse_00001_.glb", b"c")]}
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    shaped = shape_mesh(
+        ComfyClient(fake_comfy.port),
+        COARSE,
+        image,
+        fake_comfy.output_root,
+        lambda *_: None,
+        lambda: False,
+        poll_seconds=0.05,
+    )
+
+    assert shaped == Shaped(
+        glb=fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb",
+        crop=fake_comfy.output_root / "wf_crop_00001_.png",
+        refiner=Refiner.HI3D,
+        source=fake_comfy.output_root / "wf_coarse_00001_.glb",
+        fallback=fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb",
+    )
+    assert len(fake_comfy.prompts) == 1
+
+
+def test_refine_mesh_refines_a_mesh_shaped_earlier(fake_comfy, image, refined):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+    shaped = Shaped(glb=image, crop=image, refiner=Refiner.HI3D, source=image, fallback=image)
+
+    result = refine_mesh(
+        ComfyClient(fake_comfy.port),
+        REFINE,
+        image,
+        shaped,
+        fake_comfy.output_root,
+        lambda *_: None,
+        lambda: False,
+        free=True,
+        poll_seconds=0.05,
+    )
+
+    assert result.glb == fake_comfy.output_root / "wf_refined_00001_.glb"
+    assert result.refiner is Refiner.HI3D
+    assert result.unrefined == image
+    assert len(fake_comfy.frees) == 1
+    assert [upload["filename"] for upload in fake_comfy.uploads] == ["shark.png", "shark.png"]
+
+
+def test_refine_mesh_without_its_raw_mesh_keeps_the_fallback(fake_comfy, image):
+    shaped = Shaped(glb=image, crop=image, refiner=Refiner.HI3D, source=None, fallback=image)
+
+    result = refine_mesh(
+        ComfyClient(fake_comfy.port),
+        REFINE,
+        image,
+        shaped,
+        fake_comfy.output_root,
+        lambda *_: None,
+        lambda: False,
+        free=False,
+        poll_seconds=0.05,
+    )
+
+    assert result.glb == image
+    assert result.refiner is None
+    assert "raw mesh" in result.warning
+    assert fake_comfy.prompts == []

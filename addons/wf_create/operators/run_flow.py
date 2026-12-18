@@ -44,6 +44,8 @@ _STAGE_CARDS = {
 class Action(Enum):
     SUGGEST = auto()
     GENERATE = auto()
+    SHAPE = auto()
+    REFINE = auto()
 
 
 @dataclass
@@ -65,6 +67,7 @@ class Plan:
     stage_steps: int = 0
     started: bool = False
     paused: bool = False
+    last_action: Action | None = None
     # The engine memory is freed once the cancelled card has stopped.
     free_memory: bool = False
 
@@ -103,14 +106,18 @@ def can_run(card: bpy.types.Node, stage: Stage) -> bool:
 
 
 def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:
-    steps = []
-    for card in ordered_cards(tree, stage):
-        if not can_run(card, stage):
-            continue
-        if stage is Stage.PARTS and not card.chosen_rows():
-            steps.append(_Step(card.name, Action.SUGGEST))
-        steps.append(_Step(card.name))
-    return steps
+    # Steps that share a model run back to back, each in its own job so a pause loses only one:
+    # every suggestion before the drawings, every 3D shape before the refines.
+    cards = [card.name for card in ordered_cards(tree, stage) if can_run(card, stage)]
+    if stage is Stage.PARTS:
+        suggest = [name for name in cards if not tree.nodes[name].chosen_rows()]
+        return [_Step(name, Action.SUGGEST) for name in suggest] + [_Step(name) for name in cards]
+    if stage is Stage.MESH:
+        refine = [name for name in cards if tree.nodes[name].refine]
+        return [_Step(name, Action.SHAPE) for name in cards] + [
+            _Step(name, Action.REFINE) for name in refine
+        ]
+    return [_Step(name) for name in cards]
 
 
 def start(tree: bpy.types.NodeTree, stages: list[Stage], variations: int = 0) -> None:
@@ -215,7 +222,12 @@ def _launch(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> bool:
     card = tree.nodes.get(step.node)
     if card is None:
         return False
+    if step.action is Action.REFINE and not card.shaped.glb:
+        return False
     idname, values = _button(card, step.action, plan.variations)
+    if step.action is Action.REFINE:
+        # The shape model leaves memory once, before the first refine; refines follow warm.
+        values = {**values, "free_first": plan.last_action is not Action.REFINE}
     operator = _operator(idname)
     names = {"tree_name": tree.name, "node_name": card.name}
     try:
@@ -224,6 +236,7 @@ def _launch(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> bool:
         card.error = str(error).removeprefix("Error: ").strip()
         return False
     step.token = card.run_token
+    plan.last_action = step.action
     return bool(step.token)
 
 
@@ -235,7 +248,7 @@ def _button(card: bpy.types.Node, action: Action, variations: int) -> tuple[str,
     if isinstance(card, WF_CreateNodeViews):
         return GENERATE_VIEWS_ID, {}
     if isinstance(card, WF_CreateNodeMesh):
-        return GENERATE_ID, {}
+        return GENERATE_ID, {"step": "REFINE" if action is Action.REFINE else "SHAPE"}
     return GENERATE_TEXTURE_ID, {}
 
 
