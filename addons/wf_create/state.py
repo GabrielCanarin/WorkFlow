@@ -28,12 +28,14 @@ from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
 from .core.refine import refine_graph
+from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
 from .core.updates import (
     engine_pins,
     plan_update,
     stale_steps,
 )
+from .core.views import ViewsRequest, views_graph
 from .runtime import installer
 from .runtime.background import BackgroundDownloads
 from .runtime.comfy import ComfyClient
@@ -49,6 +51,7 @@ from .runtime.generation import (
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, Report
 from .runtime.parts import run_parts, run_suggest
+from .runtime.views import run_views
 
 session: EngineSession | None = None
 job: Job | None = None
@@ -294,7 +297,11 @@ def export_folder(token: str) -> Path:
 
 
 def start_generation(
-    request: MeshRequest, image: Path, profile: Profile, token: str
+    request: MeshRequest,
+    image: Path,
+    profile: Profile,
+    token: str,
+    views: tuple[Path, ...] = (),
 ) -> tuple[Run[MeshResult], str | None]:
     graph = image_to_mesh(request)
     refine_with = (
@@ -312,6 +319,7 @@ def start_generation(
             report,
             cancelled,
             refine_with=refine_with,
+            views=views,
         ),
     )
 
@@ -339,6 +347,20 @@ def start_parts(
         image,
         lambda client, root, report, cancelled: run_parts(
             client, request, image, BASE_BODY, root, report, cancelled
+        ),
+    )
+
+
+def start_views(
+    request: ViewsRequest, image: Path, profile: Profile, token: str
+) -> tuple[Run[dict[View, Path]], str | None]:
+    graph = views_graph(request)
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: run_views(
+            client, graph, image, root, report, cancelled
         ),
     )
 

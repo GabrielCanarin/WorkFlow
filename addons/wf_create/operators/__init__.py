@@ -1,6 +1,6 @@
 import bpy
 
-from . import edit_parts, generate_parts, suggest_parts
+from . import edit_parts, generate_parts, generate_views, suggest_parts
 from .add_linked_card import WF_CREATE_OT_add_linked_card
 from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_stop_downloads
 from .cancel_generation import WF_CREATE_OT_cancel_generation
@@ -38,6 +38,7 @@ classes = (
     *edit_parts.classes,
     *suggest_parts.classes,
     *generate_parts.classes,
+    *generate_views.classes,
 )
 register, _unregister_classes = bpy.utils.register_classes_factory(classes)
 

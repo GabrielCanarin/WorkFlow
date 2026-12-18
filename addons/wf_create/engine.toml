@@ -297,6 +297,16 @@ profiles = ["LIGHT", "STANDARD", "STRONG"]
 tier = "CORE"
 
 [[models]]
+id = "qwen_edit_2511_angles"
+url = "https://huggingface.co/fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA/resolve/e3066224ab74263f4a5b6179cd1a3b0a15577e44/qwen-image-edit-2511-multiple-angles-lora.safetensors"
+size = 295140688
+sha256 = "42426ded4e25fd22879d9e198b857556445ef4ca56e8da3246d0345155bb6765"
+license = "Apache-2.0"
+target = "ComfyUI/models/loras/qwen-image-edit-2511-multiple-angles-lora.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
 id = "qwen_image_text_encoder"
 url = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
 size = 9384670680

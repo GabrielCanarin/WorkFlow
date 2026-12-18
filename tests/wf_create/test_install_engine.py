@@ -62,6 +62,32 @@ def test_install_engine_disk_message_names_the_gigabytes_needed(registered, monk
     assert "0.0 GB free" in str(error.value)
 
 
+def test_install_engine_does_not_count_model_files_the_user_already_has(
+    registered, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(state, "online", lambda: True)
+    manifest = state.load_engine_manifest()
+    profile = Profile.STANDARD
+    monkeypatch.setattr(install_engine.detection, "check_machine", lambda context: profile)
+    owned = tmp_path / "model.safetensors"
+    owned.write_bytes(b"weights")
+    models = [model for model in manifest.models if profile in model.profiles]
+    state.engine_paths().root.mkdir(parents=True)
+    update_state(
+        state.engine_paths(),
+        lambda stored: replace(stored, reused={model.id: str(owned) for model in models}),
+    )
+    others = sum(
+        file.size
+        for file in install_engine.files_for(manifest, profile, "windows-x86_64", CORE_TIERS)
+        if file not in models
+    )
+    free = others + ENGINE_HEADROOM_BYTES + 1
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**13, 0, free))
+
+    install_engine._check_disk(manifest, profile, "windows-x86_64")
+
+
 def test_install_engine_cancels_on_an_unsupported_platform(registered, monkeypatch):
     monkeypatch.setattr(state, "online", lambda: True)
     monkeypatch.setattr(state, "platform_name", lambda: "")

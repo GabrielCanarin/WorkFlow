@@ -5,12 +5,18 @@ import bpy
 
 from .. import completion, detection, preferences, properties, state
 from ..core.engine_cli import EnginePaths
-from ..core.install_plan import BYTES_PER_GB, ENGINE_HEADROOM_BYTES, required_bytes
+from ..core.install_plan import (
+    BYTES_PER_GB,
+    ENGINE_HEADROOM_BYTES,
+    required_bytes,
+    reused_paths,
+)
 from ..core.manifest import CORE_TIERS, EngineManifest, files_for
 from ..core.profiles import Profile
 from ..core.requirements import Level, install_allowed
 from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
+from ..runtime.install_state import read_state
 from ..runtime.jobs import JobState, Outcome, Report
 
 
@@ -33,6 +39,11 @@ def _check_disk(manifest: EngineManifest, profile: Profile, platform: str) -> No
         file.target: (paths.root / file.target).stat().st_size
         for file in files
         if (paths.root / file.target).is_file()
+    }
+    # Model files the user already had are used where they are, so they take no new space.
+    reused = reused_paths(read_state(paths))
+    present |= {
+        file.target: file.size for file in files if file.id in reused and reused[file.id].is_file()
     }
     needed = required_bytes(files, present)
     free = shutil.disk_usage(machine.nearest_existing(paths.root)).free

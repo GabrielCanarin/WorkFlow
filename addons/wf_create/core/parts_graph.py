@@ -19,7 +19,7 @@ _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 _TEXT_ENCODER = "qwen_2.5_vl_7b_fp8_scaled.safetensors"
 _VAE = "qwen_image_vae.safetensors"
-_STEPS = 4
+EDIT_STEPS = 4
 _SHIFT = 3.1
 # A little room around the subject, so the editor sees its whole outline.
 _SUBJECT_PAD = 1.12
@@ -134,25 +134,35 @@ def edit_graph(edits: Sequence[EditSpec]) -> ImageGraph:
     if not edits:
         raise ValueError("Draw at least one picture.")
     builder = GraphBuilder()
-    unet = builder.add(
-        "UNETLoader", {"unet_name": _UNET, "weight_dtype": "default"}, 2, "Loading the AI"
-    )
-    fast = builder.add(
-        "LoraLoaderModelOnly",
-        {"model": [unet, 0], "lora_name": _LIGHTNING, "strength_model": 1.0},
-    )
-    shifted = builder.add("ModelSamplingAuraFlow", {"model": [fast, 0], "shift": _SHIFT})
-    model = builder.add("CFGNorm", {"model": [shifted, 0], "strength": 1.0})
-    encoder = builder.add(
-        "CLIPLoader", {"clip_name": _TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
-    )
-    vae = builder.add("VAELoader", {"vae_name": _VAE})
+    model, encoder, vae = image_editor(builder)
     loads, saves = [], []
     for edit in edits:
         job_loads, save = _edit(builder, edit, model, encoder, vae)
         loads.append(job_loads)
         saves.append(save)
     return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
+
+
+def image_editor(
+    builder: GraphBuilder, loras: Sequence[tuple[str, float]] = ()
+) -> tuple[str, str, str]:
+    # Qwen Image Edit with its 4 step LoRA and any extra LoRAs: the model, text encoder and VAE.
+    unet = builder.add(
+        "UNETLoader", {"unet_name": _UNET, "weight_dtype": "default"}, 2, "Loading the AI"
+    )
+    model = unet
+    for name, strength in ((_LIGHTNING, 1.0), *loras):
+        model = builder.add(
+            "LoraLoaderModelOnly",
+            {"model": [model, 0], "lora_name": name, "strength_model": strength},
+        )
+    shifted = builder.add("ModelSamplingAuraFlow", {"model": [model, 0], "shift": _SHIFT})
+    guided = builder.add("CFGNorm", {"model": [shifted, 0], "strength": 1.0})
+    encoder = builder.add(
+        "CLIPLoader", {"clip_name": _TEXT_ENCODER, "type": "qwen_image"}, 1, "Loading the AI"
+    )
+    vae = builder.add("VAELoader", {"vae_name": _VAE})
+    return guided, encoder, vae
 
 
 def _edit(
@@ -191,7 +201,7 @@ def _edit(
             "negative": [negative, 0],
             "latent_image": [latent, 0],
             "seed": edit.seed,
-            "steps": _STEPS,
+            "steps": EDIT_STEPS,
             "cfg": 1.0,
             "sampler_name": "euler",
             "scheduler": "simple",

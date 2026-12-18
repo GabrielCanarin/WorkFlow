@@ -5,6 +5,7 @@ import pytest
 
 from wf_create.core.graphs import MeshRequest, check_graph, image_to_mesh
 from wf_create.core.profiles import Profile
+from wf_create.core.sides import View
 
 OBJECT_INFO = json.loads((Path(__file__).parent / "data" / "object_info.json").read_text())
 
@@ -311,3 +312,58 @@ def test_graph_uses_the_template_sampling_schedule(profile):
 
     steps = [node["inputs"]["steps"] for node in nodes_of(graph.nodes, "KSampler")]
     assert steps == ([12, 20, 12] if profile is not Profile.LIGHT else [12, 20])
+
+
+SEVERAL_VIEWS = (View.FRONT, View.BACK, View.LEFT)
+
+
+def test_graph_with_views_passes_the_engine_check():
+    graph = image_to_mesh(request(views=SEVERAL_VIEWS, refine=True))
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+
+
+def test_graph_with_views_loads_one_image_per_view_in_order():
+    graph = image_to_mesh(request(views=SEVERAL_VIEWS))
+
+    assert len(graph.loads) == 3
+    assert all(graph.nodes[load]["class_type"] == "LoadImage" for load in graph.loads)
+    assert len(nodes_of(graph.nodes, "LoadImage")) == 3
+
+
+def test_graph_with_views_wires_each_view_to_its_pixal3d_side():
+    graph = image_to_mesh(request(views=SEVERAL_VIEWS))
+
+    conditioning = only(graph.nodes, "Pixal3DMultiViewConditioning")["inputs"]
+    assert {"front", "back", "right"} <= set(conditioning)
+    assert "left" not in conditioning
+    assert nodes_of(graph.nodes, "Pixal3DConditioning") == []
+
+
+def test_graph_with_views_frames_every_view_with_one_common_mask():
+    graph = image_to_mesh(request(views=SEVERAL_VIEWS))
+
+    masks = {tuple(node["inputs"]["masks"]) for node in nodes_of(graph.nodes, "ImageCropToMask")}
+    assert len(masks) == 1
+    assert len(nodes_of(graph.nodes, "MaskComposite")) == 2
+
+
+def test_graph_with_views_saves_the_crop_of_the_first_view():
+    graph = image_to_mesh(request(views=SEVERAL_VIEWS))
+
+    crop = graph.nodes[graph.nodes[graph.crop_node]["inputs"]["images"][0]]
+    conditioning = only(graph.nodes, "Pixal3DMultiViewConditioning")["inputs"]
+    assert crop["class_type"] == "ImageCropToMask"
+    assert conditioning["front"] == graph.nodes[graph.crop_node]["inputs"]["images"]
+
+
+def test_graph_with_one_view_is_the_single_image_graph():
+    graph = image_to_mesh(request(views=(View.BACK,)))
+
+    assert nodes_of(graph.nodes, "Pixal3DMultiViewConditioning") == []
+    assert len(graph.loads) == 1
+
+
+def test_mesh_request_rejects_views_out_of_order():
+    with pytest.raises(ValueError, match="order"):
+        request(views=(View.BACK, View.FRONT))

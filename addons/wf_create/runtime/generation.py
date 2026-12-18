@@ -5,7 +5,7 @@ import contextlib
 import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -58,14 +58,26 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
     cancelled: Cancelled,
     *,
     refine_with: Callable[[Refiner], RefineGraph] | None = None,
+    views: Sequence[Path] = (),
     timeout: float = 900.0,
     poll_seconds: float = 1.0,
 ) -> MeshResult:
+    # The image is the pose view, which the refiner also reads; views follow it in the loads.
+    images = (image, *views)
+    if len(images) != len(graph.loads):
+        raise GenerationError(f"The mesh graph takes {len(graph.loads)} images, got {len(images)}.")
     first_report = report if refine_with is None else _scaled(report, 0.0, _FIRST_GRAPH_SHARE)
     check_cancel(cancelled)
     first_report(0.0, "Uploading the image")
-    uploaded = client.upload_image(image)
-    nodes = filled(graph.nodes, "LoadImage", "image", uploaded)
+    # Uploads overwrite by name, so views that share a file name get one each.
+    names = [
+        client.upload_image(path, f"view{index}_{path.name}" if index else None)
+        for index, path in enumerate(images)
+    ]
+    uploaded = names[0]
+    nodes = graph.nodes
+    for load, name in zip(graph.loads, names, strict=True):
+        nodes = {**nodes, load: {**nodes[load], "inputs": {**nodes[load]["inputs"], "image": name}}}
     outputs = run_graph(
         client,
         nodes,
