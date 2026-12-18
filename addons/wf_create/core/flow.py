@@ -9,6 +9,13 @@ class Stage(IntEnum):
     MESH = 2
     TEXTURE = 3
 
+    @property
+    def label(self) -> str:
+        return _LABELS[self]
+
+
+_LABELS = {Stage.PARTS: "Parts", Stage.VIEWS: "Views", Stage.MESH: "3D", Stage.TEXTURE: "Texture"}
+
 
 STAGES = tuple(Stage)
 
@@ -32,3 +39,13 @@ def read_stage(value: object) -> Stage | None:
         return Stage(int(value))
     except (TypeError, ValueError):
         return None
+
+
+def flow_progress(
+    stages_done: int, stages_total: int, cards_done: int, cards_total: int, running: float
+) -> float:
+    # Each stage weighs the same; inside one, each card does, the running one by its own progress.
+    if stages_total <= 0:
+        return 0.0
+    stage = (cards_done + running) / cards_total if cards_total else 0.0
+    return min(1.0, max(0.0, (stages_done + min(stage, 1.0)) / stages_total))

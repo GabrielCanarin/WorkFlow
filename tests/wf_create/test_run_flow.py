@@ -192,3 +192,33 @@ def test_pause_starts_the_interrupted_card_over_on_play(canvas, monkeypatch):
 
     assert cancelled == [1]
     assert [press[1] for press in buttons.pressed] == [card.name, card.name]
+
+
+def test_the_header_bar_follows_the_stage_and_its_cards(canvas):
+    tree, image, buttons = canvas
+    second = tree.nodes.new("WF_CreateNodeMesh")
+    second.location = (0.0, -600.0)
+    tree.links.new(image.outputs[0], second.inputs[0])
+    run_flow.start(tree, [Stage.MESH, Stage.TEXTURE])
+    run_flow.tick()
+
+    first = run_flow.progress()
+    buttons.finish()
+    after_one = run_flow.progress()
+
+    assert first == (0.0, "3D 1/2")
+    assert after_one == (0.25, "3D 2/2")
+
+
+def test_the_header_bar_says_when_the_run_is_paused(canvas):
+    tree, _, _ = canvas
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+
+    run_flow.pause()
+
+    assert run_flow.progress()[1] == "Paused"
+
+
+def test_no_bar_without_a_run(canvas):
+    assert run_flow.progress() is None

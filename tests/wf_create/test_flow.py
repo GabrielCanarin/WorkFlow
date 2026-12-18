@@ -1,6 +1,6 @@
 import pytest
 
-from wf_create.core.flow import Stage, next_stage, read_stage, stages_after
+from wf_create.core.flow import Stage, flow_progress, next_stage, read_stage, stages_after
 
 
 @pytest.mark.parametrize(
@@ -30,3 +30,22 @@ def test_read_stage_reads_a_stored_stage(value, expected):
 @pytest.mark.parametrize("value", [None, 9, "x"])
 def test_read_stage_is_none_for_anything_else(value):
     assert read_stage(value) is None
+
+
+def test_progress_counts_finished_stages_and_cards():
+    assert flow_progress(0, 4, 0, 2, 0.0) == 0.0
+    assert flow_progress(1, 4, 1, 2, 0.5) == pytest.approx((1 + 0.75) / 4)
+    assert flow_progress(3, 4, 2, 2, 0.0) == pytest.approx(1.0)
+
+
+def test_progress_of_a_stage_with_no_cards_is_the_stage_done():
+    assert flow_progress(1, 2, 0, 0, 0.0) == pytest.approx(0.5)
+
+
+def test_progress_never_leaves_the_bar():
+    assert flow_progress(0, 0, 0, 0, 0.0) == 0.0
+    assert flow_progress(2, 2, 3, 2, 1.0) == 1.0
+
+
+def test_each_stage_has_a_short_label():
+    assert [stage.label for stage in Stage] == ["Parts", "Views", "3D", "Texture"]

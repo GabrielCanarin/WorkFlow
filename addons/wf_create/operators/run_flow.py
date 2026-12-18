@@ -25,13 +25,14 @@ from ..canvas.cards import (
     wired_image,
 )
 from ..canvas.tree import find_canvas, last_stage, mark_stage
-from ..core.flow import STAGES, Stage, stages_after
+from ..core.flow import STAGES, Stage, flow_progress, stages_after
 from ..services.part_cards import keep_whole, take_apart
 
 PLAY_ID = "wf_create.play"
 NEXT_STEP_ID = "wf_create.next_step"
 PAUSE_ID = "wf_create.pause"
 _TICK_SECONDS = 0.5
+_BAR_UNITS = 12
 _STAGE_CARDS = {
     Stage.PARTS: WF_CreateNodeParts,
     Stage.VIEWS: WF_CreateNodeViews,
@@ -59,6 +60,9 @@ class Plan:
     # Play draws one variation of each part.
     variations: int = 0
     steps: list[_Step] = field(default_factory=list)
+    stages_total: int = 0
+    # The steps the current stage started with, for the progress bar.
+    stage_steps: int = 0
     started: bool = False
     paused: bool = False
     # The engine memory is freed once the cancelled card has stopped.
@@ -111,7 +115,7 @@ def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:
 
 def start(tree: bpy.types.NodeTree, stages: list[Stage], variations: int = 0) -> None:
     global _plan  # noqa: PLW0603 - one plan runs at a time, like the engine job
-    _plan = Plan(tree.name, stages, variations)
+    _plan = Plan(tree.name, stages, variations, stages_total=len(stages))
     if not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick, first_interval=0.0, persistent=True)
 
@@ -184,6 +188,7 @@ def _next_stage(tree: bpy.types.NodeTree, plan: Plan) -> bool:
     if plan.stages[0] is Stage.PARTS and plan.variations:
         take_apart(tree)
     plan.steps = stage_steps(tree, plan.stages[0])
+    plan.stage_steps = len(plan.steps)
     plan.started = True
     return True
 
@@ -319,6 +324,25 @@ class WF_CREATE_OT_pause(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def progress() -> tuple[float, str] | None:
+    # The bar on the header: the whole run so far, and the stage with the card it is on.
+    plan = _plan
+    if plan is None:
+        return None
+    running = plan.steps[0].token if plan.steps else ""
+    fraction = state.job.snapshot().progress if state.generation_running(running) else 0.0
+    done = plan.stage_steps - len(plan.steps)
+    factor = flow_progress(
+        plan.stages_total - len(plan.stages), plan.stages_total, done, plan.stage_steps, fraction
+    )
+    if plan.paused:
+        return factor, "Paused"
+    if not plan.stages or not plan.stage_steps:
+        return factor, ""
+    card = min(done + 1, plan.stage_steps)
+    return factor, f"{plan.stages[0].label} {card}/{plan.stage_steps}"
+
+
 def draw_header(header: bpy.types.Header, context: bpy.types.Context) -> None:
     space = context.space_data
     if getattr(space, "tree_type", None) != TREE_ID:
@@ -333,6 +357,11 @@ def draw_header(header: bpy.types.Header, context: bpy.types.Context) -> None:
     play.operator(PLAY_ID, text="", icon="PLAY")
     play.operator(NEXT_STEP_ID, text="", icon="FRAME_NEXT")
     row.operator(PAUSE_ID, text="", icon="PAUSE", depress=paused)
+    shown = progress()
+    if shown is not None:
+        bar = layout.row()
+        bar.ui_units_x = _BAR_UNITS
+        bar.progress(factor=shown[0], type="BAR", text=shown[1])
     layout.separator_spacer()
 
 
