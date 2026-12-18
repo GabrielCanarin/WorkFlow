@@ -6,7 +6,7 @@ from enum import Enum, auto
 
 import bpy
 
-from .. import state
+from .. import redraw, state
 from ..canvas.cards import (
     GENERATE_ID,
     GENERATE_PARTS_ID,
@@ -161,6 +161,8 @@ def stop() -> None:
     _plan = None
     if bpy.app.timers.is_registered(tick):
         bpy.app.timers.unregister(tick)
+    # The header still shows the plan running until something redraws it.
+    redraw.redraw_all()
 
 
 def pause() -> None:

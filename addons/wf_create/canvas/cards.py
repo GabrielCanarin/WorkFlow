@@ -70,6 +70,7 @@ def thumbnail(path: str) -> int:
     # 0 when the file is missing; a loaded preview skips the file check on later redraws.
     if _previews is None or not path:
         return 0
+    path = bpy.path.abspath(path)
     if path not in _previews:
         if not Path(path).is_file():
             return 0
@@ -197,6 +198,7 @@ class WF_CreateNodeImage(CanvasCard, bpy.types.Node):
         description="Image file to turn into a 3D model",
         default="",
         subtype="FILE_PATH",
+        options={"PATH_SUPPORTS_BLEND_RELATIVE"},
     )
     remove_background: BoolProperty(
         name="Remove background",
@@ -240,7 +242,9 @@ class WF_CREATE_PG_part(bpy.types.PropertyGroup):
 
 
 class WF_CREATE_PG_part_image(bpy.types.PropertyGroup):
-    path: StringProperty(name="Image", default="", subtype="FILE_PATH")
+    path: StringProperty(
+        name="Image", default="", subtype="FILE_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"}
+    )
 
 
 class WF_CreateNodeParts(RunningCard, bpy.types.Node):
@@ -369,8 +373,9 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
         return self.part or "Part"
 
     def chosen_path(self) -> str:
+        # Kept images are stored relative to the .blend.
         if 0 <= self.chosen < len(self.images):
-            return self.images[self.chosen].path
+            return bpy.path.abspath(self.images[self.chosen].path)
         return ""
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
@@ -461,10 +466,15 @@ class WF_CreateNodeViews(RunningCard, bpy.types.Node):
         return f"{self.reference}|{_source_path(view_source(self))}"
 
     def ready_views(self) -> list[tuple[View, str]]:
-        # The ticked, up to date views that have an image, besides the user's image.
+        # The ticked, up to date views that have an image, besides the user's image. Views wait in
+        # the temporary folder, so an old one may be gone.
         stamp = self.stamp()
         slots = ((view, self.slot(view)) for view in self.wanted())
-        return [(view, slot.path) for view, slot in slots if slot.path and slot.made_from == stamp]
+        return [
+            (view, slot.path)
+            for view, slot in slots
+            if slot.path and slot.made_from == stamp and Path(slot.path).is_file()
+        ]
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         names = {"tree_name": self.id_data.name, "node_name": self.name}
