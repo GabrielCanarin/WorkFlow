@@ -30,13 +30,16 @@ from ..core.part_prompts import (
     Kind,
     Role,
     Subject,
+    better_side_question,
     body_prompt,
     cleanup_prompt,
     color_question,
+    copies_question,
     fix_sentence,
     head_prompt,
     item_prompt,
     item_question,
+    keep_one_prompt,
     missing_question,
     near_question,
     parse_items,
@@ -44,6 +47,7 @@ from ..core.part_prompts import (
     part_role,
     piece_of_question,
     plain_name,
+    singular,
     skin_question,
     worn_question,
 )
@@ -224,6 +228,38 @@ def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Pat
     return [image for image, _ in slots]
 
 
+def one_each(
+    part: str, images: list[Path], seed: int, size: int
+) -> Generator[Request, object, list[Path]]:
+    # An item drawn as a pair or set (boots, ears, wings) comes back as one: the vision model
+    # picks the more complete copy and the editor erases the others.
+    one = singular(part)
+    questions = (Question(copies_question(one)), Question(better_side_question(one), tokens=4))
+    answers = yield [Ask(image, questions, framed=False) for image in images]
+    pairs = [
+        (index, "right" if "RIGHT" in said[1].upper() else "left")
+        for index, said in enumerate(answers)
+        if yes(said[0])
+    ]
+    if not pairs:
+        return images
+    kept = yield [
+        Edit(
+            images[index],
+            keep_one_prompt(one, side),
+            1,
+            seed + index,
+            f"Keeping one {one}",
+            size=size,
+        )
+        for index, side in pairs
+    ]
+    result = list(images)
+    for (index, _), drawn in zip(pairs, kept, strict=True):
+        result[index] = drawn[0]
+    return result
+
+
 def _checked(
     attempt: Attempt, images: list[Path]
 ) -> Generator[Request, object, list[tuple[Path, tuple[str, ...]]]]:
@@ -329,7 +365,8 @@ class Drawer:
             part,
             repairs,
         )
-        return (yield from best_of(attempt, count))
+        images = yield from best_of(attempt, count)
+        return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
 
     def _body(self, part: str, seed: int) -> Attempt:
         if self.subject.kind is Kind.OBJECT:
