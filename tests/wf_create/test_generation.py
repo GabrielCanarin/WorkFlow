@@ -397,7 +397,9 @@ def test_refined_run_follows_the_judge_and_frees_memory_between_graphs(fake_comf
     result, chosen = run_refined(fake_comfy, image)
 
     assert chosen == [Refiner.DIRECT3D]
-    assert result == MeshResult(
+    assert result.shaped is not None
+    assert result.shaped.refiner is Refiner.DIRECT3D
+    assert replace(result, shaped=None) == MeshResult(
         glb=fake_comfy.output_root / "wf_refined_00001_.glb",
         crop=fake_comfy.output_root / "wf_crop_00001_.png",
         refiner=Refiner.DIRECT3D,

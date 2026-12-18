@@ -32,7 +32,8 @@ def poll() -> float | None:
     detection.refresh_engine(bpy.context)
     if follow_up is not None:
         follow_up(snapshot)
-    return None
+    # A follow-up may start the next job and watch it from here; this timer then keeps polling.
+    return _POLL_SECONDS if _follow_up is not None else None
 
 
 def unregister() -> None:

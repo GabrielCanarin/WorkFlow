@@ -3,7 +3,7 @@
 import functools
 import random
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import bpy
@@ -22,7 +22,7 @@ from ..canvas.tree import find_card, mark_stage
 from ..core.flow import Stage
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
-from ..core.refine import REFINER_KEY, Refiner, tore
+from ..core.refine import REFINER_KEY, Refiner, lighter_profile, tore
 from ..core.sides import View, ordered
 from ..runtime.generation import MeshResult, Shaped
 from ..runtime.jobs import JobState, Outcome
@@ -40,6 +40,9 @@ class _Pending:
     scene: str
     placement: MeshPlacement
     run: state.Run[MeshResult]
+    # What a torn refine needs to run again; None once it has had its second try.
+    request: MeshRequest | None = None
+    image: Path | None = None
 
 
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
@@ -73,7 +76,8 @@ TORN_WARNING = "Refining with {} punched holes in this mesh, so it was kept unre
 
 def _import_mesh(
     context: bpy.types.Context, card: bpy.types.Node, scene: bpy.types.Scene, pending: _Pending
-) -> tuple[bpy.types.Object, str | None]:
+) -> tuple[bpy.types.Object | None, str | None]:
+    # No object means the torn refine is running again.
     result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
@@ -83,6 +87,9 @@ def _import_mesh(
     if unrefined is not None:
         if tore(_tunnels(unrefined), _tunnels(objects)):
             discard_imported(objects)
+            if _refine_again(card, pending, result):
+                discard_imported(unrefined)
+                return None, None
             objects, warning, refiner = unrefined, TORN_WARNING.format(refiner.label), None
         else:
             discard_imported(unrefined)
@@ -90,6 +97,30 @@ def _import_mesh(
     if refiner is not None:
         generated[REFINER_KEY] = refiner.value
     return generated, warning
+
+
+def _refine_again(card: bpy.types.Node, pending: _Pending, result: MeshResult) -> bool:
+    # Same token, so Play keeps waiting on this card and its progress bar follows the new job.
+    request, shaped = pending.request, result.shaped
+    if request is None or pending.image is None or shaped is None:
+        return False
+    lighter = lighter_profile(request.profile, shaped.refiner)
+    if lighter is None:
+        return False
+    try:
+        run, _ = state.start_refine(
+            replace(request, profile=lighter),
+            pending.image,
+            shaped,
+            request.profile,
+            pending.token,
+            free=False,
+        )
+    except (RuntimeError, ValueError, OSError):
+        return False
+    card.run_token = pending.token
+    completion.watch(functools.partial(finish_generation, replace(pending, run=run, request=None)))
+    return True
 
 
 def _import_unrefined(
@@ -125,6 +156,8 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
         generated, warning = _import_mesh(context, card, scene, pending)
     except (RuntimeError, ValueError, OSError) as error:
         card.error = str(error)
+        return
+    if generated is None:
         return
     card.last_mesh = generated
     card.error = warning or ""
@@ -231,7 +264,9 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
         mark_stage(card.id_data, Stage.MESH)
         card.error = ""
         placement = _placement(context, card, path)
-        pending = _Pending(token, card.id_data.name, card.name, context.scene.name, placement, run)
+        pending = _Pending(
+            token, card.id_data.name, card.name, context.scene.name, placement, run, request, path
+        )
         if step == "SHAPE":
             completion.watch(functools.partial(finish_shape, pending, run))
         else:
