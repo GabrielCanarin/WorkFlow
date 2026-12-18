@@ -50,6 +50,7 @@ from ..core.part_prompts import (
     plain_name,
     singular,
     skin_question,
+    uncover_prompt,
     worn_question,
 )
 from ..core.parts_graph import CHECK_SIZE, ITEM_SIZE, PART_SIZE, Question
@@ -430,8 +431,9 @@ class Drawer:
             Ask(self.reference, (Question(locate_question("head"), tokens=_BOX_TOKENS),), False)
         ]
         region = close_up(box, PART_SIZE, _HEAD_MARGIN)
+        uncover = {COVERED_PROBLEM: self._edit_one(uncover_prompt(self.subject), seed + 50, "head")}
         attempt = Attempt(
-            self._draws(self.reference, prompt, seed, "head", region=region), judge, "head"
+            self._draws(self.reference, prompt, seed, "head", region=region), judge, "head", uncover
         )
         return (yield from best_of(attempt, 1))
 

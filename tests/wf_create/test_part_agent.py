@@ -12,6 +12,7 @@ from wf_create.core.part_prompts import (
     Kind,
     Subject,
     parse_items,
+    uncover_prompt,
 )
 from wf_create.core.parts_graph import ITEM_SIZE, PART_SIZE
 from wf_create.runtime import part_agent
@@ -216,6 +217,15 @@ def test_head_and_hair_come_from_one_head_with_its_hair():
     assert tools.edits[0].image == REFERENCE
     assert prompts(tools)[1:] == [BALD_PROMPT, HAIR_PROMPT]
     assert tools.edits[1].image == tools.edits[2].image == Path("edit1_0.png")
+
+
+def test_a_masked_head_is_uncovered_by_editing_the_drawn_head():
+    tools = FakeTools([("Is there a mask", "YES")])
+
+    draw(tools, ["Head"])
+
+    assert prompts(tools)[1] == uncover_prompt(WITCH)
+    assert tools.edits[1].image == Path("edit1_0.png")
 
 
 def test_an_object_main_body_takes_off_the_other_rows():
