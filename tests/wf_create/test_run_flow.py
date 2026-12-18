@@ -149,7 +149,33 @@ def test_next_step_runs_the_stage_after_the_last_one(canvas):
     assert stage is Stage.MESH
 
 
-def test_next_step_runs_every_card_of_its_stage_and_stops(canvas):
+def shaped(card) -> None:
+    card.shaped.glb = "mesh.glb"
+
+
+def test_next_step_shapes_every_3d_card_before_refining_any(canvas):
+    tree, image, buttons = canvas
+    first = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    second = tree.nodes.new("WF_CreateNodeMesh")
+    second.location = (0.0, -600.0)
+    tree.links.new(image.outputs[0], second.inputs[0])
+
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+    for _ in range(4):
+        buttons.finish(shaped)
+
+    assert [(name, values) for _, name, values in buttons.pressed] == [
+        (first.name, {"step": "SHAPE"}),
+        (second.name, {"step": "SHAPE"}),
+        (first.name, {"step": "REFINE", "free_first": True}),
+        (second.name, {"step": "REFINE", "free_first": False}),
+    ]
+    assert run_flow.current_plan() is None
+    assert last_stage(tree) is Stage.MESH
+
+
+def test_a_card_whose_shape_failed_is_not_refined(canvas):
     tree, image, buttons = canvas
     second = tree.nodes.new("WF_CreateNodeMesh")
     second.location = (0.0, -600.0)
@@ -158,11 +184,42 @@ def test_next_step_runs_every_card_of_its_stage_and_stops(canvas):
     run_flow.start(tree, [Stage.MESH])
     run_flow.tick()
     buttons.finish()
+    buttons.finish(shaped)
     buttons.finish()
 
-    assert [press[0] for press in buttons.pressed] == ["wf_create.generate"] * 2
-    assert run_flow.current_plan() is None
-    assert last_stage(tree) is Stage.MESH
+    assert [values["step"] for _, _, values in buttons.pressed] == ["SHAPE", "SHAPE", "REFINE"]
+    assert buttons.pressed[-1][1] == second.name
+
+
+def test_a_pause_during_a_refine_keeps_the_shapes_already_made(canvas, monkeypatch):
+    tree, image, buttons = canvas
+    second = tree.nodes.new("WF_CreateNodeMesh")
+    second.location = (0.0, -600.0)
+    tree.links.new(image.outputs[0], second.inputs[0])
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+    buttons.finish(shaped)
+    buttons.finish(shaped)
+    monkeypatch.setattr(state, "generation_running", lambda token: True)
+    job = type(
+        "Job",
+        (),
+        {"cancel": lambda self: None, "abort": lambda self: None, "join": lambda self, t: None},
+    )
+    monkeypatch.setattr(state, "job", job())
+
+    run_flow.pause()
+    tree.nodes[buttons.pressed[-1][1]].run_token = ""
+    run_flow.resume()
+    run_flow.tick()
+
+    assert [values["step"] for _, _, values in buttons.pressed] == [
+        "SHAPE",
+        "SHAPE",
+        "REFINE",
+        "REFINE",
+    ]
+    assert buttons.pressed[-1][1] == buttons.pressed[-2][1]
 
 
 def test_pause_starts_the_interrupted_card_over_on_play(canvas, monkeypatch):
@@ -196,7 +253,9 @@ def test_pause_starts_the_interrupted_card_over_on_play(canvas, monkeypatch):
 
 def test_the_header_bar_follows_the_stage_and_its_cards(canvas):
     tree, image, buttons = canvas
+    next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh").refine = False
     second = tree.nodes.new("WF_CreateNodeMesh")
+    second.refine = False
     second.location = (0.0, -600.0)
     tree.links.new(image.outputs[0], second.inputs[0])
     run_flow.start(tree, [Stage.MESH, Stage.TEXTURE])
@@ -222,3 +281,16 @@ def test_the_header_bar_says_when_the_run_is_paused(canvas):
 
 def test_no_bar_without_a_run(canvas):
     assert run_flow.progress() is None
+
+
+def test_play_suggests_every_part_before_drawing_any(canvas, tmp_path):
+    tree, image, _ = canvas
+    take_apart(tree)
+    other = tree.nodes.new("WF_CreateNodeImage")
+    other.image_path = str(save_image(tmp_path / "fox.png", 8, 8))
+    other.location = (image.location.x, image.location.y - 800)
+    take_apart(tree)
+
+    steps = run_flow.stage_steps(tree, Stage.PARTS)
+
+    assert [step.action.name for step in steps] == ["SUGGEST", "SUGGEST", "GENERATE", "GENERATE"]

@@ -572,6 +572,15 @@ def _image(layout: bpy.types.UILayout, path: str, scale: float) -> None:
         layout.label(text="Missing file", icon="ERROR")
 
 
+class WF_CREATE_PG_shaped(bpy.types.PropertyGroup):
+    # A mesh shaped and waiting for its refine, while Play shapes every 3D card first.
+    glb: StringProperty(name="Mesh", default="", subtype="FILE_PATH")
+    crop: StringProperty(name="Crop", default="", subtype="FILE_PATH")
+    refiner: StringProperty(name="Refiner", default="")
+    source: StringProperty(name="Refine From", default="", subtype="FILE_PATH")
+    fallback: StringProperty(name="Fallback", default="", subtype="FILE_PATH")
+
+
 class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeMesh"
     bl_label = "3D"
@@ -603,6 +612,7 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         unit="LENGTH",
     )
 
+    shaped: PointerProperty(type=WF_CREATE_PG_shaped)
     last_mesh: PointerProperty(
         name="Last Mesh",
         description="The newest mesh this card made, which the Texture card paints",
@@ -762,6 +772,7 @@ classes = (
     WF_CREATE_PG_part,
     WF_CREATE_PG_part_image,
     WF_CREATE_PG_view,
+    WF_CREATE_PG_shaped,
     WF_CreateNodeImage,
     WF_CreateNodeParts,
     WF_CreateNodePart,

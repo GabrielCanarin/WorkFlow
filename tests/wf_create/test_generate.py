@@ -536,3 +536,61 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert mesh.last_mesh == generated
     assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
+
+
+def test_shape_keeps_the_mesh_on_the_card_for_its_refine(canvas, engine, fake_comfy):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = Profile.STANDARD.value
+    serve_refined(fake_comfy, Profile.STANDARD, "ORGANIC")
+
+    bpy.ops.wf_create.generate(node_name=mesh.name, step="SHAPE")
+    finish_job()
+
+    assert len(fake_comfy.prompts) == 1
+    assert not created_meshes()
+    assert mesh.shaped.glb.endswith("mesh_00001_.glb")
+    assert mesh.shaped.source.endswith("coarse_00001_.glb")
+    assert mesh.shaped.refiner == "hi3d"
+    assert mesh.run_token == ""
+
+
+def test_refine_finishes_the_mesh_the_card_shaped(canvas, engine, fake_comfy):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = Profile.STANDARD.value
+    serve_refined(fake_comfy, Profile.STANDARD, "ORGANIC")
+    bpy.ops.wf_create.generate(node_name=mesh.name, step="SHAPE")
+    finish_job()
+
+    bpy.ops.wf_create.generate(node_name=mesh.name, step="REFINE", free_first=False)
+    finish_job()
+
+    [generated] = created_meshes()
+    assert "Hi3DRefineMesh" in {
+        node["class_type"] for node in fake_comfy.prompts[1]["prompt"].values()
+    }
+    assert fake_comfy.frees == []
+    assert generated["wf_refiner"] == "hi3d"
+    assert mesh.last_mesh == generated
+    assert mesh.shaped.glb == ""
+
+
+def test_refine_without_a_shaped_mesh_starts_nothing(canvas, engine):
+    _, mesh = canvas
+    mesh.refine = True
+
+    with pytest.raises(RuntimeError, match="Shape the mesh"):
+        bpy.ops.wf_create.generate(node_name=mesh.name, step="REFINE")
+
+    assert not state.job_running()
+
+
+def test_a_card_that_does_not_refine_shapes_and_imports_at_once(canvas, engine, fake_comfy):
+    serve_result(fake_comfy)
+    _, mesh = canvas
+
+    bpy.ops.wf_create.generate(node_name=mesh.name, step="SHAPE")
+    finish_job()
+
+    assert mesh.last_mesh is not None
