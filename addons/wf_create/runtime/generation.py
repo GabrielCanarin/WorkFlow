@@ -95,6 +95,11 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
         return result
 
     refiner = _verdict(outputs, graph.judge_node)
+    fallback = result.glb
+    if graph.fallback_node is not None:
+        fallback = output_file(
+            outputs, graph.fallback_node, ("3d",), "simplified mesh", output_root
+        )
     try:
         source = result.glb
         if refiner is Refiner.HI3D and graph.coarse_node is not None:
@@ -115,9 +120,10 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
         # The clean mesh is already made; a failed refiner should not cost the user the whole run.
         return replace(
             result,
+            glb=fallback,
             warning=f"Refining with {refiner.label} failed, kept the unrefined mesh: {error}",
         )
-    return replace(result, glb=refined, refiner=refiner, unrefined=result.glb)
+    return replace(result, glb=refined, refiner=refiner, unrefined=fallback)
 
 
 def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs
