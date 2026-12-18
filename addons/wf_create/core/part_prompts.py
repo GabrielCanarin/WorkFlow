@@ -325,6 +325,46 @@ def missing_question(part: str) -> str:
     )
 
 
+# Plural names of things that are one piece, so they are never split into "one of them".
+_ONE_PIECE = frozenset(
+    ["pants", "shorts", "trousers", "jeans", "leggings", "tights", "overalls", "glasses", "goggles"]
+)
+
+
+def singular(name: str) -> str:
+    # One of a pair or set ("boots" -> "boot", "foxy ears" -> "foxy ear") for the keep-one step.
+    *words, last = name.split() or [""]
+    lowered = last.lower()
+    if lowered in _ONE_PIECE or not lowered.endswith("s") or lowered.endswith(("ss", "us")):
+        return name
+    last = last[:-3] + "y" if lowered.endswith("ies") else last[:-1]
+    return " ".join([*words, last])
+
+
+def copies_question(one: str) -> str:
+    return (
+        f"Does this picture show two or more copies of the same {one} (such as a left and a right "
+        "one)?" + YES_NO
+    )
+
+
+def better_side_question(one: str) -> str:
+    return (
+        f"Which {one} is more complete and less hidden, the LEFT one or the RIGHT one? Answer only "
+        "LEFT or RIGHT."
+    )
+
+
+def keep_one_prompt(one: str, side: str) -> str:
+    # Erasing the other copies keeps the chosen one exactly as drawn (real PC tests: boots, ears).
+    other = "left" if side == "right" else "right"
+    return (
+        f"Erase the {other} {one} completely and paint its place plain white. Keep only the "
+        f"{side} {one}, exactly as it is: same position, size, shape, colors and details. Only one "
+        f"{one} remains, on a plain white background."
+    )
+
+
 HAIR_QUESTION = "Is there any hair on this head?" + YES_NO
 FACE_QUESTION = (
     "This is a close-up of part of a wig. Is there a human face, eye, nose, mouth or bare skin in "

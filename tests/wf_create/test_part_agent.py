@@ -182,8 +182,7 @@ def test_a_worn_item_is_checked_for_skin_close_up_and_cleaned():
     assert draw(tools, ["Dress", "Hat"][:1], known=["Dress", "Hat"]) == [[Path("edit2_0.png")]]
     assert prompts(tools)[0].startswith("Erase the witch from image 1 and keep ONLY the Dress")
     assert prompts(tools)[1].startswith("Image 1 shows a Dress on an invisible witch")
-    judged = tools.asks[-1]
-    assert judged.framed
+    judged = [ask for ask in tools.asks if ask.framed][-1]
     assert sum(q.region is not None for q in judged.questions) == len(part_agent.TILES)
     assert any("Is there a hat" in q.text for q in judged.questions)
 
@@ -233,9 +232,24 @@ def test_every_part_is_drawn_in_one_batch_and_checked_in_one_batch():
     result = draw(tools, ["Body", "Head", "Hair", "Hat", "Boots"], count=2)
 
     assert [len(images) for images in result] == [2, 2, 2, 2, 2]
-    # Read the image, plan the items, draw the body, items and head, check them, then draw the
-    # bald head and the hair from the head and check those: five model swaps for five parts.
-    assert tools.batches == ["ask", "ask", "ask", "edit", "ask", "edit", "ask"]
+    # Read the image, plan the items, draw the body, items and head, check them, ask whether each
+    # item came as a pair, then draw the bald head and the hair from the head and check those.
+    assert tools.batches == ["ask", "ask", "ask", "edit", "ask", "ask", "edit", "ask"]
+
+
+def test_an_item_drawn_as_a_pair_keeps_only_the_better_one():
+    tools = FakeTools([("two or more copies of the same Boot", "YES"), ("LEFT one or", "RIGHT")])
+
+    assert draw(tools, ["Boots"]) == [[Path("edit2_0.png")]]
+    assert prompts(tools)[-1].startswith("Erase the left Boot completely")
+    assert "Keep only the right Boot" in prompts(tools)[-1]
+
+
+def test_an_item_drawn_alone_is_kept_as_drawn():
+    tools = FakeTools()
+
+    assert draw(tools, ["Sword"]) == [[Path("edit1_0.png")]]
+    assert len(tools.edits) == 1
 
 
 def test_two_rows_with_one_name_get_their_own_drawings():
