@@ -110,7 +110,7 @@ One canvas, in the style of a design board: the whole flow as cards linked by wi
 - Cards show only errors, warnings and progress: no hints or captions. There is no history; meshes land in the scene and the user deletes what they do not want.
 - First run: shows disk space, downloads engine and models with per-file progress, resumes after a dropped connection, shows the detected GPU and warns on non-NVIDIA cards.
 - Errors appear on the failing card in plain language with an action ("Out of video memory. Try the Light profile?").
-- The canvas is saved in the `.blend` with its meshes and parameters. On save, the chosen image of each part and each pasted image are copied to `references/` beside the `.blend`; textures live in `textures/<object>/`. Everything else the engine makes (variations, views, run folders) and the textures of meshes no longer in any scene wait in a temporary folder beside the engine and are deleted after 7 days, when Blender starts. A mesh whose refinement failed or tore falls back on the clean mesh cut to the profile's faces.
+- The canvas is saved in the `.blend` with its meshes and parameters. On save, the chosen image of each part and each pasted image are copied to `references/` beside the `.blend`; textures live in `textures/<object>/`. Everything else the engine makes (variations, views, run folders) and the textures of meshes no longer in any scene wait in a temporary folder beside the engine and are deleted after 7 days, when Blender starts. A mesh whose refinement failed or tore falls back on the clean mesh cut to the refined face count (1M).
 - UI text is English only.
 - Advanced mode (later): same canvas with more options, such as swapping a card's model.
 
