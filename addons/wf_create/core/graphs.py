@@ -9,6 +9,8 @@ from .sides import View, ordered
 CROP_SIZE = 1024
 UPSAMPLE_ABOVE = 512
 LONG_UPSAMPLE_ABOVE = 1024
+# Refined meshes, and the clean mesh kept in their place, stop here: enough detail to paint.
+REFINED_FACE_CAP = 1_000_000
 _RESOLUTIONS = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1536}
 _REMESH = {Profile.LIGHT: 512, Profile.STANDARD: 768, Profile.STRONG: 1024}
 _STRUCTURE_SEED_OFFSET = 14
@@ -72,8 +74,8 @@ class Graph:
     judge_node: str | None = None
     # The 512 mesh as an open surface, saved when refining: Hi3D tears thin parts of a closed one.
     coarse_node: str | None = None
-    # The clean mesh cut to the final faces, kept when refining fails or tears: the clean mesh
-    # itself has millions of faces, too heavy to paint.
+    # The clean mesh cut to the refined face count, kept when refining fails or tears: the clean
+    # mesh itself has millions of faces, too heavy to paint.
     fallback_node: str | None = None
 
 
@@ -130,7 +132,7 @@ def image_to_mesh(request: MeshRequest) -> Graph:
             )
         surface = _surface_mesh(builder, [raw, 0])
         coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
-        simple = decimate_mesh(builder, [clean, 0], request.final_faces)
+        simple = decimate_mesh(builder, [clean, 0], REFINED_FACE_CAP)
         fallback = save_mesh(builder, [simple, 0], request.prefix, "fallback")
         return Graph(
             builder.nodes,
