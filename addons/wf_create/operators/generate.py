@@ -39,6 +39,7 @@ class _Pending:
     node: str
     scene: str
     placement: MeshPlacement
+    run: state.Run[MeshResult]
 
 
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
@@ -71,16 +72,11 @@ TORN_WARNING = "Refining with {} punched holes in this mesh, so it was kept unre
 
 
 def _import_mesh(
-    context: bpy.types.Context,
-    card: bpy.types.Node,
-    scene: bpy.types.Scene,
-    pending: _Pending,
-    result: MeshResult | Exception | None,
+    context: bpy.types.Context, card: bpy.types.Node, scene: bpy.types.Scene, pending: _Pending
 ) -> tuple[bpy.types.Object, str | None]:
+    result = pending.run.result
     if result is None:
         raise RuntimeError("The engine finished without a result.")
-    if isinstance(result, Exception):
-        raise RuntimeError(str(result))
     objects = import_glb(context, result.glb, scene)
     warning, refiner = result.warning, result.refiner
     unrefined = _import_unrefined(context, result.unrefined, scene)
@@ -112,58 +108,28 @@ def _tunnels(objects: list[bpy.types.Object]) -> int:
     return tunnels([obj.data for obj in objects if obj.type == "MESH"])
 
 
-def finish_generations(
-    pendings: list[_Pending], run: state.Run[list[MeshResult | Exception]], finished: JobState
-) -> None:
-    results = run.result or [None] * len(pendings)
-    made = [
-        name
-        for pending, result in zip(pendings, results, strict=True)
-        if (name := _finish_one(pending, result, finished)) is not None
-    ]
-    if made and bpy.ops.ed.undo_push.poll():
-        bpy.ops.ed.undo_push(message=f"Generate {', '.join(made)}")
-
-
-def _finish_one(
-    pending: _Pending, result: MeshResult | Exception | None, finished: JobState
-) -> str | None:
+def finish_generation(pending: _Pending, finished: JobState) -> None:
     context = bpy.context
     card = find_card(context.blend_data, pending.tree, pending.node, WF_CreateNodeMesh)
     # Another file may hold a card with the same names; only the card that started the run counts.
     if card is None or card.run_token != pending.token:
-        return None
+        return
     card.run_token = ""
     if finished.outcome is Outcome.CANCELLED:
-        return None
+        return
     if finished.outcome is not Outcome.DONE:
         card.error = finished.error or "The generation failed without saying why."
-        return None
+        return
     scene = context.blend_data.scenes.get(pending.scene) or context.scene
     try:
-        generated, warning = _import_mesh(context, card, scene, pending, result)
+        generated, warning = _import_mesh(context, card, scene, pending)
     except (RuntimeError, ValueError, OSError) as error:
         card.error = str(error)
-        return None
+        return
     card.last_mesh = generated
     card.error = warning or ""
-    return generated.name
-
-
-def _order(context: bpy.types.Context, card: bpy.types.Node, token: str) -> state.MeshOrder:
-    image = wired_image(card)
-    views, paths = _views(image)
-    request = MeshRequest(
-        remove_background=_removes_background(image, paths[0]),
-        final_faces=card.final_faces,
-        seed=random.randrange(SEED_LIMIT),
-        # The cards of a batch share the run's folder; the engine numbers their files.
-        prefix=state.run_folder(token),
-        profile=Profile(context.window_manager.wf_create.profile),
-        refine=card.refine,
-        views=views,
-    )
-    return state.MeshOrder(request, paths[0], paths[1:])
+    if bpy.ops.ed.undo_push.poll():
+        bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 
 
 class WF_CREATE_OT_generate(bpy.types.Operator):
@@ -174,41 +140,43 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
 
     tree_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     node_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
-    # Play runs every 3D card in one job, one card name per line, so each model loads once.
-    batch: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         return state.session is not None and state.job is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        names = self.batch.splitlines() or [self.node_name]
-        cards = [
-            find_card(context.blend_data, self.tree_name, name, WF_CreateNodeMesh) for name in names
-        ]
-        if any(card is None for card in cards):
+        card = find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodeMesh)
+        if card is None:
             self.report({"ERROR"}, "Pick a 3D card on the Create 3D canvas first.")
             return {"CANCELLED"}
-        token = uuid.uuid4().hex
         try:
-            orders = [_order(context, card, token) for card in cards]
+            image = wired_image(card)
+            views, paths = _views(image)
+            path = paths[0]
             profile = Profile(context.window_manager.wf_create.profile)
-            run, note = state.start_generations(orders, profile, token)
+            token = uuid.uuid4().hex
+            request = MeshRequest(
+                remove_background=_removes_background(image, path),
+                final_faces=card.final_faces,
+                seed=random.randrange(SEED_LIMIT),
+                prefix=state.run_folder(token),
+                profile=profile,
+                refine=card.refine,
+                views=views,
+            )
+            run, note = state.start_generation(request, path, profile, token, paths[1:])
         except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        pendings = []
-        for card, order in zip(cards, orders, strict=True):
-            card.run_token = token
-            card.error = ""
-            placement = _placement(context, card, order.image)
-            pendings.append(
-                _Pending(token, card.id_data.name, card.name, context.scene.name, placement)
-            )
-        mark_stage(cards[0].id_data, Stage.MESH)
-        completion.watch(functools.partial(finish_generations, pendings, run))
+        card.run_token = token
+        mark_stage(card.id_data, Stage.MESH)
+        card.error = ""
+        placement = _placement(context, card, path)
+        pending = _Pending(token, card.id_data.name, card.name, context.scene.name, placement, run)
+        completion.watch(functools.partial(finish_generation, pending))
         if note is not None:
             self.report({"WARNING"}, note)
-        self.report({"INFO"}, f"Generating {len(cards)} 3D model(s)")
+        self.report({"INFO"}, f"Generating a 3D model from {path.name}")
         return {"FINISHED"}

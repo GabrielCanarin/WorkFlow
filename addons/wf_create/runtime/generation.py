@@ -1,6 +1,6 @@
 # Runs the mesh and texture graphs on the engine: upload, queue, follow progress over the WebSocket
 # (or history polling when it drops), honour cancel, and return the saved files. A refined mesh
-# runs two graphs, freeing the engine's memory between them; a batch shapes all its meshes first.
+# runs two graphs, freeing the engine's memory between them.
 import contextlib
 import os
 import time
@@ -49,24 +49,6 @@ class TextureResult:
     maps: dict[MapKind, Path]
 
 
-@dataclass(frozen=True)
-class MeshJob:
-    graph: Graph
-    image: Path
-    views: Sequence[Path] = ()
-    refine_with: Callable[[Refiner], RefineGraph] | None = None
-
-
-@dataclass(frozen=True)
-class _Shaped:
-    result: MeshResult
-    refiner: Refiner
-    outputs: dict
-    uploaded: str
-    # The mesh kept if refining fails or tears.
-    fallback: Path
-
-
 def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only knobs
     client: ComfyClient,
     graph: Graph,
@@ -80,130 +62,56 @@ def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only
     timeout: float = 900.0,
     poll_seconds: float = 1.0,
 ) -> MeshResult:
-    job = MeshJob(graph, image, tuple(views), refine_with)
-    [result] = run_meshes(
-        client, [job], output_root, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
-    )
-    if isinstance(result, Exception):
-        raise result
-    return result
-
-
-def run_meshes(  # noqa: PLR0913 - the plan's interface plus keyword-only knobs
-    client: ComfyClient,
-    jobs: Sequence[MeshJob],
-    output_root: Path,
-    report: Report,
-    cancelled: Cancelled,
-    *,
-    timeout: float = 900.0,
-    poll_seconds: float = 1.0,
-) -> list[MeshResult | Exception]:
-    # Every mesh is shaped before any is refined, and the refines go refiner by refiner, so each
-    # model loads once for the whole batch. A failed mesh does not stop the others.
-    knobs = {"timeout": timeout, "poll_seconds": poll_seconds}
-    refining = [index for index, job in enumerate(jobs) if job.refine_with is not None]
-    share = _FIRST_GRAPH_SHARE if refining else 1.0
-    shaped: list[_Shaped | Exception] = []
-    for index, job in enumerate(jobs):
-        part = _scaled(report, share * index / len(jobs), share * (index + 1) / len(jobs))
-        try:
-            shaped.append(_shape(client, job, output_root, part, cancelled, **knobs))
-        except (GenerationError, EngineError) as error:
-            shaped.append(error)
-    results: list[MeshResult | Exception] = [
-        item if isinstance(item, Exception) else item.result for item in shaped
-    ]
-    order = sorted(
-        (index for index in refining if not isinstance(shaped[index], Exception)),
-        key=lambda index: shaped[index].refiner.value,
-    )
-    for position, index in enumerate(order):
-        start = share + (1.0 - share) * position / len(order)
-        end = share + (1.0 - share) * (position + 1) / len(order)
-        results[index] = _refined(
-            client,
-            jobs[index],
-            shaped[index],
-            output_root,
-            _scaled(report, start, end),
-            cancelled,
-            free=position == 0,
-            **knobs,
-        )
-    return results
-
-
-def _shape(  # noqa: PLR0913 - one job's context plus keyword-only knobs
-    client: ComfyClient,
-    job: MeshJob,
-    output_root: Path,
-    report: Report,
-    cancelled: Cancelled,
-    *,
-    timeout: float,
-    poll_seconds: float,
-) -> _Shaped:
-    graph = job.graph
     # The image is the pose view, which the refiner also reads; views follow it in the loads.
-    images = (job.image, *job.views)
+    images = (image, *views)
     if len(images) != len(graph.loads):
         raise GenerationError(f"The mesh graph takes {len(graph.loads)} images, got {len(images)}.")
+    first_report = report if refine_with is None else _scaled(report, 0.0, _FIRST_GRAPH_SHARE)
     check_cancel(cancelled)
-    report(0.0, "Uploading the image")
+    first_report(0.0, "Uploading the image")
     # Uploads overwrite by name, so views that share a file name get one each.
     names = [
         client.upload_image(path, f"view{index}_{path.name}" if index else None)
         for index, path in enumerate(images)
     ]
+    uploaded = names[0]
     nodes = graph.nodes
     for load, name in zip(graph.loads, names, strict=True):
         nodes = {**nodes, load: {**nodes[load], "inputs": {**nodes[load]["inputs"], "image": name}}}
     outputs = run_graph(
-        client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
+        client,
+        nodes,
+        graph.weights,
+        first_report,
+        cancelled,
+        timeout=timeout,
+        poll_seconds=poll_seconds,
     )
     result = MeshResult(
         glb=output_file(outputs, graph.mesh_node, ("3d", "images"), "mesh", output_root),
         crop=output_file(outputs, graph.crop_node, ("images",), "crop", output_root),
     )
-    refiner = _verdict(outputs, graph.judge_node) if job.refine_with is not None else Refiner.HI3D
+    if refine_with is None:
+        return result
+
+    refiner = _verdict(outputs, graph.judge_node)
     fallback = result.glb
-    if job.refine_with is not None and graph.fallback_node is not None:
+    if graph.fallback_node is not None:
         fallback = output_file(
             outputs, graph.fallback_node, ("3d",), "simplified mesh", output_root
         )
-    return _Shaped(result, refiner, outputs, names[0], fallback)
-
-
-def _refined(  # noqa: PLR0913, PLR0917 - one job's context plus keyword-only knobs
-    client: ComfyClient,
-    job: MeshJob,
-    shaped: _Shaped,
-    output_root: Path,
-    report: Report,
-    cancelled: Cancelled,
-    *,
-    free: bool,
-    timeout: float,
-    poll_seconds: float,
-) -> MeshResult:
-    result, refiner, graph = shaped.result, shaped.refiner, job.graph
-    fallback = shaped.fallback
     try:
         source = result.glb
         if refiner is Refiner.HI3D and graph.coarse_node is not None:
-            source = output_file(
-                shaped.outputs, graph.coarse_node, ("3d",), "raw mesh", output_root
-            )
-        if free:
-            client.free()
+            source = output_file(outputs, graph.coarse_node, ("3d",), "raw mesh", output_root)
+        client.free()
         refined = _refine(
             client,
-            job.refine_with(refiner),
-            shaped.uploaded,
+            refine_with(refiner),
+            uploaded,
             source,
             output_root,
-            report,
+            _scaled(report, _FIRST_GRAPH_SHARE, 1.0),
             cancelled,
             timeout=timeout,
             poll_seconds=poll_seconds,
