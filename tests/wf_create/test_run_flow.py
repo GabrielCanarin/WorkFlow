@@ -19,19 +19,20 @@ class FakeButtons:
 
     def operator(self, idname: str):
         def press(tree_name: str, node_name: str, **values) -> None:
-            card = self.tree.nodes[node_name]
-            card.run_token = f"run{len(self.pressed)}"
+            for name in values.get("batch", node_name).splitlines():
+                self.tree.nodes[name].run_token = f"run{len(self.pressed)}"
             self.pressed.append((idname, node_name, values))
 
         return press
 
     def finish(self, then=None) -> None:
         # The card's follow-up takes the result and clears its token, then the timer moves on.
-        _, node_name, _ = self.pressed[-1]
+        _, node_name, values = self.pressed[-1]
         card = self.tree.nodes[node_name]
         if then is not None:
             then(card)
-        card.run_token = ""
+        for name in values.get("batch", node_name).splitlines():
+            self.tree.nodes[name].run_token = ""
         run_flow.tick()
 
 
@@ -149,8 +150,9 @@ def test_next_step_runs_the_stage_after_the_last_one(canvas):
     assert stage is Stage.MESH
 
 
-def test_next_step_runs_every_card_of_its_stage_and_stops(canvas):
+def test_next_step_runs_every_3d_card_in_one_job_and_stops(canvas):
     tree, image, buttons = canvas
+    first = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
     second = tree.nodes.new("WF_CreateNodeMesh")
     second.location = (0.0, -600.0)
     tree.links.new(image.outputs[0], second.inputs[0])
@@ -158,9 +160,10 @@ def test_next_step_runs_every_card_of_its_stage_and_stops(canvas):
     run_flow.start(tree, [Stage.MESH])
     run_flow.tick()
     buttons.finish()
-    buttons.finish()
 
-    assert [press[0] for press in buttons.pressed] == ["wf_create.generate"] * 2
+    assert buttons.pressed == [
+        ("wf_create.generate", first.name, {"batch": f"{first.name}\n{second.name}"})
+    ]
     assert run_flow.current_plan() is None
     assert last_stage(tree) is Stage.MESH
 
@@ -194,20 +197,47 @@ def test_pause_starts_the_interrupted_card_over_on_play(canvas, monkeypatch):
     assert [press[1] for press in buttons.pressed] == [card.name, card.name]
 
 
-def test_the_header_bar_follows_the_stage_and_its_cards(canvas):
-    tree, image, buttons = canvas
-    second = tree.nodes.new("WF_CreateNodeMesh")
-    second.location = (0.0, -600.0)
-    tree.links.new(image.outputs[0], second.inputs[0])
-    run_flow.start(tree, [Stage.MESH, Stage.TEXTURE])
+def test_the_header_bar_follows_the_stage_and_its_cards(canvas, tmp_path):
+    tree, _, buttons = canvas
+    for row in range(2):
+        part = tree.nodes.new("WF_CreateNodePart")
+        part.location = (0.0, -600.0 * row)
+        set_images(part, [save_image(tmp_path / f"p{row}.png", 8, 8)])
+        views = tree.nodes.new("WF_CreateNodeViews")
+        tree.links.new(part.outputs[0], views.inputs[0])
+        views.location = part.location
+    run_flow.start(tree, [Stage.VIEWS, Stage.MESH])
     run_flow.tick()
 
     first = run_flow.progress()
     buttons.finish()
     after_one = run_flow.progress()
 
-    assert first == (0.0, "3D 1/2")
-    assert after_one == (0.25, "3D 2/2")
+    assert first == (0.0, "Views 1/2")
+    assert after_one == (0.25, "Views 2/2")
+
+
+def test_the_header_bar_shows_every_3d_card_of_a_batch(canvas):
+    tree, image, _ = canvas
+    second = tree.nodes.new("WF_CreateNodeMesh")
+    tree.links.new(image.outputs[0], second.inputs[0])
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+
+    assert run_flow.progress() == (0.0, "3D 1-2/2")
+
+
+def test_play_suggests_every_part_before_drawing_any(canvas, tmp_path):
+    tree, image, _ = canvas
+    take_apart(tree)
+    other = tree.nodes.new("WF_CreateNodeImage")
+    other.image_path = str(save_image(tmp_path / "fox.png", 8, 8))
+    other.location = (image.location.x, image.location.y - 800)
+    take_apart(tree)
+
+    steps = run_flow.stage_steps(tree, Stage.PARTS)
+
+    assert [step.action.name for step in steps] == ["SUGGEST", "SUGGEST", "GENERATE", "GENERATE"]
 
 
 def test_the_header_bar_says_when_the_run_is_paused(canvas):

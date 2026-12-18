@@ -211,11 +211,11 @@ def test_a_cancel_once_the_engine_finished_imports_nothing(
     folder = fake_comfy.output_root / "wf_create" / "run"
     result = MeshResult(folder / "mesh_00001_.glb", folder / "crop_00001_.png")
 
-    def finished_then_cancelled(*arguments: object, **options: object) -> MeshResult:
+    def finished_then_cancelled(*arguments: object, **options: object) -> list[MeshResult]:
         state.job.cancel()
-        return result
+        return [result]
 
-    monkeypatch.setattr(state, "run_mesh", finished_then_cancelled)
+    monkeypatch.setattr(state, "run_meshes", finished_then_cancelled)
     _, mesh = canvas
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
@@ -233,7 +233,8 @@ def test_start_generation_returns_the_note_about_vanished_reused_models(
     monkeypatch.setattr(state.installer, "validate_reused", lambda paths: ["birefnet"])
     request = MeshRequest(True, 30_000, 1, "wf_create/run/", Profile.LIGHT)
 
-    run, note = state.start_generation(request, tmp_path / "shark.png", Profile.LIGHT, "a" * 32)
+    order = state.MeshOrder(request, save_image(tmp_path / "shark.png", 4, 4))
+    run, note = state.start_generations([order], Profile.LIGHT, "a" * 32)
     state.job.join(10)
 
     assert "birefnet" in note
@@ -536,3 +537,29 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert mesh.last_mesh == generated
     assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
+
+
+def test_a_batch_makes_a_mesh_for_every_3d_card_in_one_job(canvas, engine, fake_comfy):
+    serve_result(fake_comfy)
+    image, mesh = canvas
+    other = mesh.id_data.nodes.new("WF_CreateNodeMesh")
+    other.refine = False
+    mesh.id_data.links.new(image.outputs[0], other.inputs[0])
+
+    bpy.ops.wf_create.generate(batch=f"{mesh.name}\n{other.name}")
+    finish_job()
+
+    assert len(fake_comfy.prompts) == 2
+    assert mesh.last_mesh is not None
+    assert other.last_mesh is not None
+    assert mesh.last_mesh != other.last_mesh
+    assert (mesh.run_token, other.run_token) == ("", "")
+
+
+def test_a_batch_with_a_missing_card_starts_nothing(canvas, engine):
+    _, mesh = canvas
+
+    with pytest.raises(RuntimeError, match="3D card"):
+        bpy.ops.wf_create.generate(batch=f"{mesh.name}\nGone")
+
+    assert not state.job_running()

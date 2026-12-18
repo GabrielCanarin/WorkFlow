@@ -11,8 +11,10 @@ from wf_create.runtime.generation import (
     OUT_OF_MEMORY,
     GenerationCancelled,
     GenerationError,
+    MeshJob,
     MeshResult,
     run_mesh,
+    run_meshes,
 )
 
 GRAPH = Graph(
@@ -516,3 +518,77 @@ def test_refined_run_keeps_the_simplified_clean_mesh_when_the_refiner_fails(
 
     assert result.glb == fake_comfy.output_root / "wf_fallback_00001_.glb"
     assert result.refiner is None
+
+
+def test_a_batch_shapes_every_mesh_before_refining_any(fake_comfy, image, refined):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+    jobs = [MeshJob(JUDGED, image, refine_with=lambda refiner: REFINE) for _ in range(2)]
+
+    results = run_meshes(
+        ComfyClient(fake_comfy.port),
+        jobs,
+        fake_comfy.output_root,
+        lambda *_: None,
+        lambda: False,
+        poll_seconds=0.05,
+    )
+
+    kinds = ["refine" if "13" in body["prompt"] else "shape" for body in fake_comfy.prompts]
+    assert kinds == ["shape", "shape", "refine", "refine"]
+    assert len(fake_comfy.frees) == 1
+    assert [result.refiner for result in results] == [Refiner.DIRECT3D, Refiner.DIRECT3D]
+
+
+def test_a_batch_groups_the_refines_by_refiner(fake_comfy, image, refined):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+    verdicts = iter(["HARD", "ORGANIC", "HARD"])
+    shaped: dict[int, str] = {}
+
+    def respond(prompt: dict) -> dict:
+        if "13" not in prompt:
+            shaped.setdefault(len(fake_comfy.prompts), next(verdicts))
+            verdict = shaped[len(fake_comfy.prompts)]
+            return {**refined, "outputs": {**refined["outputs"], "5": {"text": [verdict]}}}
+        return refined
+
+    fake_comfy.respond = respond
+    chosen: list[Refiner] = []
+
+    def refine_with(refiner: Refiner) -> RefineGraph:
+        chosen.append(refiner)
+        return REFINE
+
+    jobs = [MeshJob(JUDGED, image, refine_with=refine_with) for _ in range(3)]
+
+    results = run_meshes(
+        ComfyClient(fake_comfy.port),
+        jobs,
+        fake_comfy.output_root,
+        lambda *_: None,
+        lambda: False,
+        poll_seconds=0.05,
+    )
+
+    assert chosen == [Refiner.DIRECT3D, Refiner.DIRECT3D, Refiner.HI3D]
+    assert [result.refiner for result in results] == [
+        Refiner.DIRECT3D,
+        Refiner.HI3D,
+        Refiner.DIRECT3D,
+    ]
+
+
+def test_a_failed_mesh_in_a_batch_does_not_stop_the_others(fake_comfy, image, finished):
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+    jobs = [MeshJob(GRAPH, image, views=(image,)), MeshJob(GRAPH, image)]
+
+    results = run_meshes(
+        ComfyClient(fake_comfy.port),
+        jobs,
+        fake_comfy.output_root,
+        lambda *_: None,
+        lambda: False,
+        poll_seconds=0.05,
+    )
+
+    assert isinstance(results[0], GenerationError)
+    assert results[1].glb == fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb"
