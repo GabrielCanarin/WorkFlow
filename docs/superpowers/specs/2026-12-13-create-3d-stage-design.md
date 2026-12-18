@@ -105,11 +105,13 @@ One canvas, in the style of a design board: the whole flow as cards linked by wi
 - Each card shows the result thumbnail, the model used, automatic choices with their reason and the estimated time. Clicking a card opens its settings; the top bar stays visible.
 - Dropping an image on the canvas creates an Image card; dropping one on an existing Image card adds an extra view.
 - Variations sit side by side; the chosen one is highlighted, the others are dimmed. Each part becomes its own branch with its own refiner. Duplicating a card creates a branch to compare settings side by side.
-- "Run all" runs the flow; "Redo" on a card runs it and its dependents. Before running, the canvas shows time and disk estimates. A running card shows progress and remaining time; cancel works and Blender stays responsive. A changed card and its dependents are marked out of date.
+- Three buttons centred on the canvas header run the flow, one card at a time, top to bottom. **Play** takes each image apart (a Parts card replaces the untouched 3D and Texture cards; one variation per part; an image with nothing to take apart goes whole into Views), then runs every Views, 3D and Texture card. **Next Step** runs every card of the type after the last type that ran, by Play or by hand (Parts → Views → 3D → Texture, then back to Parts). **Pause** cancels the running card and frees the graphics card; Play or Next Step carries on, starting the interrupted card over. A running card shows progress; cancel works and Blender stays responsive. A changed source marks its views out of date.
+- Generating parts wires each new Part card into its own Views, 3D and Texture cards; Views asks for the back view only.
+- Cards show only errors, warnings and progress: no hints or captions. There is no history; meshes land in the scene and the user deletes what they do not want.
 - First run: shows disk space, downloads engine and models with per-file progress, resumes after a dropped connection, shows the detected GPU and warns on non-NVIDIA cards.
 - Errors appear on the failing card in plain language with an action ("Out of video memory. Try the Light profile?").
-- The canvas is saved in the `.blend` with images, meshes and parameters.
-- UI text is English, with pt-BR through Blender's translation system.
+- The canvas is saved in the `.blend` with its meshes and parameters. On save, the chosen image of each part and each pasted image are copied to `references/` beside the `.blend`; textures live in `textures/<object>/`. Everything else the engine makes (variations, views, run folders) and the textures of meshes no longer in any scene wait in a temporary folder beside the engine and are deleted after 7 days, when Blender starts. A mesh whose refinement failed or tore falls back on the clean mesh cut to the profile's faces.
+- UI text is English only.
 - Advanced mode (later): same canvas with more options, such as swapping a card's model.
 
 ## Architecture
@@ -261,7 +263,7 @@ Each phase ships in its own pull requests and closes only when it meets its done
 | 3 | Texture: a Texture card paints the 3D card's mesh with UltraTex (color, metal, roughness) and baked AO | The car comes out black and the lantern with its brass, as in the tests |
 | 4 | Automatic refinement: judge per part, Hi3D and Direct3D, decimation and memory release | The judge gets hard and organic right on the test set and nothing freezes on 12 GB |
 | 5 | Split and complete: SAM3, Klein 9B + LoRA in Faithful mode, variations and choice, optional Qwen views | Dress, hat, chain and wheel score 8 or more, as in the tests |
-| 6 | Canvas, history and release: canvas with branches, estimates, Run all, Redo per card, history, pt-BR translation | Someone who never used it installs and generates a textured model without help |
+| 6 | Run the canvas: each part wired into its own flow, Play, Next Step and Pause on the header, cards with less text, only what the project needs kept beside the `.blend` | One image becomes textured parts with a single Play, and a pause in the middle carries on cleanly |
 
 ## Risks and open items
 
