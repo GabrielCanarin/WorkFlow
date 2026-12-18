@@ -1,5 +1,5 @@
-# The Image, Parts, Part, 3D and Texture cards. Drawing only reads values; the operators change
-# them.
+# The Image, Parts, Part, Views, 3D and Texture cards. Drawing only reads values; the operators
+# change them.
 import uuid
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from .. import state
 from ..core.part_prompts import Kind, Subject
 from ..core.parts_graph import MAX_VARIATIONS
 from ..core.refine import REFINER_KEY, Refiner
+from ..core.sides import VIEW_ORDER, View
 from ..core.text import wrap_lines
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh, WF_CreateSocketParts
@@ -37,12 +38,17 @@ GENERATE_PARTS_ID = "wf_create.generate_parts"
 CHOOSE_PART_IMAGE_ID = "wf_create.choose_part_image"
 REDO_PART_ID = "wf_create.redo_part"
 OPEN_PART_IMAGE_ID = "wf_create.open_part_image"
+GENERATE_VIEWS_ID = "wf_create.generate_views"
+CLEAR_VIEW_ID = "wf_create.clear_view"
 # Template icons are sized in units of about 20 px: the chosen variation fills the card width and
 # the strip fits four small ones per row.
 _PREVIEW_UNIT = 22.0
 _STRIP_UNIT = 30.0
 _STRIP_SCALE = 3.0
 _STRIP_COLUMNS = 4
+_BLANK_ICON = (
+    bpy.types.UILayout.bl_rna.functions["prop"].parameters["icon"].enum_items["BLANK1"].value
+)
 
 # Thumbnails of the card images, like a keymap list: created in register, freed in unregister.
 _previews: bpy.utils.previews.ImagePreviewCollection | None = None
@@ -73,6 +79,11 @@ def thumbnail(path: str) -> int:
 
 
 def image_source(node: bpy.types.Node) -> Path:
+    if isinstance(node, WF_CreateNodeViews):
+        source = view_source(node)
+        if source is None:
+            raise ValueError("Connect an Image card (or a Part card) to the Views card.")
+        return image_source(source)
     if isinstance(node, WF_CreateNodePart):
         chosen = node.chosen_path()
         if not chosen:
@@ -85,6 +96,9 @@ def image_source(node: bpy.types.Node) -> Path:
 
 def removes_background(node: bpy.types.Node) -> bool:
     # Part images are drawn on white, so their background always has to go.
+    if isinstance(node, WF_CreateNodeViews):
+        source = view_source(node)
+        return True if source is None else removes_background(source)
     return node.remove_background if isinstance(node, WF_CreateNodeImage) else True
 
 
@@ -401,6 +415,139 @@ class WF_CreateNodePart(RunningCard, bpy.types.Node):
             )
 
 
+class WF_CREATE_PG_view(bpy.types.PropertyGroup):
+    side: StringProperty(name="Side", description="The side of the object this view shows")
+    use: BoolProperty(
+        name="Use",
+        description="Generate this view and send it with your image to the 3D card",
+        default=False,
+    )
+    path: StringProperty(name="Image", default="", subtype="FILE_PATH")
+    made_from: StringProperty(
+        name="Made From",
+        description="The side and image this view was drawn from; another one makes it out of date",
+        default="",
+    )
+
+
+class WF_CreateNodeViews(RunningCard, bpy.types.Node):
+    bl_idname = "WF_CreateNodeViews"
+    bl_label = "Views"
+    bl_icon = "CAMERA_DATA"
+    bl_width_default = 340
+    INPUTS = ((WF_CreateSocketImage.bl_idname, "Image"),)
+    OUTPUTS = ((WF_CreateSocketImage.bl_idname, "Views"),)
+
+    reference: EnumProperty(
+        name="Your Image",
+        description="The side of the object your image shows",
+        items=tuple(
+            (view.value, view.label, f"Your image shows the object's {view.label.lower()}")
+            for view in VIEW_ORDER
+        ),
+        default=View.FRONT.value,
+    )
+    views: CollectionProperty(type=WF_CREATE_PG_view)
+
+    def init(self, context: bpy.types.Context) -> None:
+        self.add_sockets()
+        for view in VIEW_ORDER:
+            item = self.views.add()
+            item.side = view.value
+            # The back is the side the AI draws most reliably (real PC tests).
+            item.use = view is View.BACK
+
+    def copy(self, node: bpy.types.Node) -> None:
+        self.run_token = ""
+
+    def slot(self, view: View) -> bpy.types.PropertyGroup:
+        return next(item for item in self.views if item.side == view.value)
+
+    def wanted(self) -> list[View]:
+        reference = View(self.reference)
+        return [view for view in VIEW_ORDER if view is not reference and self.slot(view).use]
+
+    def stamp(self) -> str:
+        # A view is drawn from one side of one image; the 3D card skips it once either changes.
+        return f"{self.reference}|{_source_path(view_source(self))}"
+
+    def ready_views(self) -> list[tuple[View, str]]:
+        # The ticked, up to date views that have an image, besides the user's image.
+        stamp = self.stamp()
+        slots = ((view, self.slot(view)) for view in self.wanted())
+        return [(view, slot.path) for view, slot in slots if slot.path and slot.made_from == stamp]
+
+    def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        names = {"tree_name": self.id_data.name, "node_name": self.name}
+        source = view_source(self)
+        if source is None:
+            layout.label(text="Connect an Image card", icon="INFO")
+        layout.label(text="Your image shows the:")
+        layout.row().prop(self, "reference", expand=True)
+        grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+        scale = self.width / (_STRIP_UNIT * 2)
+        for index, view in enumerate(VIEW_ORDER):
+            self._draw_view(grid.box(), index, view, source, scale, names)
+        count = len(self.wanted())
+        blocked = "Connect an Image card." if source is None else None
+        if blocked is None and not count:
+            blocked = "Tick at least one view to generate."
+        text = f"Generate {count} View{'s' if count != 1 else ''}" if count else "Generate Views"
+        self.draw_run(layout, GENERATE_VIEWS_ID, blocked, text)
+
+    def _draw_view(  # noqa: PLR0913, PLR0917 - one cell of the grid and what it shows
+        self,
+        layout: bpy.types.UILayout,
+        index: int,
+        view: View,
+        source: bpy.types.Node | None,
+        scale: float,
+        names: dict[str, str],
+    ) -> None:
+        # Every cell has a header, a picture area and a button row, so the four line up.
+        if view.value == self.reference:
+            layout.label(text=f"{view.label} (your image)", icon="IMAGE_DATA")
+            _picture(layout, _source_path(source), scale)
+            layout.label(text="")
+            return
+        item = self.slot(view)
+        old = item.path and item.made_from != self.stamp()
+        layout.prop(item, "use", text=f"{view.label} (out of date)" if old else view.label)
+        picture = layout.column(align=True)
+        picture.active = item.use
+        _picture(picture, item.path, scale)
+        actions = layout.row(align=True)
+        redo = actions.row(align=True)
+        redo.enabled = source is not None and not state.job_running()
+        if not item.path:
+            _indexed(redo, GENERATE_VIEWS_ID, "Generate", "PLAY", index, **names)
+            return
+        _indexed(redo, GENERATE_VIEWS_ID, "Redo", "FILE_REFRESH", index, **names)
+        _indexed(actions, CLEAR_VIEW_ID, "", "X", index, **names)
+
+
+def _picture(layout: bpy.types.UILayout, path: str, scale: float) -> None:
+    # An empty square of the same size stands in until the view is drawn.
+    if path and thumbnail(path):
+        _image(layout, path, scale)
+    else:
+        layout.template_icon(icon_value=_BLANK_ICON, scale=scale)
+
+
+def _source_path(source: bpy.types.Node | None) -> str:
+    if source is None:
+        return ""
+    try:
+        return str(image_source(source))
+    except ValueError:
+        return ""
+
+
+def view_source(card: WF_CreateNodeViews) -> bpy.types.Node | None:
+    # The Image or Part card that holds the user's image.
+    return upstream(card, WF_CreateNodeImage) or upstream(card, WF_CreateNodePart)
+
+
 def _message(layout: bpy.types.UILayout, text: str, icon: str, width: float) -> None:
     column = layout.column(align=True)
     for index, line in enumerate(wrap_lines(text, width)):
@@ -469,6 +616,10 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         self.add_sockets()
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        views = upstream(self, WF_CreateNodeViews)
+        ready = len(views.ready_views()) if views is not None else 0
+        if ready:
+            layout.label(text=f"From your image and {ready} more view(s)", icon="CAMERA_DATA")
         layout.prop(self, "refine")
         if not self.refine:
             layout.prop(self, "final_faces")
@@ -540,8 +691,12 @@ def upstream[N: bpy.types.Node](card: bpy.types.Node, kind: type[N]) -> N | None
 
 
 def upstream_image(card: bpy.types.Node) -> bpy.types.Node | None:
-    # The Image or Part card wired into this card's first input.
-    return upstream(card, WF_CreateNodeImage) or upstream(card, WF_CreateNodePart)
+    # The Image, Part or Views card wired into this card's first input.
+    return (
+        upstream(card, WF_CreateNodeImage)
+        or upstream(card, WF_CreateNodePart)
+        or upstream(card, WF_CreateNodeViews)
+    )
 
 
 def wired_image(card: bpy.types.Node) -> bpy.types.Node:
@@ -605,14 +760,22 @@ def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) ->
 
 
 # The cards the user adds by hand; Part cards only come from the Parts card.
-ADDABLE_CARDS = (WF_CreateNodeImage, WF_CreateNodeParts, WF_CreateNodeMesh, WF_CreateNodeTexture)
+ADDABLE_CARDS = (
+    WF_CreateNodeImage,
+    WF_CreateNodeParts,
+    WF_CreateNodeViews,
+    WF_CreateNodeMesh,
+    WF_CreateNodeTexture,
+)
 
 classes = (
     WF_CREATE_PG_part,
     WF_CREATE_PG_part_image,
+    WF_CREATE_PG_view,
     WF_CreateNodeImage,
     WF_CreateNodeParts,
     WF_CreateNodePart,
+    WF_CreateNodeViews,
     WF_CreateNodeMesh,
     WF_CreateNodeTexture,
 )

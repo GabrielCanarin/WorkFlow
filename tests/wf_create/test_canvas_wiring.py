@@ -45,8 +45,8 @@ def add_wired(tree: bpy.types.NodeTree, node: bpy.types.Node, from_output: bool,
 @pytest.mark.parametrize(
     ("kind", "from_output", "expected"),
     [
-        (IMAGE, True, ["Parts", "3D"]),
-        (IMAGE, False, ["Image"]),
+        (IMAGE, True, ["Parts", "Views", "3D"]),
+        (IMAGE, False, ["Image", "Views"]),
         (MESH, True, ["Texture"]),
         (MESH, False, ["3D"]),
         (PARTS, True, []),

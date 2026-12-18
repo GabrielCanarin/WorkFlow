@@ -27,16 +27,16 @@ class ComfyClient:
         self.port = port
         self._timeout = timeout
 
-    def upload_image(self, path: Path) -> str:
-        return self._upload(path, UPLOAD_SUBFOLDER)
+    def upload_image(self, path: Path, name: str | None = None) -> str:
+        return self._upload(path, UPLOAD_SUBFOLDER, name or path.name)
 
     def upload_model(self, path: Path) -> str:
-        return self._upload(path, MODEL_SUBFOLDER)
+        return self._upload(path, MODEL_SUBFOLDER, path.name)
 
-    def _upload(self, path: Path, subfolder: str) -> str:
+    def _upload(self, path: Path, subfolder: str, name: str) -> str:
         boundary = uuid.uuid4().hex
         fields = {"subfolder": subfolder, "overwrite": "true"}
-        head, tail = _multipart_frame(boundary, fields, path.name)
+        head, tail = _multipart_frame(boundary, fields, name)
         content_type = f"multipart/form-data; boundary={boundary}"
         # The file is streamed between the form parts, never held whole in memory.
         with path.open("rb") as file:
