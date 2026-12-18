@@ -6,7 +6,7 @@ from wf_create import state
 from wf_create.canvas.tree import ensure_canvas, last_stage, mark_stage
 from wf_create.core.flow import Stage
 from wf_create.operators import run_flow
-from wf_create.services.part_cards import set_images
+from wf_create.services.part_cards import set_images, take_apart
 
 pytestmark = pytest.mark.blender
 
@@ -56,7 +56,7 @@ def kinds(tree: bpy.types.NodeTree) -> list[str]:
 def test_play_replaces_the_untouched_3d_and_texture_cards_with_a_parts_card(canvas):
     tree, image, _ = canvas
 
-    run_flow.take_apart(tree)
+    take_apart(tree)
 
     assert kinds(tree) == ["WF_CreateNodeImage", "WF_CreateNodeParts"]
     parts = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeParts")
@@ -68,7 +68,7 @@ def test_play_keeps_a_3d_card_that_already_made_a_mesh(canvas):
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
     mesh_card.last_mesh = bpy.data.objects.new("Made", bpy.data.meshes.new("Made"))
 
-    run_flow.take_apart(tree)
+    take_apart(tree)
 
     assert "WF_CreateNodeMesh" in kinds(tree)
     assert "WF_CreateNodeParts" in kinds(tree)
@@ -76,10 +76,10 @@ def test_play_keeps_a_3d_card_that_already_made_a_mesh(canvas):
 
 def test_play_leaves_an_image_that_already_feeds_a_parts_card(canvas):
     tree, _, _ = canvas
-    run_flow.take_apart(tree)
+    take_apart(tree)
     before = kinds(tree)
 
-    run_flow.take_apart(tree)
+    take_apart(tree)
 
     assert kinds(tree) == before
 
@@ -101,7 +101,7 @@ def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canva
     tree, _, buttons = canvas
 
     run_flow.start(tree, list(Stage), variations=1)
-    run_flow.take_apart(tree)
+    take_apart(tree)
     run_flow.tick()
     assert [press[0] for press in buttons.pressed] == ["wf_create.suggest_parts"]
 
@@ -126,7 +126,7 @@ def test_a_picture_with_nothing_to_take_apart_goes_whole_into_views_3d_and_textu
     tree, image, buttons = canvas
 
     run_flow.start(tree, list(Stage), variations=1)
-    run_flow.take_apart(tree)
+    take_apart(tree)
     run_flow.tick()
     buttons.finish()
 

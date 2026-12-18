@@ -14,7 +14,6 @@ from ..canvas.cards import (
     GENERATE_VIEWS_ID,
     SUGGEST_PARTS_ID,
     TREE_ID,
-    WF_CreateNodeImage,
     WF_CreateNodeMesh,
     WF_CreateNodeParts,
     WF_CreateNodeTexture,
@@ -22,13 +21,12 @@ from ..canvas.cards import (
     card_mesh,
     image_source,
     texture_blocked,
-    upstream,
     view_source,
     wired_image,
 )
 from ..canvas.tree import find_canvas, last_stage, mark_stage
 from ..core.flow import STAGES, Stage, stages_after
-from ..services.part_cards import add_flow
+from ..services.part_cards import keep_whole, take_apart
 
 PLAY_ID = "wf_create.play"
 NEXT_STEP_ID = "wf_create.next_step"
@@ -40,7 +38,6 @@ _STAGE_CARDS = {
     Stage.MESH: WF_CreateNodeMesh,
     Stage.TEXTURE: WF_CreateNodeTexture,
 }
-_PARTS_GAP = 60.0
 
 
 class Action(Enum):
@@ -110,43 +107,6 @@ def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:
             steps.append(_Step(card.name, Action.SUGGEST))
         steps.append(_Step(card.name))
     return steps
-
-
-def take_apart(tree: bpy.types.NodeTree) -> None:
-    # Play starts from an image: each Image card without a Parts card gets one, in place of the
-    # 3D and Texture cards a new canvas starts with, as long as they have made nothing yet.
-    images = [node for node in tree.nodes if isinstance(node, WF_CreateNodeImage)]
-    for image in images:
-        if not image.image_path or _flows_into(image, WF_CreateNodeParts):
-            continue
-        flow = _untouched_flow(image)
-        if flow:
-            location = tuple(flow[0].location)
-        else:
-            location = (image.location.x + image.width + _PARTS_GAP, image.location.y)
-        for card in flow:
-            tree.nodes.remove(card)
-        parts = tree.nodes.new(WF_CreateNodeParts.bl_idname)
-        parts.location = location
-        tree.links.new(image.outputs[0], parts.inputs[0])
-
-
-def _flows_into(card: bpy.types.Node, kind: type) -> bool:
-    return any(isinstance(link.to_node, kind) for link in card.outputs[0].links)
-
-
-def _untouched_flow(image: bpy.types.Node) -> list[bpy.types.Node]:
-    # The image's 3D card with nothing made yet and its Texture card, when they are all it feeds.
-    links = image.outputs[0].links
-    if len(links) != 1 or not isinstance(links[0].to_node, WF_CreateNodeMesh):
-        return []
-    mesh = links[0].to_node
-    if mesh.last_mesh is not None:
-        return []
-    after = [link.to_node for link in mesh.outputs[0].links]
-    if not all(isinstance(card, WF_CreateNodeTexture) for card in after):
-        return []
-    return [mesh, *after]
 
 
 def start(tree: bpy.types.NodeTree, stages: list[Stage], variations: int = 0) -> None:
@@ -240,15 +200,13 @@ def _after(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> None:
         return
     if card.chosen_rows():
         return
-    # Nothing to take apart: the image goes whole into Views, 3D and Texture.
-    image = upstream(card, WF_CreateNodeImage)
     plan.steps = [other for other in plan.steps if other.node != card.name]
-    tree.nodes.remove(card)
-    if image is not None and not image.outputs[0].links:
-        add_flow(tree, image)
+    keep_whole(tree, card)
 
 
 def _launch(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> bool:
+    # Pressing the card's own button keeps one path for each card: its checks, its job and the
+    # follow-up that takes the result, whether the user or Play starts it.
     card = tree.nodes.get(step.node)
     if card is None:
         return False
