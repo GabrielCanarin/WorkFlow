@@ -34,22 +34,6 @@ class GenerationCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
 
 
 @dataclass(frozen=True)
-class MeshResult:
-    glb: Path
-    crop: Path
-    refiner: Refiner | None = None
-    warning: str | None = None
-    # The mesh before refining, kept to fall back on if the refiner tore it.
-    unrefined: Path | None = None
-
-
-@dataclass(frozen=True)
-class TextureResult:
-    glb: Path | None
-    maps: dict[MapKind, Path]
-
-
-@dataclass(frozen=True)
 class Shaped:
     # A mesh shaped for refining, kept on its card so a pause between the two loses neither.
     glb: Path
@@ -59,6 +43,24 @@ class Shaped:
     source: Path | None
     # The simplified clean mesh, kept if refining fails or tears.
     fallback: Path
+
+
+@dataclass(frozen=True)
+class MeshResult:
+    glb: Path
+    crop: Path
+    refiner: Refiner | None = None
+    warning: str | None = None
+    # The mesh before refining, kept to fall back on if the refiner tore it.
+    unrefined: Path | None = None
+    # What the refiner started from, so a torn refine can be tried again more gently.
+    shaped: Shaped | None = None
+
+
+@dataclass(frozen=True)
+class TextureResult:
+    glb: Path | None
+    maps: dict[MapKind, Path]
 
 
 def run_mesh(  # noqa: PLR0913, PLR0917 - the plan's interface plus keyword-only knobs
@@ -231,7 +233,9 @@ def _refined(  # noqa: PLR0913, PLR0917 - one refine's context plus keyword-only
         return replace(
             kept, warning=f"Refining with {label} failed, kept the unrefined mesh: {error}"
         )
-    return replace(kept, glb=refined, refiner=shaped.refiner, unrefined=shaped.fallback)
+    return replace(
+        kept, glb=refined, refiner=shaped.refiner, unrefined=shaped.fallback, shaped=shaped
+    )
 
 
 def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keyword-only knobs
