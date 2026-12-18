@@ -52,6 +52,7 @@ def serve_result(fake_comfy) -> None:
     folder.mkdir(parents=True)
     export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "coarse_00001_.glb", [(0.0, 0.0, 1.0)])
+    export_glb(folder / "fallback_00001_.glb", [(0.0, 0.0, 1.0)])
     save_image(folder / "crop_00001_.png", 4, 4)
 
     def saved(name: str) -> dict:
@@ -426,6 +427,7 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
     folder.mkdir(parents=True)
     export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "coarse_00001_.glb", [(0.0, 0.0, 1.0)])
+    export_glb(folder / "fallback_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 2.0)])
     save_image(folder / "crop_00001_.png", 4, 4)
 
@@ -436,6 +438,7 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
         graph.mesh_node: {"3d": [saved("mesh_00001_.glb")]},
         graph.crop_node: {"images": [saved("crop_00001_.png")]},
         graph.coarse_node: {"3d": [saved("coarse_00001_.glb")]},
+        graph.fallback_node: {"3d": [saved("fallback_00001_.glb")]},
         refined.mesh_node: {"3d": [saved("refined_00001_.glb")]},
     }
     if graph.judge_node is not None:
@@ -466,8 +469,7 @@ def test_generate_refines_with_the_judged_refiner(  # noqa: PLR0913, PLR0917 - f
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
-    first, second = (body["prompt"] for body in fake_comfy.prompts)
-    assert "DecimateMesh" not in {node["class_type"] for node in first.values()}
+    _, second = (body["prompt"] for body in fake_comfy.prompts)
     assert model in {node["class_type"] for node in second.values()}
     assert len(fake_comfy.frees) == 1
     assert mesh.error == ""

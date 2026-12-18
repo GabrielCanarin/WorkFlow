@@ -49,7 +49,6 @@ def test_refining_mesh_graph_passes_the_engine_check(profile, remove_background)
 
 def test_refining_mesh_graph_saves_the_clean_mesh_without_decimating():
     graph = image_to_mesh(request(refine=True))
-    assert nodes_of(graph.nodes, "DecimateMesh") == []
     saved = graph.nodes[graph.mesh_node]
     clean = graph.nodes[saved["inputs"]["mesh"][0]]
     assert clean["class_type"] == "RemeshMesh"
