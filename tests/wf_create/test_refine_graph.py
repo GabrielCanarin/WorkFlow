@@ -6,7 +6,6 @@ from wf_create.core.profiles import Profile
 from wf_create.core.refine import (
     REFINED_FACE_CAP,
     Refiner,
-    lighter_profile,
     parse_verdict,
     refine_graph,
 )
@@ -193,16 +192,3 @@ def test_refine_graph_names_subfolder_models_with_the_engine_separator():
         "hi3d/transformer_512/model.safetensors",
         "hi3d/transformer_1024/model.safetensors",
     ]
-
-
-@pytest.mark.parametrize(
-    ("profile", "refiner", "lighter"),
-    [
-        (Profile.STANDARD, Refiner.HI3D, Profile.LIGHT),
-        (Profile.STRONG, Refiner.HI3D, Profile.LIGHT),
-        (Profile.LIGHT, Refiner.HI3D, None),
-        (Profile.STANDARD, Refiner.DIRECT3D, None),
-    ],
-)
-def test_only_a_two_pass_hi3d_refine_has_a_lighter_retry(profile, refiner, lighter):
-    assert lighter_profile(profile, refiner) is lighter
