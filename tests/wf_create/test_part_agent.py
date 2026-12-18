@@ -259,12 +259,12 @@ def test_an_item_and_the_head_are_drawn_from_close_ups_of_where_they_are():
     assert regions["Make"] is None
 
 
-def test_the_body_takes_off_listed_wings_that_count_as_anatomy():
+def test_the_body_takes_off_every_listed_item_even_wings_that_count_as_anatomy():
     tools = FakeTools()
 
-    draw(tools, ["Body"], known=["Body", "Wings", "Hair"])
+    draw(tools, ["Body"], known=["Body", "Wings", "Mask", "Hair"])
 
-    assert "accessories (wings)" in prompts(tools)[0]
+    assert "accessories (wings, mask)" in prompts(tools)[0]
     assert any(
         "Is there a wings" in q.text or "Is there wings" in q.text
         for a in tools.asks
