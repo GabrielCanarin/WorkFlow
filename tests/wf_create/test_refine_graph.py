@@ -119,7 +119,7 @@ def test_refine_graph_leaves_the_image_and_mesh_names_to_the_upload():
     ("profile", "resolution", "transformers", "dtype"),
     [
         (Profile.LIGHT, "512", 1, "default"),
-        (Profile.STANDARD, "512", 1, "default"),
+        (Profile.STANDARD, "1024", 2, "fp8_e4m3fn"),
         (Profile.STRONG, "1024", 2, "fp8_e4m3fn"),
     ],
 )
@@ -154,6 +154,7 @@ def test_refined_mesh_is_closed_as_a_solid_then_decimated_to_the_cap(refiner):
     assert close["mesh"] == [refined, 0]
     assert close["sign_mode"] == "solid"
     assert close["band"] == 1.0
+    assert close["smooth_iters"] == 2
     decimate = only(graph.nodes, "DecimateMesh")["inputs"]
     assert decimate["mesh"] == [node_id(graph.nodes, "RemeshMesh"), 0]
     assert decimate["target_face_count"] == REFINED_FACE_CAP
@@ -165,8 +166,8 @@ def test_refined_mesh_is_closed_as_a_solid_then_decimated_to_the_cap(refiner):
     ("profile", "refiner", "resolution"),
     [
         (Profile.LIGHT, Refiner.HI3D, 512),
-        (Profile.STANDARD, Refiner.HI3D, 512),
-        (Profile.STRONG, Refiner.HI3D, 768),
+        (Profile.STANDARD, Refiner.HI3D, 1024),
+        (Profile.STRONG, Refiner.HI3D, 1024),
         (Profile.LIGHT, Refiner.DIRECT3D, 512),
         (Profile.STANDARD, Refiner.DIRECT3D, 768),
         (Profile.STRONG, Refiner.DIRECT3D, 1024),

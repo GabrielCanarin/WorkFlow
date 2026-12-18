@@ -29,8 +29,7 @@ _HI3D_AXES = "Y-up (glTF, Trellis2, Pixal3D, Load 3D)"
 _DIRECT3D_MODEL = "direct3d_v3_1.1_{}_int8_convrot.safetensors"
 # Both refiners leave small holes in thin parts; closing the result as a solid, as AZE did,
 # brings a refined dress near its unrefined tunnel count in about 2 s (real PC tests).
-# Hi3D's own grid sets the closing grid, as in AZE; Direct3D follows the profile like the base mesh.
-_HI3D_CLOSING = {512: 512, 1024: 768}
+# Hi3D's own grid sets the closing grid; Direct3D follows the profile like the base mesh.
 
 
 class Refiner(StrEnum):
@@ -89,9 +88,11 @@ def _hi3d(  # noqa: PLR0913, PLR0917 - the refiner's inputs plus the engine's se
     request: MeshRequest,
     separator: str,
 ) -> tuple[Link, int]:
-    strong = request.profile is Profile.STRONG
-    grid = 1024 if strong else 512
-    dtype = "fp8_e4m3fn" if strong else "default"
+    # Hi3D at 1024 runs its 512 pass and then a 1024 one: about 2 minutes more than 512 alone,
+    # for a dress whose lacing, seams and hems the 512 pass blurred (real PC tests).
+    two_passes = request.profile is not Profile.LIGHT
+    grid = 1024 if two_passes else 512
+    dtype = "fp8_e4m3fn" if two_passes else "default"
     dino = _vision(builder, separator.join(("dinov2-large", "model.safetensors")))
     clip = _vision(builder, separator.join(("clip-vit-large-patch14", "model.safetensors")))
     vae = builder.add(
@@ -118,10 +119,10 @@ def _hi3d(  # noqa: PLR0913, PLR0917 - the refiner's inputs plus the engine's se
         "remove_debris": 0.005,
         "scheduler": "heun",
     }
-    if strong:
+    if two_passes:
         inputs["transformer_1024"] = [_hi3d_transformer(builder, 1024, dtype, separator), 0]
-    refined = builder.add("Hi3DRefineMesh", inputs, 40 if strong else 20, "Refining the detail")
-    return [refined, 0], _HI3D_CLOSING[grid]
+    refined = builder.add("Hi3DRefineMesh", inputs, 40 if two_passes else 20, "Refining the detail")
+    return [refined, 0], grid
 
 
 def _vision(builder: GraphBuilder, name: str) -> str:
