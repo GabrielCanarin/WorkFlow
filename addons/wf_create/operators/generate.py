@@ -18,7 +18,8 @@ from ..canvas.cards import (
     removes_background,
     wired_image,
 )
-from ..canvas.tree import find_card
+from ..canvas.tree import find_card, mark_stage
+from ..core.flow import Stage
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
 from ..core.refine import REFINER_KEY, tore
@@ -170,6 +171,7 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             return {"CANCELLED"}
 
         card.run_token = token
+        mark_stage(card.id_data, Stage.MESH)
         card.error = ""
         placement = _placement(context, card, path)
         pending = _Pending(token, card.id_data.name, card.name, context.scene.name, placement, run)
