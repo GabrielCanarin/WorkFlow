@@ -148,6 +148,16 @@ def test_views_made_for_another_side_or_image_are_out_of_date(canvas, engine, fa
     assert after_swap == []
 
 
+def test_a_view_whose_file_was_deleted_is_not_sent(canvas, tmp_path):
+    _, views, _ = canvas
+    back = save_image(tmp_path / "back.png", 4, 4)
+    views.slot(View.BACK).path = str(back)
+    views.slot(View.BACK).made_from = views.stamp()
+    back.unlink()
+
+    assert views.ready_views() == []
+
+
 def test_clear_view_drops_the_image_but_keeps_the_file(canvas, tmp_path):
     _, views, _ = canvas
     back = save_image(tmp_path / "back.png", 4, 4)
