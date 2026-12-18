@@ -121,7 +121,7 @@ def frame_graph(prefix: str) -> ImageGraph:
     builder = GraphBuilder()
     image = builder.add("LoadImage", {"image": ""})
     remover = background_remover(builder)
-    framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _SUBJECT_PAD)
+    framed = cut_out(builder, [image, 0], remover, PART_SIZE, _SUBJECT_PAD)
     save = builder.add(
         "SaveImage", {"images": [framed, 0], "filename_prefix": f"{prefix}source"}, 1, "Framing"
     )
@@ -232,7 +232,7 @@ def ask_graph(asks: Sequence[tuple[Sequence[Question], bool]]) -> AskGraph:
         images.append(image)
         picture = [image, 0]
         if framed and remover is not None:
-            picture = [_cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
+            picture = [cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
         pair = None
         if reference is not None and any(question.paired for question in questions):
             pair = [_side_by_side(builder, [reference, 0], picture), 0]
@@ -266,7 +266,7 @@ def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
     for count, prefix in jobs:
         for _ in range(count):
             image = builder.add("LoadImage", {"image": ""})
-            framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
+            framed = cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
             loads.append((image,))
             saves.append(
                 builder.add(
@@ -276,7 +276,7 @@ def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
     return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
 
 
-def _cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:
+def cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:
     mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": image})
     return builder.add(
         "ImageCropToMask",
