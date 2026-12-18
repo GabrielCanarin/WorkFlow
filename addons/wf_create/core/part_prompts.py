@@ -383,7 +383,7 @@ FACE_QUESTION = (
     "it?" + YES_NO
 )
 COVERED_QUESTION = (
-    "Is there a hat, helmet, hood, armor, collar or clothing in this picture?" + YES_NO
+    "Is there a mask, hat, helmet, hood, armor, collar or clothing in this picture?" + YES_NO
 )
 DRESSED_QUESTION = (
     "Is this body wearing any clothes, armor, shoes, socks, hat, helmet or jewelry?" + YES_NO
@@ -408,7 +408,10 @@ def fix_sentence(problem: str, part: str) -> str:
         COLOR_PROBLEM: f" The {part} keeps exactly the same colors as in image 1.",
         MISSING_PROBLEM: f" Draw the whole {part}, complete, with no piece missing or cut off.",
         DRESSED_PROBLEM: " Nothing may be worn: no clothes, armor, shoes, socks or jewelry.",
-        COVERED_PROBLEM: " Nothing may cover the head or neck: no hat, helmet, hood or collar.",
+        COVERED_PROBLEM: (
+            " Nothing may cover the face, head or neck: no mask, hat, helmet, hood, collar or "
+            "clothes; the bare face shows."
+        ),
     }.get(problem, "")
 
 

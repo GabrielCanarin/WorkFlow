@@ -58,9 +58,10 @@ from ..core.zoom import Region, close_up
 ROUNDS = 3
 MAX_ERASED = 10
 _BOX_TOKENS = 40
-# Room around a part in its close-up; the head's takes in the neck and shoulders the editor cuts.
+# Room around a part in its close-up. The head's stays tight: with the shoulders in it, a masked
+# boy's head came back with a suit (real PC test).
 _ITEM_MARGIN = 1.6
-_HEAD_MARGIN = 2.2
+_HEAD_MARGIN = 1.4
 _ASKED_ITEMS = 8
 # The judge's close-ups: a 3 x 3 grid of overlapping squares over the framed drawing.
 _TILE = 400
