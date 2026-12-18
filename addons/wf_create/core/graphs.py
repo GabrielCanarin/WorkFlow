@@ -130,8 +130,10 @@ def image_to_mesh(request: MeshRequest) -> Graph:
                 2,
                 "Building the mesh",
             )
-        surface = _surface_mesh(builder, [raw, 0])
-        coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
+        # Hi3D refines the raw 512 mesh, as its own example workflow does. Rebuilt as a surface,
+        # Hi3D at 1024 shredded a sitting dog; closed as a solid, it tore a dress's thin skirt
+        # (real PC tests, three seeds each).
+        coarse_glb = save_mesh(builder, [raw, 0], request.prefix, "coarse")
         simple = decimate_mesh(builder, [clean, 0], REFINED_FACE_CAP)
         fallback = save_mesh(builder, [simple, 0], request.prefix, "fallback")
         return Graph(
@@ -239,30 +241,6 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
             "precluster_max_verts": 20_000_000,
         },
         6,
-        "Cleaning the mesh",
-    )
-
-
-def _surface_mesh(builder: GraphBuilder, mesh: Link) -> str:
-    # Hi3D's input: the raw mesh rebuilt as an open surface. Raw, Hi3D drew flat plates in a
-    # skirt's slit; closed as a solid, it tore the thin cloth (real PC tests).
-    return builder.add(
-        "RemeshMesh",
-        {
-            "mesh": mesh,
-            "resolution": UPSAMPLE_ABOVE,
-            "sign_mode": "udf",
-            "sign_mode.qef": False,
-            "sign_mode.drop_inverted_components": False,
-            "sign_mode.drop_enclosed_components": False,
-            "band": 1.0,
-            "project_back": 0.0,
-            "fix_poles": False,
-            "smooth_iters": _SMOOTHING,
-            "drop_small_components": 0.01,
-            "precluster_max_verts": 20_000_000,
-        },
-        3,
         "Cleaning the mesh",
     )
 
