@@ -272,6 +272,14 @@ def test_the_body_takes_off_listed_wings_that_count_as_anatomy():
     )
 
 
+def test_wings_are_never_drawn_as_worn_even_when_the_model_says_so():
+    tools = FakeTools([("worn on the body", "YES")])
+
+    draw(tools, ["Wings"])
+
+    assert "dark inside lining" not in prompts(tools)[0]
+
+
 def test_an_item_drawn_alone_is_kept_as_drawn():
     tools = FakeTools()
 

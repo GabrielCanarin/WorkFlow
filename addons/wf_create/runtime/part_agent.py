@@ -167,7 +167,10 @@ def plan_item(
         candidates = [
             item for item, answer in zip(candidates, answers, strict=True) if not yes(answer)
         ]
-    wearable = subject.kind is not Kind.OBJECT and yes(worn)
+    # Wings and tails are grown, whatever the vision model says: drawn as worn, an angel's white
+    # wings came back dark from the "dark inside lining" sentence (real PC test).
+    grown = part.lower().split()[-1] in ANATOMY
+    wearable = subject.kind is not Kind.OBJECT and yes(worn) and not grown
     return Plan(tuple(candidates), wearable, close_up(box, PART_SIZE, _ITEM_MARGIN))
 
 
