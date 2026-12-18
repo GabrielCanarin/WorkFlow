@@ -12,6 +12,7 @@ from wf_create.canvas.cards import image_source, part_blocked, removes_backgroun
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.part_prompts import Kind, Subject
 from wf_create.core.parts_graph import MAX_VARIATIONS, suggest_graph
+from wf_create.core.sides import View
 from wf_create.operators import edit_parts
 from wf_create.operators.suggest_parts import fill_rows
 
@@ -120,6 +121,51 @@ def test_generate_parts_creates_one_wired_part_card_per_ticked_row(canvas, engin
     assert cards[0].location.y - cards[1].location.y < 700
     assert parts.items[1].card == ""
     assert parts.run_token == ""
+
+
+def flow_after(card: bpy.types.Node) -> list[str]:
+    # The card types wired one after another from this card's output.
+    chain = []
+    while card.outputs and card.outputs[0].links:
+        card = card.outputs[0].links[0].to_node
+        chain.append(card.bl_idname)
+    return chain
+
+
+def test_generate_parts_wires_each_new_part_into_views_3d_and_texture(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    for name in ("hat", "boots"):
+        parts.add_part(name)
+    serve_parts(fake_comfy, [1, 1])
+
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+
+    for card in part_cards(tree):
+        assert flow_after(card) == [
+            "WF_CreateNodeViews",
+            "WF_CreateNodeMesh",
+            "WF_CreateNodeTexture",
+        ]
+        views = card.outputs[0].links[0].to_node
+        assert views.location.y == pytest.approx(card.location.y)
+        assert views.location.x > card.location.x
+        assert views.wanted() == [View.BACK]
+
+
+def test_generating_a_part_again_keeps_its_flow(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    parts.add_part("hat")
+    serve_parts(fake_comfy, [1], "first")
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+    count = len(tree.nodes)
+    serve_parts(fake_comfy, [1], "second")
+
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+
+    assert len(tree.nodes) == count
 
 
 def test_generate_parts_sends_the_ticked_rows_and_every_named_row(canvas, engine, fake_comfy):

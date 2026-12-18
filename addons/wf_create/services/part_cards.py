@@ -1,11 +1,14 @@
 # Puts the images of a generated part on its Part card: one card per Parts row, created and wired
-# from the Parts card the first time, refreshed in place afterwards.
+# from the Parts card the first time, with the rest of the flow after it (Views, 3D, Texture),
+# refreshed in place afterwards.
 from collections.abc import Sequence
 from pathlib import Path
 
 import bpy
 
 PART_CARD_ID = "WF_CreateNodePart"
+# The cards each new part flows into, left to right.
+FLOW_CARD_IDS = ("WF_CreateNodeViews", "WF_CreateNodeMesh", "WF_CreateNodeTexture")
 _GAP = 60.0
 _STACK_GAP = 40.0
 # A card not drawn yet has no size; this is about the height of a Part card with its big preview.
@@ -22,11 +25,24 @@ def show_part(
         card = tree.nodes.new(PART_CARD_ID)
         card.location = (parts.location.x + parts.width + _GAP, top)
         item.card = card.uid
+        add_flow(tree, card)
     if not card.inputs[0].links:
         tree.links.new(parts.outputs[0], card.inputs[0])
     card.part = item.name.strip()
     set_images(card, images)
     return card
+
+
+def add_flow(tree: bpy.types.NodeTree, source: bpy.types.Node) -> list[bpy.types.Node]:
+    # Views, 3D and Texture cards in a row to the right of the source card, wired in order.
+    made = []
+    for idname in FLOW_CARD_IDS:
+        card = tree.nodes.new(idname)
+        card.location = (source.location.x + source.width + _GAP, source.location.y)
+        tree.links.new(source.outputs[0], card.inputs[0])
+        made.append(card)
+        source = card
+    return made
 
 
 def set_images(card: bpy.types.Node, images: Sequence[Path]) -> None:
