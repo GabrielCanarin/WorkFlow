@@ -399,24 +399,22 @@ class Drawer:
             )
             prompt = body_prompt(self.subject, pieces)
             return Attempt(self._draws(self.reference, prompt, seed, part), judge, part)
-        # Rows that would otherwise count as anatomy (an angel's wings, a fox's tail) are taken off
-        # too: the user listed them as parts of their own, and the body kept them otherwise.
-        listed = tuple(
-            name.lower()
-            for name in self.known
-            if part_role(name) is Role.ITEM and name.lower().split()[-1] in ANATOMY
-        )
+        # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
+        # kept her wings and a boy his mask otherwise (real PC tests).
+        listed = tuple(name.lower() for name in self.known if part_role(name) is Role.ITEM)
         erase = tuple(dict.fromkeys([*listed, *self.seen]))[:MAX_ERASED]
         prompt = body_prompt(self.subject, erase)
-        questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in listed)]
-        tags = [DRESSED_PROBLEM, *(ITEM_PROBLEM + n for n in listed)]
+        asked = listed[:_ASKED_ITEMS]
+        questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in asked)]
+        tags = [DRESSED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)]
         repairs: dict[str, Repair] = {}
         second = None
         if self.subject.kind is Kind.PERSON:
             # The mannequin shapes a person's body; the bald edit then takes off the hair the
             # editor keeps on it (real PC tests).
             second = self.tools.mannequin()
-            questions.append(Question(HAIR_QUESTION, _TOP))
+            # The whole picture: hair down to the feet stayed on a body checked only at the top.
+            questions.append(Question(HAIR_QUESTION))
             tags.append(HAIR_PROBLEM)
             repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50, part)
         judge = Judge(tuple(questions), tuple(tags))
