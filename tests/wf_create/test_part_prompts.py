@@ -51,6 +51,7 @@ def test_part_role_reads_the_name(name, role):
         ("Red", "Red"),
         ("Tail light", "Tail light"),
         ("Red brake light", "brake light"),
+        ("Gold neckless", "necklace"),
     ],
 )
 def test_plain_name_drops_colour_words(name, plain):

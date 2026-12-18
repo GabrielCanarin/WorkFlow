@@ -70,6 +70,8 @@ class EditSpec:
     # A second picture beside image 1, the mannequin for a person's body.
     second: bool = False
     size: int = PART_SIZE
+    # (x, y, side) of image 1 to draw from, enlarged: a close-up of a small part.
+    region: tuple[int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -169,8 +171,23 @@ def _edit(
     builder: GraphBuilder, edit: EditSpec, model: str, encoder: str, vae: str
 ) -> tuple[tuple[str, ...], str]:
     image = builder.add("LoadImage", {"image": ""})
-    images = {"image1": [image, 0]}
     loads = [image]
+    if edit.region is not None:
+        x, y, side = edit.region
+        crop = builder.add(
+            "ImageCrop", {"image": [image, 0], "width": side, "height": side, "x": x, "y": y}
+        )
+        image = builder.add(
+            "ImageScale",
+            {
+                "image": [crop, 0],
+                "upscale_method": "lanczos",
+                "width": edit.size,
+                "height": edit.size,
+                "crop": "disabled",
+            },
+        )
+    images = {"image1": [image, 0]}
     if edit.second:
         # Without the VAE the second image only guides the text; the first stays the only latent
         # reference, so a mannequin shapes the body without being copied into it.

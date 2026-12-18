@@ -245,6 +245,33 @@ def test_an_item_drawn_as_a_pair_keeps_only_the_better_one():
     assert "Keep only the right Boot" in prompts(tools)[-1]
 
 
+def test_an_item_and_the_head_are_drawn_from_close_ups_of_where_they_are():
+    tools = FakeTools(
+        [("Locate the head", "[465, 380, 532, 460]"), ("Locate the", "[480, 456, 507, 472]")]
+    )
+
+    draw(tools, ["Head", "Necklace"])
+
+    regions = {edit.prompt.split()[0]: edit.region for edit in tools.edits}
+    assert regions["Show"] == (408, 328, 205)
+    assert regions["Erase"] == (403, 373, 205)
+    # The bald head is drawn from the drawn head, not from the subject.
+    assert regions["Make"] is None
+
+
+def test_the_body_takes_off_listed_wings_that_count_as_anatomy():
+    tools = FakeTools()
+
+    draw(tools, ["Body"], known=["Body", "Wings", "Hair"])
+
+    assert "accessories (wings)" in prompts(tools)[0]
+    assert any(
+        "Is there a wings" in q.text or "Is there wings" in q.text
+        for a in tools.asks
+        for q in a.questions
+    )
+
+
 def test_an_item_drawn_alone_is_kept_as_drawn():
     tools = FakeTools()
 
