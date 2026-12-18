@@ -488,3 +488,31 @@ def test_refined_run_keeps_the_clean_mesh_when_the_raw_mesh_is_missing(fake_comf
     assert result.refiner is None
     assert "raw mesh" in result.warning
     assert len(fake_comfy.prompts) == 1
+
+
+FALLBACK = replace(
+    JUDGED, nodes={**JUDGED.nodes, "7": {"class_type": "SaveGLB", "inputs": {}}}, fallback_node="7"
+)
+
+
+def test_refined_run_falls_back_on_the_simplified_clean_mesh(fake_comfy, image, refined):
+    refined["outputs"]["7"] = {"3d": [fake_comfy.write_output("wf_fallback_00001_.glb", b"f")]}
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, _ = run_refined(fake_comfy, image, graph=FALLBACK)
+
+    assert result.unrefined == fake_comfy.output_root / "wf_fallback_00001_.glb"
+    assert fake_comfy.uploads[-1]["filename"] == "wf_mesh_00001_.glb"
+
+
+def test_refined_run_keeps_the_simplified_clean_mesh_when_the_refiner_fails(
+    fake_comfy, image, finished
+):
+    finished["outputs"]["5"] = {"text": ["ORGANIC"]}
+    finished["outputs"]["7"] = {"3d": [fake_comfy.write_output("wf_fallback_00001_.glb", b"f")]}
+    fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
+
+    result, _ = run_refined(fake_comfy, image, graph=FALLBACK)
+
+    assert result.glb == fake_comfy.output_root / "wf_fallback_00001_.glb"
+    assert result.refiner is None

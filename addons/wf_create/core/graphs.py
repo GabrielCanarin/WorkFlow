@@ -72,6 +72,9 @@ class Graph:
     judge_node: str | None = None
     # The 512 mesh as an open surface, saved when refining: Hi3D tears thin parts of a closed one.
     coarse_node: str | None = None
+    # The clean mesh cut to the final faces, kept when refining fails or tears: the clean mesh
+    # itself has millions of faces, too heavy to paint.
+    fallback_node: str | None = None
 
 
 def uses_judge(profile: Profile) -> bool:
@@ -127,8 +130,17 @@ def image_to_mesh(request: MeshRequest) -> Graph:
             )
         surface = _surface_mesh(builder, [raw, 0])
         coarse_glb = save_mesh(builder, [surface, 0], request.prefix, "coarse")
+        simple = decimate_mesh(builder, [clean, 0], request.final_faces)
+        fallback = save_mesh(builder, [simple, 0], request.prefix, "fallback")
         return Graph(
-            builder.nodes, builder.normalized_weights(), glb, crop_save, loads, judge, coarse_glb
+            builder.nodes,
+            builder.normalized_weights(),
+            glb,
+            crop_save,
+            loads,
+            judge,
+            coarse_glb,
+            fallback,
         )
 
     decimate = decimate_mesh(builder, [clean, 0], request.final_faces)
