@@ -186,11 +186,3 @@ _TORN_FACTOR = 3
 def tore(before: int, after: int) -> bool:
     # Whether refining punched holes through the mesh, from its tunnel counts before and after.
     return after > max(before * _TORN_FACTOR, before + _TORN_MARGIN)
-
-
-def lighter_profile(profile: Profile, refiner: Refiner) -> Profile | None:
-    # Hi3D's 1024 pass shredded a sitting dog (4,107 tunnels) where the 512 pass alone left 2, so a
-    # torn two-pass refine gets one more try at 512 (real PC test).
-    if refiner is Refiner.HI3D and profile is not Profile.LIGHT:
-        return Profile.LIGHT
-    return None

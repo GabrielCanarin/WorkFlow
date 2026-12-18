@@ -1,7 +1,6 @@
 import os
 import re
 import threading
-from dataclasses import replace
 
 import bpy
 import pytest
@@ -442,9 +441,6 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
         graph.fallback_node: {"3d": [saved("fallback_00001_.glb")]},
         refined.mesh_node: {"3d": [saved("refined_00001_.glb")]},
     }
-    # A torn two-pass refine runs again with the Light graph, whose nodes are numbered apart.
-    lighter = refine_graph(replace(request, profile=Profile.LIGHT), refiner, os.sep)
-    outputs.setdefault(lighter.mesh_node, {"3d": [saved("refined_00001_.glb")]})
     if graph.judge_node is not None:
         outputs[graph.judge_node] = {"text": [verdict]}
     fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
@@ -540,61 +536,6 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert mesh.last_mesh == generated
     assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
-
-
-def refine_grids(fake_comfy) -> list[str]:
-    return [
-        node["inputs"]["resolution"]
-        for body in fake_comfy.prompts
-        for node in body["prompt"].values()
-        if node["class_type"] == "Hi3DRefineMesh"
-    ]
-
-
-def test_a_torn_two_pass_refine_runs_again_at_512_and_keeps_that_mesh(
-    canvas, engine, fake_comfy, monkeypatch
-):
-    _, mesh = canvas
-    mesh.refine = True
-    bpy.context.window_manager.wf_create.profile = Profile.STANDARD.value
-    serve_refined(fake_comfy, Profile.STANDARD, "ORGANIC")
-    verdicts = iter([True, False])
-    monkeypatch.setattr(generate_operator, "tore", lambda before, after: next(verdicts))
-
-    bpy.ops.wf_create.generate(node_name=mesh.name)
-    token = mesh.run_token
-    state.job.join(10)
-
-    assert completion.poll() == completion._POLL_SECONDS
-    assert mesh.run_token == token
-    assert not created_meshes()
-    finish_job()
-
-    assert refine_grids(fake_comfy) == ["1024", "512"]
-    [generated] = created_meshes()
-    assert generated["wf_refiner"] == "hi3d"
-    assert mesh.last_mesh == generated
-    assert mesh.error == ""
-    assert mesh.run_token == ""
-
-
-def test_a_refine_that_tears_again_at_512_keeps_the_unrefined_mesh(
-    canvas, engine, fake_comfy, monkeypatch
-):
-    _, mesh = canvas
-    mesh.refine = True
-    bpy.context.window_manager.wf_create.profile = Profile.STANDARD.value
-    serve_refined(fake_comfy, Profile.STANDARD, "ORGANIC")
-    monkeypatch.setattr(generate_operator, "tore", lambda before, after: True)
-
-    bpy.ops.wf_create.generate(node_name=mesh.name)
-    finish_job()
-    finish_job()
-
-    assert refine_grids(fake_comfy) == ["1024", "512"]
-    [generated] = created_meshes()
-    assert "wf_refiner" not in generated
-    assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
 
 
 def test_shape_keeps_the_mesh_on_the_card_for_its_refine(canvas, engine, fake_comfy):
