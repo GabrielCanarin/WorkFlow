@@ -5,7 +5,7 @@ import functools
 import os
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -43,10 +43,9 @@ from .runtime.engine import EngineError, EngineSession
 from .runtime.fetch import Cancelled
 from .runtime.generation import (
     GenerationCancelled,
-    MeshJob,
     MeshResult,
     TextureResult,
-    run_meshes,
+    run_mesh,
     run_texture,
 )
 from .runtime.install_state import read_state
@@ -297,36 +296,31 @@ def export_folder(token: str) -> Path:
     return engine_paths().output / run_folder(token)
 
 
-@dataclass(frozen=True)
-class MeshOrder:
-    request: MeshRequest
-    image: Path
-    views: tuple[Path, ...] = ()
-
-
-def start_generations(
-    orders: Sequence[MeshOrder], profile: Profile, token: str
-) -> tuple[Run[list[MeshResult | Exception]], str | None]:
-    # One job for every 3D card that runs together, so each model loads once for all of them.
-    for order in orders:
-        if not order.image.is_file():
-            raise RuntimeError(f"The image file is missing: {order.image}.")
-    jobs = [
-        MeshJob(
-            image_to_mesh(order.request),
-            order.image,
-            order.views,
-            functools.partial(refine_graph, order.request, separator=os.sep)
-            if order.request.refine
-            else None,
-        )
-        for order in orders
-    ]
+def start_generation(
+    request: MeshRequest,
+    image: Path,
+    profile: Profile,
+    token: str,
+    views: tuple[Path, ...] = (),
+) -> tuple[Run[MeshResult], str | None]:
+    graph = image_to_mesh(request)
+    refine_with = (
+        functools.partial(refine_graph, request, separator=os.sep) if request.refine else None
+    )
     return _start_run(
         token,
         profile,
-        None,
-        lambda client, root, report, cancelled: run_meshes(client, jobs, root, report, cancelled),
+        image,
+        lambda client, root, report, cancelled: run_mesh(
+            client,
+            graph,
+            image,
+            root,
+            report,
+            cancelled,
+            refine_with=refine_with,
+            views=views,
+        ),
     )
 
 

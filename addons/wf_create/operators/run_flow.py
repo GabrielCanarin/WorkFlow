@@ -51,12 +51,6 @@ class _Step:
     node: str
     action: Action = Action.GENERATE
     token: str = ""
-    # The 3D cards that run in one job with this one, so each model loads once.
-    batch: tuple[str, ...] = ()
-
-    @property
-    def cards(self) -> tuple[str, ...]:
-        return self.batch or (self.node,)
 
 
 @dataclass
@@ -67,7 +61,7 @@ class Plan:
     variations: int = 0
     steps: list[_Step] = field(default_factory=list)
     stages_total: int = 0
-    # The cards the current stage started with, for the progress bar.
+    # The steps the current stage started with, for the progress bar.
     stage_steps: int = 0
     started: bool = False
     paused: bool = False
@@ -109,17 +103,14 @@ def can_run(card: bpy.types.Node, stage: Stage) -> bool:
 
 
 def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:
-    # Cards of a stage that share a model run back to back: every suggestion before the drawings
-    # (Parts), every 3D card in one job (it shapes them all, then refines them all).
-    cards = [card.name for card in ordered_cards(tree, stage) if can_run(card, stage)]
-    if not cards:
-        return []
-    if stage is Stage.MESH:
-        return [_Step(cards[0], batch=tuple(cards))]
-    if stage is Stage.PARTS:
-        suggest = [name for name in cards if not tree.nodes[name].chosen_rows()]
-        return [_Step(name, Action.SUGGEST) for name in suggest] + [_Step(name) for name in cards]
-    return [_Step(name) for name in cards]
+    steps = []
+    for card in ordered_cards(tree, stage):
+        if not can_run(card, stage):
+            continue
+        if stage is Stage.PARTS and not card.chosen_rows():
+            steps.append(_Step(card.name, Action.SUGGEST))
+        steps.append(_Step(card.name))
+    return steps
 
 
 def start(tree: bpy.types.NodeTree, stages: list[Stage], variations: int = 0) -> None:
@@ -197,15 +188,15 @@ def _next_stage(tree: bpy.types.NodeTree, plan: Plan) -> bool:
     if plan.stages[0] is Stage.PARTS and plan.variations:
         take_apart(tree)
     plan.steps = stage_steps(tree, plan.stages[0])
-    plan.stage_steps = sum(len(step.cards) for step in plan.steps)
+    plan.stage_steps = len(plan.steps)
     plan.started = True
     return True
 
 
 def _finished(tree: bpy.types.NodeTree, step: _Step) -> bool:
     # The card's own follow-up clears its run token when it has taken the engine's result.
-    cards = [tree.nodes.get(name) for name in step.cards]
-    return all(card is None or card.run_token != step.token for card in cards)
+    card = tree.nodes.get(step.node)
+    return card is None or card.run_token != step.token
 
 
 def _after(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> None:
@@ -225,8 +216,6 @@ def _launch(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> bool:
     if card is None:
         return False
     idname, values = _button(card, step.action, plan.variations)
-    if step.batch:
-        values = {**values, "batch": "\n".join(step.batch)}
     operator = _operator(idname)
     names = {"tree_name": tree.name, "node_name": card.name}
     try:
@@ -336,30 +325,22 @@ class WF_CREATE_OT_pause(bpy.types.Operator):
 
 
 def progress() -> tuple[float, str] | None:
-    # The bar on the header: the whole run so far, and the stage with the cards it is on.
+    # The bar on the header: the whole run so far, and the stage with the card it is on.
     plan = _plan
     if plan is None:
         return None
-    current = plan.steps[0] if plan.steps else None
-    running = current.token if current is not None else ""
+    running = plan.steps[0].token if plan.steps else ""
     fraction = state.job.snapshot().progress if state.generation_running(running) else 0.0
-    left = sum(len(step.cards) for step in plan.steps)
-    done = plan.stage_steps - left
-    weight = len(current.cards) if current is not None else 1
+    done = plan.stage_steps - len(plan.steps)
     factor = flow_progress(
-        plan.stages_total - len(plan.stages),
-        plan.stages_total,
-        done,
-        plan.stage_steps,
-        fraction * weight,
+        plan.stages_total - len(plan.stages), plan.stages_total, done, plan.stage_steps, fraction
     )
     if plan.paused:
         return factor, "Paused"
     if not plan.stages or not plan.stage_steps:
         return factor, ""
-    first = min(done + 1, plan.stage_steps)
-    cards = f"{first}-{done + weight}" if weight > 1 else str(first)
-    return factor, f"{plan.stages[0].label} {cards}/{plan.stage_steps}"
+    card = min(done + 1, plan.stage_steps)
+    return factor, f"{plan.stages[0].label} {card}/{plan.stage_steps}"
 
 
 def draw_header(header: bpy.types.Header, context: bpy.types.Context) -> None:
