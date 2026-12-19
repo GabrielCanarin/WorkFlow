@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from wf_create.core.cutout import Spot
+from wf_create.core.masks import Mask
 from wf_create.core.part_prompts import (
     BALD_PROMPT,
     COLOR_PROBLEM,
@@ -52,6 +53,7 @@ class FakeTools:
         bad: set[str] = frozenset(),
         found: dict[str, int] | None = None,
         uncut: set[str] = frozenset(),
+        copies: dict[str, tuple[str, ...]] | None = None,
     ):
         self.answers = list(answers)
         # Drawings on which the judge finds every problem it asks about.
@@ -60,6 +62,8 @@ class FakeTools:
         # comes back empty.
         self.found = found or {}
         self.uncut = set(uncut)
+        # The other parts SAM counts among the copies of a part.
+        self.copies = copies or {}
         self.edits: list[Edit] = []
         self.asks: list[Ask] = []
         self.located: list[list[str]] = []
@@ -72,13 +76,17 @@ class FakeTools:
 
     def locate(self, names):
         self.located.append(list(names))
-        marks = [
-            Found(Spot(self.found[name], REGION), Path(f"{name}_one.png"), Path(f"{name}_all.png"))
-            if name in self.found
-            else None
-            for name in names
-        ]
-        return marks, SHELL
+        return [self._mark(name) if name in self.found else None for name in names], SHELL
+
+    def _mark(self, name: str) -> Found:
+        # Each part on a line of its own in a small mask, so no two overlap unless copies says so.
+        one = self._lines([name])
+        every = self._lines([name, *self.copies.get(name, ())])
+        spot = Spot(self.found[name], REGION)
+        return Found(spot, Path(f"{name}_one.png"), Path(f"{name}_all.png"), one, every)
+
+    def _lines(self, names: Sequence[str]) -> Mask:
+        return Mask(8, len(self.found), tuple(0xFF * (name in names) for name in self.found))
 
     def cut(self, cuts):
         self.cuts += cuts
@@ -315,6 +323,25 @@ def test_an_item_and_the_head_are_drawn_from_close_ups_of_where_they_are():
     assert regions["Make"] is None
 
 
+def test_a_person_body_is_drawn_in_the_skin_color_the_picture_shows():
+    tools = FakeTools([("color is this character's skin", "Green.")])
+
+    draw(tools, ["Body"])
+
+    assert "smooth simple green skin" in prompts(tools)[0]
+
+
+def test_a_creature_body_is_not_asked_for_a_skin_color():
+    tools = FakeTools()
+
+    draw(tools, ["Body"], subject=Subject("wolf", Kind.CREATURE))
+
+    planned = [
+        question.text for ask in tools.asks[1:] if not ask.framed for question in ask.questions
+    ]
+    assert not any("skin" in text for text in planned)
+
+
 def test_the_body_takes_off_every_listed_item_even_wings_that_count_as_anatomy():
     tools = FakeTools()
 
@@ -429,9 +456,9 @@ def test_an_item_sam_misses_or_cannot_cut_is_drawn_from_the_picture(tools):
 
 
 def test_a_cut_item_is_judged_only_on_what_the_editor_added():
-    tools = FakeTools([("worn on the body", "YES"), ("wears", "hat")], found={"Dress": 9000})
+    tools = FakeTools([("worn on the body", "YES")], found={"Dress": 9000})
 
-    draw(tools, ["Dress"])
+    draw(tools, ["Dress"], known=["Dress", "Hat"])
 
     asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
     assert any("Is there a hat" in text for text in asked)
@@ -493,8 +520,31 @@ def test_an_object_body_keeps_its_own_pixels_when_sam_finds_every_piece():
     assert tools.cuts == []
 
 
-def test_an_object_body_is_drawn_whole_when_sam_misses_a_piece():
-    tools = FakeTools(found={"Wheels": 4000})
+def test_an_object_body_with_every_piece_marked_is_drawn_once_and_not_asked_about():
+    # Its pieces are white under the lock already; asked anyway, the judge saw wheels in the
+    # empty wheel wells and the body was drawn twelve times (real PC test).
+    tools = FakeTools(found={"Wheels": 4000, "Glass": 2000}, bad={"edit1_0.png"})
+
+    draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
+
+    assert len(tools.edits) == 1
+    assert not any(ask.framed for ask in tools.asks)
+
+
+def test_an_object_body_is_asked_only_about_the_piece_sam_missed():
+    tools = FakeTools(found={"Wheels": 4000}, bad={"edit1_0.png"})
+
+    draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
+
+    asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
+    assert all("glass" in text for text in asked)
+    assert tools.edits[0].lock == SHELL
+    # The missed piece is still in the locked pixels, so its eraser works without the lock.
+    assert [(edit.prompt, edit.lock) for edit in tools.edits[1:]] == [(erase_prompt("glass"), None)]
+
+
+def test_an_object_body_is_drawn_whole_when_sam_finds_no_piece():
+    tools = FakeTools()
 
     draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
 
@@ -529,3 +579,23 @@ def test_a_cut_item_is_completed_once_and_only_repaired_after_that():
 
     assert prompts(tools).count(complete_prompt("Mask", worn=True)) == 1
     assert len(tools.edits) == 3
+
+
+def test_a_part_sam_counts_among_another_parts_copies_loses_only_its_best_copy():
+    # A face mask counted as a second bandana: taking every bandana off it left no mask.
+    tools = FakeTools(found={"Mask": 900, "Bandana": 500}, copies={"Bandana": ("Mask",)})
+
+    draw(tools, ["Mask"], known=["Mask", "Bandana"])
+
+    assert tools.cuts[0].others == (Path("Bandana_one.png"),)
+
+
+def test_a_cut_item_is_planned_with_one_question():
+    # Nothing around a cut-out is erased by name, so only its lining needs an answer.
+    tools = FakeTools([("wears", "cape, boots")], found={"Hat": 5000})
+
+    draw(tools, ["Hat"], known=["Hat", "Boots"])
+
+    planned = [ask for ask in tools.asks[1:] if not ask.framed]
+    assert [len(ask.questions) for ask in planned] == [1]
+    assert "worn on the body" in planned[0].questions[0].text

@@ -34,8 +34,8 @@ class LocateGraph:
     nodes: dict[str, dict]
     weights: dict[str, tuple[float, str]]
     image_node: str
-    # Per name: its best copy, all of its copies and the best copy again, small.
-    saves: tuple[tuple[str, str, str], ...]
+    # Per name: its best copy and all of its copies, then both again, small.
+    saves: tuple[tuple[str, str, str, str], ...]
     # White over every copy of every name, with a rim: what an object's body is drawn without.
     shell: str
 
@@ -78,7 +78,8 @@ def locate_graph(names: Sequence[str], prefix: str) -> LocateGraph:
             (
                 _save_mask(builder, one, f"{stem}_one"),
                 _save_mask(builder, every, f"{stem}_all"),
-                _save_mask(builder, one, f"{stem}_small", SMALL),
+                _save_mask(builder, one, f"{stem}_one_small", SMALL),
+                _save_mask(builder, every, f"{stem}_all_small", SMALL),
             )
         )
         covered = every if covered is None else _both(builder, covered, every, "or")

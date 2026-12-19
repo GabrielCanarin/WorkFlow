@@ -33,8 +33,8 @@ def test_locate_graph_marks_the_best_copy_and_every_copy_of_each_name():
     detects = nodes_of(graph.nodes, "SAM3_Detect")
     assert all(source(graph.nodes, d, "image") is graph.nodes[graph.image_node] for d in detects)
     assert [prefixes(graph.nodes, saves) for saves in graph.saves] == [
-        ["run/drafts/find_0_one", "run/drafts/find_0_all", "run/drafts/find_0_small"],
-        ["run/drafts/find_1_one", "run/drafts/find_1_all", "run/drafts/find_1_small"],
+        [f"run/drafts/find_0_{name}" for name in ("one", "all", "one_small", "all_small")],
+        [f"run/drafts/find_1_{name}" for name in ("one", "all", "one_small", "all_small")],
     ]
     small = source(graph.nodes, graph.nodes[graph.saves[0][2]], "images")
     assert (small["class_type"], small["inputs"]["width"]) == ("ImageScale", SMALL)
