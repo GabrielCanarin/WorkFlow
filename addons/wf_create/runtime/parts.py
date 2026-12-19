@@ -98,13 +98,14 @@ class EngineTools:
         nodes = _with_image(graph.nodes, graph.image_node, self._upload(self.reference()))
         outputs = self._run(nodes, graph.weights)
         found: list[Found | None] = []
-        for one, every, small in graph.saves:
-            spot = find_spot(self._mask(outputs, small), PART_SIZE)
-            found.append(
-                None
-                if spot is None
-                else Found(spot, self._saved(outputs, one), self._saved(outputs, every))
-            )
+        for one, every, small_one, small_every in graph.saves:
+            best = self._mask(outputs, small_one)
+            spot = find_spot(best, PART_SIZE)
+            if spot is None:
+                found.append(None)
+                continue
+            paths = self._saved(outputs, one), self._saved(outputs, every)
+            found.append(Found(spot, *paths, best, self._mask(outputs, small_every)))
         return found, self._saved(outputs, graph.shell)
 
     def cut(self, cuts: Sequence[Cut]) -> list[Cutout | None]:

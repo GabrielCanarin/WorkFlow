@@ -26,8 +26,14 @@ _REACH = 1 / 32
 # PC test).
 _SHOWN = 0.4
 
+# Covering more than this share of a part, another part's mask is that same part, not something
+# in front of it.
+_SAME = 0.5
+
 SHARP = 0
 ROUGH = 1
+ONE = 0
+EVERY = 1
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,16 @@ def pick_outline(sharp: Mask, rough: Mask) -> int | None:
     choice = SHARP if sharp.shared(rough) >= _AGREE else ROUGH
     kept = sharp if choice == SHARP else rough
     return choice if kept.area >= _CUT_SHARE * kept.width * kept.height else None
+
+
+def in_front(part: Mask, one: Mask, every: Mask) -> int | None:
+    # Which mask of a smaller part comes off this one: EVERY copy of it, only its best ONE when
+    # its copies include this very part (SAM counted a ninja's face mask as a second bandana,
+    # and taking every bandana off left no mask, real PC test), or None when even that is it.
+    same = _SAME * part.area
+    if part.overlap(every) <= same:
+        return EVERY
+    return ONE if part.overlap(one) <= same else None
 
 
 def redrawn(part: Mask, free: bool = False) -> Mask:

@@ -20,6 +20,7 @@ from wf_create.core.part_prompts import (
     part_role,
     plain_name,
     singular,
+    skin_color,
 )
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -168,6 +169,32 @@ def test_an_object_piece_is_taken_apart():
     assert prompt.startswith("Image 1 shows an old lantern. Take it apart and keep only its handle")
     assert "remove the glass and everything else" in prompt
     assert "lining" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("answer", "color"),
+    [
+        ("Green.", "green"),
+        (" Light brown\n", "light brown"),
+        ("The skin is pale green in color", ""),
+        ("None", ""),
+        ("not visible", ""),
+        ("#7fb069", ""),
+        ("", ""),
+    ],
+)
+def test_skin_color_keeps_only_a_plain_color_of_one_or_two_words(answer, color):
+    assert skin_color(answer) == color
+
+
+def test_a_person_body_names_the_skin_color_it_is_given():
+    # "The same color as the skin that shows" alone left a green ninja pink in every drawing; with
+    # the color named it came back green (real PC test).
+    told = body_prompt(WITCH, (), "green")
+
+    assert "smooth simple green skin, the same color as the skin that shows in image 1" in told
+    assert "smooth simple skin in the same color as the skin that shows" in body_prompt(WITCH, ())
+    assert "green" not in body_prompt(WOLF, (), "green")
 
 
 def test_body_prompts_follow_the_kind():

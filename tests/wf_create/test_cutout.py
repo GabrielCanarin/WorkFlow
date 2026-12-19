@@ -1,7 +1,7 @@
 import pytest
 from png_files import mask_bytes
 
-from wf_create.core.cutout import Spot, find_spot, pick_outline, redrawn
+from wf_create.core.cutout import EVERY, ONE, Spot, find_spot, in_front, pick_outline, redrawn
 from wf_create.core.masks import Mask, read_mask
 
 
@@ -77,3 +77,26 @@ def test_redrawn_is_everywhere_but_the_part_when_the_editor_is_free():
 
     assert _white(lock, 120, 20)
     assert not _white(lock, 120, 120)
+
+
+def test_in_front_takes_every_copy_of_a_part_that_only_touches_this_one():
+    belt = _box_mask((40, 100, 200, 120))
+    pouch = _box_mask((60, 96, 80, 124))
+    pouches = _two_boxes((60, 96, 80, 124), (150, 96, 170, 124))
+
+    assert in_front(belt, pouch, pouches) == EVERY
+
+
+def test_in_front_takes_only_the_best_copy_when_the_copies_include_this_part():
+    # SAM counted a face mask as a second bandana: every "bandana" would erase the mask.
+    mask = _box_mask((80, 140, 180, 200))
+    bandana = _box_mask((80, 80, 180, 110))
+    bandanas = _two_boxes((80, 80, 180, 110), (80, 140, 180, 200))
+
+    assert in_front(mask, bandana, bandanas) == ONE
+
+
+def test_in_front_takes_nothing_when_the_other_part_is_this_one():
+    mask = _box_mask((80, 140, 180, 200))
+
+    assert in_front(mask, mask, mask) is None

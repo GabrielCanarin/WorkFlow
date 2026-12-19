@@ -236,7 +236,7 @@ def _object_piece(subject: Subject, part: str, erase: tuple[str, ...]) -> str:
     )
 
 
-def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
+def body_prompt(subject: Subject, erase: tuple[str, ...], skin: str = "") -> str:
     removed = f" ({', '.join(erase)})" if erase else ""
     if subject.kind is Kind.OBJECT:
         pieces = ", ".join(erase) or "separate pieces"
@@ -248,14 +248,15 @@ def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
             "mounting surface it left. None of the removed parts may appear anywhere." + _LOOK
         )
     if subject.kind is Kind.PERSON:
-        # "The same color as the skin that shows" keeps a green ninja green, which "smooth bare
-        # skin like a doll" beside a pink mannequin picture did not; "a toy figure" gives the
-        # plain base body a 3D artist starts from instead of drawn muscles (real PC tests).
+        # "A toy figure" gives the plain base body a 3D artist starts from instead of drawn
+        # muscles. The color has to be named: told only "the same color as the skin that shows",
+        # a green ninja came back pink in every drawing (real PC tests).
+        colored = f"{skin} skin, the same color as" if skin else "skin in the same color as"
         return (
             f"Remove everything the {subject.name} in image 1 wears, carries or holds{removed}. "
-            "Show its bare body: the same body shape, proportions and pose, with smooth simple "
-            "skin in the same color as the skin that shows in image 1, like a toy figure with no "
-            "anatomical details. Keep the face exactly as it is. Same front view." + _LOOK
+            f"Show its bare body: the same body shape, proportions and pose, with smooth simple "
+            f"{colored} the skin that shows in image 1, like a toy figure with no anatomical "
+            "details. Keep the face exactly as it is. Same front view." + _LOOK
         )
     return (
         f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
@@ -542,6 +543,20 @@ def _kept(name: str, subject: Subject | None) -> bool:
     if role is Role.HAIR:
         return True
     return role is Role.ITEM and last not in ANATOMY and last not in _DETAILS
+
+
+SKIN_COLOR_QUESTION = (
+    "What color is this character's skin where it shows? Answer with the color only, in one or "
+    "two words."
+)
+_COLOR_WORDS = re.compile(r"[a-z]+(?: [a-z]+)?")
+_NO_COLOR = frozenset(["none", "no", "unknown", "hidden", "covered", "not visible"])
+
+
+def skin_color(answer: str) -> str:
+    # The color the vision model named, or nothing when it answered with anything else.
+    color = answer.strip().strip(".").lower()
+    return color if _COLOR_WORDS.fullmatch(color) and color not in _NO_COLOR else ""
 
 
 def parse_subject(line: str) -> Subject | None:

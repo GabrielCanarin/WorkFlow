@@ -49,6 +49,9 @@ class Mask:
         either = sum((a | b).bit_count() for a, b in zip(self.rows, other.rows, strict=True))
         return both / either if either else 0.0
 
+    def overlap(self, other: "Mask") -> int:
+        return sum((a & b).bit_count() for a, b in zip(self.rows, other.rows, strict=True))
+
     def minus(self, other: "Mask") -> "Mask":
         return self._with(a & ~b for a, b in zip(self.rows, other.rows, strict=True))
 

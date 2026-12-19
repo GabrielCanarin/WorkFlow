@@ -181,3 +181,11 @@ def test_inverted_turns_every_pixel_of_the_frame_over():
     assert flipped.area == 8 * 4 - mask.area
     assert flipped.shared(mask) == 0.0
     assert flipped.inverted() == mask
+
+
+def test_overlap_counts_the_pixels_two_masks_share():
+    left = read_mask(mask_bytes(8, 4, (0, 0, 4, 4)))
+    middle = read_mask(mask_bytes(8, 4, (2, 1, 6, 3)))
+
+    assert left.overlap(middle) == middle.overlap(left) == 4
+    assert left.overlap(left.inverted()) == 0
