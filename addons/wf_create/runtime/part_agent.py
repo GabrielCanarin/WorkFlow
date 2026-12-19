@@ -23,6 +23,7 @@ from ..core.part_prompts import (
     DRESSED_QUESTION,
     FACE_QUESTION,
     FINGERS_PROBLEM,
+    GONE_PROBLEM,
     HAIR_PROBLEM,
     HAIR_PROMPT,
     HAIR_QUESTION,
@@ -60,6 +61,7 @@ from ..core.part_prompts import (
     plain_name,
     shape_question,
     shape_word,
+    shown_question,
     singular,
     skin_color,
     skin_question,
@@ -80,6 +82,7 @@ _HEAD_MARGIN = 1.4
 # Hair this many times as tall as the head counts as long.
 _LONG_HAIR = 2.0
 _ASKED_ITEMS = 8
+_GONE = 100
 # The judge's close-ups: a 3 x 3 grid of overlapping squares over the framed drawing.
 _TILE = 400
 _STEP = 280
@@ -282,17 +285,21 @@ def item_judge(plan: Plan, part: str, compared: bool = True) -> Judge | None:
         tags.append(ITEM_PROBLEM + item)
     if compared:
         questions += [
+            Question(shown_question(part)),
             Question(color_question(part), paired=True),
             Question(missing_question(part), paired=True),
         ]
-        tags += [COLOR_PROBLEM, MISSING_PROBLEM]
+        tags += [GONE_PROBLEM, COLOR_PROBLEM, MISSING_PROBLEM]
     if not questions:
         return None
-    return Judge(tuple(questions), tuple(tags), frozenset({COLOR_PROBLEM}))
+    return Judge(tuple(questions), tuple(tags), frozenset({GONE_PROBLEM, COLOR_PROBLEM}))
 
 
 def score(problems: Sequence[str]) -> int:
-    weights = {SKIN_PROBLEM: 3, FINGERS_PROBLEM: 3, HAIR_PROBLEM: 3}
+    # A drawing with the part gone weighs more than every other problem together: a cleanup that
+    # wiped a thin bracelet left nothing to find fault with, and the blank picture won (real PC
+    # test).
+    weights = {SKIN_PROBLEM: 3, FINGERS_PROBLEM: 3, HAIR_PROBLEM: 3, GONE_PROBLEM: _GONE}
     return sum(weights.get(p, 2 if p.startswith(ITEM_PROBLEM) else 1) for p in problems)
 
 

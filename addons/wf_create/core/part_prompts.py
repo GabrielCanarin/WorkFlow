@@ -379,6 +379,10 @@ def item_question(item: str) -> str:
     return f"Is there {_a(item)} anywhere in this picture?" + YES_NO
 
 
+def shown_question(part: str) -> str:
+    return f"Does this picture show {_a(part.lower())}?" + YES_NO
+
+
 def color_question(part: str) -> str:
     return (
         f"Left: the original. Right: {_a(part)} drawn alone. Does the right {part} have the same "
@@ -468,6 +472,7 @@ COLOR_PROBLEM = "color"
 MISSING_PROBLEM = "missing"
 DRESSED_PROBLEM = "dressed"
 COVERED_PROBLEM = "covered"
+GONE_PROBLEM = "gone"
 ITEM_PROBLEM = "item:"
 
 

@@ -21,6 +21,7 @@ from wf_create.core.part_prompts import (
     plain_name,
     shape_question,
     shape_word,
+    shown_question,
     singular,
     skin_color,
 )
@@ -233,6 +234,12 @@ def test_a_mostly_hidden_cut_out_is_told_its_shape():
 )
 def test_shape_word_keeps_one_or_two_plain_words(answer, shape):
     assert shape_word(answer) == shape
+
+
+def test_the_shown_question_names_the_part():
+    asked = shown_question("Gold ring")
+
+    assert asked == "Does this picture show a gold ring? Answer only YES or NO."
 
 
 def test_the_shape_question_names_the_part_and_the_subject():

@@ -25,9 +25,13 @@ def files(tmp_path):
     return image
 
 
+# The questions a good drawing answers with YES: whether the part is there, in its own colors.
+_RIGHT_WHEN_YES = ("Does this picture show a", "same colors")
+
+
 class Engine:
     # Answers each queued graph: one file per image a SaveImage would write, one answer per
-    # question by the first rule whose words the question holds (NO by default, so it passes).
+    # question by the first rule whose words the question holds (by default, the one that passes).
     # SAM marks only the part names in found.
     def __init__(
         self,
@@ -64,7 +68,8 @@ class Engine:
                 question = nodes[node["inputs"]["source"][0]]["inputs"]["prompt"]
                 answer = next((a for words, a in self.answers.items() if words in question), None)
                 if answer is None:
-                    answer = "YES" if "same colors" in question else "NO"
+                    right = any(words in question for words in _RIGHT_WHEN_YES)
+                    answer = "YES" if right else "NO"
                 outputs[node_id] = {"text": [answer]}
         return {"outputs": outputs, "status": {"status_str": "success", "completed": True}}
 
