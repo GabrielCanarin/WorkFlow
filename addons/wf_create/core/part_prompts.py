@@ -285,7 +285,7 @@ def uncover_prompt(subject: Subject) -> str:
     # PC test), but asked alone on the head it takes the mask off.
     return (
         f"Take off everything the {subject.name} in image 1 wears on the head and face: remove the "
-        "whole mask, hat, helmet or hood, with its horns and painted face, and draw the real face "
+        "whole mask, hat, helmet or hood, with everything attached to it, and draw the real face "
         f"under it: a natural face that fits the {subject.name}, with its own skin, eyes, nose and "
         "mouth, and no clothes. Keep the hair, head shape, skin color and art style exactly the "
         "same." + _LOOK
