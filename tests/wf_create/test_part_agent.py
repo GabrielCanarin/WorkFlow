@@ -515,3 +515,17 @@ def test_nothing_is_located_when_no_asked_row_is_cut_from_the_picture():
     draw(tools, ["Body", "Head"], known=["Body", "Head", "Hat"])
 
     assert tools.located == []
+
+
+def test_a_cut_item_is_completed_once_and_only_repaired_after_that():
+    # Its own pixels are locked, so a second drawing could not change what the judge saw in them.
+    tools = FakeTools(
+        [("worn on the body", "YES")],
+        bad={"edit1_0.png", "edit2_0.png", "edit3_0.png"},
+        found={"Mask": 900},
+    )
+
+    draw(tools, ["Mask"])
+
+    assert prompts(tools).count(complete_prompt("Mask", worn=True)) == 1
+    assert len(tools.edits) == 3
