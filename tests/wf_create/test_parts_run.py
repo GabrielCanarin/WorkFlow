@@ -18,9 +18,7 @@ GOOD = png_bytes(16, 16, centered())
 def files(tmp_path):
     image = tmp_path / "witch.png"
     image.write_bytes(GOOD)
-    body = tmp_path / "base_body.png"
-    body.write_bytes(GOOD)
-    return image, body
+    return image
 
 
 class Engine:
@@ -67,12 +65,10 @@ class Engine:
 
 
 def run(fake_comfy, request, files, reports=None, cancelled=lambda: False):
-    image, body = files
     return run_parts(
         ComfyClient(fake_comfy.port),
         request,
-        image,
-        body,
+        files,
         fake_comfy.output_root,
         (lambda f, m: reports.append((round(f, 3), m)))
         if reports is not None
@@ -134,18 +130,6 @@ def test_run_parts_draws_all_parts_in_one_graph(fake_comfy, files):
     assert len(drawing_graphs) == 1
 
 
-def test_run_parts_sends_the_mannequin_for_a_person_body(fake_comfy, files):
-    Engine(fake_comfy)
-    request = PartsRequest(("Body",), 1, 5, "run/", ("Body",), WITCH)
-
-    run(fake_comfy, request, files)
-
-    names = [upload["filename"] for upload in fake_comfy.uploads]
-    assert "base_body.png" in names
-    (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
-    assert "image2" in edit["inputs"]
-
-
 def test_run_parts_asks_the_subject_when_the_card_has_none(fake_comfy, files):
     Engine(fake_comfy, {"main subject": "old lantern | OBJECT"})
     request = PartsRequest(("Handle",), 1, 5, "run/", ("Handle", "Glass"))
@@ -189,7 +173,7 @@ def test_run_suggest_returns_the_parsed_suggestion(fake_comfy, files):
     suggestion = run_suggest(
         ComfyClient(fake_comfy.port),
         graph,
-        files[0],
+        files,
         lambda fraction, message: None,
         lambda: False,
         poll_seconds=0.05,

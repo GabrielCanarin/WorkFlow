@@ -67,7 +67,7 @@ class EditSpec:
     seed: int
     prefix: str
     label: str
-    # A second picture beside image 1, the mannequin for a person's body.
+    # A second picture beside image 1, the reference beside a drawing being uncovered.
     second: bool = False
     size: int = PART_SIZE
     # (x, y, side) of image 1 to draw from, enlarged: a close-up of a small part.
@@ -190,7 +190,7 @@ def _edit(
     images = {"image1": [image, 0]}
     if edit.second:
         # Without the VAE the second image only guides the text; the first stays the only latent
-        # reference, so a mannequin shapes the body without being copied into it.
+        # reference, so the second shapes the drawing without being copied into it.
         extra = builder.add("LoadImage", {"image": ""})
         images["image2"] = [extra, 0]
         loads.append(extra)

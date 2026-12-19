@@ -29,7 +29,6 @@ class EngineTools:
         self,
         client: ComfyClient,
         image: Path,
-        base_body: Path,
         output_root: Path,
         prefix: str,
         cancelled: Cancelled,
@@ -37,7 +36,6 @@ class EngineTools:
     ) -> None:
         self.client = client
         self.image = image
-        self.base_body = base_body
         self.output_root = output_root
         self.prefix = prefix
         self.cancelled = cancelled
@@ -53,9 +51,6 @@ class EngineTools:
             graph = frame_graph(f"{self.prefix}{DRAFT_FOLDER}")
             (self._reference,) = self._images(graph, [[self.image]], "framed subject")[0]
         return self._reference
-
-    def mannequin(self) -> Path:
-        return self.base_body
 
     def edit(self, edits: Sequence[Edit]) -> list[list[Path]]:
         specs = []
@@ -123,7 +118,6 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     client: ComfyClient,
     request: PartsRequest,
     image: Path,
-    base_body: Path,
     output_root: Path,
     report: Report,
     cancelled: Cancelled,
@@ -133,7 +127,7 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
 ) -> list[list[Path]]:
     check_cancel(cancelled)
     knobs = {"timeout": timeout, "poll_seconds": poll_seconds}
-    tools = EngineTools(client, image, base_body, output_root, request.prefix, cancelled, knobs)
+    tools = EngineTools(client, image, output_root, request.prefix, cancelled, knobs)
     names = [name.strip() for name in request.parts]
     bar = _Bar(report, tools)
     bar.step(0, "Reading the image")

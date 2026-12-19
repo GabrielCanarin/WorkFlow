@@ -58,7 +58,7 @@ def serve_parts(fake_comfy, counts: list[int], tag: str = "a") -> list[list[Path
 
 def _run_parts(fake_comfy, client, request, *args):
     fake_comfy.parts_requests.append(request)
-    report = args[3]
+    report = args[2]
     report(1.0, "Done")
     return fake_comfy.parts_made
 

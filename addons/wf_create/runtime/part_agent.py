@@ -78,8 +78,6 @@ _TOP = (0, 0, CHECK_SIZE, 380)
 class Tools(Protocol):
     def reference(self) -> Path: ...
 
-    def mannequin(self) -> Path: ...
-
     # One result per request, in order: each drawing's images, each picture's answers.
     def edit(self, edits: Sequence["Edit"]) -> list[list[Path]]: ...
 
@@ -344,7 +342,7 @@ class Drawer:
                 tasks[part_key(name, index)] = self._item(part, seed, count)
         return tasks
 
-    def _draws(  # noqa: PLR0913 - one drawing: picture, prompt, seed, part, mannequin, size
+    def _draws(  # noqa: PLR0913 - one drawing: picture, prompt, seed, part, second image, size
         self,
         image: Path,
         prompt: str,
@@ -431,10 +429,6 @@ class Drawer:
         questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in asked)]
         tags = [DRESSED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)]
         repairs = self._erasers(asked, part, seed)
-        second = None
-        if self.subject.kind is Kind.PERSON:
-            # The mannequin shapes a person's body (real PC tests).
-            second = self.tools.mannequin()
         if self.subject.kind is Kind.PERSON or hair:
             # The bald edit takes off the hair the editor keeps on the body. The whole picture is
             # asked: hair down to the feet stayed on a body checked only at the top.
@@ -442,9 +436,7 @@ class Drawer:
             tags.append(HAIR_PROBLEM)
             repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50, part)
         judge = Judge(tuple(questions), tuple(tags))
-        return Attempt(
-            self._draws(self.reference, prompt, seed, part, second=second), judge, part, repairs
-        )
+        return Attempt(self._draws(self.reference, prompt, seed, part), judge, part, repairs)
 
     def _head_with_hair(self, seed: int) -> Task:
         # Every item row is asked about too, and erased alone if the head still shows it.
