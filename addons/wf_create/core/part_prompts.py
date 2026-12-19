@@ -153,14 +153,9 @@ def part_role(name: str) -> Role:
     return next((role for role, names in _ROLE_NAMES.items() if key in names), Role.ITEM)
 
 
-# Misspellings the vision model wrote in suggestions; the editor drew wings for "neckless".
-_SPELLING = {"neckless": "necklace", "necklesses": "necklaces"}
-
-
 def plain_name(name: str) -> str:
     # Colour words bias the drawing, but the last word names the part ("tail light" stays).
     *words, last = name.split() or [""]
-    last = _SPELLING.get(last.lower(), last)
     return " ".join([word for word in words if not _COLORS.fullmatch(word)] + [last])
 
 
