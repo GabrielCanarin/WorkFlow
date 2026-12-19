@@ -1,6 +1,6 @@
-# Where a part sits in the framed subject, from the vision model's box, and the square around it
-# that the editor draws from. A small part in a big frame (a necklace under spread wings) lost its
-# details and the face its expression; drawn from a close-up they kept them (real PC tests).
+# Where a part sits in the framed subject, from the vision model's box or the part's mask, and the
+# square around it that the editor draws from. A small part in a big frame (a necklace under spread
+# wings) lost its details and the face its expression; from a close-up they kept them.
 import re
 
 _BOX = re.compile(r"(-?\d+(?:\.\d+)?)\D+(-?\d+(?:\.\d+)?)\D+(-?\d+(?:\.\d+)?)\D+(-?\d+(?:\.\d+)?)")
@@ -38,10 +38,17 @@ def close_up(text: str | None, size: int, margin: float) -> Region | None:
     if box is None:
         return None
     x1, y1, x2, y2 = (value * size / _SCALE for value in box)
-    side = max(margin * max(x2 - x1, y2 - y1), _MIN_SHARE * size)
-    if side > _MAX_SHARE * size:
-        return None
-    side = round(side)
+    region = square((x1, y1, x2, y2), size, margin)
+    return None if region[2] > _MAX_SHARE * size else region
+
+
+def square(
+    box: tuple[float, float, float, float], size: int, margin: float, least: float = _MIN_SHARE
+) -> Region:
+    # The square inside a size-wide frame around a box in its pixels: margin times the longer
+    # side, at least that share of the frame and at most all of it.
+    x1, y1, x2, y2 = box
+    side = round(min(max(margin * max(x2 - x1, y2 - y1), least * size), size))
     x = round(min(max((x1 + x2 - side) / 2, 0), size - side))
     y = round(min(max((y1 + y2 - side) / 2, 0), size - side))
     return x, y, side

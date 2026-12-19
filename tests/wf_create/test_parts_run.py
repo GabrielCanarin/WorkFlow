@@ -1,10 +1,12 @@
 import itertools
+import re
 
 import pytest
 from fake_comfy import PROMPT_ID, event
-from png_files import centered, png_bytes
+from png_files import centered, mask_bytes, png_bytes
 
-from wf_create.core.part_prompts import Kind, Subject
+from wf_create.core.masks import read_mask
+from wf_create.core.part_prompts import Kind, Subject, complete_prompt
 from wf_create.core.parts_graph import PartsRequest, suggest_graph
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import GenerationCancelled, GenerationError
@@ -12,6 +14,8 @@ from wf_create.runtime.parts import DRAFT_FOLDER, run_parts, run_suggest
 
 WITCH = Subject("witch", Kind.PERSON)
 GOOD = png_bytes(16, 16, centered())
+MASK = mask_bytes(16, 16, centered())
+NOTHING = mask_bytes(16, 16)
 
 
 @pytest.fixture
@@ -24,9 +28,13 @@ def files(tmp_path):
 class Engine:
     # Answers each queued graph: one file per image a SaveImage would write, one answer per
     # question by the first rule whose words the question holds (NO by default, so it passes).
-    def __init__(self, fake_comfy, answers: dict[str, str] | None = None) -> None:
+    # SAM marks only the part names in found.
+    def __init__(
+        self, fake_comfy, answers: dict[str, str] | None = None, found: set[str] = frozenset()
+    ) -> None:
         self.fake_comfy = fake_comfy
         self.answers = answers or {}
+        self.found = set(found)
         self.numbers = itertools.count()
         fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
         fake_comfy.respond = self.respond
@@ -41,7 +49,7 @@ class Engine:
                 outputs[node_id] = {
                     "images": [
                         self.fake_comfy.write_output(
-                            f"{name}_{next(self.numbers)}.png", GOOD, folder
+                            f"{name}_{next(self.numbers)}.png", self._picture(nodes, node), folder
                         )
                         for _ in range(count)
                     ]
@@ -54,14 +62,34 @@ class Engine:
                 outputs[node_id] = {"text": [answer]}
         return {"outputs": outputs, "status": {"status_str": "success", "completed": True}}
 
+    def _picture(self, nodes: dict[str, dict], save: dict) -> bytes:
+        # A mask over the picture shows a part only when SAM finds its name; a cut-out's own
+        # mask always does.
+        prefix = save["inputs"]["filename_prefix"]
+        if "find_" in prefix:
+            return MASK if _searched(nodes, save) in self.found else NOTHING
+        return MASK if prefix.endswith("_mask") else GOOD
+
     @staticmethod
     def _batch(nodes: dict[str, dict], save: dict) -> int:
-        # SaveImage <- VAEDecode <- KSampler <- EmptySD3LatentImage, for a drawing.
+        # SaveImage <- VAEDecode <- KSampler <- EmptySD3LatentImage, for a drawing, or
+        # <- SetLatentNoiseMask <- RepeatLatentBatch for a locked one.
         decoded = nodes[save["inputs"]["images"][0]]
         if decoded["class_type"] != "VAEDecode":
             return 1
         sampler = nodes[decoded["inputs"]["samples"][0]]
-        return nodes[sampler["inputs"]["latent_image"][0]]["inputs"]["batch_size"]
+        latent = nodes[sampler["inputs"]["latent_image"][0]]
+        if latent["class_type"] == "SetLatentNoiseMask":
+            return nodes[latent["inputs"]["samples"][0]]["inputs"]["amount"]
+        return latent["inputs"]["batch_size"]
+
+
+def _searched(nodes: dict[str, dict], node: dict) -> str:
+    # The name SAM was asked for, behind the first link of each node up from a saved mask.
+    while node["class_type"] != "SAM3_Detect":
+        link = next(value for value in node["inputs"].values() if isinstance(value, list))
+        node = nodes[link[0]]
+    return nodes[node["inputs"]["conditioning"][0]]["inputs"]["text"].partition(":")[0]
 
 
 def run(fake_comfy, request, files, reports=None, cancelled=lambda: False):
@@ -76,6 +104,14 @@ def run(fake_comfy, request, files, reports=None, cancelled=lambda: False):
         cancelled,
         poll_seconds=0.01,
     )
+
+
+def loaded(graph: dict[str, dict]) -> list[str]:
+    # The pictures a graph loads, by what they are: without folder or the engine's file number.
+    names = [
+        node["inputs"]["image"] for node in graph.values() if node["class_type"] == "LoadImage"
+    ]
+    return [re.sub(r"_\d+(_lock)?\.png$", r"\1", name.rpartition("/")[2]) for name in names]
 
 
 def queued(fake_comfy, class_type: str) -> list[dict]:
@@ -103,14 +139,56 @@ def test_run_parts_draws_checks_and_frames_every_variation(fake_comfy, files):
         node["inputs"]["filename_prefix"]
         for node in queued(fake_comfy, "SaveImage")
         if DRAFT_FOLDER in node["inputs"]["filename_prefix"]
+        and "find_" not in node["inputs"]["filename_prefix"]
     ]
-    assert drafts == [f"run/{DRAFT_FOLDER}source", f"run/{DRAFT_FOLDER}edit_1"]
+    assert drafts == [f"run/{DRAFT_FOLDER}{name}" for name in ("source", "sharp", "edit_1")]
     assert fake_comfy.uploads[0]["filename"] == "witch.png"
     assert reports[0] == (0.0, "Reading the image")
     assert reports[-1] == (1.0, "Done")
     assert [f for f, _ in reports] == sorted(f for f, _ in reports)
     # The bar moves with each batch, not only when a part is done.
     assert any(0.2 < f < 0.95 and m.startswith("Drawing") for f, m in reports)
+
+
+def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy, files):
+    Engine(fake_comfy, found={"hat"})
+    request = PartsRequest(("Hat",), 1, 5, "run/", ("Hat", "Boots"), WITCH)
+    reports: list[tuple[float, str]] = []
+
+    run(fake_comfy, request, files, reports)
+
+    (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
+    assert edit["inputs"]["prompt"] == complete_prompt("Hat", worn=False)
+    searched = [node["inputs"]["text"] for node in queued(fake_comfy, "CLIPTextEncode")]
+    assert searched == ["hat", "hat:8", "boots", "boots:8", "hat", "skin"]
+    drawing = next(
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
+    )
+    assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
+    lock = next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))
+    # Black over the cut-out's own pixels, white from its ragged edge outwards.
+    redraw = read_mask(lock["data"])
+    assert not redraw.rows[8] >> 8 & 1
+    assert redraw.rows[4] >> 8 & 1
+    assert "Finding the parts" in [message for _, message in reports]
+    assert [f for f, _ in reports] == sorted(f for f, _ in reports)
+
+
+def test_run_parts_cuts_from_the_sharp_frame_without_the_parts_in_front(fake_comfy, files):
+    Engine(fake_comfy, found={"hat", "boots"})
+    request = PartsRequest(("Hat", "Boots"), 1, 5, "run/", ("Hat", "Boots"), WITCH)
+
+    run(fake_comfy, request, files)
+
+    cutting = next(
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "ImageCompositeMasked" for node in body["prompt"].values())
+    )
+    # Both parts are the same size here, so neither is in front of the other.
+    assert loaded(cutting) == ["sharp", "find_0_one", "find_1_one"]
 
 
 def test_run_parts_draws_all_parts_in_one_graph(fake_comfy, files):

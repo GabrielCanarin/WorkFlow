@@ -1,0 +1,65 @@
+# What the code decides from the masks SAM gives for a part: whether it was found, the close-up to
+# cut it from, which of its two outlines to trust and where the editor may draw. Every number is a
+# share of the picture, so the small copies of the masks answer as well as the full ones.
+from dataclasses import dataclass
+
+from .masks import Mask
+from .zoom import Region, square
+
+# Under this share of the frame SAM marked a speck, not a part: a visor slit read as "hair", or
+# nothing at all for a ring (real PC tests).
+_FOUND_SHARE = 0.0003
+# The same for the cut-out, which fills far more of its close-up.
+_CUT_SHARE = 0.003
+# Room around a part in its close-up, and the least a close-up shows of the frame.
+_MARGIN = 1.4
+_LEAST = 0.16
+# The outline SAM draws on the close-up is sharper, but now and then it loses half the part or
+# comes out speckled; under this agreement with the first outline, the first one is kept.
+_AGREE = 0.7
+# How far past the part and the gaps between its pieces the editor may draw, as a share of the
+# close-up. Free to draw anywhere, it gave a fingerless glove fingers and a boot its pair behind
+# it (real PC tests).
+_REACH = 1 / 32
+# A part that shows less than this share of the area it spans is mostly hidden, so its outline
+# cannot bound it: held to it, a shield behind a knight came back as the half that showed (real
+# PC test).
+_SHOWN = 0.4
+
+SHARP = 0
+ROUGH = 1
+
+
+@dataclass(frozen=True)
+class Spot:
+    area: int
+    region: Region
+
+
+def find_spot(mask: Mask, frame: int) -> Spot | None:
+    # Where the mask's part is in a frame-wide picture, or None when it marks no part.
+    box = mask.box
+    area = mask.area
+    if box is None or area < _FOUND_SHARE * mask.width * mask.height:
+        return None
+    scale = frame / mask.width
+    left, top, right, bottom = (value * scale for value in box)
+    return Spot(area, square((left, top, right, bottom), frame, _MARGIN, _LEAST))
+
+
+def pick_outline(sharp: Mask, rough: Mask) -> int | None:
+    # SHARP or ROUGH, or None when neither holds enough of the close-up to be a part.
+    choice = SHARP if sharp.shared(rough) >= _AGREE else ROUGH
+    kept = sharp if choice == SHARP else rough
+    return choice if kept.area >= _CUT_SHARE * kept.width * kept.height else None
+
+
+def redrawn(part: Mask, free: bool = False) -> Mask:
+    # On where the editor draws: the gaps between the part's pieces and a rim around it, or the
+    # whole close-up when it is free to or the part is mostly hidden. The part's own pixels,
+    # less the edge the cut left ragged, stay exactly as they are.
+    kept = part.shrunk(1)
+    span = part.filled()
+    if free or part.area < _SHOWN * span.area:
+        return kept.inverted()
+    return span.grown(round(_REACH * part.width)).minus(kept)

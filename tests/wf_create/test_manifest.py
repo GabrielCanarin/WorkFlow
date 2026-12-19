@@ -339,6 +339,17 @@ def test_shipped_engine_manifest_pins_the_parts_models_on_every_profile():
     assert all(model.license == "Apache-2.0" for model in parts.values())
 
 
+def test_shipped_engine_manifest_pins_the_model_that_finds_the_parts():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+
+    (sam,) = [model for model in manifest.models if model.id == "sam3"]
+
+    assert sam.target == "ComfyUI/models/checkpoints/sam3.1_multiplex_fp16.safetensors"
+    assert sam.profiles == frozenset(Profile)
+    assert sam.tier is Tier.CORE
+    assert len(sam.url.split("/")[6]) == 40
+
+
 def test_shipped_engine_manifest_installs_hi3d_with_its_requirements():
     manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
 
