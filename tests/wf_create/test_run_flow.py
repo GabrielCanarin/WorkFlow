@@ -338,7 +338,7 @@ def test_a_parts_card_with_some_parts_drawn_draws_only_the_rest(canvas):
     parts = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeParts")
     for name in ("Dress", "Hat", "Boots"):
         parts.add_part(name)
-    parts.items[0].card = tree.nodes.new("WF_CreateNodePart").name
+    parts.items[0].card = tree.nodes.new("WF_CreateNodePart").uid
 
     steps = run_flow.stage_steps(tree, Stage.PARTS)
 
