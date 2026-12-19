@@ -148,6 +148,42 @@ _ARTICLE = re.compile(r"^(?:a|an|the|her|his|its|their)\s+")
 _NOTHING = frozenset(["none", "no", "nothing", "n/a"])
 
 
+# Body parts every person or animal has: a row named for one (a fox girl's ears) is still taken
+# off a body or a head by its drawing prompt, but erasing it alone afterwards took the head with
+# the ears (real PC test).
+_OWN_ANATOMY = frozenset(
+    [
+        "arm",
+        "arms",
+        "leg",
+        "legs",
+        "foot",
+        "feet",
+        "hand",
+        "hands",
+        "finger",
+        "fingers",
+        "toe",
+        "toes",
+        "eye",
+        "eyes",
+        "ear",
+        "ears",
+        "nose",
+        "mouth",
+        "tooth",
+        "teeth",
+        "neck",
+        "torso",
+        "belly",
+    ]
+)
+
+
+def own_anatomy(name: str) -> bool:
+    return name.lower().split()[-1] in _OWN_ANATOMY
+
+
 def part_role(name: str) -> Role:
     key = " ".join(name.lower().split())
     return next((role for role, names in _ROLE_NAMES.items() if key in names), Role.ITEM)

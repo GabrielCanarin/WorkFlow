@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from ..core.cutout import EVERY, Spot, in_front
+from ..core.cutout import EVERY, Spot, find_spot, in_front, in_pieces
 from ..core.masks import Mask
 from ..core.part_prompts import (
     ANATOMY,
@@ -54,6 +54,7 @@ from ..core.part_prompts import (
     locate_question,
     missing_question,
     near_question,
+    own_anatomy,
     parse_items,
     parse_subject,
     part_role,
@@ -471,6 +472,8 @@ class Drawer:
         asked = {key: part for key, part in asked.items() if part in marks}
         if not asked:
             return {}
+        if not self.living:
+            marks = {row: _whole(row, mark) for row, mark in marks.items()}
         cuts = self.tools.cut([_cut(part, marks) for part in asked.values()])
         return {key: cut for key, cut in zip(asked, cuts, strict=True) if cut is not None}
 
@@ -559,8 +562,13 @@ class Drawer:
             return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
         # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
         # change what the judge saw in them, and an oni mask the judge took for skin was drawn
-        # ten times (real PC test). It is one copy already, with no room to draw another.
-        return (yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count))
+        # ten times (real PC test).
+        images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
+        if singular(part) == part:
+            return images
+        # SAM's best copy of a pair can hold both: a fox girl's two ears came as one (real PC
+        # test).
+        return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
 
     def _body(self, part: str, seed: int, count: int) -> Task:
         if self.subject.kind is Kind.OBJECT:
@@ -581,7 +589,7 @@ class Drawer:
             ((said,),) = yield [Ask(self.reference, (asked_color,), False)]
             skin = skin_color(said)
         prompt = body_prompt(self.subject, erase, skin)
-        asked = listed[:_ASKED_ITEMS]
+        asked = [name for name in listed if not own_anatomy(name)][:_ASKED_ITEMS]
         questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in asked)]
         tags = [DRESSED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)]
         repairs = self._erasers(asked, part, seed)
@@ -622,7 +630,7 @@ class Drawer:
     def _head_with_hair(self, seed: int) -> Task:
         # Every item row is asked about too, and erased alone if the head still shows it.
         listed = [name.lower() for name in self.known if part_role(name) is Role.ITEM]
-        asked = listed[:_ASKED_ITEMS]
+        asked = [name for name in listed if not own_anatomy(name)][:_ASKED_ITEMS]
         judge = Judge(
             (Question(COVERED_QUESTION), *(Question(item_question(n)) for n in asked)),
             (COVERED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)),
@@ -660,6 +668,18 @@ class Drawer:
         return (
             yield from best_of(Attempt(self._draws(head, prompt, seed, part), judge, part), count)
         )
+
+
+def _whole(name: str, mark: Found) -> Found:
+    # An object's part named as one thing (a blade, not wheels) that SAM finds in pieces is cut
+    # whole, from every piece; on a character the same word names separate things, such as a
+    # tube top and a band on the arm (real PC tests).
+    if singular(name) != name or not in_pieces(mark.small_one, mark.small_every):
+        return mark
+    spot = find_spot(mark.small_every, PART_SIZE)
+    if spot is None:
+        return mark
+    return Found(spot, mark.every, mark.every, mark.small_every, mark.small_every)
 
 
 def _cut(part: str, marks: dict[str, Found]) -> Cut:

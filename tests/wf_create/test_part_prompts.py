@@ -15,6 +15,7 @@ from wf_create.core.part_prompts import (
     fix_sentence,
     head_prompt,
     item_prompt,
+    own_anatomy,
     parse_subject,
     parse_suggestion,
     part_role,
@@ -234,6 +235,13 @@ def test_a_mostly_hidden_cut_out_is_told_its_shape():
 )
 def test_shape_word_keeps_one_or_two_plain_words(answer, shape):
     assert shape_word(answer) == shape
+
+
+@pytest.mark.parametrize(
+    ("name", "own"), [("Ears", True), ("Fox ears", True), ("Wings", False), ("Tail", False)]
+)
+def test_own_anatomy_is_a_body_part_every_body_has(name, own):
+    assert own_anatomy(name) is own
 
 
 def test_the_shown_question_names_the_part():
