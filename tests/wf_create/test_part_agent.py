@@ -638,7 +638,7 @@ def test_an_object_part_sam_finds_in_pieces_is_cut_whole():
     draw(tools, ["Blade"], subject=AXE, known=["Handle", "Blade"])
 
     (cut,) = tools.cuts
-    assert cut.own == Path("Blade_all.png")
+    assert (cut.own, cut.every) == (Path("Blade_all.png"), True)
     whole = tools.locate(["Blade"])[0][0].small_every
     assert cut.region == find_spot(whole, PART_SIZE).region
 
@@ -649,7 +649,7 @@ def test_a_character_part_or_a_set_in_pieces_keeps_its_best_copy(name, subject):
 
     draw(tools, [name], subject=subject)
 
-    assert tools.cuts[0].own == Path(f"{name}_one.png")
+    assert (tools.cuts[0].own, tools.cuts[0].every) == (Path(f"{name}_one.png"), False)
 
 
 def test_a_cut_part_named_as_a_pair_keeps_only_the_better_one():
