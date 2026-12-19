@@ -8,8 +8,11 @@ from wf_create.core.masks import Mask
 from wf_create.core.part_prompts import (
     BALD_PROMPT,
     COLOR_PROBLEM,
+    FINGERS_PROBLEM,
+    GONE_PROBLEM,
     HAIR_PROMPT,
     ITEM_PROBLEM,
+    MISSING_PROBLEM,
     SKIN_PROBLEM,
     WIG_PROMPT,
     Kind,
@@ -18,6 +21,7 @@ from wf_create.core.part_prompts import (
     erase_prompt,
     figure_hair_prompt,
     parse_items,
+    shown_question,
     uncover_prompt,
 )
 from wf_create.core.parts_graph import ITEM_SIZE, PART_SIZE
@@ -56,10 +60,13 @@ class FakeTools:
         uncut: set[str] = frozenset(),
         copies: dict[str, tuple[str, ...]] | None = None,
         hidden: set[str] = frozenset(),
+        wiped: set[str] = frozenset(),
     ):
         self.answers = list(answers)
-        # Drawings on which the judge finds every problem it asks about.
+        # Drawings on which the judge finds every problem it asks about, with the part still in
+        # them, and drawings that came back with nothing in them.
         self.bad = set(bad)
+        self.wiped = set(wiped)
         # The parts SAM marks in the picture, with the area of each, and the ones whose cut-out
         # comes back empty.
         self.found = found or {}
@@ -118,6 +125,8 @@ class FakeTools:
         return [[self._answer(ask.image, q.text) for q in ask.questions] for ask in asks]
 
     def _answer(self, image: Path, text: str) -> str:
+        if text.startswith("Does this picture show a"):
+            return "NO" if image.name in self.wiped else "YES"
         for words, answer in self.answers:
             if words in text:
                 return answer
@@ -390,6 +399,32 @@ def test_skin_and_items_weigh_more_than_colour():
     assert part_agent.score(()) == 0
 
 
+def test_a_drawing_without_the_part_is_worse_than_every_other_problem_together():
+    left_over = tuple(ITEM_PROBLEM + str(number) for number in range(part_agent.MAX_ERASED))
+    others = (SKIN_PROBLEM, FINGERS_PROBLEM, COLOR_PROBLEM, MISSING_PROBLEM, *left_over)
+
+    assert part_agent.score((GONE_PROBLEM,)) > part_agent.score(others)
+
+
+def test_an_item_drawn_from_the_picture_is_asked_if_it_is_there():
+    tools = FakeTools()
+
+    draw(tools, ["Ring"])
+
+    asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
+    assert shown_question("Ring") in asked
+
+
+def test_a_cleanup_that_wipes_the_drawing_is_thrown_away():
+    later = {f"edit{number}_0.png" for number in range(2, 20)}
+    answers = [("worn on the body", "YES"), ("two or more copies", "NO")]
+    tools = FakeTools(answers, bad={"edit1_0.png"}, wiped=later)
+
+    drawn = draw(tools, ["Bracelet"])
+
+    assert drawn == [[Path("edit1_0.png")]]
+
+
 def test_items_draw_smaller_than_the_body_head_and_hair():
     tools = FakeTools()
 
@@ -469,6 +504,7 @@ def test_a_cut_item_is_judged_only_on_what_the_editor_added():
     asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
     assert any("Is there a hat" in text for text in asked)
     assert not any("same colors" in text or "two or more copies" in text for text in asked)
+    assert shown_question("Dress") not in asked
     assert prompts(tools) == [complete_prompt("Dress", worn=True)]
 
 
