@@ -82,3 +82,14 @@ The Klein redraws lost the style, left skin on clothes and broke the T-pose. A r
 
 - [x] Direct3D at 20 steps; `services/mesh_data.tunnels` and `core/refine.tore`: a refined mesh that tore is replaced by the unrefined one, with a warning on the card.
 - [x] Hi3D refines the 512 Pixal3D mesh rebuilt as an open surface (`RemeshMesh` udf), both refiners close their result as a solid and decimate to the cap, and Pixal3D is back on the template's 12 / 20 / 12 steps. Dress: 43 to 49 s, no plate and no visible holes, against 190 s for the AZE flow.
+
+### Task 10: Cut each part out of the picture and complete it
+
+Drawn from the whole picture, a part drifted from the reference: other colors, another angle, a glove with its sleeve and fingers. Compared on the real PC against a faded-context edit, Klein 9B, three try-off LoRAs and an 8 step LoRA, the locked cut-out kept the part's own pixels and won on six characters, a car and a lantern.
+
+- [x] `core/cut_graph.py`: `locate_graph` asks SAM 3.1 for every row by name on the framed subject (the best copy and, with `name:8`, every copy); `cut_graph` crops a close-up from a frame twice as sharp, asks SAM again there, takes off the smaller parts in front and the skin, and pastes the part on white.
+- [x] `core/masks.py` reads the engine's mask PNGs with the standard library; `core/cutout.py` decides from them whether a part was found, which outline to trust and where the editor may draw: close to the part, or anywhere when most of it is hidden (a shield behind a body) or it is hair.
+- [x] `core/parts_graph.py`: the frame graph saves a 2048 copy for close-ups; an edit with a lock starts from image 1 and `SetLatentNoiseMask` keeps what the lock picture leaves black.
+- [x] `runtime/part_agent.py`: items and hair that SAM finds are completed from their cut-out, once, and judged only on what the editor may have added; a row SAM misses is drawn from the picture as before. An object's body keeps its own pixels and only the places its pieces leave are drawn, when SAM finds them all. A person's body is a plain toy-like base in its own skin color.
+- [x] SAM 3.1 is back in `engine.toml`; object info regains its nodes.
+- [x] Real Windows PC: boy with a mask and floor-length hair, hair and mask with the picture's own pixels; finding and cutting the parts takes about 8 s.
