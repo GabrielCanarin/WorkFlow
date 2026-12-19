@@ -5,6 +5,7 @@ from blend_builders import save_image
 from wf_create import state
 from wf_create.canvas.tree import ensure_canvas, last_stage, mark_stage
 from wf_create.core.flow import Stage
+from wf_create.core.sides import View
 from wf_create.operators import run_flow
 from wf_create.services.part_cards import set_images, take_apart
 
@@ -63,7 +64,7 @@ def test_play_replaces_the_untouched_3d_and_texture_cards_with_a_parts_card(canv
     assert parts.inputs[0].links[0].from_node == image
 
 
-def test_play_keeps_a_3d_card_that_already_made_a_mesh(canvas):
+def test_play_leaves_an_image_whose_flow_already_made_a_mesh(canvas):
     tree, _, _ = canvas
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
     mesh_card.last_mesh = bpy.data.objects.new("Made", bpy.data.meshes.new("Made"))
@@ -71,7 +72,7 @@ def test_play_keeps_a_3d_card_that_already_made_a_mesh(canvas):
     take_apart(tree)
 
     assert "WF_CreateNodeMesh" in kinds(tree)
-    assert "WF_CreateNodeParts" in kinds(tree)
+    assert "WF_CreateNodeParts" not in kinds(tree)
 
 
 def test_play_leaves_an_image_that_already_feeds_a_parts_card(canvas):
@@ -100,14 +101,15 @@ def test_cards_run_top_to_bottom(canvas):
 def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canvas, tmp_path):
     tree, _, buttons = canvas
 
-    run_flow.start(tree, list(Stage), variations=1)
+    run_flow.start(tree, list(Stage), from_image=True)
     take_apart(tree)
     run_flow.tick()
     assert [press[0] for press in buttons.pressed] == ["wf_create.suggest_parts"]
 
     buttons.finish(lambda card: card.add_part("Dress"))
     assert buttons.pressed[-1][0] == "wf_create.generate_parts"
-    assert buttons.pressed[-1][2] == {"variations": 1}
+    assert buttons.pressed[-1][2] == {}
+    assert tree.nodes[buttons.pressed[-1][1]].variations == 1
 
     def draw(card):
         part = tree.nodes.new("WF_CreateNodePart")
@@ -115,6 +117,7 @@ def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canva
         part.location = (card.location.x + 400, card.location.y)
         set_images(part, [save_image(tmp_path / "dress.png", 8, 8)])
         views = tree.nodes.new("WF_CreateNodeViews")
+        views.slot(View.BACK).use = True
         tree.links.new(part.outputs[0], views.inputs[0])
 
     buttons.finish(draw)
@@ -125,7 +128,7 @@ def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canva
 def test_a_picture_with_nothing_to_take_apart_goes_whole_into_views_3d_and_texture(canvas):
     tree, image, buttons = canvas
 
-    run_flow.start(tree, list(Stage), variations=1)
+    run_flow.start(tree, list(Stage), from_image=True)
     take_apart(tree)
     run_flow.tick()
     buttons.finish()
@@ -133,7 +136,8 @@ def test_a_picture_with_nothing_to_take_apart_goes_whole_into_views_3d_and_textu
     assert "WF_CreateNodeParts" not in kinds(tree)
     flow = image.outputs[0].links[0].to_node
     assert flow.bl_idname == "WF_CreateNodeViews"
-    assert buttons.pressed[-1] == ("wf_create.generate_views", flow.name, {})
+    # A new Views card ticks no view, so the flow goes straight on to 3D.
+    assert buttons.pressed[-1][0] == "wf_create.generate"
 
 
 def test_next_step_runs_the_stage_after_the_last_one(canvas):
@@ -294,3 +298,82 @@ def test_play_suggests_every_part_before_drawing_any(canvas, tmp_path):
     steps = run_flow.stage_steps(tree, Stage.PARTS)
 
     assert [step.action.name for step in steps] == ["SUGGEST", "SUGGEST", "GENERATE", "GENERATE"]
+
+
+def in_scene(name: str) -> bpy.types.Object:
+    obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def test_cards_that_made_their_result_are_skipped(canvas):
+    tree, image, _ = canvas
+    made = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    made.last_mesh = in_scene("Made")
+    fresh = tree.nodes.new("WF_CreateNodeMesh")
+    fresh.refine = False
+    tree.links.new(image.outputs[0], fresh.inputs[0])
+
+    steps = run_flow.stage_steps(tree, Stage.MESH)
+
+    assert [(step.node, step.action.name) for step in steps] == [(fresh.name, "SHAPE")]
+
+
+def test_a_painted_mesh_is_not_painted_again(canvas):
+    tree, _, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.last_mesh = in_scene("Made")
+    assert run_flow.stage_steps(tree, Stage.TEXTURE)
+
+    material = bpy.data.materials.new("M_Made")
+    material["wf_texture"] = "owner"
+    mesh_card.last_mesh.data.materials.append(material)
+
+    assert run_flow.stage_steps(tree, Stage.TEXTURE) == []
+
+
+def test_a_parts_card_with_some_parts_drawn_draws_only_the_rest(canvas):
+    tree, _, _ = canvas
+    take_apart(tree)
+    parts = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeParts")
+    for name in ("Dress", "Hat", "Boots"):
+        parts.add_part(name)
+    parts.items[0].card = tree.nodes.new("WF_CreateNodePart").name
+
+    steps = run_flow.stage_steps(tree, Stage.PARTS)
+
+    assert [step.row for step in steps] == [1, 2]
+    assert run_flow._button(parts, steps[0]) == ("wf_create.generate_parts", {"index": 1})
+
+
+def test_a_shaped_card_only_refines(canvas):
+    tree, _, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.shaped.glb = "mesh.glb"
+
+    steps = run_flow.stage_steps(tree, Stage.MESH)
+
+    assert [step.action.name for step in steps] == ["REFINE"]
+
+
+def test_the_running_card_is_lit_until_it_finishes(canvas):
+    tree, _, buttons = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.refine = False
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+
+    assert mesh_card.use_custom_color
+    buttons.finish()
+    assert not mesh_card.use_custom_color
+
+
+def test_play_has_nothing_to_run_once_every_card_made_its_result(canvas):
+    tree, _, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.last_mesh = in_scene("Made")
+    material = bpy.data.materials.new("M_Made")
+    material["wf_texture"] = "owner"
+    mesh_card.last_mesh.data.materials.append(material)
+
+    assert not run_flow._anything_to_run(tree)

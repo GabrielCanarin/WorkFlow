@@ -72,6 +72,7 @@ def test_views_made_from_a_kept_image_stay_up_to_date(canvas, temporary, tmp_pat
     tree, _ = canvas
     part = part_with(tree, [save_image(temporary / "v0.png", 4, 4)])
     views = add_flow(tree, part)[0]
+    views.slot(View.BACK).use = True
     views.slot(View.BACK).path = str(save_image(temporary / "back.png", 4, 4))
     views.slot(View.BACK).made_from = views.stamp()
     blend = tmp_path / "project" / "witch.blend"

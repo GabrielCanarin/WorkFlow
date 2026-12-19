@@ -51,11 +51,11 @@ def add_flow(tree: bpy.types.NodeTree, source: bpy.types.Node) -> list[bpy.types
 
 
 def take_apart(tree: bpy.types.NodeTree) -> list[bpy.types.Node]:
-    # Play starts from an image: each Image card without a Parts card gets one, in place of the
-    # 3D and Texture cards a new canvas starts with, as long as they have made nothing yet.
+    # Play starts from an image: each Image card that feeds nothing gets a Parts card, or in place
+    # of the 3D and Texture cards a new canvas starts with, as long as they have made nothing yet.
     made = []
     for image in [node for node in tree.nodes if node.bl_idname == IMAGE_CARD_ID]:
-        if not image.image_path or _feeds(image, PARTS_CARD_ID):
+        if not needs_parts(image):
             continue
         flow = _untouched_flow(image)
         if flow:
@@ -66,6 +66,8 @@ def take_apart(tree: bpy.types.NodeTree) -> list[bpy.types.Node]:
             tree.nodes.remove(card)
         parts = tree.nodes.new(PARTS_CARD_ID)
         parts.location = location
+        # A flow Play starts draws one version of each part; the user's own cards keep theirs.
+        parts.variations = 1
         tree.links.new(image.outputs[0], parts.inputs[0])
         made.append(parts)
     return made
@@ -80,8 +82,11 @@ def keep_whole(tree: bpy.types.NodeTree, parts: bpy.types.Node) -> None:
         add_flow(tree, image)
 
 
-def _feeds(card: bpy.types.Node, idname: str) -> bool:
-    return any(link.to_node.bl_idname == idname for link in card.outputs[0].links)
+def needs_parts(image: bpy.types.Node) -> bool:
+    # An image whose flow already ran, or that already feeds a Parts card, is left as it is.
+    if not image.image_path:
+        return False
+    return not image.outputs[0].links or bool(_untouched_flow(image))
 
 
 def _untouched_flow(image: bpy.types.Node) -> list[bpy.types.Node]:

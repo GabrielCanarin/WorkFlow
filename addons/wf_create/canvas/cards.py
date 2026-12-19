@@ -448,8 +448,6 @@ class WF_CreateNodeViews(RunningCard, bpy.types.Node):
         for view in VIEW_ORDER:
             item = self.views.add()
             item.side = view.value
-            # The back is the side the AI draws most reliably (real PC tests).
-            item.use = view is View.BACK
 
     def copy(self, node: bpy.types.Node) -> None:
         self.run_token = ""
