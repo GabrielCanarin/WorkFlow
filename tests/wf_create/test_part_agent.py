@@ -226,6 +226,8 @@ def test_a_masked_head_is_uncovered_by_editing_the_drawn_head():
 
     assert prompts(tools)[1] == uncover_prompt(WITCH)
     assert tools.edits[1].image == Path("edit1_0.png")
+    # The whole figure shows the editor the face's art style.
+    assert tools.edits[1].second == REFERENCE
 
 
 def test_an_object_main_body_takes_off_the_other_rows():
@@ -274,7 +276,7 @@ def test_the_body_takes_off_every_listed_item_even_wings_that_count_as_anatomy()
 
     draw(tools, ["Body"], known=["Body", "Wings", "Mask", "Hair"])
 
-    assert "accessories (wings, mask)" in prompts(tools)[0]
+    assert "accessories (wings, mask, all of its hair)" in prompts(tools)[0]
     assert any(
         "Is there a wings" in q.text or "Is there wings" in q.text
         for a in tools.asks
@@ -319,3 +321,21 @@ def test_items_draw_smaller_than_the_body_head_and_hair():
     sizes = {edit.prompt.split()[0]: edit.size for edit in tools.edits}
     assert sizes["Turn"] == sizes["Show"] == PART_SIZE
     assert sizes["Erase"] == ITEM_SIZE < PART_SIZE
+
+
+def test_a_creature_with_a_hair_row_has_its_hair_taken_off_the_body():
+    tools = FakeTools([("any hair on this head", "YES")])
+
+    draw(tools, ["Body"], subject=Subject("demon", Kind.CREATURE), known=["Body", "Hair"])
+
+    assert "all of its hair" in prompts(tools)[0]
+    assert prompts(tools)[1] == BALD_PROMPT
+
+
+def test_the_head_close_up_takes_in_all_of_the_hair():
+    tools = FakeTools()
+
+    draw(tools, ["Head"])
+
+    asked = [q.text for a in tools.asks for q in a.questions]
+    assert any("head together with all of its hair" in text for text in asked)
