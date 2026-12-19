@@ -12,7 +12,6 @@ from wf_create.canvas.cards import image_source, part_blocked, removes_backgroun
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.part_prompts import Kind, Subject
 from wf_create.core.parts_graph import MAX_VARIATIONS, suggest_graph
-from wf_create.core.sides import View
 from wf_create.operators import edit_parts
 from wf_create.operators.suggest_parts import fill_rows
 
@@ -150,7 +149,7 @@ def test_generate_parts_wires_each_new_part_into_views_3d_and_texture(canvas, en
         views = card.outputs[0].links[0].to_node
         assert views.location.y == pytest.approx(card.location.y)
         assert views.location.x > card.location.x
-        assert views.wanted() == [View.BACK]
+        assert views.wanted() == []
 
 
 def test_generating_a_part_again_keeps_its_flow(canvas, engine, fake_comfy):

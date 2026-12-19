@@ -1,6 +1,7 @@
 # Play, Next Step and Pause on the canvas header. Play runs the whole flow, stage by stage; Next
-# Step runs every card of the stage after the last one that ran. Each card runs through its own
-# Generate button, one at a time; a timer starts the next one once the last has finished.
+# Step runs the stage after the last one that ran. Both run only the cards that have not made
+# their result yet, as the user set them. Each card runs through its own Generate button, one at a
+# time, lit while it runs; a timer starts the next one once the last has finished.
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
@@ -26,13 +27,15 @@ from ..canvas.cards import (
 )
 from ..canvas.tree import find_canvas, last_stage, mark_stage
 from ..core.flow import STAGES, Stage, flow_progress, stages_after
-from ..services.part_cards import keep_whole, take_apart
+from ..services.part_cards import keep_whole, needs_parts, take_apart
+from ..services.texture import painted
 
 PLAY_ID = "wf_create.play"
 NEXT_STEP_ID = "wf_create.next_step"
 PAUSE_ID = "wf_create.pause"
 _TICK_SECONDS = 0.5
-_BAR_UNITS = 12
+# The tint of the running card, so it stands out on the canvas.
+_LIT_COLOR = (0.85, 0.5, 0.1)
 _STAGE_CARDS = {
     Stage.PARTS: WF_CreateNodeParts,
     Stage.VIEWS: WF_CreateNodeViews,
@@ -53,14 +56,16 @@ class _Step:
     node: str
     action: Action = Action.GENERATE
     token: str = ""
+    # One row of a Parts card, or -1 for every chosen row.
+    row: int = -1
 
 
 @dataclass
 class Plan:
     tree: str
     stages: list[Stage]
-    # Play draws one variation of each part.
-    variations: int = 0
+    # Play starts from the image: an image without a Parts card gets one.
+    from_image: bool = False
     steps: list[_Step] = field(default_factory=list)
     stages_total: int = 0
     # The steps the current stage started with, for the progress bar.
@@ -70,6 +75,8 @@ class Plan:
     last_action: Action | None = None
     # The engine memory is freed once the cancelled card has stopped.
     free_memory: bool = False
+    # The lit card and the colour it had before, given back once it stops.
+    lit: tuple[str, bool, tuple[float, float, float]] | None = None
 
 
 # Like state.job, the one plan lives across operator calls; it holds names, never datablocks.
@@ -105,30 +112,66 @@ def can_run(card: bpy.types.Node, stage: Stage) -> bool:
     return True
 
 
+def missing_rows(card: bpy.types.Node) -> list[int]:
+    # The chosen rows of a Parts card that have no Part card yet.
+    tree = card.id_data
+    return [row for row in card.chosen_rows() if card.items[row].card not in tree.nodes]
+
+
+def pending(card: bpy.types.Node, stage: Stage) -> bool:
+    # Whether the card still has to make its result; one that made it is left as it is.
+    if stage is Stage.PARTS:
+        return not card.chosen_rows() or bool(missing_rows(card))
+    if stage is Stage.VIEWS:
+        return len(card.ready_views()) < len(card.wanted())
+    if stage is Stage.MESH:
+        obj = card.last_mesh
+        return obj is None or not obj.users_scene
+    obj = card_mesh(card)
+    return obj is None or not painted(obj)
+
+
 def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:
     # Steps that share a model run back to back, each in its own job so a pause loses only one:
     # every suggestion before the drawings, every 3D shape before the refines.
-    cards = [card.name for card in ordered_cards(tree, stage) if can_run(card, stage)]
+    cards = [
+        card for card in ordered_cards(tree, stage) if can_run(card, stage) and pending(card, stage)
+    ]
     if stage is Stage.PARTS:
-        suggest = [name for name in cards if not tree.nodes[name].chosen_rows()]
-        return [_Step(name, Action.SUGGEST) for name in suggest] + [_Step(name) for name in cards]
+        return _parts_steps(cards)
     if stage is Stage.MESH:
-        refine = [name for name in cards if tree.nodes[name].refine]
-        return [_Step(name, Action.SHAPE) for name in cards] + [
+        shape = [card.name for card in cards if not (card.refine and card.shaped.glb)]
+        refine = [card.name for card in cards if card.refine]
+        return [_Step(name, Action.SHAPE) for name in shape] + [
             _Step(name, Action.REFINE) for name in refine
         ]
-    return [_Step(name) for name in cards]
+    return [_Step(card.name) for card in cards]
 
 
-def start(tree: bpy.types.NodeTree, stages: list[Stage], variations: int = 0) -> None:
+def _parts_steps(cards: list[bpy.types.Node]) -> list[_Step]:
+    # A card with some parts drawn draws only the rest, one row at a time.
+    suggest = [_Step(card.name, Action.SUGGEST) for card in cards if not card.chosen_rows()]
+    draw: list[_Step] = []
+    for card in cards:
+        missing = missing_rows(card)
+        if missing and len(missing) < len(card.chosen_rows()):
+            draw += [_Step(card.name, row=row) for row in missing]
+        else:
+            draw.append(_Step(card.name))
+    return suggest + draw
+
+
+def start(tree: bpy.types.NodeTree, stages: list[Stage], *, from_image: bool = False) -> None:
     global _plan  # noqa: PLW0603 - one plan runs at a time, like the engine job
-    _plan = Plan(tree.name, stages, variations, stages_total=len(stages))
+    _plan = Plan(tree.name, stages, from_image, stages_total=len(stages))
     if not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick, first_interval=0.0, persistent=True)
 
 
 def stop() -> None:
     global _plan  # noqa: PLW0603 - one plan runs at a time, like the engine job
+    if _plan is not None:
+        _unlight(_plan)
     _plan = None
     if bpy.app.timers.is_registered(tick):
         bpy.app.timers.unregister(tick)
@@ -148,6 +191,7 @@ def pause() -> None:
     # The interrupted card starts over when Play comes back.
     if _plan.steps:
         _plan.steps[0].token = ""
+    _unlight(_plan)
 
 
 def resume() -> None:
@@ -159,6 +203,8 @@ def tick() -> float | None:
     plan = _plan
     if plan is None:
         return None
+    # The bar under the buttons follows the running card.
+    redraw.redraw_all()
     if state.job_running():
         return _TICK_SECONDS
     tree = bpy.data.node_groups.get(plan.tree)
@@ -178,11 +224,14 @@ def _advance(tree: bpy.types.NodeTree, plan: Plan) -> bool:
     if plan.steps and plan.steps[0].token:
         if not _finished(tree, plan.steps[0]):
             return True
+        _unlight(plan)
         _after(tree, plan, plan.steps.pop(0))
     while plan.steps or _next_stage(tree, plan):
-        if _launch(tree, plan, plan.steps[0]):
+        # A stage whose cards all made their result has no steps; the next stage follows.
+        if plan.steps and _launch(tree, plan, plan.steps[0]):
             return True
-        plan.steps.pop(0)
+        if plan.steps:
+            plan.steps.pop(0)
     return False
 
 
@@ -192,7 +241,7 @@ def _next_stage(tree: bpy.types.NodeTree, plan: Plan) -> bool:
         plan.started = False
     if not plan.stages:
         return False
-    if plan.stages[0] is Stage.PARTS and plan.variations:
+    if plan.stages[0] is Stage.PARTS and plan.from_image:
         take_apart(tree)
     plan.steps = stage_steps(tree, plan.stages[0])
     plan.stage_steps = len(plan.steps)
@@ -224,7 +273,7 @@ def _launch(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> bool:
         return False
     if step.action is Action.REFINE and not card.shaped.glb:
         return False
-    idname, values = _button(card, step.action, plan.variations)
+    idname, values = _button(card, step)
     if step.action is Action.REFINE:
         # The shape model leaves memory once, before the first refine; refines follow warm.
         values = {**values, "free_first": plan.last_action is not Action.REFINE}
@@ -237,14 +286,35 @@ def _launch(tree: bpy.types.NodeTree, plan: Plan, step: _Step) -> bool:
         return False
     step.token = card.run_token
     plan.last_action = step.action
+    if step.token:
+        _light(plan, card)
     return bool(step.token)
 
 
-def _button(card: bpy.types.Node, action: Action, variations: int) -> tuple[str, dict]:
+def _light(plan: Plan, card: bpy.types.Node) -> None:
+    plan.lit = (card.name, card.use_custom_color, tuple(card.color))
+    card.use_custom_color = True
+    card.color = _LIT_COLOR
+
+
+def _unlight(plan: Plan) -> None:
+    if plan.lit is None:
+        return
+    name, used, color = plan.lit
+    plan.lit = None
+    tree = bpy.data.node_groups.get(plan.tree)
+    card = tree.nodes.get(name) if tree is not None else None
+    if card is not None:
+        card.use_custom_color = used
+        card.color = color
+
+
+def _button(card: bpy.types.Node, step: _Step) -> tuple[str, dict]:
+    action = step.action
     if action is Action.SUGGEST:
         return SUGGEST_PARTS_ID, {}
     if isinstance(card, WF_CreateNodeParts):
-        return GENERATE_PARTS_ID, {"variations": variations}
+        return GENERATE_PARTS_ID, {} if step.row < 0 else {"index": step.row}
     if isinstance(card, WF_CreateNodeViews):
         return GENERATE_VIEWS_ID, {}
     if isinstance(card, WF_CreateNodeMesh):
@@ -275,12 +345,19 @@ def _refusal(tree: bpy.types.NodeTree | None) -> str | None:
     return None
 
 
+def _anything_to_run(tree: bpy.types.NodeTree) -> bool:
+    images = [node for node in tree.nodes if node.bl_idname == "WF_CreateNodeImage"]
+    return any(needs_parts(image) for image in images) or any(
+        stage_steps(tree, stage) for stage in STAGES
+    )
+
+
 class WF_CREATE_OT_play(bpy.types.Operator):
     bl_idname = PLAY_ID
     bl_label = "Play"
     bl_description = (
-        "Run the whole flow: parts (one variation each), views, 3D and texture; "
-        "after a pause, carry on where it stopped"
+        "Run every card that has not made its result yet, in flow order: parts, views, 3D, "
+        "texture; after a pause, carry on where it stopped"
     )
 
     def execute(self, context: bpy.types.Context) -> set[str]:
@@ -292,7 +369,10 @@ class WF_CREATE_OT_play(bpy.types.Operator):
         if refusal is not None:
             self.report({"ERROR"}, refusal)
             return {"CANCELLED"}
-        start(tree, list(STAGES), variations=1)
+        if not _anything_to_run(tree):
+            self.report({"INFO"}, "Every card has already made its result.")
+            return {"CANCELLED"}
+        start(tree, list(STAGES), from_image=True)
         return {"FINISHED"}
 
 
@@ -300,7 +380,7 @@ class WF_CREATE_OT_next_step(bpy.types.Operator):
     bl_idname = NEXT_STEP_ID
     bl_label = "Next Step"
     bl_description = (
-        "Run every card of the next type in the flow, after the last type that ran; "
+        "Run the cards of the next type in the flow that have not made their result yet; "
         "after a pause, carry on where it stopped"
     )
 
@@ -370,11 +450,6 @@ def draw_header(header: bpy.types.Header, context: bpy.types.Context) -> None:
     play.operator(PLAY_ID, text="", icon="PLAY")
     play.operator(NEXT_STEP_ID, text="", icon="FRAME_NEXT")
     row.operator(PAUSE_ID, text="", icon="PAUSE", depress=paused)
-    shown = progress()
-    if shown is not None:
-        bar = layout.row()
-        bar.ui_units_x = _BAR_UNITS
-        bar.progress(factor=shown[0], type="BAR", text=shown[1])
     layout.separator_spacer()
 
 
