@@ -249,8 +249,8 @@ def body_prompt(subject: Subject, erase: tuple[str, ...], skin: str = "") -> str
         )
     if subject.kind is Kind.PERSON:
         # "A toy figure" gives the plain base body a 3D artist starts from instead of drawn
-        # muscles. The color has to be named: told only "the same color as the skin that shows",
-        # a green ninja came back pink in every drawing (real PC tests).
+        # muscles. A color no person is born with has to be named: told only "the same color as
+        # the skin that shows", a green ninja came back pink in every drawing (real PC tests).
         colored = f"{skin} skin, the same color as" if skin else "skin in the same color as"
         return (
             f"Remove everything the {subject.name} in image 1 wears, carries or holds{removed}. "
@@ -265,11 +265,15 @@ def body_prompt(subject: Subject, erase: tuple[str, ...], skin: str = "") -> str
     )
 
 
-def complete_prompt(part: str, worn: bool) -> str:
+def complete_prompt(part: str, worn: bool, shape: str = "") -> str:
     # For a part cut out of the picture, with its own pixels locked: the editor only fills what
     # the things in front of it hid. One of a pair is cut, so the prompt names one.
     one = singular(part).lower()
     prompt = _completed(one)
+    if shape:
+        # Left to guess the shape of a part that hardly shows, the editor drew a round shield
+        # behind a knight as a teardrop (real PC test).
+        prompt += f" The whole {one} is {shape}."
     if worn:
         prompt += (
             f" Where the body was inside it, show the dark inside lining of the {one}: every "
@@ -549,14 +553,33 @@ SKIN_COLOR_QUESTION = (
     "What color is this character's skin where it shows? Answer with the color only, in one or "
     "two words."
 )
-_COLOR_WORDS = re.compile(r"[a-z]+(?: [a-z]+)?")
-_NO_COLOR = frozenset(["none", "no", "unknown", "hidden", "covered", "not visible"])
+_PLAIN_WORDS = re.compile(r"[a-z]+(?: [a-z]+)?")
+_NO_ANSWER = frozenset(["none", "no", "unknown", "hidden", "covered", "not visible"])
+# The editor keeps a person's own skin tone by itself, and naming one overdoes it: "pale pink"
+# turned a pale boy bubblegum pink (real PC test).
+_HUMAN_TONE = re.compile(
+    r"fair|pale|light|medium|tan|tanned|beige|peach|pink|rosy|cream|ivory|olive|brown|dark|black"
+)
 
 
 def skin_color(answer: str) -> str:
-    # The color the vision model named, or nothing when it answered with anything else.
-    color = answer.strip().strip(".").lower()
-    return color if _COLOR_WORDS.fullmatch(color) and color not in _NO_COLOR else ""
+    # The color the vision model named when no person is born with it, otherwise nothing.
+    color = _plain_answer(answer)
+    return "" if all(_HUMAN_TONE.fullmatch(word) for word in color.split()) else color
+
+
+def shape_question(subject: Subject, part: str) -> str:
+    return f"What shape is the {part.lower()} of this {subject.name}? Answer in one or two words."
+
+
+def shape_word(answer: str) -> str:
+    return _plain_answer(answer)
+
+
+def _plain_answer(answer: str) -> str:
+    # The one or two plain words the vision model was asked for, or nothing when it said more.
+    words = answer.strip().strip(".").lower()
+    return words if _PLAIN_WORDS.fullmatch(words) and words not in _NO_ANSWER else ""
 
 
 def parse_subject(line: str) -> Subject | None:

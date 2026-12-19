@@ -4,11 +4,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..core.cut_graph import CutSpec, cut_graph, locate_graph
-from ..core.cutout import find_spot, pick_outline, redrawn
+from ..core.cutout import find_spot, mostly_hidden, pick_outline, redrawn
 from ..core.masks import Mask, mask_png, read_mask
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
     PART_SIZE,
+    SHARP_SIZE,
     EditSpec,
     ImageGraph,
     PartsRequest,
@@ -19,6 +20,7 @@ from ..core.parts_graph import (
     frame_graph,
     part_slug,
 )
+from ..core.zoom import Region
 from .comfy import ComfyClient
 from .files import Cancelled
 from .generation import (
@@ -71,9 +73,11 @@ class EngineTools:
 
     def edit(self, edits: Sequence[Edit]) -> list[list[Path]]:
         specs = []
+        images = []
         for edit in edits:
             self._edits += 1
             prefix = f"{self.prefix}{DRAFT_FOLDER}edit_{self._edits}"
+            picture, region = self._close_up(edit)
             specs.append(
                 EditSpec(
                     edit.prompt,
@@ -83,15 +87,24 @@ class EngineTools:
                     edit.label,
                     edit.second is not None,
                     edit.size,
-                    edit.region,
+                    region,
                     edit.lock is not None,
                 )
             )
-        images = [
-            [image for image in (edit.image, edit.second, edit.lock) if image is not None]
-            for edit in edits
-        ]
+            images.append(
+                [image for image in (picture, edit.second, edit.lock) if image is not None]
+            )
         return self._images(edit_graph(specs), images, "drawing")
+
+    def _close_up(self, edit: Edit) -> tuple[Path, Region | None]:
+        # A close-up of the framed subject is cut from its sharper copy: enlarged from the frame
+        # the size of the drawings, a small part or a face reaches the editor as a blur.
+        reference, sharp = self._framed()
+        if edit.region is None or edit.image != reference:
+            return edit.image, edit.region
+        sharper = SHARP_SIZE // PART_SIZE
+        x, y, side = edit.region
+        return sharp, (x * sharper, y * sharper, side * sharper)
 
     def locate(self, names: Sequence[str]) -> tuple[list[Found | None], Path]:
         graph = locate_graph(names, f"{self.prefix}{DRAFT_FOLDER}")
@@ -136,7 +149,7 @@ class EngineTools:
         image = self._saved(outputs, saves[choice][0])
         lock = image.with_name(f"{image.stem}_lock.png")
         lock.write_bytes(mask_png(redrawn(masks[choice], free)))
-        return Cutout(image, lock)
+        return Cutout(image, lock, mostly_hidden(masks[choice]))
 
     def _saved(self, outputs: dict, node: str) -> Path:
         return output_files(outputs, node, ("images",), "part mask", self.output_root)[0]

@@ -30,11 +30,17 @@ class Engine:
     # question by the first rule whose words the question holds (NO by default, so it passes).
     # SAM marks only the part names in found.
     def __init__(
-        self, fake_comfy, answers: dict[str, str] | None = None, found: set[str] = frozenset()
+        self,
+        fake_comfy,
+        answers: dict[str, str] | None = None,
+        found: set[str] = frozenset(),
+        cut: bytes = MASK,
     ) -> None:
         self.fake_comfy = fake_comfy
         self.answers = answers or {}
         self.found = set(found)
+        # The outline of every cut-out.
+        self.cut = cut
         self.numbers = itertools.count()
         fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
         fake_comfy.respond = self.respond
@@ -68,7 +74,7 @@ class Engine:
         prefix = save["inputs"]["filename_prefix"]
         if "find_" in prefix:
             return MASK if _searched(nodes, save) in self.found else NOTHING
-        return MASK if prefix.endswith("_mask") else GOOD
+        return self.cut if prefix.endswith("_mask") else GOOD
 
     @staticmethod
     def _batch(nodes: dict[str, dict], save: dict) -> int:
@@ -176,6 +182,17 @@ def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy
     assert [f for f, _ in reports] == sorted(f for f, _ in reports)
 
 
+def test_run_parts_tells_the_shape_of_a_part_that_is_mostly_hidden(fake_comfy, files):
+    slivers = mask_bytes(16, 16, (1, 4, 15, 12), hole=(3, 4, 13, 12))
+    Engine(fake_comfy, {"What shape": "round"}, found={"shield"}, cut=slivers)
+    request = PartsRequest(("Shield",), 1, 5, "run/", ("Shield",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
+    assert edit["inputs"]["prompt"] == complete_prompt("Shield", worn=False, shape="round")
+
+
 def test_run_parts_cuts_from_the_sharp_frame_without_the_parts_in_front(fake_comfy, files):
     Engine(fake_comfy, found={"hat", "boots"})
     request = PartsRequest(("Hat", "Boots"), 1, 5, "run/", ("Hat", "Boots"), WITCH)
@@ -189,6 +206,24 @@ def test_run_parts_cuts_from_the_sharp_frame_without_the_parts_in_front(fake_com
     )
     # Both parts are the same size here, so neither is in front of the other.
     assert loaded(cutting) == ["sharp", "find_0_one", "find_1_one"]
+
+
+def test_run_parts_draws_a_close_up_from_the_sharp_frame(fake_comfy, files):
+    # The close-up of a part SAM misses is enlarged several times: cut from the frame the size of
+    # the drawings, a small part reached the editor as a blur.
+    Engine(fake_comfy, {"Locate the Hat": "[400, 400, 600, 600]"})
+    request = PartsRequest(("Hat",), 1, 5, "run/", ("Hat",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    drawing = next(
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
+    )
+    assert loaded(drawing) == ["sharp"]
+    (crop,) = [node for node in drawing.values() if node["class_type"] == "ImageCrop"]
+    assert [crop["inputs"][key] for key in ("x", "y", "width", "height")] == [696, 696, 656, 656]
 
 
 def test_run_parts_draws_all_parts_in_one_graph(fake_comfy, files):
