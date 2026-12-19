@@ -33,6 +33,7 @@ from ..services.texture import painted
 PLAY_ID = "wf_create.play"
 NEXT_STEP_ID = "wf_create.next_step"
 PAUSE_ID = "wf_create.pause"
+STOP_ID = "wf_create.stop_flow"
 _TICK_SECONDS = 0.5
 # The tint of the running card, so it stands out on the canvas.
 _LIT_COLOR = (0.85, 0.5, 0.1)
@@ -192,6 +193,17 @@ def pause() -> None:
     if _plan.steps:
         _plan.steps[0].token = ""
     _unlight(_plan)
+
+
+def finish() -> None:
+    # Forgets the run: the running card stops, and Play later starts from the cards' own state.
+    if _plan is None:
+        return
+    if _plan.steps and _plan.steps[0].token and state.generation_running(_plan.steps[0].token):
+        state.job.cancel()
+    elif not state.job_running():
+        state.free_engine_memory()
+    stop()
 
 
 def resume() -> None:
@@ -417,6 +429,22 @@ class WF_CREATE_OT_pause(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class WF_CREATE_OT_stop_flow(bpy.types.Operator):
+    bl_idname = STOP_ID
+    bl_label = "Stop"
+    bl_description = (
+        "Stop the run and forget it; Play then runs again every card that has not made its result"
+    )
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return _plan is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        finish()
+        return {"FINISHED"}
+
+
 def progress() -> tuple[float, str] | None:
     # The bar on the header: the whole run so far, and the stage with the card it is on.
     plan = _plan
@@ -450,10 +478,11 @@ def draw_header(header: bpy.types.Header, context: bpy.types.Context) -> None:
     play.operator(PLAY_ID, text="", icon="PLAY")
     play.operator(NEXT_STEP_ID, text="", icon="FRAME_NEXT")
     row.operator(PAUSE_ID, text="", icon="PAUSE", depress=paused)
+    row.operator(STOP_ID, text="", icon="SNAP_FACE")
     layout.separator_spacer()
 
 
-classes = (WF_CREATE_OT_play, WF_CREATE_OT_next_step, WF_CREATE_OT_pause)
+classes = (WF_CREATE_OT_play, WF_CREATE_OT_next_step, WF_CREATE_OT_pause, WF_CREATE_OT_stop_flow)
 
 
 def register() -> None:

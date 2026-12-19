@@ -377,3 +377,29 @@ def test_play_has_nothing_to_run_once_every_card_made_its_result(canvas):
     mesh_card.last_mesh.data.materials.append(material)
 
     assert not run_flow._anything_to_run(tree)
+
+
+def test_stop_forgets_the_run_and_cancels_the_running_card(canvas, monkeypatch):
+    tree, _, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.refine = False
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+    cancelled = []
+    monkeypatch.setattr(state, "generation_running", lambda token: True)
+    job = type(
+        "Job",
+        (),
+        {
+            "cancel": lambda self: cancelled.append(1),
+            "abort": lambda self: None,
+            "join": lambda self, timeout: None,
+        },
+    )
+    monkeypatch.setattr(state, "job", job())
+
+    run_flow.finish()
+
+    assert cancelled == [1]
+    assert run_flow.current_plan() is None
+    assert not mesh_card.use_custom_color
