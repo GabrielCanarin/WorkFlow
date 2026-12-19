@@ -27,7 +27,7 @@ from ..canvas.cards import (
 )
 from ..canvas.tree import find_canvas, last_stage, mark_stage
 from ..core.flow import STAGES, Stage, flow_progress, stages_after
-from ..services.part_cards import keep_whole, needs_parts, take_apart
+from ..services.part_cards import keep_whole, needs_parts, part_card, take_apart
 from ..services.texture import painted
 
 PLAY_ID = "wf_create.play"
@@ -115,7 +115,7 @@ def can_run(card: bpy.types.Node, stage: Stage) -> bool:
 def missing_rows(card: bpy.types.Node) -> list[int]:
     # The chosen rows of a Parts card that have no Part card yet.
     tree = card.id_data
-    return [row for row in card.chosen_rows() if card.items[row].card not in tree.nodes]
+    return [row for row in card.chosen_rows() if part_card(tree, card.items[row].card) is None]
 
 
 def pending(card: bpy.types.Node, stage: Stage) -> bool:
