@@ -11,6 +11,7 @@ from wf_create.core.part_prompts import (
     SKIN_PROBLEM,
     Kind,
     Subject,
+    figure_hair_prompt,
     parse_items,
     uncover_prompt,
 )
@@ -332,10 +333,24 @@ def test_a_creature_with_a_hair_row_has_its_hair_taken_off_the_body():
     assert prompts(tools)[1] == BALD_PROMPT
 
 
-def test_the_head_close_up_takes_in_all_of_the_hair():
-    tools = FakeTools()
+def test_long_hair_is_drawn_from_a_close_up_of_all_of_it():
+    tools = FakeTools(
+        [("Locate the hair", "[300, 100, 700, 900]"), ("Locate the head", "[420, 100, 580, 250]")]
+    )
 
-    draw(tools, ["Head"])
+    draw(tools, ["Hair"])
 
-    asked = [q.text for a in tools.asks for q in a.questions]
-    assert any("head together with all of its hair" in text for text in asked)
+    hair = next(edit for edit in tools.edits if "empty wig" in edit.prompt)
+    assert hair.image == REFERENCE
+    assert hair.prompt == figure_hair_prompt(WITCH)
+
+
+def test_short_hair_is_drawn_from_the_head():
+    tools = FakeTools(
+        [("Locate the hair", "[400, 90, 600, 300]"), ("Locate the head", "[420, 100, 580, 250]")]
+    )
+
+    draw(tools, ["Hair"])
+
+    assert prompts(tools)[-1] == HAIR_PROMPT
+    assert tools.edits[-1].image == Path("edit1_0.png")

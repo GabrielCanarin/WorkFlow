@@ -23,6 +23,14 @@ def parse_box(text: str | None) -> tuple[float, float, float, float] | None:
     return x1, y1, x2, y2
 
 
+def reaches_below(text: str | None, other: str | None, ratio: float) -> bool:
+    # Whether the first box is more than ratio times as tall as the second (hair and head).
+    box, base = parse_box(text), parse_box(other)
+    if box is None or base is None:
+        return False
+    return box[3] - box[1] > ratio * (base[3] - base[1])
+
+
 def close_up(text: str | None, size: int, margin: float) -> Region | None:
     # The square (x, y, side) in pixels of a size-wide frame around the box, margin times its
     # longer side, or None when there is no box or the square would hardly enlarge the part.

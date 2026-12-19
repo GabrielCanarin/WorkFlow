@@ -35,6 +35,7 @@ from ..core.part_prompts import (
     cleanup_prompt,
     color_question,
     copies_question,
+    figure_hair_prompt,
     fix_sentence,
     head_prompt,
     item_prompt,
@@ -54,7 +55,7 @@ from ..core.part_prompts import (
     worn_question,
 )
 from ..core.parts_graph import CHECK_SIZE, ITEM_SIZE, PART_SIZE, Question
-from ..core.zoom import Region, close_up
+from ..core.zoom import Region, close_up, reaches_below
 
 ROUNDS = 3
 MAX_ERASED = 10
@@ -63,6 +64,8 @@ _BOX_TOKENS = 40
 # boy's head came back with a suit (real PC test).
 _ITEM_MARGIN = 1.6
 _HEAD_MARGIN = 1.4
+# Hair this many times as tall as the head counts as long.
+_LONG_HAIR = 2.0
 _ASKED_ITEMS = 8
 # The judge's close-ups: a 3 x 3 grid of overlapping squares over the framed drawing.
 _TILE = 400
@@ -333,9 +336,7 @@ class Drawer:
                     part, BALD_PROMPT, _bald_judge(), seed, count
                 )
             elif living and role is Role.HAIR:
-                tasks[part_key(name, index)] = self._from_head(
-                    part, HAIR_PROMPT, _hair_judge(), seed, count
-                )
+                tasks[part_key(name, index)] = self._hair(part, seed, count)
             elif role is Role.BODY:
                 tasks[part_key(name, index)] = best_of(self._body(part, seed), count)
             else:
@@ -440,11 +441,7 @@ class Drawer:
     def _head_with_hair(self, seed: int) -> Task:
         judge = Judge((Question(COVERED_QUESTION),), (COVERED_PROBLEM,))
         prompt = head_prompt(self.subject)
-        # The box takes in all of the hair: from the head alone, hair down to the feet came out cut
-        # off at the shoulders (real PC test).
-        located = Question(
-            locate_question("head together with all of its hair"), tokens=_BOX_TOKENS
-        )
+        located = Question(locate_question("head"), tokens=_BOX_TOKENS)
         ((box,),) = yield [Ask(self.reference, (located,), False)]
         region = close_up(box, PART_SIZE, _HEAD_MARGIN)
         fix = self._edit_one(uncover_prompt(self.subject), seed + 50, "head", second=self.reference)
@@ -453,6 +450,18 @@ class Drawer:
             self._draws(self.reference, prompt, seed, "head", region=region), judge, "head", uncover
         )
         return (yield from best_of(attempt, 1))
+
+    def _hair(self, part: str, seed: int, count: int) -> Task:
+        # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
+        # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
+        boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))
+        ((hair, head),) = yield [Ask(self.reference, tuple(boxes), False)]
+        if not reaches_below(hair, head, _LONG_HAIR):
+            return (yield from self._from_head(part, HAIR_PROMPT, _hair_judge(), seed, count))
+        region = close_up(hair, PART_SIZE, _ITEM_MARGIN)
+        prompt = figure_hair_prompt(self.subject)
+        draws = self._draws(self.reference, prompt, seed, part, region=region)
+        return (yield from best_of(Attempt(draws, _hair_judge(), part), count))
 
     def _from_head(self, part: str, prompt: str, judge: Judge, seed: int, count: int) -> Task:
         (head,) = yield Wait(HEAD_TASK)

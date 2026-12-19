@@ -291,6 +291,17 @@ def uncover_prompt(subject: Subject) -> str:
     )
 
 
+def figure_hair_prompt(subject: Subject) -> str:
+    # Long hair is drawn from the whole figure: from the drawn head it was cut at the shoulders.
+    return (
+        f"Erase the face, head, ears, neck and the whole body of the {subject.name} in image 1, "
+        "with everything it wears, and keep ONLY its hair, in exactly the same place, shape, full "
+        "length down to its ends, volume, strands and color. Draw it like an empty wig with no "
+        "head or body inside: where the face, head and body were you see the dark inside of the "
+        "hair at the back, never skin or a face." + _LOOK
+    )
+
+
 BALD_PROMPT = (
     "Make the person in image 1 completely bald: remove all of the hair, showing a smooth bald "
     "scalp with the natural round head shape and the ears. Keep the face, eyes, eyebrows, "
