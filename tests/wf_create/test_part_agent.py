@@ -195,6 +195,15 @@ def test_something_left_in_a_drawing_is_erased_alone_from_it():
     assert tools.edits[1].image == Path("edit1_0.png")
 
 
+def test_fingers_left_in_a_worn_item_are_erased_alone():
+    tools = FakeTools([("worn on the body", "YES"), ("fingers stick out", "YES")])
+
+    draw(tools, ["Gloves"])
+
+    assert prompts(tools)[1] == erase_prompt("fingers")
+    assert tools.edits[1].image == Path("edit1_0.png")
+
+
 def test_a_person_body_keeps_its_own_look_and_is_made_bald():
     tools = FakeTools([("any hair on this head", "YES")])
 

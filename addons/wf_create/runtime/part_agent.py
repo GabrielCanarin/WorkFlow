@@ -19,6 +19,7 @@ from ..core.part_prompts import (
     DRESSED_PROBLEM,
     DRESSED_QUESTION,
     FACE_QUESTION,
+    FINGERS_PROBLEM,
     HAIR_PROBLEM,
     HAIR_PROMPT,
     HAIR_QUESTION,
@@ -37,6 +38,7 @@ from ..core.part_prompts import (
     copies_question,
     erase_prompt,
     figure_hair_prompt,
+    fingers_question,
     fix_sentence,
     head_prompt,
     item_prompt,
@@ -199,6 +201,9 @@ class Judge:
 def item_judge(plan: Plan, part: str) -> Judge:
     questions = [Question(skin_question(part), tile) for tile in TILES] if plan.worn else []
     tags = [SKIN_PROBLEM] * len(questions)
+    if plan.worn:
+        questions.append(Question(fingers_question(part)))
+        tags.append(FINGERS_PROBLEM)
     for item in plan.erase[:_ASKED_ITEMS]:
         questions.append(Question(item_question(item)))
         tags.append(ITEM_PROBLEM + item)
@@ -211,7 +216,7 @@ def item_judge(plan: Plan, part: str) -> Judge:
 
 
 def score(problems: Sequence[str]) -> int:
-    weights = {SKIN_PROBLEM: 3, HAIR_PROBLEM: 3}
+    weights = {SKIN_PROBLEM: 3, FINGERS_PROBLEM: 3, HAIR_PROBLEM: 3}
     return sum(weights.get(p, 2 if p.startswith(ITEM_PROBLEM) else 1) for p in problems)
 
 
@@ -391,6 +396,11 @@ class Drawer:
         if plan.worn:
             cleanup = cleanup_prompt(self.subject, part)
             repairs[SKIN_PROBLEM] = self._edit_one(cleanup, seed + 50, part, ITEM_SIZE)
+            # The long cleanup kept a green ninja's fingers in his open gloves, and "hand" in a
+            # short erase took the whole glove; erasing only the fingers kept it (real PC test).
+            repairs[FINGERS_PROBLEM] = self._edit_one(
+                erase_prompt("fingers"), seed + 55, part, ITEM_SIZE
+            )
         repairs |= self._erasers(plan.erase[:_ASKED_ITEMS], part, seed, ITEM_SIZE)
         attempt = Attempt(
             self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region),
