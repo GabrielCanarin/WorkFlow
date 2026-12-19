@@ -169,7 +169,7 @@ def test_an_object_piece_is_taken_apart():
 
 
 def test_body_prompts_follow_the_kind():
-    assert "mannequin in image 2" in body_prompt(WITCH, ("hat",))
+    assert "skin, fur or scales" in body_prompt(WITCH, ("hat",))
     assert "(hat)" in body_prompt(WITCH, ("hat",))
     assert "mannequin" not in body_prompt(WOLF, ())
     assert "remove its wheels, glass completely" in body_prompt(CAR, ("wheels", "glass"))

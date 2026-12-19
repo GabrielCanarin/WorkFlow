@@ -76,7 +76,7 @@ def test_edit_graph_draws_every_job_with_the_models_loaded_once():
     assert [latent["inputs"]["batch_size"] for latent in latents] == [3, 1]
     samplers = nodes_of(graph.nodes, "KSampler")
     assert [(s["inputs"]["seed"], s["inputs"]["steps"]) for s in samplers] == [(11, 4), (12, 4)]
-    # Only image 1 is a latent reference, so the mannequin guides without being copied.
+    # Only image 1 is a latent reference, so the second image guides without being copied.
     encodes = nodes_of(graph.nodes, "VAEEncode")
     assert [e["inputs"]["pixels"] for e in encodes] == [[loads[0], 0] for loads in graph.loads]
     assert [graph.nodes[s]["inputs"]["filename_prefix"] for s in graph.saves] == [

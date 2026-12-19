@@ -59,8 +59,6 @@ from .runtime.views import run_views
 session: EngineSession | None = None
 job: Job | None = None
 background: BackgroundDownloads | None = None
-# A plain mannequin in the usual modeling pose: it shows the image editor what a bare base body is.
-BASE_BODY = Path(__file__).parent / "assets" / "base_body.png"
 
 
 def platform_name() -> str:
@@ -388,7 +386,7 @@ def start_parts(
         profile,
         image,
         lambda client, root, report, cancelled: run_parts(
-            client, request, image, BASE_BODY, root, report, cancelled
+            client, request, image, root, report, cancelled
         ),
     )
 

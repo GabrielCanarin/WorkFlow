@@ -34,7 +34,6 @@ from wf_create.runtime.part_agent import (
 WITCH = Subject("witch", Kind.PERSON)
 CAR = Subject("car", Kind.OBJECT)
 REFERENCE = Path("source.png")
-MANNEQUIN = Path("mannequin.png")
 
 
 class FakeTools:
@@ -50,9 +49,6 @@ class FakeTools:
 
     def reference(self) -> Path:
         return REFERENCE
-
-    def mannequin(self) -> Path:
-        return MANNEQUIN
 
     def edit(self, edits):
         self.batches.append("edit")
@@ -199,12 +195,12 @@ def test_something_left_in_a_drawing_is_erased_alone_from_it():
     assert tools.edits[1].image == Path("edit1_0.png")
 
 
-def test_a_person_body_uses_the_mannequin_and_is_made_bald():
+def test_a_person_body_keeps_its_own_look_and_is_made_bald():
     tools = FakeTools([("any hair on this head", "YES")])
 
     draw(tools, ["Body"])
 
-    assert tools.edits[0].second == MANNEQUIN
+    assert tools.edits[0].second is None
     assert prompts(tools)[1] == BALD_PROMPT
 
 
@@ -276,7 +272,7 @@ def test_the_body_takes_off_every_listed_item_even_wings_that_count_as_anatomy()
 
     draw(tools, ["Body"], known=["Body", "Wings", "Mask", "Hair"])
 
-    assert "accessories (wings, mask, all of its hair)" in prompts(tools)[0]
+    assert "carries or holds (wings, mask, all of its hair)" in prompts(tools)[0]
     assert any(
         "Is there a wings" in q.text or "Is there wings" in q.text
         for a in tools.asks

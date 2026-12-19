@@ -247,19 +247,12 @@ def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
             "size, colors and materials. Where a removed part was, show the empty opening or bare "
             "mounting surface it left. None of the removed parts may appear anywhere." + _LOOK
         )
-    if subject.kind is Kind.CREATURE:
-        return (
-            f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
-            f"carries or holds{removed}. Keep exactly the same body shape, proportions, pose, "
-            "colors, skin, fur or scales, face and art style as in image 1." + _LOOK
-        )
+    # One prompt for people and creatures, without the mannequin picture: "smooth bare skin like
+    # a doll" and the pink mannequin turned a green stylised ninja into a pink baby (real PC test).
     return (
-        f"Turn the {subject.name} in image 1 into its bare base body for 3D modeling, shaped like "
-        "the mannequin in image 2: remove all clothes, armor, shoes, socks, gloves, hats and "
-        f"accessories{removed}. Keep exactly the same body shape, proportions, height, pose with "
-        f"the arms where they are in image 1, skin color, face and art style as the {subject.name} "
-        "in image 1. Smooth simple bare skin like a doll, without anatomical details, simple bare "
-        "hands and feet. Same front view." + _LOOK
+        f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
+        f"carries or holds{removed}. Keep exactly the same body shape, proportions, pose, colors, "
+        "skin, fur or scales, face and art style as in image 1. Same front view." + _LOOK
     )
 
 
@@ -317,10 +310,12 @@ HAIR_PROMPT = (
 
 def cleanup_prompt(subject: Subject, part: str) -> str:
     # Worn items kept hands in open sleeves and skin in cutouts in about half of the drawings; a
-    # second edit of the drawn item removes them and keeps the rest (real PC tests).
+    # second edit of the drawn item removes them and keeps the rest (real PC tests). Any color:
+    # a green ninja's mask kept his face and his gloves his hands.
     return (
         f"Image 1 shows {_a(part)} on an invisible {subject.name}. Erase every visible bit of skin "
-        "and body: the hands at the ends of the sleeves, and any skin, arms, legs or feet at the "
+        "and body, whatever its color: the face, eyes and head inside it, the hands at the ends of "
+        "the sleeves, and any skin, arms, legs or feet at the "
         "neckline, shoulders, cutouts or openings. Each opening ends empty, and where skin was, "
         f"show the inside lining of the {part}. Change nothing else: keep the same shape, pose, "
         "colors and details." + _LOOK
@@ -329,8 +324,8 @@ def cleanup_prompt(subject: Subject, part: str) -> str:
 
 def skin_question(part: str) -> str:
     return (
-        f"This is a close-up of part of {_a(part)}. Is there a human hand, fingers, face, or bare "
-        "human skin in it?" + YES_NO
+        f"This is a close-up of part of {_a(part)}. Is there a hand, fingers, a face, eyes or bare "
+        "skin of any color in it?" + YES_NO
     )
 
 
