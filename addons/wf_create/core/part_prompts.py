@@ -329,6 +329,10 @@ def skin_question(part: str) -> str:
     )
 
 
+def fingers_question(part: str) -> str:
+    return f"Do fingers stick out of the {part} in this picture?" + YES_NO
+
+
 def erase_prompt(item: str) -> str:
     # The short fix for something that should not be in a drawing: only that thing goes.
     return (
@@ -416,6 +420,7 @@ DRESSED_QUESTION = (
 
 
 SKIN_PROBLEM = "skin"
+FINGERS_PROBLEM = "fingers"
 HAIR_PROBLEM = "hair"
 COLOR_PROBLEM = "color"
 MISSING_PROBLEM = "missing"
