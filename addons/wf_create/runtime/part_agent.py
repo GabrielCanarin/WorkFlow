@@ -141,6 +141,8 @@ class Cut:
     others: tuple[Path, ...]
     # The editor may draw anywhere around the part instead of only close to it.
     free: bool = False
+    # The part is in pieces: own holds every one of them, and so must its outline on the close-up.
+    every: bool = False
 
 
 @dataclass(frozen=True)
@@ -472,9 +474,9 @@ class Drawer:
         asked = {key: part for key, part in asked.items() if part in marks}
         if not asked:
             return {}
-        if not self.living:
-            marks = {row: _whole(row, mark) for row, mark in marks.items()}
-        cuts = self.tools.cut([_cut(part, marks) for part in asked.values()])
+        whole = {row for row, mark in marks.items() if not self.living and _split(row, mark)}
+        marks = {row: _whole(mark) if row in whole else mark for row, mark in marks.items()}
+        cuts = self.tools.cut([_cut(part, marks, part in whole) for part in asked.values()])
         return {key: cut for key, cut in zip(asked, cuts, strict=True) if cut is not None}
 
     def _draws(  # noqa: PLR0913 - one drawing: picture, prompt, seed, part, second image, size
@@ -670,19 +672,19 @@ class Drawer:
         )
 
 
-def _whole(name: str, mark: Found) -> Found:
+def _split(name: str, mark: Found) -> bool:
     # An object's part named as one thing (a blade, not wheels) that SAM finds in pieces is cut
     # whole, from every piece; on a character the same word names separate things, such as a
     # tube top and a band on the arm (real PC tests).
-    if singular(name) != name or not in_pieces(mark.small_one, mark.small_every):
-        return mark
-    spot = find_spot(mark.small_every, PART_SIZE)
-    if spot is None:
-        return mark
+    return singular(name) == name and in_pieces(mark.small_one, mark.small_every)
+
+
+def _whole(mark: Found) -> Found:
+    spot = find_spot(mark.small_every, PART_SIZE) or mark.spot
     return Found(spot, mark.every, mark.every, mark.small_every, mark.small_every)
 
 
-def _cut(part: str, marks: dict[str, Found]) -> Cut:
+def _cut(part: str, marks: dict[str, Found], every: bool = False) -> Cut:
     # A smaller part sits in front of a bigger one (a pouch on a belt, a belt on a dress), so
     # every copy of the smaller ones comes off the cut. Hair is mostly hidden by the head, so
     # its outline says little about its shape and the editor draws freely around it.
@@ -694,7 +696,8 @@ def _cut(part: str, marks: dict[str, Found]) -> Cut:
         which = in_front(mark.small_one, other.small_one, other.small_every)
         if which is not None:
             others.append(other.every if which == EVERY else other.one)
-    return Cut(part, mark.spot.region, mark.one, tuple(others), part_role(part) is Role.HAIR)
+    hair = part_role(part) is Role.HAIR
+    return Cut(part, mark.spot.region, mark.one, tuple(others), hair, every)
 
 
 def _bald_judge() -> Judge:

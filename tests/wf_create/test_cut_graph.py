@@ -103,6 +103,14 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
     assert (paper["inputs"]["color"], paper["inputs"]["width"]) == (_WHITE, ITEM_SIZE)
 
 
+def test_cut_graph_of_a_part_in_pieces_asks_sam_for_every_piece_on_the_close_up():
+    graph = cut_graph([CutSpec("Blade", (0, 0, 512), 0, "p/c", every=True)])
+
+    detects = nodes_of(graph.nodes, "SAM3_Detect")
+    asked = [source(graph.nodes, d, "conditioning")["inputs"]["text"] for d in detects]
+    assert asked == ["blade:8", "skin"]
+
+
 def test_cut_graph_takes_the_other_parts_and_the_skin_off_each_outline():
     graph = cut_graph([CutSpec("Hood", (0, 0, 512), 1, "p/c")])
 

@@ -126,7 +126,7 @@ class EngineTools:
         for cut in cuts:
             self._cuts += 1
             prefix = f"{self.prefix}{DRAFT_FOLDER}cut_{self._cuts}"
-            specs.append(CutSpec(cut.name, cut.region, len(cut.others), prefix))
+            specs.append(CutSpec(cut.name, cut.region, len(cut.others), prefix, cut.every))
         graph = cut_graph(specs)
         nodes = _with_image(graph.nodes, graph.frame_node, self._upload(self._framed()[1]))
         for loads, cut in zip(graph.loads, cuts, strict=True):

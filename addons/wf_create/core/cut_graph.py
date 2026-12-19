@@ -48,6 +48,8 @@ class CutSpec:
     # How many masks of other parts follow the part's own, to be taken off it.
     others: int
     prefix: str
+    # The part is in pieces, so SAM marks every copy of it on the close-up, not the best one.
+    every: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,8 @@ def _cut(
     taken = None
     for other in others:
         taken = other if taken is None else _both(builder, taken, other, "or")
-    found = _detect(builder, sam, [picture, 0], _plain(cut.name), _FOUND, "Cutting out the parts")
+    text = f"{_plain(cut.name)}:{_COPIES}" if cut.every else _plain(cut.name)
+    found = _detect(builder, sam, [picture, 0], text, _FOUND, "Cutting out the parts")
     skin = _detect(builder, sam, [picture, 0], "skin", _SKIN, "Cutting out the parts")
     near = builder.add("GrowMask", {"mask": [rough, 0], "expand": _NEAR, "tapered_corners": False})
     sharp = _both(builder, found, near, "and")
