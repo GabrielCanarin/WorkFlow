@@ -205,9 +205,10 @@ def item_prompt(subject: Subject, part: str, erase: tuple[str, ...], worn: bool)
     prompt = (
         f"Erase the {subject.name} from image 1 and keep ONLY the {part}, in exactly the same "
         f"place, pose, size and shape as in image 1. Erase the body and the {removed}. The "
-        f"{part}: copy it exactly as it looks in image 1, with the same colors, materials and "
-        f"every detail. Anything that was in front of the {part} is removed, and the {part} "
-        "behind it is completed the way it continues, never with the removed things painted on it."
+        f"{part}: copy it exactly as it looks in image 1, with the same outline, colors, materials "
+        "and every detail, adding no piece it does not have there. Anything that was in front of "
+        f"the {part} is removed, and the {part} behind it is completed the way it continues, "
+        "never with the removed things painted on it."
     )
     if worn:
         prompt += (
@@ -278,12 +279,15 @@ def head_prompt(subject: Subject) -> str:
 def uncover_prompt(subject: Subject) -> str:
     # Run on the drawn head: from the whole figure the editor keeps a full mask as the face (real
     # PC test), but asked alone on the head it takes the mask off.
+    # Image 2 is the whole figure: alone, "a natural face" came back as a realistic adult on a
+    # stylised child (real PC test).
     return (
         f"Take off everything the {subject.name} in image 1 wears on the head and face: remove the "
-        "whole mask, hat, helmet or hood, with everything attached to it, and draw the real face "
-        f"under it: a natural face that fits the {subject.name}, with its own skin, eyes, nose and "
-        "mouth, and no clothes. Keep the hair, head shape, skin color and art style exactly the "
-        "same." + _LOOK
+        "whole mask, hat, helmet or hood, with everything attached to it, and draw the face that "
+        f"was hidden under it, with its own skin, eyes, nose and mouth, and no clothes. It is the "
+        f"face of the {subject.name} in image 2: the same art style, rendering, age and "
+        "proportions. Any part of the face already showing in image 1 stays exactly as it is. "
+        "Keep the hair, head shape and skin color exactly the same." + _LOOK
     )
 
 

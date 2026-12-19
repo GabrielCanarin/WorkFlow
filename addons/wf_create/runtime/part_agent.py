@@ -360,9 +360,17 @@ class Drawer:
 
         return draw
 
-    def _edit_one(self, prompt: str, seed: int, part: str, size: int = PART_SIZE) -> Repair:
+    def _edit_one(
+        self,
+        prompt: str,
+        seed: int,
+        part: str,
+        size: int = PART_SIZE,
+        second: Path | None = None,
+    ) -> Repair:
         def repair(image: Path, number: int) -> Edit:
-            return Edit(image, prompt, 1, seed + number, f"Cleaning the {part}", size=size)
+            label = f"Cleaning the {part}"
+            return Edit(image, prompt, 1, seed + number, label, second, size)
 
         return repair
 
@@ -404,7 +412,11 @@ class Drawer:
         # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
         # kept her wings and a boy his mask otherwise (real PC tests).
         listed = tuple(name.lower() for name in self.known if part_role(name) is Role.ITEM)
-        erase = tuple(dict.fromkeys([*listed, *self.seen]))[:MAX_ERASED]
+        # A hair row is its own part, so the body loses it even on a creature (a long-haired demon
+        # kept hair to its feet otherwise, real PC test).
+        hair = any(part_role(name) is Role.HAIR for name in self.known)
+        erase = tuple(dict.fromkeys([*listed, *self.seen, *(["all of its hair"] if hair else [])]))
+        erase = erase[:MAX_ERASED]
         prompt = body_prompt(self.subject, erase)
         asked = listed[:_ASKED_ITEMS]
         questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in asked)]
@@ -412,10 +424,11 @@ class Drawer:
         repairs: dict[str, Repair] = {}
         second = None
         if self.subject.kind is Kind.PERSON:
-            # The mannequin shapes a person's body; the bald edit then takes off the hair the
-            # editor keeps on it (real PC tests).
+            # The mannequin shapes a person's body (real PC tests).
             second = self.tools.mannequin()
-            # The whole picture: hair down to the feet stayed on a body checked only at the top.
+        if self.subject.kind is Kind.PERSON or hair:
+            # The bald edit takes off the hair the editor keeps on the body. The whole picture is
+            # asked: hair down to the feet stayed on a body checked only at the top.
             questions.append(Question(HAIR_QUESTION))
             tags.append(HAIR_PROBLEM)
             repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50, part)
@@ -427,11 +440,15 @@ class Drawer:
     def _head_with_hair(self, seed: int) -> Task:
         judge = Judge((Question(COVERED_QUESTION),), (COVERED_PROBLEM,))
         prompt = head_prompt(self.subject)
-        ((box,),) = yield [
-            Ask(self.reference, (Question(locate_question("head"), tokens=_BOX_TOKENS),), False)
-        ]
+        # The box takes in all of the hair: from the head alone, hair down to the feet came out cut
+        # off at the shoulders (real PC test).
+        located = Question(
+            locate_question("head together with all of its hair"), tokens=_BOX_TOKENS
+        )
+        ((box,),) = yield [Ask(self.reference, (located,), False)]
         region = close_up(box, PART_SIZE, _HEAD_MARGIN)
-        uncover = {COVERED_PROBLEM: self._edit_one(uncover_prompt(self.subject), seed + 50, "head")}
+        fix = self._edit_one(uncover_prompt(self.subject), seed + 50, "head", second=self.reference)
+        uncover = {COVERED_PROBLEM: fix}
         attempt = Attempt(
             self._draws(self.reference, prompt, seed, "head", region=region), judge, "head", uncover
         )
