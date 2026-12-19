@@ -11,6 +11,7 @@ from wf_create.core.part_prompts import (
     SKIN_PROBLEM,
     Kind,
     Subject,
+    erase_prompt,
     figure_hair_prompt,
     parse_items,
     uncover_prompt,
@@ -189,15 +190,13 @@ def test_a_worn_item_is_checked_for_skin_close_up_and_cleaned():
     assert any("Is there a hat" in q.text for q in judged.questions)
 
 
-def test_a_redrawn_item_is_told_to_erase_what_the_judge_still_saw():
+def test_something_left_in_a_drawing_is_erased_alone_from_it():
     tools = FakeTools([("wears", "belt"), ("worn on the body", "NO"), ("Is there a belt", "YES")])
 
     draw(tools, ["Staff"])
 
-    assert prompts(tools)[1].endswith(
-        " The belt must be erased completely and must not appear anywhere."
-    )
-    assert len(tools.edits) == part_agent.ROUNDS
+    assert prompts(tools)[1] == erase_prompt("belt")
+    assert tools.edits[1].image == Path("edit1_0.png")
 
 
 def test_a_person_body_uses_the_mannequin_and_is_made_bald():

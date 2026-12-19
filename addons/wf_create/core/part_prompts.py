@@ -334,6 +334,14 @@ def skin_question(part: str) -> str:
     )
 
 
+def erase_prompt(item: str) -> str:
+    # The short fix for something that should not be in a drawing: only that thing goes.
+    return (
+        f"Erase the {item} from image 1 completely, and fill where it was the way the rest "
+        "continues. Keep everything else exactly as it is." + _LOOK
+    )
+
+
 def item_question(item: str) -> str:
     return f"Is there {_a(item)} anywhere in this picture?" + YES_NO
 

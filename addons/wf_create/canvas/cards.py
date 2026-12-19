@@ -311,6 +311,10 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
             "LIGHT",
             **names,
         )
+        if self.subject_kind:
+            # What the AI read the image as; a wrong word ("demon" for a masked boy) leads every
+            # prompt astray, so the user can correct it.
+            layout.prop(self, "subject", text="Is")
         column = layout.column(align=True)
         for index, item in enumerate(self.items):
             self._draw_row(column, index, item, busy or source is None, names)

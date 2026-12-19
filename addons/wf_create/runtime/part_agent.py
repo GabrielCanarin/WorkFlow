@@ -35,6 +35,7 @@ from ..core.part_prompts import (
     cleanup_prompt,
     color_question,
     copies_question,
+    erase_prompt,
     figure_hair_prompt,
     fix_sentence,
     head_prompt,
@@ -375,18 +376,24 @@ class Drawer:
 
         return repair
 
+    def _erasers(
+        self, names: Sequence[str], part: str, seed: int, size: int = PART_SIZE
+    ) -> dict[str, Repair]:
+        # The judge found another row's thing in the drawing: a short edit erases just that,
+        # which keeps the rest of a good drawing instead of drawing it all again.
+        return {
+            ITEM_PROBLEM + name: self._edit_one(erase_prompt(name), seed + 60, part, size)
+            for name in names
+        }
+
     def _item(self, part: str, seed: int, count: int) -> Task:
         plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
         prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
-        repairs = (
-            {
-                SKIN_PROBLEM: self._edit_one(
-                    cleanup_prompt(self.subject, part), seed + 50, part, ITEM_SIZE
-                )
-            }
-            if plan.worn
-            else {}
-        )
+        repairs: dict[str, Repair] = {}
+        if plan.worn:
+            cleanup = cleanup_prompt(self.subject, part)
+            repairs[SKIN_PROBLEM] = self._edit_one(cleanup, seed + 50, part, ITEM_SIZE)
+        repairs |= self._erasers(plan.erase[:_ASKED_ITEMS], part, seed, ITEM_SIZE)
         attempt = Attempt(
             self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region),
             item_judge(plan, part),
@@ -409,7 +416,8 @@ class Drawer:
                 else None
             )
             prompt = body_prompt(self.subject, pieces)
-            return Attempt(self._draws(self.reference, prompt, seed, part), judge, part)
+            erasers = self._erasers(asked, part, seed)
+            return Attempt(self._draws(self.reference, prompt, seed, part), judge, part, erasers)
         # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
         # kept her wings and a boy his mask otherwise (real PC tests).
         listed = tuple(name.lower() for name in self.known if part_role(name) is Role.ITEM)
@@ -422,7 +430,7 @@ class Drawer:
         asked = listed[:_ASKED_ITEMS]
         questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in asked)]
         tags = [DRESSED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)]
-        repairs: dict[str, Repair] = {}
+        repairs = self._erasers(asked, part, seed)
         second = None
         if self.subject.kind is Kind.PERSON:
             # The mannequin shapes a person's body (real PC tests).
@@ -439,13 +447,19 @@ class Drawer:
         )
 
     def _head_with_hair(self, seed: int) -> Task:
-        judge = Judge((Question(COVERED_QUESTION),), (COVERED_PROBLEM,))
+        # Every item row is asked about too, and erased alone if the head still shows it.
+        listed = [name.lower() for name in self.known if part_role(name) is Role.ITEM]
+        asked = listed[:_ASKED_ITEMS]
+        judge = Judge(
+            (Question(COVERED_QUESTION), *(Question(item_question(n)) for n in asked)),
+            (COVERED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)),
+        )
         prompt = head_prompt(self.subject)
         located = Question(locate_question("head"), tokens=_BOX_TOKENS)
         ((box,),) = yield [Ask(self.reference, (located,), False)]
         region = close_up(box, PART_SIZE, _HEAD_MARGIN)
         fix = self._edit_one(uncover_prompt(self.subject), seed + 50, "head", second=self.reference)
-        uncover = {COVERED_PROBLEM: fix}
+        uncover = {COVERED_PROBLEM: fix, **self._erasers(asked, "head", seed)}
         attempt = Attempt(
             self._draws(self.reference, prompt, seed, "head", region=region), judge, "head", uncover
         )
