@@ -70,6 +70,25 @@ def in_front(part: Mask, one: Mask, every: Mask) -> int | None:
     return ONE if part.overlap(one) <= same else None
 
 
+def in_pieces(one: Mask, every: Mask) -> bool:
+    # Whether SAM's other copies of a part are pieces of the best one that something in front
+    # splits apart: smaller together than the best copy, and within half its size of it. The
+    # handle across an axe's head came back as one blade of two, and the handle without its top
+    # (real PC test). A pair is as big, and the far wheel of a car lies farther away.
+    rest = every.minus(one)
+    box, around = one.box, rest.box
+    if box is None or around is None or rest.area >= one.area:
+        return False
+    left, top, right, bottom = box
+    reach = max(right - left, bottom - top) // 2
+    return (
+        around[0] >= left - reach
+        and around[1] >= top - reach
+        and around[2] <= right + reach
+        and around[3] <= bottom + reach
+    )
+
+
 def mostly_hidden(part: Mask) -> bool:
     return part.area < _SHOWN * part.filled().area
 

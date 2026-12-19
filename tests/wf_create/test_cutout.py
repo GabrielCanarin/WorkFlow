@@ -7,6 +7,7 @@ from wf_create.core.cutout import (
     Spot,
     find_spot,
     in_front,
+    in_pieces,
     mostly_hidden,
     pick_outline,
     redrawn,
@@ -116,3 +117,29 @@ def test_in_front_takes_nothing_when_the_other_part_is_this_one():
     mask = _box_mask((80, 140, 180, 200))
 
     assert in_front(mask, mask, mask) is None
+
+
+def test_in_pieces_is_a_part_with_smaller_pieces_close_to_its_best_copy():
+    # An axe's head: the handle across it splits it into a big blade and a small one.
+    big = _box_mask((120, 60, 200, 160))
+    head = _two_boxes((120, 60, 200, 160), (80, 80, 105, 140))
+
+    assert in_pieces(big, head)
+
+
+@pytest.mark.parametrize(
+    ("one", "every"),
+    [
+        # Only one copy.
+        ((120, 60, 200, 160), None),
+        # A pair: the other copy is as big.
+        ((40, 100, 80, 140), (160, 100, 200, 140)),
+        # A smaller copy far away: the far wheel of a car.
+        ((40, 100, 80, 140), (200, 110, 230, 135)),
+    ],
+)
+def test_in_pieces_is_not_one_copy_a_pair_or_a_far_copy(one, every):
+    best = _box_mask(one)
+    copies = best if every is None else _two_boxes(one, every)
+
+    assert not in_pieces(best, copies)

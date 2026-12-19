@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from wf_create.core.cutout import Spot
+from wf_create.core.cutout import Spot, find_spot
 from wf_create.core.masks import Mask
 from wf_create.core.part_prompts import (
     BALD_PROMPT,
@@ -44,6 +44,7 @@ from wf_create.runtime.part_agent import (
 
 WITCH = Subject("witch", Kind.PERSON)
 CAR = Subject("car", Kind.OBJECT)
+AXE = Subject("axe", Kind.OBJECT)
 REFERENCE = Path("source.png")
 SHELL = Path("shell.png")
 REGION = (100, 200, 300)
@@ -61,6 +62,7 @@ class FakeTools:
         copies: dict[str, tuple[str, ...]] | None = None,
         hidden: set[str] = frozenset(),
         wiped: set[str] = frozenset(),
+        split: set[str] = frozenset(),
     ):
         self.answers = list(answers)
         # Drawings on which the judge finds every problem it asks about, with the part still in
@@ -73,8 +75,10 @@ class FakeTools:
         self.uncut = set(uncut)
         # The other parts SAM counts among the copies of a part.
         self.copies = copies or {}
-        # The parts that show little of the area they span.
+        # The parts that show little of the area they span, and the ones SAM finds as a big
+        # piece and a smaller one beside it.
         self.hidden = set(hidden)
+        self.split = set(split)
         self.edits: list[Edit] = []
         self.asks: list[Ask] = []
         self.located: list[list[str]] = []
@@ -92,12 +96,16 @@ class FakeTools:
     def _mark(self, name: str) -> Found:
         # Each part on a line of its own in a small mask, so no two overlap unless copies says so.
         one = self._lines([name])
-        every = self._lines([name, *self.copies.get(name, ())])
+        pieces = [name] if name in self.split else []
+        every = self._lines([name, *pieces, *self.copies.get(name, ())])
         spot = Spot(self.found[name], REGION)
         return Found(spot, Path(f"{name}_one.png"), Path(f"{name}_all.png"), one, every)
 
     def _lines(self, names: Sequence[str]) -> Mask:
-        return Mask(8, len(self.found), tuple(0xFF * (name in names) for name in self.found))
+        # The last line holds the smaller pieces of the split parts, beside their own line.
+        lines = [0xFF * (name in names) for name in self.found]
+        pieces = 0x0F * any(name in self.split for name in names[1:] or ())
+        return Mask(8, len(self.found) + 1, (*lines, pieces))
 
     def cut(self, cuts):
         self.cuts += cuts
@@ -621,6 +629,49 @@ def test_a_cut_item_is_completed_once_and_only_repaired_after_that():
 
     assert prompts(tools).count(complete_prompt("Mask", worn=True)) == 1
     assert len(tools.edits) == 3
+
+
+def test_an_object_part_sam_finds_in_pieces_is_cut_whole():
+    # The handle across an axe's head split it into two blades.
+    tools = FakeTools(found={"Handle": 4000, "Blade": 9000}, split={"Blade"})
+
+    draw(tools, ["Blade"], subject=AXE, known=["Handle", "Blade"])
+
+    (cut,) = tools.cuts
+    assert cut.own == Path("Blade_all.png")
+    whole = tools.locate(["Blade"])[0][0].small_every
+    assert cut.region == find_spot(whole, PART_SIZE).region
+
+
+@pytest.mark.parametrize(("name", "subject"), [("Staff", WITCH), ("Wheels", CAR)])
+def test_a_character_part_or_a_set_in_pieces_keeps_its_best_copy(name, subject):
+    tools = FakeTools(found={name: 9000}, split={name})
+
+    draw(tools, [name], subject=subject)
+
+    assert tools.cuts[0].own == Path(f"{name}_one.png")
+
+
+def test_a_cut_part_named_as_a_pair_keeps_only_the_better_one():
+    # SAM marked both of a fox girl's ears as its best copy of "ears".
+    answers = [("two or more copies of the same Ear", "YES"), ("LEFT one or", "LEFT")]
+    tools = FakeTools(answers, found={"Ears": 900})
+
+    draw(tools, ["Ears"])
+
+    assert "Keep only the left Ear" in prompts(tools)[-1]
+
+
+def test_a_body_asks_about_extra_anatomy_but_not_the_kind_every_body_has():
+    # Erasing a fox girl's "ears" from her body took the head with them.
+    answers = [("Is there an ears", "YES"), ("Is there a tail", "YES")]
+    tools = FakeTools(answers)
+
+    draw(tools, ["Body"], known=["Body", "Ears", "Tail"])
+
+    assert "ears" in prompts(tools)[0]
+    assert erase_prompt("tail") in prompts(tools)
+    assert erase_prompt("ears") not in prompts(tools)
 
 
 def test_a_part_sam_counts_among_another_parts_copies_loses_only_its_best_copy():
