@@ -249,7 +249,10 @@ def _refine(  # noqa: PLR0913, PLR0917 - one refine run's context plus two keywo
     check_cancel(cancelled)
     report(0.0, "Uploading the mesh")
     nodes = filled(graph.nodes, "LoadImage", "image", image)
-    nodes = filled(nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh))
+    # Load3D's result is cached by file name, and every run saves coarse_00001_.glb: one name
+    # gave the first part's mesh to every refine of a Play run (real PC run).
+    name = f"{mesh.parent.name}_{mesh.name}"
+    nodes = filled(nodes, "Load3DAdvanced", "model_file", client.upload_model(mesh, name))
     outputs = run_graph(
         client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
     )

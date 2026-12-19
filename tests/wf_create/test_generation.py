@@ -406,10 +406,11 @@ def test_refined_run_follows_the_judge_and_frees_memory_between_graphs(fake_comf
     assert fake_comfy.frees == [(1, {"unload_models": True, "free_memory": True})]
     second = fake_comfy.prompts[1]["prompt"]
     assert second["11"]["inputs"]["image"] == "wf_create/shark.png"
-    assert second["12"]["inputs"]["model_file"] == "3d/wf_mesh_00001_.glb"
+    # Each run's mesh is uploaded under its run folder's name, so Load3D never reuses another.
+    assert second["12"]["inputs"]["model_file"] == "3d/meshes_wf_mesh_00001_.glb"
     assert [upload["filename"] for upload in fake_comfy.uploads] == [
         "shark.png",
-        "wf_mesh_00001_.glb",
+        "meshes_wf_mesh_00001_.glb",
     ]
 
 
@@ -430,7 +431,7 @@ def test_refined_run_gives_hi3d_the_raw_mesh_and_direct3d_the_clean_one(
 
     result, _ = run_refined(fake_comfy, image, graph=COARSE)
 
-    assert fake_comfy.uploads[-1]["filename"] == uploaded
+    assert fake_comfy.uploads[-1]["filename"].endswith(f"_{uploaded}")
     assert result.unrefined == fake_comfy.output_root / "meshes" / "wf_mesh_00001_.glb"
 
 
@@ -505,7 +506,7 @@ def test_refined_run_falls_back_on_the_simplified_clean_mesh(fake_comfy, image, 
     result, _ = run_refined(fake_comfy, image, graph=FALLBACK)
 
     assert result.unrefined == fake_comfy.output_root / "wf_fallback_00001_.glb"
-    assert fake_comfy.uploads[-1]["filename"] == "wf_mesh_00001_.glb"
+    assert fake_comfy.uploads[-1]["filename"] == "meshes_wf_mesh_00001_.glb"
 
 
 def test_refined_run_keeps_the_simplified_clean_mesh_when_the_refiner_fails(
@@ -566,7 +567,10 @@ def test_refine_mesh_refines_a_mesh_shaped_earlier(fake_comfy, image, refined):
     assert result.refiner is Refiner.HI3D
     assert result.unrefined == image
     assert len(fake_comfy.frees) == 1
-    assert [upload["filename"] for upload in fake_comfy.uploads] == ["shark.png", "shark.png"]
+    assert [upload["filename"] for upload in fake_comfy.uploads] == [
+        "shark.png",
+        f"{image.parent.name}_shark.png",
+    ]
 
 
 def test_refine_mesh_without_its_raw_mesh_keeps_the_fallback(fake_comfy, image):
