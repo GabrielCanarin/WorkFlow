@@ -274,6 +274,8 @@ class Attempt:
     part: str
     # A problem fixed by editing the drawing itself (skin, hair), with the edit that fixes it.
     repairs: dict[str, Repair] = field(default_factory=dict)
+    # How many times a failed drawing is drawn in all.
+    rounds: int = ROUNDS
 
 
 def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Path]]:
@@ -281,7 +283,7 @@ def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Pat
     # it found, keeping whichever drawing of each slot has the fewest problems.
     (drawn,) = yield [attempt.draw(count, 0, "")]
     slots = yield from _checked(attempt, drawn)
-    for round_ in range(1, ROUNDS):
+    for round_ in range(1, attempt.rounds):
         failed = [index for index, (_, problems) in enumerate(slots) if problems]
         if not failed:
             break
@@ -505,11 +507,13 @@ class Drawer:
             prompt = complete_prompt(part, plan.worn)
             draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=lock)
         judge = item_judge(plan, part, compared=cutout is None)
-        images = yield from best_of(Attempt(draws, judge, part, repairs), count)
-        if cutout is not None:
-            # A cut-out is one copy already, and its lock leaves no room to draw another.
-            return images
-        return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
+        if cutout is None:
+            images = yield from best_of(Attempt(draws, judge, part, repairs), count)
+            return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
+        # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
+        # change what the judge saw in them, and an oni mask the judge took for skin was drawn
+        # ten times (real PC test). It is one copy already, with no room to draw another.
+        return (yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count))
 
     def _body(self, part: str, seed: int) -> Attempt:
         if self.subject.kind is Kind.OBJECT:
