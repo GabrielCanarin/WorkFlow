@@ -247,12 +247,41 @@ def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
             "size, colors and materials. Where a removed part was, show the empty opening or bare "
             "mounting surface it left. None of the removed parts may appear anywhere." + _LOOK
         )
-    # One prompt for people and creatures, without the mannequin picture: "smooth bare skin like
-    # a doll" and the pink mannequin turned a green stylised ninja into a pink baby (real PC test).
+    if subject.kind is Kind.PERSON:
+        # "The same color as the skin that shows" keeps a green ninja green, which "smooth bare
+        # skin like a doll" beside a pink mannequin picture did not; "a toy figure" gives the
+        # plain base body a 3D artist starts from instead of drawn muscles (real PC tests).
+        return (
+            f"Remove everything the {subject.name} in image 1 wears, carries or holds{removed}. "
+            "Show its bare body: the same body shape, proportions and pose, with smooth simple "
+            "skin in the same color as the skin that shows in image 1, like a toy figure with no "
+            "anatomical details. Keep the face exactly as it is. Same front view." + _LOOK
+        )
     return (
         f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
         f"carries or holds{removed}. Keep exactly the same body shape, proportions, pose, colors, "
         "skin, fur or scales, face and art style as in image 1. Same front view." + _LOOK
+    )
+
+
+def complete_prompt(part: str, worn: bool) -> str:
+    # For a part cut out of the picture, with its own pixels locked: the editor only fills what
+    # the things in front of it hid. One of a pair is cut, so the prompt names one.
+    one = singular(part).lower()
+    prompt = _completed(one)
+    if worn:
+        prompt += (
+            f" Where the body was inside it, show the dark inside lining of the {one}: every "
+            "opening is empty, no skin anywhere."
+        )
+    return prompt + _LOOK
+
+
+def _completed(one: str) -> str:
+    return (
+        f"Image 1 shows {_a(one)} cut out of a picture, with gaps where other things were in "
+        f"front of it. Complete it into one whole {one}: fill the gaps and missing pieces the "
+        f"way the {one} continues. Change nothing that is already drawn and add nothing else."
     )
 
 
@@ -365,13 +394,21 @@ _ONE_PIECE = frozenset(
 )
 
 
+_ES_PLURALS = ("ches", "shes", "xes", "sses", "zzes")
+
+
 def singular(name: str) -> str:
     # One of a pair or set ("boots" -> "boot", "foxy ears" -> "foxy ear") for the keep-one step.
     *words, last = name.split() or [""]
     lowered = last.lower()
     if lowered in _ONE_PIECE or not lowered.endswith("s") or lowered.endswith(("ss", "us")):
         return name
-    last = last[:-3] + "y" if lowered.endswith("ies") else last[:-1]
+    if lowered.endswith("ies"):
+        last = last[:-3] + "y"
+    elif lowered.endswith(_ES_PLURALS):
+        last = last[:-2]
+    else:
+        last = last[:-1]
     return " ".join([*words, last])
 
 
@@ -447,6 +484,14 @@ def fix_sentence(problem: str, part: str) -> str:
 
 def _a(name: str) -> str:
     return f"an {name}" if name[:1].lower() in "aeiou" else f"a {name}"
+
+
+# Hair cut out of the picture has a hole where the face was; drawn as a wig, the back of the hair
+# shows through it instead of a new face.
+WIG_PROMPT = (
+    _completed("hair") + " Draw it like an empty wig: where the head and face were, show the dark "
+    "inside of the hair at the back, with no face and no skin." + _LOOK
+)
 
 
 def parse_items(text: str | None) -> list[str]:

@@ -3,8 +3,12 @@
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..core.cut_graph import CutSpec, cut_graph, locate_graph
+from ..core.cutout import find_spot, pick_outline, redrawn
+from ..core.masks import Mask, mask_png, read_mask
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
+    PART_SIZE,
     EditSpec,
     ImageGraph,
     PartsRequest,
@@ -17,9 +21,16 @@ from ..core.parts_graph import (
 )
 from .comfy import ComfyClient
 from .files import Cancelled
-from .generation import check_cancel, filled, output_files, run_graph, text_output
+from .generation import (
+    GenerationError,
+    check_cancel,
+    filled,
+    output_files,
+    run_graph,
+    text_output,
+)
 from .jobs import Report
-from .part_agent import Ask, Drawer, Edit, part_key, run_tasks
+from .part_agent import Ask, Cut, Cutout, Drawer, Edit, Found, part_key, run_tasks
 
 DRAFT_FOLDER = "drafts/"
 
@@ -43,14 +54,20 @@ class EngineTools:
         # Where the running graph's own progress goes: the run's bar between two marks.
         self.report: Report = lambda fraction, message: None
         self._uploaded: dict[Path, str] = {}
-        self._reference: Path | None = None
+        self._frames: tuple[Path, Path] | None = None
         self._edits = 0
+        self._cuts = 0
 
     def reference(self) -> Path:
-        if self._reference is None:
+        return self._framed()[0]
+
+    def _framed(self) -> tuple[Path, Path]:
+        # The framed subject and its sharper copy, which the close-ups are cut from.
+        if self._frames is None:
             graph = frame_graph(f"{self.prefix}{DRAFT_FOLDER}")
-            (self._reference,) = self._images(graph, [[self.image]], "framed subject")[0]
-        return self._reference
+            (reference,), (sharp,) = self._images(graph, [[self.image]], "framed subject")
+            self._frames = reference, sharp
+        return self._frames
 
     def edit(self, edits: Sequence[Edit]) -> list[list[Path]]:
         specs = []
@@ -67,12 +84,68 @@ class EngineTools:
                     edit.second is not None,
                     edit.size,
                     edit.region,
+                    edit.lock is not None,
                 )
             )
         images = [
-            [edit.image] if edit.second is None else [edit.image, edit.second] for edit in edits
+            [image for image in (edit.image, edit.second, edit.lock) if image is not None]
+            for edit in edits
         ]
         return self._images(edit_graph(specs), images, "drawing")
+
+    def locate(self, names: Sequence[str]) -> tuple[list[Found | None], Path]:
+        graph = locate_graph(names, f"{self.prefix}{DRAFT_FOLDER}")
+        nodes = _with_image(graph.nodes, graph.image_node, self._upload(self.reference()))
+        outputs = self._run(nodes, graph.weights)
+        found: list[Found | None] = []
+        for one, every, small in graph.saves:
+            spot = find_spot(self._mask(outputs, small), PART_SIZE)
+            found.append(
+                None
+                if spot is None
+                else Found(spot, self._saved(outputs, one), self._saved(outputs, every))
+            )
+        return found, self._saved(outputs, graph.shell)
+
+    def cut(self, cuts: Sequence[Cut]) -> list[Cutout | None]:
+        specs = []
+        for cut in cuts:
+            self._cuts += 1
+            prefix = f"{self.prefix}{DRAFT_FOLDER}cut_{self._cuts}"
+            specs.append(CutSpec(cut.name, cut.region, len(cut.others), prefix))
+        graph = cut_graph(specs)
+        nodes = _with_image(graph.nodes, graph.frame_node, self._upload(self._framed()[1]))
+        for loads, cut in zip(graph.loads, cuts, strict=True):
+            for node, mask in zip(loads, (cut.own, *cut.others), strict=True):
+                nodes = _with_image(nodes, node, self._upload(mask))
+        outputs = self._run(nodes, graph.weights)
+        return [
+            self._cutout(outputs, saves, cut.free)
+            for saves, cut in zip(graph.saves, cuts, strict=True)
+        ]
+
+    def _cutout(
+        self, outputs: dict, saves: tuple[tuple[str, str], tuple[str, str]], free: bool
+    ) -> Cutout | None:
+        # The cut-out along the outline the masks vouch for, with the picture that locks it.
+        masks = [self._mask(outputs, mask) for _, mask in saves]
+        choice = pick_outline(*masks)
+        if choice is None:
+            return None
+        image = self._saved(outputs, saves[choice][0])
+        lock = image.with_name(f"{image.stem}_lock.png")
+        lock.write_bytes(mask_png(redrawn(masks[choice], free)))
+        return Cutout(image, lock)
+
+    def _saved(self, outputs: dict, node: str) -> Path:
+        return output_files(outputs, node, ("images",), "part mask", self.output_root)[0]
+
+    def _mask(self, outputs: dict, node: str) -> Mask:
+        path = self._saved(outputs, node)
+        try:
+            return read_mask(path.read_bytes())
+        except (OSError, ValueError) as error:
+            raise GenerationError(f"Could not read the part mask {path.name}: {error}") from error
 
     def ask(self, asks: Sequence[Ask]) -> list[list[str]]:
         graph = ask_graph([(ask.questions, ask.framed) for ask in asks])
@@ -132,7 +205,9 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     bar = _Bar(report, tools)
     bar.step(0, "Reading the image")
     drawer = Drawer(tools, request.subject, request.known, request.seed)
-    drawn = run_tasks(tools, drawer.tasks(names, request.variations), bar.step)
+    bar.step(1, "Finding the parts")
+    tasks = drawer.tasks(names, request.variations)
+    drawn = run_tasks(tools, tasks, lambda batches, message: bar.step(batches + 1, message))
     bar.stretch(_FRAMING_START, 1.0, "Framing the parts")
     results = tools.finish(
         [(name, drawn[part_key(name, index)]) for index, name in enumerate(names)]

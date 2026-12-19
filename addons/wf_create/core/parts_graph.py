@@ -14,6 +14,9 @@ MAX_VARIATIONS = 8
 # items drew as well at 768 in about two thirds of the time on a 12 GB card; 640 lost cloth.
 PART_SIZE = 1024
 ITEM_SIZE = 768
+# The framed subject once more at twice the size: a part cut out of a close-up of this copy
+# keeps the detail the first one loses (real PC tests).
+SHARP_SIZE = 2 * PART_SIZE
 CHECK_SIZE = 960
 _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
@@ -72,6 +75,8 @@ class EditSpec:
     size: int = PART_SIZE
     # (x, y, side) of image 1 to draw from, enlarged: a close-up of a small part.
     region: tuple[int, int, int] | None = None
+    # A last picture, black where image 1 must stay as it is and white where it is redrawn.
+    lock: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,11 +128,19 @@ def frame_graph(prefix: str) -> ImageGraph:
     builder = GraphBuilder()
     image = builder.add("LoadImage", {"image": ""})
     remover = background_remover(builder)
-    framed = cut_out(builder, [image, 0], remover, PART_SIZE, _SUBJECT_PAD)
-    save = builder.add(
-        "SaveImage", {"images": [framed, 0], "filename_prefix": f"{prefix}source"}, 1, "Framing"
-    )
-    return ImageGraph(builder.nodes, builder.normalized_weights(), ((image,),), (save,))
+    mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": [image, 0]})
+    saves = []
+    for size, name in ((PART_SIZE, "source"), (SHARP_SIZE, "sharp")):
+        framed = _framed(builder, [image, 0], [mask, 0], size, _SUBJECT_PAD)
+        saves.append(
+            builder.add(
+                "SaveImage",
+                {"images": [framed, 0], "filename_prefix": f"{prefix}{name}"},
+                1,
+                "Framing",
+            )
+        )
+    return ImageGraph(builder.nodes, builder.normalized_weights(), ((image,),), tuple(saves))
 
 
 def edit_graph(edits: Sequence[EditSpec]) -> ImageGraph:
@@ -206,10 +219,14 @@ def _edit(
         {"conditioning": [referenced, 0], "reference_latents_method": "index_timestep_zero"},
     )
     negative = builder.add("ConditioningZeroOut", {"conditioning": [text, 0]})
-    latent = builder.add(
-        "EmptySD3LatentImage",
-        {"width": edit.size, "height": edit.size, "batch_size": edit.count},
-    )
+    if edit.lock:
+        latent, lock = _locked(builder, reference, edit.count)
+        loads.append(lock)
+    else:
+        latent = builder.add(
+            "EmptySD3LatentImage",
+            {"width": edit.size, "height": edit.size, "batch_size": edit.count},
+        )
     sampled = builder.add(
         "KSampler",
         {
@@ -230,6 +247,17 @@ def _edit(
     decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [vae, 0]})
     save = builder.add("SaveImage", {"images": [decoded, 0], "filename_prefix": edit.prefix})
     return tuple(loads), save
+
+
+def _locked(builder: GraphBuilder, reference: str, count: int) -> tuple[str, str]:
+    # The drawing starts from image 1 and only the white of the lock picture is drawn again, so
+    # what the lock keeps comes out pixel for pixel as it went in. Returns the latent and the
+    # lock picture's node.
+    picture = builder.add("LoadImage", {"image": ""})
+    mask = builder.add("ImageToMask", {"image": [picture, 0], "channel": "red"})
+    samples = builder.add("RepeatLatentBatch", {"samples": [reference, 0], "amount": count})
+    latent = builder.add("SetLatentNoiseMask", {"samples": [samples, 0], "mask": [mask, 0]})
+    return latent, picture
 
 
 def ask_graph(asks: Sequence[tuple[Sequence[Question], bool]]) -> AskGraph:
@@ -295,11 +323,15 @@ def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
 
 def cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:
     mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": image})
+    return _framed(builder, image, [mask, 0], size, pad)
+
+
+def _framed(builder: GraphBuilder, image: list, mask: list, size: int, pad: float) -> str:
     return builder.add(
         "ImageCropToMask",
         {
             "images": image,
-            "masks": [mask, 0],
+            "masks": mask,
             "width": size,
             "height": size,
             "pad_factor": pad,

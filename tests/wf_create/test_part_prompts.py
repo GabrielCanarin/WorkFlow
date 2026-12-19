@@ -5,11 +5,13 @@ from wf_create.core.part_prompts import (
     ITEM_PROBLEM,
     MAX_SUGGESTED,
     SUGGEST_PROMPT,
+    WIG_PROMPT,
     Kind,
     Role,
     Subject,
     body_prompt,
     cleanup_prompt,
+    complete_prompt,
     fix_sentence,
     head_prompt,
     item_prompt,
@@ -169,10 +171,33 @@ def test_an_object_piece_is_taken_apart():
 
 
 def test_body_prompts_follow_the_kind():
-    assert "skin, fur or scales" in body_prompt(WITCH, ("hat",))
-    assert "(hat)" in body_prompt(WITCH, ("hat",))
-    assert "mannequin" not in body_prompt(WOLF, ())
+    assert "like a toy figure with no anatomical details" in body_prompt(WITCH, ("hat",))
+    assert "wears, carries or holds (hat)." in body_prompt(WITCH, ("hat",))
+    assert "skin, fur or scales" in body_prompt(WOLF, ())
+    assert "toy figure" not in body_prompt(WOLF, ())
     assert "remove its wheels, glass completely" in body_prompt(CAR, ("wheels", "glass"))
+
+
+def test_a_cut_out_prompt_completes_one_part_and_changes_nothing_drawn():
+    prompt = complete_prompt("Gloves", worn=False)
+
+    assert prompt.startswith("Image 1 shows a glove cut out of a picture, with gaps")
+    assert "Complete it into one whole glove" in prompt
+    assert "Change nothing that is already drawn and add nothing else." in prompt
+    assert "lining" not in prompt
+
+
+def test_a_worn_cut_out_prompt_asks_for_the_lining_and_no_skin():
+    prompt = complete_prompt("Hood", worn=True)
+
+    assert "dark inside lining of the hood" in prompt
+    assert "no skin anywhere" in prompt
+
+
+def test_cut_out_hair_is_completed_as_an_empty_wig():
+    assert WIG_PROMPT.startswith("Image 1 shows a hair cut out of a picture")
+    assert "like an empty wig" in WIG_PROMPT
+    assert "no face and no skin" in WIG_PROMPT
 
 
 def test_no_prompt_names_the_back_view():
@@ -183,6 +208,8 @@ def test_no_prompt_names_the_back_view():
         body_prompt(CAR, ()),
         head_prompt(WITCH),
         cleanup_prompt(WITCH, "dress"),
+        complete_prompt("dress", worn=True),
+        WIG_PROMPT,
     ]
 
     assert not any("back view" in prompt or "its back" in prompt for prompt in prompts)
@@ -205,6 +232,9 @@ def test_each_problem_has_one_fix_sentence():
         ("foxy ears", "foxy ear"),
         ("Wings", "Wing"),
         ("Accessories", "Accessory"),
+        ("Pouches", "Pouch"),
+        ("Brushes", "Brush"),
+        ("Boxes", "Box"),
         ("Dress", "Dress"),
         ("Shorts", "Shorts"),
         ("Glasses", "Glasses"),

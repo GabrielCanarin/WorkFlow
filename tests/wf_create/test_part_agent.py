@@ -3,14 +3,17 @@ from pathlib import Path
 
 import pytest
 
+from wf_create.core.cutout import Spot
 from wf_create.core.part_prompts import (
     BALD_PROMPT,
     COLOR_PROBLEM,
     HAIR_PROMPT,
     ITEM_PROBLEM,
     SKIN_PROBLEM,
+    WIG_PROMPT,
     Kind,
     Subject,
+    complete_prompt,
     erase_prompt,
     figure_hair_prompt,
     parse_items,
@@ -21,8 +24,11 @@ from wf_create.runtime import part_agent
 from wf_create.runtime.part_agent import (
     Ask,
     Attempt,
+    Cut,
+    Cutout,
     Drawer,
     Edit,
+    Found,
     Judge,
     best_of,
     part_key,
@@ -34,21 +40,54 @@ from wf_create.runtime.part_agent import (
 WITCH = Subject("witch", Kind.PERSON)
 CAR = Subject("car", Kind.OBJECT)
 REFERENCE = Path("source.png")
+SHELL = Path("shell.png")
+REGION = (100, 200, 300)
 
 
 class FakeTools:
     # Draws numbered files and answers each question with the first rule whose words it contains.
-    def __init__(self, answers: Sequence[tuple[str, str]] = (), bad: set[str] = frozenset()):
+    def __init__(
+        self,
+        answers: Sequence[tuple[str, str]] = (),
+        bad: set[str] = frozenset(),
+        found: dict[str, int] | None = None,
+        uncut: set[str] = frozenset(),
+    ):
         self.answers = list(answers)
         # Drawings on which the judge finds every problem it asks about.
         self.bad = set(bad)
+        # The parts SAM marks in the picture, with the area of each, and the ones whose cut-out
+        # comes back empty.
+        self.found = found or {}
+        self.uncut = set(uncut)
         self.edits: list[Edit] = []
         self.asks: list[Ask] = []
+        self.located: list[list[str]] = []
+        self.cuts: list[Cut] = []
         # The kind of each batch, to count how often the engine would swap models.
         self.batches: list[str] = []
 
     def reference(self) -> Path:
         return REFERENCE
+
+    def locate(self, names):
+        self.located.append(list(names))
+        marks = [
+            Found(Spot(self.found[name], REGION), Path(f"{name}_one.png"), Path(f"{name}_all.png"))
+            if name in self.found
+            else None
+            for name in names
+        ]
+        return marks, SHELL
+
+    def cut(self, cuts):
+        self.cuts += cuts
+        return [
+            None
+            if cut.name in self.uncut
+            else Cutout(Path(f"{cut.name}_cut.png"), Path(f"{cut.name}_lock.png"))
+            for cut in cuts
+        ]
 
     def edit(self, edits):
         self.batches.append("edit")
@@ -324,7 +363,7 @@ def test_items_draw_smaller_than_the_body_head_and_hair():
     draw(tools, ["Body", "Head", "Hat"])
 
     sizes = {edit.prompt.split()[0]: edit.size for edit in tools.edits}
-    assert sizes["Turn"] == sizes["Show"] == PART_SIZE
+    assert sizes["Remove"] == sizes["Show"] == PART_SIZE
     assert sizes["Erase"] == ITEM_SIZE < PART_SIZE
 
 
@@ -358,3 +397,121 @@ def test_short_hair_is_drawn_from_the_head():
 
     assert prompts(tools)[-1] == HAIR_PROMPT
     assert tools.edits[-1].image == Path("edit1_0.png")
+
+
+def test_an_item_sam_finds_is_completed_from_its_locked_cut_out():
+    tools = FakeTools(found={"Hat": 5000})
+
+    assert draw(tools, ["Hat"]) == [[Path("edit1_0.png")]]
+
+    (edit,) = tools.edits
+    assert (edit.image, edit.lock) == (Path("Hat_cut.png"), Path("Hat_lock.png"))
+    assert edit.prompt == complete_prompt("Hat", worn=False)
+    assert (edit.size, edit.region) == (ITEM_SIZE, None)
+    assert tools.cuts == [Cut("Hat", REGION, Path("Hat_one.png"), ())]
+
+
+def test_a_cut_out_loses_the_smaller_parts_in_front_of_it():
+    tools = FakeTools(found={"Dress": 9000, "Belt": 500, "Cape": 20000})
+
+    draw(tools, ["Dress"], known=["Dress", "Belt", "Cape", "Ring"])
+
+    assert tools.located == [["Dress", "Belt", "Cape", "Ring"]]
+    assert tools.cuts[0].others == (Path("Belt_all.png"),)
+
+
+@pytest.mark.parametrize("tools", [FakeTools(), FakeTools(found={"Hat": 5000}, uncut={"Hat"})])
+def test_an_item_sam_misses_or_cannot_cut_is_drawn_from_the_picture(tools):
+    draw(tools, ["Hat"])
+
+    assert prompts(tools)[0].startswith("Erase the witch from image 1 and keep ONLY the Hat")
+    assert (tools.edits[0].image, tools.edits[0].lock) == (REFERENCE, None)
+
+
+def test_a_cut_item_is_judged_only_on_what_the_editor_added():
+    tools = FakeTools([("worn on the body", "YES"), ("wears", "hat")], found={"Dress": 9000})
+
+    draw(tools, ["Dress"])
+
+    asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
+    assert any("Is there a hat" in text for text in asked)
+    assert not any("same colors" in text or "two or more copies" in text for text in asked)
+    assert prompts(tools) == [complete_prompt("Dress", worn=True)]
+
+
+def test_a_cut_item_with_nothing_to_ask_about_is_kept_as_drawn():
+    tools = FakeTools(found={"Sword": 700})
+
+    draw(tools, ["Sword"])
+
+    assert not any(ask.framed for ask in tools.asks)
+    assert len(tools.edits) == 1
+
+
+def test_a_repair_of_a_cut_item_keeps_its_own_pixels_locked():
+    tools = FakeTools(
+        [("worn on the body", "YES"), ("fingers stick out", "YES")], found={"Gloves": 900}
+    )
+
+    draw(tools, ["Gloves"])
+
+    repair = tools.edits[1]
+    assert repair.prompt == erase_prompt("fingers")
+    assert (repair.image, repair.lock) == (Path("edit1_0.png"), Path("Gloves_lock.png"))
+
+
+def test_hair_sam_finds_is_completed_as_a_wig_without_drawing_the_head():
+    tools = FakeTools(found={"Hair": 8000})
+
+    draw(tools, ["Hair"])
+
+    assert prompts(tools) == [WIG_PROMPT]
+    assert (tools.edits[0].image, tools.edits[0].lock) == (
+        Path("Hair_cut.png"),
+        Path("Hair_lock.png"),
+    )
+    # Hair is mostly hidden by the head, so the editor may draw anywhere around it.
+    assert tools.cuts[0].free
+
+
+def test_the_head_is_still_drawn_for_a_head_row_beside_cut_hair():
+    tools = FakeTools(found={"Hair": 8000})
+
+    draw(tools, ["Head", "Hair"])
+
+    assert prompts(tools)[0].startswith("Show only the head of the witch")
+    assert BALD_PROMPT in prompts(tools)
+    assert HAIR_PROMPT not in prompts(tools)
+
+
+def test_an_object_body_keeps_its_own_pixels_when_sam_finds_every_piece():
+    tools = FakeTools(found={"Wheels": 4000, "Glass": 2000})
+
+    draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
+
+    assert (tools.edits[0].image, tools.edits[0].lock) == (REFERENCE, SHELL)
+    assert tools.cuts == []
+
+
+def test_an_object_body_is_drawn_whole_when_sam_misses_a_piece():
+    tools = FakeTools(found={"Wheels": 4000})
+
+    draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
+
+    assert tools.edits[0].lock is None
+
+
+def test_a_person_body_always_loses_its_hair():
+    tools = FakeTools()
+
+    draw(tools, ["Body"])
+
+    assert "all of its hair" in prompts(tools)[0]
+
+
+def test_nothing_is_located_when_no_asked_row_is_cut_from_the_picture():
+    tools = FakeTools(found={"Hat": 5000})
+
+    draw(tools, ["Body", "Head"], known=["Body", "Head", "Hat"])
+
+    assert tools.located == []
