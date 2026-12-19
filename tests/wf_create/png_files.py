@@ -10,25 +10,33 @@ _SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _RGB = 2
 
 
-def png_bytes(
+Box = tuple[int, int, int, int]
+
+
+def png_bytes(  # noqa: PLR0913, PLR0917 - a picture: its size, box, colors and the hole in the box
     width: int,
     height: int,
-    box: tuple[int, int, int, int] | None = None,
+    box: Box | None = None,
     color: tuple[int, int, int] = DARK,
     background: tuple[int, int, int] = WHITE,
+    hole: Box | None = None,
 ) -> bytes:
-    left, top, right, bottom = box or (0, 0, 0, 0)
     rows = bytearray()
     for y in range(height):
         row = bytearray()
         for x in range(width):
-            row += bytes(color if left <= x < right and top <= y < bottom else background)
+            inside = _holds(box, x, y) and not _holds(hole, x, y)
+            row += bytes(color if inside else background)
         rows += b"\x00" + bytes(row)
     return packed(width, height, bytes(rows))
 
 
-def mask_bytes(width: int, height: int, box: tuple[int, int, int, int] | None = None) -> bytes:
-    return png_bytes(width, height, box, WHITE, BLACK)
+def _holds(box: Box | None, x: int, y: int) -> bool:
+    return box is not None and box[0] <= x < box[2] and box[1] <= y < box[3]
+
+
+def mask_bytes(width: int, height: int, box: Box | None = None, hole: Box | None = None) -> bytes:
+    return png_bytes(width, height, box, WHITE, BLACK, hole)
 
 
 def packed(  # noqa: PLR0913, PLR0917 - the fields of a PNG header

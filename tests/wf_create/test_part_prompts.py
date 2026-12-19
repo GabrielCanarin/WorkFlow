@@ -19,6 +19,8 @@ from wf_create.core.part_prompts import (
     parse_suggestion,
     part_role,
     plain_name,
+    shape_question,
+    shape_word,
     singular,
     skin_color,
 )
@@ -175,7 +177,10 @@ def test_an_object_piece_is_taken_apart():
     ("answer", "color"),
     [
         ("Green.", "green"),
-        (" Light brown\n", "light brown"),
+        (" Light green\n", "light green"),
+        ("fair", ""),
+        ("Pale pink", ""),
+        ("light brown", ""),
         ("The skin is pale green in color", ""),
         ("None", ""),
         ("not visible", ""),
@@ -183,7 +188,7 @@ def test_an_object_piece_is_taken_apart():
         ("", ""),
     ],
 )
-def test_skin_color_keeps_only_a_plain_color_of_one_or_two_words(answer, color):
+def test_skin_color_keeps_only_a_plain_color_no_person_is_born_with(answer, color):
     assert skin_color(answer) == color
 
 
@@ -212,6 +217,28 @@ def test_a_cut_out_prompt_completes_one_part_and_changes_nothing_drawn():
     assert "Complete it into one whole glove" in prompt
     assert "Change nothing that is already drawn and add nothing else." in prompt
     assert "lining" not in prompt
+
+
+def test_a_mostly_hidden_cut_out_is_told_its_shape():
+    # Left to guess, the editor drew a round shield behind a knight as a teardrop (real PC test).
+    prompt = complete_prompt("Shield", worn=False, shape="round")
+
+    assert "add nothing else. The whole shield is round." in prompt
+    assert "The whole" not in complete_prompt("Shield", worn=False)
+
+
+@pytest.mark.parametrize(
+    ("answer", "shape"),
+    [("Round.", "round"), ("heart shaped", "heart shaped"), ("It is a circle", ""), ("None", "")],
+)
+def test_shape_word_keeps_one_or_two_plain_words(answer, shape):
+    assert shape_word(answer) == shape
+
+
+def test_the_shape_question_names_the_part_and_the_subject():
+    asked = shape_question(WITCH, "Shield")
+
+    assert asked == "What shape is the shield of this witch? Answer in one or two words."
 
 
 def test_a_worn_cut_out_prompt_asks_for_the_lining_and_no_skin():

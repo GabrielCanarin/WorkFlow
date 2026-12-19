@@ -47,13 +47,15 @@ REGION = (100, 200, 300)
 
 class FakeTools:
     # Draws numbered files and answers each question with the first rule whose words it contains.
-    def __init__(
+    def __init__(  # noqa: PLR0913 - what the fake engine answers, finds and cuts
         self,
         answers: Sequence[tuple[str, str]] = (),
         bad: set[str] = frozenset(),
+        *,
         found: dict[str, int] | None = None,
         uncut: set[str] = frozenset(),
         copies: dict[str, tuple[str, ...]] | None = None,
+        hidden: set[str] = frozenset(),
     ):
         self.answers = list(answers)
         # Drawings on which the judge finds every problem it asks about.
@@ -64,6 +66,8 @@ class FakeTools:
         self.uncut = set(uncut)
         # The other parts SAM counts among the copies of a part.
         self.copies = copies or {}
+        # The parts that show little of the area they span.
+        self.hidden = set(hidden)
         self.edits: list[Edit] = []
         self.asks: list[Ask] = []
         self.located: list[list[str]] = []
@@ -93,7 +97,9 @@ class FakeTools:
         return [
             None
             if cut.name in self.uncut
-            else Cutout(Path(f"{cut.name}_cut.png"), Path(f"{cut.name}_lock.png"))
+            else Cutout(
+                Path(f"{cut.name}_cut.png"), Path(f"{cut.name}_lock.png"), cut.name in self.hidden
+            )
             for cut in cuts
         ]
 
@@ -599,3 +605,20 @@ def test_a_cut_item_is_planned_with_one_question():
     planned = [ask for ask in tools.asks[1:] if not ask.framed]
     assert [len(ask.questions) for ask in planned] == [1]
     assert "worn on the body" in planned[0].questions[0].text
+
+
+def test_a_mostly_hidden_cut_item_is_drawn_in_the_shape_the_vision_model_names():
+    tools = FakeTools([("What shape", "Round.")], found={"Shield": 700}, hidden={"Shield"})
+
+    draw(tools, ["Shield"])
+
+    assert prompts(tools) == [complete_prompt("Shield", worn=False, shape="round")]
+
+
+def test_a_cut_item_that_shows_is_not_asked_for_its_shape():
+    tools = FakeTools([("What shape", "Round.")], found={"Shield": 700})
+
+    draw(tools, ["Shield"])
+
+    assert not any("What shape" in q.text for ask in tools.asks for q in ask.questions)
+    assert prompts(tools) == [complete_prompt("Shield", worn=False)]

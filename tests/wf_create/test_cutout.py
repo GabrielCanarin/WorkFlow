@@ -1,7 +1,16 @@
 import pytest
 from png_files import mask_bytes
 
-from wf_create.core.cutout import EVERY, ONE, Spot, find_spot, in_front, pick_outline, redrawn
+from wf_create.core.cutout import (
+    EVERY,
+    ONE,
+    Spot,
+    find_spot,
+    in_front,
+    mostly_hidden,
+    pick_outline,
+    redrawn,
+)
 from wf_create.core.masks import Mask, read_mask
 
 
@@ -70,6 +79,13 @@ def test_redrawn_is_everywhere_but_the_part_when_most_of_it_is_hidden():
     assert _white(lock, 120, 20)
     assert _white(lock, 5, 250)
     assert not _white(lock, 45, 120)
+
+
+def test_mostly_hidden_is_a_part_that_shows_little_of_the_area_it_spans():
+    slivers = _two_boxes((40, 100, 50, 140), (190, 100, 200, 140))
+
+    assert mostly_hidden(slivers)
+    assert not mostly_hidden(_box_mask((40, 100, 200, 140)))
 
 
 def test_redrawn_is_everywhere_but_the_part_when_the_editor_is_free():

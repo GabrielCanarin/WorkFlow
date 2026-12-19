@@ -58,6 +58,8 @@ from ..core.part_prompts import (
     part_role,
     piece_of_question,
     plain_name,
+    shape_question,
+    shape_word,
     singular,
     skin_color,
     skin_question,
@@ -70,7 +72,7 @@ from ..core.zoom import Region, close_up, reaches_below
 ROUNDS = 3
 MAX_ERASED = 10
 _BOX_TOKENS = 40
-_COLOR_TOKENS = 6
+_WORD_TOKENS = 6
 # Room around a part in its close-up. The head's stays tight: with the shoulders in it, a masked
 # boy's head came back with a suit (real PC test).
 _ITEM_MARGIN = 1.6
@@ -141,6 +143,8 @@ class Cut:
 class Cutout:
     image: Path
     lock: Path
+    # Most of the part is behind something else, so the editor has to be told its shape.
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,6 +169,7 @@ class Plan:
     erase: tuple[str, ...]
     worn: bool
     region: Region | None = None
+    shape: str = ""
 
 
 def yes(answer: str) -> bool:
@@ -223,16 +228,20 @@ def plan_item(
 
 
 def plan_cut(
-    reference: Path, subject: Subject, part: str, known: Sequence[str]
+    reference: Path, subject: Subject, part: str, known: Sequence[str], hidden: bool
 ) -> Generator[Request, object, Plan]:
     # A cut-out is not drawn by erasing what is around it, so its plan is one question: whether
-    # it is worn, for its lining. The card's other rows are still asked about afterwards, in case
-    # the editor drew one beside it.
-    ((worn,),) = yield [Ask(reference, (Question(worn_question(part)),), False)]
+    # it is worn, for its lining. A mostly hidden one is asked for its shape too. The card's
+    # other rows are still asked about afterwards, in case the editor drew one beside it.
+    questions = [Question(worn_question(part))]
+    if hidden:
+        questions.append(Question(shape_question(subject, part), tokens=_WORD_TOKENS))
+    ((worn, *shape),) = yield [Ask(reference, tuple(questions), False)]
     words = set(part.lower().split())
     others = [name.lower() for name in known if part_role(name) is Role.ITEM]
     erase = tuple(item for item in dict.fromkeys(others) if not words & set(item.split()))
-    return Plan(erase[:MAX_ERASED], _wearable(subject, part, worn))
+    named = shape_word(shape[0]) if shape else ""
+    return Plan(erase[:MAX_ERASED], _wearable(subject, part, worn), shape=named)
 
 
 def _wearable(subject: Subject, part: str, worn: str) -> bool:
@@ -514,7 +523,9 @@ class Drawer:
         if cutout is None:
             plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
         else:
-            plan = yield from plan_cut(self.reference, self.subject, part, self.known)
+            plan = yield from plan_cut(
+                self.reference, self.subject, part, self.known, cutout.hidden
+            )
         # A repair of a cut-out is locked like its drawing, so it cannot touch the part itself.
         lock = None if cutout is None else cutout.lock
         repairs: dict[str, Repair] = {}
@@ -533,7 +544,7 @@ class Drawer:
                 self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region
             )
         else:
-            prompt = complete_prompt(part, plan.worn)
+            prompt = complete_prompt(part, plan.worn, plan.shape)
             draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=lock)
         judge = item_judge(plan, part, compared=cutout is None)
         if cutout is None:
@@ -559,7 +570,7 @@ class Drawer:
         erase = erase[:MAX_ERASED]
         skin = ""
         if person:
-            asked_color = Question(SKIN_COLOR_QUESTION, tokens=_COLOR_TOKENS)
+            asked_color = Question(SKIN_COLOR_QUESTION, tokens=_WORD_TOKENS)
             ((said,),) = yield [Ask(self.reference, (asked_color,), False)]
             skin = skin_color(said)
         prompt = body_prompt(self.subject, erase, skin)

@@ -70,12 +70,15 @@ def in_front(part: Mask, one: Mask, every: Mask) -> int | None:
     return ONE if part.overlap(one) <= same else None
 
 
+def mostly_hidden(part: Mask) -> bool:
+    return part.area < _SHOWN * part.filled().area
+
+
 def redrawn(part: Mask, free: bool = False) -> Mask:
     # On where the editor draws: the gaps between the part's pieces and a rim around it, or the
     # whole close-up when it is free to or the part is mostly hidden. The part's own pixels,
     # less the edge the cut left ragged, stay exactly as they are.
     kept = part.shrunk(1)
-    span = part.filled()
-    if free or part.area < _SHOWN * span.area:
+    if free or mostly_hidden(part):
         return kept.inverted()
-    return span.grown(round(_REACH * part.width)).minus(kept)
+    return part.filled().grown(round(_REACH * part.width)).minus(kept)
