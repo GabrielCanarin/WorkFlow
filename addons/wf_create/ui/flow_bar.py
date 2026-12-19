@@ -12,9 +12,6 @@ _WIDTH = 320
 _HEIGHT = 22
 _TOP_GAP = 12
 _TEXT_SIZE = 12
-_BACK = (0.12, 0.12, 0.12, 0.9)
-_FILL = (0.85, 0.5, 0.1, 1.0)
-_TEXT = (1.0, 1.0, 1.0, 1.0)
 _handle: object | None = None
 
 
@@ -43,15 +40,17 @@ def draw() -> None:
     width, height = _WIDTH * scale, _HEIGHT * scale
     x = (region.width - width) / 2
     y = region.height - (_TOP_GAP * scale) - height
+    # The theme's own progress bar colours, as the header bar had them.
+    theme = context.preferences.themes[0].user_interface.wcol_progress
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
     gpu.state.blend_set("ALPHA")
-    _rect(shader, (x, y, width, height), _BACK)
-    _rect(shader, (x, y, width * factor, height), _FILL)
+    _rect(shader, (x, y, width, height), tuple(theme.inner))
+    _rect(shader, (x, y, width * factor, height), tuple(theme.item))
     gpu.state.blend_set("NONE")
     label = text or f"{round(factor * 100)}%"
     font = 0
     blf.size(font, _TEXT_SIZE * scale)
-    blf.color(font, *_TEXT)
+    blf.color(font, *theme.text, 1.0)
     text_width, text_height = blf.dimensions(font, label)
     blf.position(font, x + (width - text_width) / 2, y + (height - text_height) / 2, 0)
     blf.draw(font, label)
