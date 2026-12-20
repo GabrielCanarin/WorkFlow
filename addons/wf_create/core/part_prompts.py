@@ -201,9 +201,12 @@ def piece_of_question(item: str, part: str) -> str:
 
 
 def worn_question(part: str) -> str:
+    # Asked only whether it was worn rather than held or carried, the vision model said yes for a
+    # knife in a sheath on a ninja's leg, so it was drawn like clothing (real PC test).
     return (
-        f"Is the {part} worn on the body, like clothing, armor, shoes or jewelry, rather than "
-        "held, carried or grown?" + YES_NO
+        f"Is the {part} clothing, armor, shoes or jewelry worn on the body, rather than a tool, "
+        "weapon, bag or other object that is held, carried or strapped on, or a part that grows "
+        "from the body?" + YES_NO
     )
 
 
@@ -390,6 +393,15 @@ def skin_question(part: str) -> str:
     )
 
 
+def broken_question(part: str) -> str:
+    # Asked of a worn part completed where something crossed it: it found 6 of 7 armors drawn open
+    # or with a hole, and none of 12 good parts (real PC test). "Is it whole?" was always NO.
+    return (
+        f"Is the {singular(part).lower()} in this picture broken, with a hole, a gap or a missing "
+        "piece?" + YES_NO
+    )
+
+
 def fingers_question(part: str) -> str:
     return f"Do fingers stick out of the {part} in this picture?" + YES_NO
 
@@ -500,6 +512,7 @@ MISSING_PROBLEM = "missing"
 DRESSED_PROBLEM = "dressed"
 COVERED_PROBLEM = "covered"
 GONE_PROBLEM = "gone"
+BROKEN_PROBLEM = "broken"
 ITEM_PROBLEM = "item:"
 
 

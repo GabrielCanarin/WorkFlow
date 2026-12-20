@@ -16,6 +16,7 @@ from ..core.masks import Mask
 from ..core.part_prompts import (
     ANATOMY,
     BALD_PROMPT,
+    BROKEN_PROBLEM,
     COLOR_PROBLEM,
     COVERED_PROBLEM,
     COVERED_QUESTION,
@@ -39,6 +40,7 @@ from ..core.part_prompts import (
     Subject,
     better_side_question,
     body_prompt,
+    broken_question,
     cleanup_prompt,
     color_question,
     complete_prompt,
@@ -297,6 +299,9 @@ def item_judge(plan: Plan, part: str, *, compared: bool) -> Judge | None:
     if plan.worn:
         questions.append(Question(fingers_question(part)))
         tags.append(FINGERS_PROBLEM)
+    if plan.worn and not compared:
+        questions.append(Question(broken_question(part)))
+        tags.append(BROKEN_PROBLEM)
     checks, checked = _item_checks(plan.erase[:_ASKED_ITEMS])
     questions += checks
     tags += checked
@@ -382,6 +387,14 @@ def one_each(part: str, images: list[Path], seed: int) -> Generator[Request, obj
     for (index, _), drawn in zip(pairs, kept, strict=True):
         result[index] = drawn[0]
     return result
+
+
+def _drawn_again(draw: Callable[[int, int, str], Edit]) -> Repair:
+    # Not an edit of the broken drawing: the same drawing again, with another seed.
+    def repair(_: Path, number: int) -> Edit:
+        return draw(1, 1 + number, "")
+
+    return repair
 
 
 def product_shots(
@@ -593,18 +606,22 @@ class Drawer:
         repairs = self._item_repairs(plan, part, seed, lock)
         prompt = complete_prompt(part, plan.worn, plan.shape)
         draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=lock)
+        if plan.worn:
+            # What a worn part's gaps are filled with changes from one seed to the next: one
+            # drawing closed a knight's armor over its belt, the next left it open (real PC tests).
+            repairs[BROKEN_PROBLEM] = _drawn_again(draws)
         judge = item_judge(plan, part, compared=False)
         # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
         # change what the judge saw in them, and an oni mask the judge took for skin was drawn
         # ten times (real PC test).
         images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
-        if singular(part) != part:
-            # SAM's best copy of a pair can hold both: a fox girl's two ears came as one (real PC
-            # test).
-            images = yield from one_each(part, images, seed + 70)
-        if plan.worn:
+        if not plan.worn:
+            images = yield from product_shots(part, images, seed + 80)
+        if singular(part) == part:
             return images
-        return (yield from product_shots(part, images, seed + 80))
+        # SAM's best copy of a pair can hold both, and a product photo of one ear drew the pair
+        # again (real PC tests), so the last step keeps one.
+        return (yield from one_each(part, images, seed + 70))
 
     def _asked_items(self) -> list[str]:
         # The item rows a body or head is checked for, less the anatomy it has anyway.
@@ -684,10 +701,13 @@ class Drawer:
             draws = self._draws(
                 cutout.image, WIG_PROMPT, seed, part, size=ITEM_SIZE, lock=cutout.lock
             )
-            images = yield from best_of(Attempt(draws, _hair_judge(), part), count)
-            # A knight's hair cut from under his helmet kept a piece of the helmet beside it
-            # until it was shown on its own (real PC test).
-            return (yield from product_shots(part, images, seed + 80))
+            # A knight's hair cut from under his helmet kept a piece of the helmet beside it, and
+            # shown on its own as a product photo, a boy's long hair came back seen from behind
+            # (real PC tests). So the other rows' items are asked about and erased instead.
+            asked = self._asked_items()
+            repairs = self._erasers(asked, part, seed, ITEM_SIZE, cutout.lock)
+            judge = _hair_judge(asked)
+            return (yield from best_of(Attempt(draws, judge, part, repairs), count))
         # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
         # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
         boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))
@@ -738,9 +758,11 @@ def _bald_judge() -> Judge:
     return Judge((Question(HAIR_QUESTION, _TOP),), (HAIR_PROBLEM,))
 
 
-def _hair_judge() -> Judge:
-    questions = tuple(Question(FACE_QUESTION, tile) for tile in TILES)
-    return Judge(questions, (SKIN_PROBLEM,) * len(questions))
+def _hair_judge(items: Sequence[str] = ()) -> Judge:
+    questions = [Question(FACE_QUESTION, tile) for tile in TILES]
+    tags = [SKIN_PROBLEM] * len(questions)
+    checks, checked = _item_checks(items)
+    return Judge(tuple(questions + checks), tuple(tags + checked))
 
 
 # The number of batches run so far and what the next one does.
