@@ -17,6 +17,8 @@ from wf_create.core.part_prompts import (
     WIG_PROMPT,
     Kind,
     Subject,
+    clean_prompt,
+    cleanup_prompt,
     complete_prompt,
     erase_prompt,
     figure_hair_prompt,
@@ -28,6 +30,7 @@ from wf_create.core.part_prompts import (
 from wf_create.core.parts_graph import ITEM_SIZE, PART_SIZE
 from wf_create.runtime import part_agent
 from wf_create.runtime.part_agent import (
+    CLEAN_DENOISE,
     Ask,
     Attempt,
     Cut,
@@ -517,7 +520,7 @@ def test_a_cut_item_is_judged_only_on_what_the_editor_added():
     assert any("Is there a hat" in text for text in asked)
     assert not any("same colors" in text or "two or more copies" in text for text in asked)
     assert shown_question("Dress") not in asked
-    assert prompts(tools) == [complete_prompt("Dress", worn=True)]
+    assert prompts(tools) == [complete_prompt("Dress", worn=True), clean_prompt("Dress")]
 
 
 def test_a_cut_item_with_nothing_to_ask_about_is_not_judged():
@@ -589,9 +592,9 @@ def test_hair_sam_finds_is_not_redrawn_as_a_product_photo():
     # Shown on its own as a product photo, a boy's long hair came back seen from behind.
     tools = FakeTools(found={"Hair": 8000})
 
-    assert draw(tools, ["Hair"]) == [[Path("edit1_0.png")]]
+    draw(tools, ["Hair"])
 
-    assert prompts(tools) == [WIG_PROMPT]
+    assert prompts(tools) == [WIG_PROMPT, clean_prompt("Hair")]
 
 
 def test_the_head_is_still_drawn_for_a_head_row_beside_cut_hair():
@@ -620,7 +623,7 @@ def test_an_object_body_with_every_piece_marked_is_drawn_once_and_not_asked_abou
 
     draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
 
-    assert len(tools.edits) == 1
+    assert prompts(tools).count(prompts(tools)[0]) == 1
     assert not any(ask.framed for ask in tools.asks)
 
 
@@ -633,7 +636,10 @@ def test_an_object_body_is_asked_only_about_the_piece_sam_missed():
     assert all("glass" in text for text in asked)
     assert tools.edits[0].lock == SHELL
     # The missed piece is still in the locked pixels, so its eraser works without the lock.
-    assert [(edit.prompt, edit.lock) for edit in tools.edits[1:]] == [(erase_prompt("glass"), None)]
+    assert [(edit.prompt, edit.lock) for edit in tools.edits[1:]] == [
+        (erase_prompt("glass"), None),
+        (clean_prompt("Main body"), None),
+    ]
 
 
 def test_an_object_body_is_drawn_whole_when_sam_finds_no_piece():
@@ -642,6 +648,7 @@ def test_an_object_body_is_drawn_whole_when_sam_finds_no_piece():
     draw(tools, ["Main body"], subject=CAR, known=["Main body", "Wheels", "Glass"])
 
     assert tools.edits[0].lock is None
+    assert len(tools.edits) == 1
 
 
 def test_a_person_body_always_loses_its_hair():
@@ -671,7 +678,11 @@ def test_a_cut_item_is_completed_once_and_only_repaired_after_that():
     draw(tools, ["Mask"])
 
     assert prompts(tools).count(complete_prompt("Mask", worn=True)) == 1
-    assert len(tools.edits) == 3
+    assert prompts(tools)[1:] == [
+        cleanup_prompt(WITCH, "Mask"),
+        erase_prompt("fingers"),
+        clean_prompt("Mask"),
+    ]
 
 
 def test_an_object_part_sam_finds_in_pieces_is_cut_whole():
@@ -705,7 +716,7 @@ def test_a_worn_cut_item_the_judge_finds_broken_is_drawn_again_from_its_cut_out(
 
     draw(tools, ["Torso armor"])
 
-    first, again = tools.edits
+    first, again = tools.edits[:2]
     assert again.prompt == complete_prompt("Torso armor", worn=True)
     assert (again.image, again.lock) == (first.image, first.lock)
     assert again.seed != first.seed
@@ -739,6 +750,55 @@ def test_a_cut_part_named_as_a_pair_keeps_one_after_its_product_photo():
 
     assert prompts(tools)[-2:-1] == [product_prompt("Ears")]
     assert tools.edits[-1].image == Path(f"edit{len(tools.edits) - 1}_0.png")
+
+
+@pytest.mark.parametrize(
+    ("tools", "name", "subject", "known"),
+    [
+        (FakeTools([("worn on the body", "YES")], found={"Dress": 9000}), "Dress", WITCH, []),
+        (FakeTools(found={"Hair": 8000}), "Hair", WITCH, []),
+        (FakeTools(found={"Wheels": 4000}), "Main body", CAR, ["Wheels"]),
+    ],
+)
+def test_a_part_drawn_around_its_locked_pixels_ends_drawn_again_lightly_and_unlocked(
+    tools, name, subject, known
+):
+    # Where its own pixels met the drawn ones, a witch's dress and hair and a knight's armor kept
+    # stair-step edges, seams and specks; drawn again lightly without the lock, they went away
+    # and every shape stayed (real PC tests).
+    (images,) = draw(tools, [name], subject=subject, known=[name, *known])
+
+    last = tools.edits[-1]
+    assert images == [Path(f"edit{len(tools.edits)}_0.png")]
+    assert (last.image, last.prompt) == (
+        Path(f"edit{len(tools.edits) - 1}_0.png"),
+        clean_prompt(name),
+    )
+    assert (last.lock, last.count, last.denoise) == (None, 1, CLEAN_DENOISE)
+    assert 0 < CLEAN_DENOISE < 1
+
+
+def test_a_worn_cut_pair_keeps_one_before_it_is_drawn_again_lightly():
+    answers = [
+        ("worn on the body", "YES"),
+        ("two or more copies of the same Glove", "YES"),
+        ("LEFT one or", "LEFT"),
+    ]
+    tools = FakeTools(answers, found={"Gloves": 900})
+
+    draw(tools, ["Gloves"])
+
+    assert "Keep only the left Glove" in prompts(tools)[-2]
+    assert prompts(tools)[-1] == clean_prompt("Gloves")
+    assert tools.edits[-1].image == Path(f"edit{len(tools.edits) - 1}_0.png")
+
+
+def test_a_part_drawn_unlocked_is_not_drawn_again_lightly():
+    tools = FakeTools(found={"Sword": 700})
+
+    draw(tools, ["Sword", "Body"])
+
+    assert all(edit.denoise == 1 for edit in tools.edits)
 
 
 def test_a_body_asks_about_extra_anatomy_but_not_the_kind_every_body_has():

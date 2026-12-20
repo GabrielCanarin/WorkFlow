@@ -312,6 +312,17 @@ def product_prompt(part: str) -> str:
     )
 
 
+def clean_prompt(part: str) -> str:
+    # Drawn lightly over a part completed around its locked pixels, where the copied pixels and
+    # the drawn ones met in stair-steps, seams and specks (real PC tests).
+    one = singular(part).lower()
+    return (
+        f"Clean up image 1: keep the same {one} with the same shape, pose, colors, materials and "
+        "details. Make every edge smooth and clean, and remove specks, seams, jagged steps and "
+        "stray bits that are not part of it." + _LOOK
+    )
+
+
 def _completed(one: str) -> str:
     return (
         f"Image 1 shows {_a(one)} cut out of a picture, with gaps where other things were in "

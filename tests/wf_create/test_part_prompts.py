@@ -10,6 +10,7 @@ from wf_create.core.part_prompts import (
     Role,
     Subject,
     body_prompt,
+    clean_prompt,
     cleanup_prompt,
     complete_prompt,
     fix_sentence,
@@ -291,6 +292,15 @@ def test_the_product_prompt_shows_one_part_on_its_own_facing_the_camera():
     assert prompt.startswith("Show the wheel from image 1 on its own as a product photo")
     assert "whole, centered and facing the camera" in prompt
     assert "Keep its colors, materials and details." in prompt
+    assert prompt.endswith("no text.")
+
+
+def test_the_clean_prompt_keeps_the_part_as_it_is_and_smooths_its_edges():
+    prompt = clean_prompt("Gloves")
+
+    assert prompt.startswith("Clean up image 1: keep the same glove with the same shape")
+    assert "colors, materials and details" in prompt
+    assert "remove specks, seams, jagged steps and stray bits" in prompt
     assert prompt.endswith("no text.")
 
 

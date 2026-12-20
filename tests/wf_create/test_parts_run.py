@@ -6,10 +6,17 @@ from fake_comfy import PROMPT_ID, event
 from png_files import centered, mask_bytes, packed, png_bytes
 
 from wf_create.core.masks import read_mask
-from wf_create.core.part_prompts import Kind, Subject, complete_prompt, product_prompt
+from wf_create.core.part_prompts import (
+    Kind,
+    Subject,
+    clean_prompt,
+    complete_prompt,
+    product_prompt,
+)
 from wf_create.core.parts_graph import PartsRequest, suggest_graph
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import GenerationCancelled, GenerationError
+from wf_create.runtime.part_agent import CLEAN_DENOISE
 from wf_create.runtime.parts import DRAFT_FOLDER, run_parts, run_suggest
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -88,14 +95,16 @@ class Engine:
     @staticmethod
     def _batch(nodes: dict[str, dict], save: dict) -> int:
         # SaveImage <- VAEDecode <- KSampler <- EmptySD3LatentImage, for a drawing, or
-        # <- SetLatentNoiseMask <- RepeatLatentBatch for a locked one.
+        # <- [SetLatentNoiseMask <-] RepeatLatentBatch for a locked or a light one.
         decoded = nodes[save["inputs"]["images"][0]]
         if decoded["class_type"] != "VAEDecode":
             return 1
         sampler = nodes[decoded["inputs"]["samples"][0]]
         latent = nodes[sampler["inputs"]["latent_image"][0]]
         if latent["class_type"] == "SetLatentNoiseMask":
-            return nodes[latent["inputs"]["samples"][0]]["inputs"]["amount"]
+            latent = nodes[latent["inputs"]["samples"][0]]
+        if latent["class_type"] == "RepeatLatentBatch":
+            return latent["inputs"]["amount"]
         return latent["inputs"]["batch_size"]
 
 
@@ -175,16 +184,21 @@ def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy
 
     run(fake_comfy, request, files, reports)
 
-    (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
+    edit, cleaned = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
     assert edit["inputs"]["prompt"] == complete_prompt("Hat", worn=True)
+    assert cleaned["inputs"]["prompt"] == clean_prompt("Hat")
     searched = [node["inputs"]["text"] for node in queued(fake_comfy, "CLIPTextEncode")]
     assert searched == ["hat", "hat:8", "boots", "boots:8", "hat", "skin"]
-    drawing = next(
+    drawing, finishing = (
         body["prompt"]
         for body in fake_comfy.prompts
         if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
     )
     assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
+    # The drawing again, lightly and without the lock.
+    assert loaded(finishing) == ["edit_1"]
+    (sampler,) = (node for node in finishing.values() if node["class_type"] == "KSampler")
+    assert sampler["inputs"]["denoise"] == CLEAN_DENOISE
     lock = next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))
     # Black over the cut-out's own pixels, white from its ragged edge outwards.
     redraw = read_mask(lock["data"])
