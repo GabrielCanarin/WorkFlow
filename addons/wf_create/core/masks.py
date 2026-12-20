@@ -11,6 +11,7 @@ _SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
 _HALF = 128
 _DEPTH = 8
+_COLORS = 3
 
 Box = tuple[int, int, int, int]
 
@@ -55,6 +56,27 @@ class Mask:
     def minus(self, other: "Mask") -> "Mask":
         return self._with(a & ~b for a, b in zip(self.rows, other.rows, strict=True))
 
+    def joined(self, other: "Mask") -> "Mask":
+        return self._with(a | b for a, b in zip(self.rows, other.rows, strict=True))
+
+    def pieces(self) -> list["Mask"]:
+        # The groups of pixels that touch, diagonally too, biggest first. Each grows from one
+        # pixel inside the rest of the mask until it stops growing.
+        rest = list(self.rows)
+        found = []
+        while any(rest):
+            top = next(y for y, row in enumerate(rest) if row)
+            piece = self._with(row & -row if y == top else 0 for y, row in enumerate(rest))
+            while True:
+                spread = piece.grown(1)
+                spread = self._with(a & b for a, b in zip(spread.rows, rest, strict=True))
+                if spread == piece:
+                    break
+                piece = spread
+            rest = [a & ~b for a, b in zip(rest, piece.rows, strict=True)]
+            found.append(piece)
+        return sorted(found, key=lambda piece: piece.area, reverse=True)
+
     def inverted(self) -> "Mask":
         whole = (1 << self.width) - 1
         return self._with(row ^ whole for row in self.rows)
@@ -94,21 +116,40 @@ def _span(row: int) -> int:
 
 
 def read_mask(data: bytes) -> Mask:
-    # On where the first channel of an 8 bit PNG is over half. The row filters work on each
-    # channel alone, so only that channel is rebuilt.
+    # On where the first channel of an 8 bit PNG is over half.
+    width, height, lanes = _lanes(data, colors=False)
+    rows = (sum(1 << x for x, value in enumerate(first) if value >= _HALF) for (first,) in lanes)
+    return Mask(width, height, tuple(rows))
+
+
+def read_brightness(data: bytes) -> tuple[bytes, ...]:
+    # Each pixel of an 8 bit PNG as the mean of its colors, row by row.
+    _, _, lanes = _lanes(data, colors=True)
+    return tuple(
+        bytes(sum(values) // len(values) for values in zip(*colors, strict=True))
+        for colors in lanes
+    )
+
+
+def _lanes(data: bytes, colors: bool) -> tuple[int, int, list[list[bytes]]]:
+    # The size of the picture and, per row, its first channel or its three colors. The row
+    # filters work on each channel alone, so only those channels are rebuilt.
     width, height, channels, packed = _chunks(data)
     raw = zlib.decompress(packed)
     stride = 1 + width * channels
     if len(raw) < height * stride:
         raise ValueError(f"The PNG is cut short: {len(raw)} bytes for {width}x{height} pixels.")
+    count = _COLORS if colors and channels >= _COLORS else 1
     rows = []
-    above = bytes(width)
+    above = [bytes(width)] * count
     for y in range(height):
         start = y * stride
-        lane = raw[start + 1 : start + stride : channels]
-        above = _unfiltered(raw[start], lane, above)
-        rows.append(sum(1 << x for x, value in enumerate(above) if value >= _HALF))
-    return Mask(width, height, tuple(rows))
+        above = [
+            _unfiltered(raw[start], raw[start + 1 + channel : start + stride : channels], up)
+            for channel, up in enumerate(above)
+        ]
+        rows.append(above)
+    return width, height, rows
 
 
 def mask_png(mask: Mask) -> bytes:

@@ -8,6 +8,7 @@ from wf_create.core.cutout import (
     find_spot,
     in_front,
     in_pieces,
+    in_shadow,
     mostly_hidden,
     pick_outline,
     redrawn,
@@ -94,6 +95,58 @@ def test_redrawn_is_everywhere_but_the_part_when_the_editor_is_free():
 
     assert _white(lock, 120, 20)
     assert not _white(lock, 120, 120)
+
+
+def _lit(*boxes: tuple[tuple[int, int, int, int], int], size: int = 256) -> tuple[bytes, ...]:
+    # The brightness of a cut-out on white: each box at its own brightness.
+    rows = []
+    for y in range(size):
+        row = bytearray([255] * size)
+        for (left, top, right, bottom), value in boxes:
+            if top <= y < bottom:
+                row[left:right] = bytes([value] * (right - left))
+        rows.append(bytes(row))
+    return tuple(rows)
+
+
+_TAIL = (40, 100, 140, 160)
+_ROOT = (160, 100, 180, 160)
+
+
+def test_in_shadow_is_a_piece_apart_from_the_biggest_one_and_far_darker():
+    # The root of a fox's tail shows between her legs, in their shadow.
+    part = _two_boxes(_TAIL, _ROOT)
+
+    shaded = in_shadow(part, _lit((_TAIL, 150), (_ROOT, 50)))
+
+    assert shaded == _box_mask(_ROOT)
+
+
+def test_in_shadow_is_nothing_when_the_pieces_are_about_as_bright():
+    # The two halves of an axe's blade split by its handle.
+    part = _two_boxes(_TAIL, _ROOT)
+
+    shaded = in_shadow(part, _lit((_TAIL, 150), (_ROOT, 110)))
+
+    assert shaded.area == 0
+
+
+def test_in_shadow_is_nothing_for_a_part_in_one_piece():
+    part = _box_mask((40, 100, 180, 160))
+
+    shaded = in_shadow(part, _lit(((40, 100, 180, 160), 150), ((160, 100, 180, 160), 20)))
+
+    assert shaded.area == 0
+
+
+def test_redrawn_draws_a_piece_in_shadow_again_and_keeps_the_rest():
+    part = _two_boxes(_TAIL, _ROOT)
+
+    lock = redrawn(part, shaded=_box_mask(_ROOT))
+
+    assert _white(lock, 170, 130)
+    assert _white(lock, 150, 130)
+    assert not _white(lock, 90, 130)
 
 
 def test_in_front_takes_every_copy_of_a_part_that_only_touches_this_one():

@@ -1,11 +1,12 @@
 # Runs the Parts card on the engine: the loop in part_agent decides what to draw and ask, and the
 # tools here turn each batch into one graph. Every picture is uploaded once.
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
-from ..core.cut_graph import CutSpec, cut_graph, locate_graph
-from ..core.cutout import find_spot, mostly_hidden, pick_outline, redrawn
-from ..core.masks import Mask, mask_png, read_mask
+from ..core.cut_graph import CutSpec, Saves, cover_graph, cut_graph, locate_graph
+from ..core.cutout import find_spot, in_shadow, mostly_hidden, pick_outline, redrawn
+from ..core.masks import Mask, mask_png, read_brightness, read_mask
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
     PART_SIZE,
@@ -133,31 +134,66 @@ class EngineTools:
             for node, mask in zip(loads, (cut.own, *cut.others), strict=True):
                 nodes = _with_image(nodes, node, self._upload(mask))
         outputs = self._run(nodes, graph.weights)
-        return [
+        cutouts = [
             self._cutout(outputs, saves, cut.free)
             for saves, cut in zip(graph.saves, cuts, strict=True)
         ]
+        return self._covered(cutouts, [spec.prefix for spec in specs])
 
     def _cutout(
-        self, outputs: dict, saves: tuple[tuple[str, str], tuple[str, str]], free: bool
-    ) -> Cutout | None:
-        # The cut-out along the outline the masks vouch for, with the picture that locks it.
-        masks = [self._mask(outputs, mask) for _, mask in saves]
+        self, outputs: dict, saves: tuple[Saves, Saves], free: bool
+    ) -> tuple[Cutout, Path | None] | None:
+        # The cut-out along the outline the masks vouch for, with the picture that locks it, and
+        # the mask of its pieces in shadow, if any.
+        masks = [self._mask(outputs, mask) for _, mask, _ in saves]
         choice = pick_outline(*masks)
         if choice is None:
             return None
-        image = self._saved(outputs, saves[choice][0])
+        picture, _, small = saves[choice]
+        part = masks[choice]
+        shaded = in_shadow(part, self._brightness(outputs, small))
+        image = self._saved(outputs, picture)
         lock = image.with_name(f"{image.stem}_lock.png")
-        lock.write_bytes(mask_png(redrawn(masks[choice], free)))
-        return Cutout(image, lock, mostly_hidden(masks[choice]))
+        lock.write_bytes(mask_png(redrawn(part, free, shaded)))
+        cutout = Cutout(image, lock, mostly_hidden(part))
+        if not shaded.area:
+            return cutout, None
+        # A pixel wider, so no dark edge of the piece is left beside the white.
+        cover = image.with_name(f"{image.stem}_cover.png")
+        cover.write_bytes(mask_png(shaded.grown(1)))
+        return cutout, cover
+
+    def _covered(
+        self, cutouts: list[tuple[Cutout, Path | None] | None], prefixes: list[str]
+    ) -> list[Cutout | None]:
+        # The cut-outs with white over their pieces in shadow, all covered in one graph.
+        jobs = [
+            (index, found[0].image, cover)
+            for index, found in enumerate(cutouts)
+            if found is not None and (cover := found[1]) is not None
+        ]
+        result = [None if found is None else found[0] for found in cutouts]
+        if not jobs:
+            return result
+        graph = cover_graph([f"{prefixes[index]}_covered" for index, _, _ in jobs])
+        covered = self._images(graph, [[image, cover] for _, image, cover in jobs], "cut-out")
+        for (index, _, _), (image,) in zip(jobs, covered, strict=True):
+            result[index] = replace(result[index], image=image)
+        return result
 
     def _saved(self, outputs: dict, node: str) -> Path:
         return output_files(outputs, node, ("images",), "part mask", self.output_root)[0]
 
     def _mask(self, outputs: dict, node: str) -> Mask:
+        return self._read(outputs, node, read_mask)
+
+    def _brightness(self, outputs: dict, node: str) -> tuple[bytes, ...]:
+        return self._read(outputs, node, read_brightness)
+
+    def _read[T](self, outputs: dict, node: str, reader: Callable[[bytes], T]) -> T:
         path = self._saved(outputs, node)
         try:
-            return read_mask(path.read_bytes())
+            return reader(path.read_bytes())
         except (OSError, ValueError) as error:
             raise GenerationError(f"Could not read the part mask {path.name}: {error}") from error
 

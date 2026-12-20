@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from wf_create.core.cut_graph import SMALL, CutSpec, cut_graph, locate_graph
+from wf_create.core.cut_graph import SMALL, CutSpec, cover_graph, cut_graph, locate_graph
 from wf_create.core.graphs import check_graph
 from wf_create.core.parts_graph import ITEM_SIZE
 
@@ -94,13 +94,19 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
     assert prefixes(graph.nodes, [*sharp, *rough]) == [
         "run/drafts/cut_1_sharp",
         "run/drafts/cut_1_sharp_mask",
+        "run/drafts/cut_1_sharp_small",
         "run/drafts/cut_1_rough",
         "run/drafts/cut_1_rough_mask",
+        "run/drafts/cut_1_rough_small",
     ]
     pasted = source(graph.nodes, graph.nodes[sharp[0]], "images")
     assert pasted["class_type"] == "ImageCompositeMasked"
     paper = source(graph.nodes, pasted, "destination")
     assert (paper["inputs"]["color"], paper["inputs"]["width"]) == (_WHITE, ITEM_SIZE)
+    # The cut-out again at the masks' size, for the code to read how bright each piece is.
+    small = source(graph.nodes, graph.nodes[sharp[2]], "images")
+    assert (small["class_type"], small["inputs"]["width"]) == ("ImageScale", SMALL)
+    assert source(graph.nodes, small, "image") is pasted
 
 
 def test_cut_graph_of_a_part_in_pieces_asks_sam_for_every_piece_on_the_close_up():
@@ -138,3 +144,33 @@ def test_cut_graph_of_a_part_alone_loads_only_its_mask_and_one_model():
 def test_cut_graph_needs_a_cut():
     with pytest.raises(ValueError, match="at least one part"):
         cut_graph([])
+
+
+def test_cover_graph_paints_white_over_what_the_mask_of_each_cut_out_marks():
+    graph = cover_graph(["run/drafts/cut_1_covered", "run/drafts/cut_3_covered"])
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+    assert prefixes(graph.nodes, graph.saves) == [
+        "run/drafts/cut_1_covered",
+        "run/drafts/cut_3_covered",
+    ]
+    (picture, cover), _ = graph.loads
+    pasted = source(graph.nodes, graph.nodes[graph.saves[0]], "images")
+    assert pasted["class_type"] == "ImageCompositeMasked"
+    assert source(graph.nodes, pasted, "destination") is graph.nodes[picture]
+    paper = source(graph.nodes, pasted, "source")
+    assert (paper["inputs"]["color"], paper["inputs"]["width"]) == (_WHITE, ITEM_SIZE)
+    # The small mask is enlarged to the cut-out's size without blurring its edge.
+    mask = source(graph.nodes, pasted, "mask")
+    scaled = source(graph.nodes, mask, "image")
+    assert (scaled["inputs"]["upscale_method"], scaled["inputs"]["width"]) == (
+        "nearest-exact",
+        ITEM_SIZE,
+    )
+    assert source(graph.nodes, scaled, "image") is graph.nodes[cover]
+    assert sum(weight for weight, _ in graph.weights.values()) == pytest.approx(1.0)
+
+
+def test_cover_graph_needs_a_cut_out():
+    with pytest.raises(ValueError, match="at least one cut-out"):
+        cover_graph([])

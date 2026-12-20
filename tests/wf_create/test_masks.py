@@ -1,7 +1,7 @@
 import pytest
-from png_files import mask_bytes, packed
+from png_files import mask_bytes, packed, png_bytes
 
-from wf_create.core.masks import Mask, mask_png, read_mask
+from wf_create.core.masks import Mask, mask_png, read_brightness, read_mask
 
 _GRAY, _RGB, _GRAY_ALPHA, _RGBA = 0, 2, 4, 6
 _CHANNELS = {_GRAY: 1, _RGB: 3, _GRAY_ALPHA: 2, _RGBA: 4}
@@ -167,6 +167,54 @@ def test_filled_closes_a_gap_between_a_piece_above_and_one_below():
 
 def test_minus_takes_the_other_mask_off():
     assert _drawn("###.", "###.").minus(_drawn(".###", "....")) == _drawn("#...", "###.")
+
+
+def test_joined_is_on_where_either_mask_is():
+    assert _drawn("##..", "....").joined(_drawn(".#.#", "...#")) == _drawn("##.#", "...#")
+
+
+def test_pieces_are_the_groups_of_pixels_that_touch_biggest_first():
+    mask = _drawn(
+        "##.....",
+        "##...#.",
+        "..#..##",
+        ".......",
+        "......#",
+    )
+
+    pieces = mask.pieces()
+
+    assert pieces == [
+        _drawn("##.....", "##.....", "..#....", ".......", "......."),
+        _drawn(".......", ".....#.", ".....##", ".......", "......."),
+        _drawn(".......", ".......", ".......", ".......", "......#"),
+    ]
+
+
+def test_pieces_of_an_empty_mask_are_none():
+    assert _drawn("...", "...").pieces() == []
+
+
+def test_read_brightness_is_the_mean_of_the_colors_of_each_pixel():
+    data = png_bytes(4, 2, (1, 0, 3, 1), color=(30, 60, 90))
+
+    assert read_brightness(data) == (bytes((255, 60, 60, 255)), bytes((255,) * 4))
+
+
+@pytest.mark.parametrize("filter_type", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("color_type", [_GRAY, _RGB, _GRAY_ALPHA, _RGBA])
+def test_read_brightness_undoes_every_row_filter_of_every_8_bit_picture(filter_type, color_type):
+    rows = _filtered(filter_type, _CHANNELS[color_type])
+
+    brightness = read_brightness(packed(8, 6, rows, color_type))
+
+    assert brightness == tuple(bytes(255 if c == "#" else 0 for c in line) for line in _PICTURE)
+
+
+def test_read_brightness_of_a_gray_picture_leaves_its_alpha_out():
+    rows = b"".join(b"\x00" + bytes((100, 255) * 3) for _ in range(2))
+
+    assert read_brightness(packed(3, 2, rows, _GRAY_ALPHA)) == (bytes((100,) * 3),) * 2
 
 
 def test_mask_png_is_read_back_as_the_same_mask():

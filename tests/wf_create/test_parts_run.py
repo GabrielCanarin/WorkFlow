@@ -3,7 +3,7 @@ import re
 
 import pytest
 from fake_comfy import PROMPT_ID, event
-from png_files import centered, mask_bytes, png_bytes
+from png_files import centered, mask_bytes, packed, png_bytes
 
 from wf_create.core.masks import read_mask
 from wf_create.core.part_prompts import Kind, Subject, complete_prompt
@@ -39,12 +39,14 @@ class Engine:
         answers: dict[str, str] | None = None,
         found: set[str] = frozenset(),
         cut: bytes = MASK,
+        small: bytes = GOOD,
     ) -> None:
         self.fake_comfy = fake_comfy
         self.answers = answers or {}
         self.found = set(found)
-        # The outline of every cut-out.
+        # The outline of every cut-out, and the cut-out at the outline's size.
         self.cut = cut
+        self.small = small
         self.numbers = itertools.count()
         fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
         fake_comfy.respond = self.respond
@@ -79,6 +81,8 @@ class Engine:
         prefix = save["inputs"]["filename_prefix"]
         if "find_" in prefix:
             return MASK if _searched(nodes, save) in self.found else NOTHING
+        if prefix.endswith("_small"):
+            return self.small
         return self.cut if prefix.endswith("_mask") else GOOD
 
     @staticmethod
@@ -122,7 +126,7 @@ def loaded(graph: dict[str, dict]) -> list[str]:
     names = [
         node["inputs"]["image"] for node in graph.values() if node["class_type"] == "LoadImage"
     ]
-    return [re.sub(r"_\d+(_lock)?\.png$", r"\1", name.rpartition("/")[2]) for name in names]
+    return [re.sub(r"_\d+(_lock|_cover)?\.png$", r"\1", name.rpartition("/")[2]) for name in names]
 
 
 def queued(fake_comfy, class_type: str) -> list[dict]:
@@ -196,6 +200,71 @@ def test_run_parts_tells_the_shape_of_a_part_that_is_mostly_hidden(fake_comfy, f
 
     (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
     assert edit["inputs"]["prompt"] == complete_prompt("Shield", worn=False, shape="round")
+
+
+_TAIL = (2, 2, 10, 14)
+_ROOT = (12, 2, 15, 14)
+
+
+def _shades(*boxes: tuple[tuple[int, int, int, int], int]) -> bytes:
+    # A gray cut-out on white with each box at its own brightness.
+    rows = bytearray()
+    for y in range(16):
+        row = bytearray([255] * 16)
+        for (left, top, right, bottom), value in boxes:
+            if top <= y < bottom:
+                row[left:right] = bytes([value] * (right - left))
+        rows += b"\x00" + row
+    return packed(16, 16, bytes(rows), color_type=0)
+
+
+def test_run_parts_draws_a_piece_of_the_part_in_shadow_again(fake_comfy, files):
+    # The root of a fox's tail shows between her legs, apart from the rest and far darker.
+    tail = mask_bytes(16, 16, (2, 2, 15, 14), hole=(10, 0, 12, 16))
+    Engine(fake_comfy, found={"tail"}, cut=tail, small=_shades((_TAIL, 200), (_ROOT, 40)))
+    request = PartsRequest(("Tail",), 1, 5, "run/", ("Tail",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    covering = next(
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "EmptyImage" for node in body["prompt"].values())
+        and not any(node["class_type"] == "SAM3_Detect" for node in body["prompt"].values())
+    )
+    assert loaded(covering) == ["cut_1_sharp", "cut_1_sharp_cover"]
+    cover = read_mask(
+        next(u for u in fake_comfy.uploads if u["filename"].endswith("_cover.png"))["data"]
+    )
+    assert cover.rows[8] >> 13 & 1
+    assert not cover.rows[8] >> 5 & 1
+    drawing = next(
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
+    )
+    assert loaded(drawing) == ["cut_1_covered", "cut_1_sharp_lock"]
+    lock = read_mask(
+        next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))["data"]
+    )
+    assert lock.rows[8] >> 13 & 1
+    assert not lock.rows[8] >> 5 & 1
+
+
+def test_run_parts_keeps_every_piece_of_a_part_that_is_lit_alike(fake_comfy, files):
+    tail = mask_bytes(16, 16, (2, 2, 15, 14), hole=(10, 0, 12, 16))
+    Engine(fake_comfy, found={"tail"}, cut=tail, small=_shades((_TAIL, 200), (_ROOT, 160)))
+    request = PartsRequest(("Tail",), 1, 5, "run/", ("Tail",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    drawing = next(
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
+    )
+    assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
+    assert not any(u["filename"].endswith("_cover.png") for u in fake_comfy.uploads)
 
 
 def test_run_parts_cuts_from_the_sharp_frame_without_the_parts_in_front(fake_comfy, files):
