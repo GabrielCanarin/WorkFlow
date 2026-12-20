@@ -1,6 +1,8 @@
 # What the code decides from the masks SAM gives for a part: whether it was found, the close-up to
-# cut it from, which of its two outlines to trust and where the editor may draw. Every number is a
-# share of the picture, so the small copies of the masks answer as well as the full ones.
+# cut it from, which of its two outlines to trust, which of its pieces lie in shadow and where the
+# editor may draw. Every number is a share of the picture, so the small copies of the masks answer
+# as well as the full ones.
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .masks import Mask
@@ -29,6 +31,12 @@ _SHOWN = 0.4
 # Covering more than this share of a part, another part's mask is that same part, not something
 # in front of it.
 _SAME = 0.5
+# A piece of a part apart from its biggest one, and under this share of its brightness, lies in
+# the shadow of what hid the rest. Kept, the dark root of a fox's tail that showed between her
+# legs came out as a dark flap; drawn again from the lit piece, the tail came out whole and of
+# one color. The two halves of an axe's blade and the locks of hair beside a face kept two
+# thirds of the brightness or more (real PC tests).
+_SHADE = 0.5
 
 SHARP = 0
 ROUGH = 1
@@ -89,15 +97,37 @@ def in_pieces(one: Mask, every: Mask) -> bool:
     )
 
 
+def in_shadow(part: Mask, brightness: Sequence[bytes]) -> Mask:
+    # The pieces of the part to draw again rather than keep, from how bright each pixel of its
+    # cut-out is at the mask's size.
+    biggest, *rest = part.pieces() or [part]
+    lit = _SHADE * _brightness(biggest, brightness)
+    shaded = part.minus(part)
+    for piece in rest:
+        if _brightness(piece, brightness) < lit:
+            shaded = shaded.joined(piece)
+    return shaded
+
+
+def _brightness(piece: Mask, brightness: Sequence[bytes]) -> float:
+    total = sum(
+        values[x]
+        for row, values in zip(piece.rows, brightness, strict=True)
+        for x in range(row.bit_length())
+        if row >> x & 1
+    )
+    return total / piece.area if piece.area else 0.0
+
+
 def mostly_hidden(part: Mask) -> bool:
     return part.area < _SHOWN * part.filled().area
 
 
-def redrawn(part: Mask, free: bool = False) -> Mask:
+def redrawn(part: Mask, free: bool = False, shaded: Mask | None = None) -> Mask:
     # On where the editor draws: the gaps between the part's pieces and a rim around it, or the
     # whole close-up when it is free to or the part is mostly hidden. The part's own pixels,
-    # less the edge the cut left ragged, stay exactly as they are.
-    kept = part.shrunk(1)
+    # less the edge the cut left ragged and the pieces in shadow, stay exactly as they are.
+    kept = (part if shaded is None else part.minus(shaded)).shrunk(1)
     if free or mostly_hidden(part):
         return kept.inverted()
     return part.filled().grown(round(_REACH * part.width)).minus(kept)
