@@ -277,6 +277,16 @@ profiles = ["LIGHT", "STANDARD", "STRONG"]
 tier = "CORE"
 
 [[models]]
+id = "sam3"
+url = "https://huggingface.co/Comfy-Org/sam3.1/resolve/7bb8374780a725b4353ed31f3a9395c9742b5621/checkpoints/sam3.1_multiplex_fp16.safetensors"
+size = 1745546848
+sha256 = "9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03"
+license = "SAM License"
+target = "ComfyUI/models/checkpoints/sam3.1_multiplex_fp16.safetensors"
+profiles = ["LIGHT", "STANDARD", "STRONG"]
+tier = "CORE"
+
+[[models]]
 id = "qwen_edit_2511_int8"
 url = "https://huggingface.co/Comfy-Org/Qwen-Image-Edit/resolve/f68ace85e60b4a02a323e394253731947657b7d2/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors"
 size = 20499083824

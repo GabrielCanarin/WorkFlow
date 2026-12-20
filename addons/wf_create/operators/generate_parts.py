@@ -21,7 +21,8 @@ from ..canvas.cards import (
     parts_row,
     wired_image,
 )
-from ..canvas.tree import find_card
+from ..canvas.tree import find_card, mark_stage
+from ..core.flow import Stage
 from ..core.graphs import SEED_LIMIT
 from ..core.parts_graph import MAX_VARIATIONS, PartsRequest
 from ..core.profiles import Profile
@@ -149,6 +150,7 @@ class WF_CREATE_OT_generate_parts(_RunOperator, bpy.types.Operator):
             return {"CANCELLED"}
 
         parts.run_token = token
+        mark_stage(parts.id_data, Stage.PARTS)
         parts.error = ""
         names = tuple(parts.items[row].name.strip() for row in rows)
         pending = _Pending(token, parts.id_data.name, parts.name, tuple(rows), names, None, run)

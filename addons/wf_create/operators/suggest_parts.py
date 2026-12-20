@@ -14,6 +14,10 @@ from ..core.part_prompts import Suggestion
 from ..core.profiles import Profile
 from ..runtime.jobs import JobState, Outcome
 
+NOTHING_TO_TAKE_APART = (
+    "Nothing to take apart: wire the Image card straight to a 3D card, or add parts by hand."
+)
+
 
 @dataclass(frozen=True)
 class _Pending:
@@ -43,15 +47,15 @@ def finish_suggest(pending: _Pending, finished: JobState) -> None:
     card.run_token = ""
     if finished.outcome is Outcome.CANCELLED:
         return
-    suggestion = pending.run.result if finished.outcome is Outcome.DONE else None
-    if suggestion is not None and suggestion.subject is not None:
+    suggestion = pending.run.result
+    if finished.outcome is not Outcome.DONE or suggestion is None:
+        card.error = finished.error or "The suggestion failed without saying why."
+        return
+    if suggestion.subject is not None:
         card.subject = suggestion.subject.name
         card.subject_kind = suggestion.subject.kind.value
-    if suggestion is None or not suggestion.names:
-        card.error = finished.error or (
-            "Nothing to take apart: wire the Image card straight to a 3D card, or add parts "
-            "by hand."
-        )
+    if not suggestion.names:
+        card.error = NOTHING_TO_TAKE_APART
         return
     fill_rows(card, list(suggestion.names))
     if bpy.ops.ed.undo_push.poll():

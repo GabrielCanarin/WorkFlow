@@ -1,10 +1,15 @@
 # Runs the Parts card on the engine: the loop in part_agent decides what to draw and ask, and the
 # tools here turn each batch into one graph. Every picture is uploaded once.
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
+from ..core.cut_graph import CutSpec, Saves, cover_graph, cut_graph, locate_graph, sharp_region
+from ..core.cutout import find_spot, in_shadow, mostly_hidden, pick_outline, redrawn
+from ..core.masks import Mask, mask_png, read_brightness, read_mask
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
+    PART_SIZE,
     EditSpec,
     ImageGraph,
     PartsRequest,
@@ -15,11 +20,20 @@ from ..core.parts_graph import (
     frame_graph,
     part_slug,
 )
+from ..core.zoom import Region
 from .comfy import ComfyClient
 from .files import Cancelled
-from .generation import check_cancel, filled, output_files, run_graph, text_output
+from .generation import (
+    GenerationError,
+    check_cancel,
+    filled,
+    output_file,
+    output_files,
+    run_graph,
+    text_output,
+)
 from .jobs import Report
-from .part_agent import Ask, Drawer, Edit, part_key, run_tasks
+from .part_agent import Ask, Cut, Cutout, Drawer, Edit, Found, part_key, run_tasks
 
 DRAFT_FOLDER = "drafts/"
 
@@ -29,7 +43,6 @@ class EngineTools:
         self,
         client: ComfyClient,
         image: Path,
-        base_body: Path,
         output_root: Path,
         prefix: str,
         cancelled: Cancelled,
@@ -37,7 +50,6 @@ class EngineTools:
     ) -> None:
         self.client = client
         self.image = image
-        self.base_body = base_body
         self.output_root = output_root
         self.prefix = prefix
         self.cancelled = cancelled
@@ -45,23 +57,28 @@ class EngineTools:
         # Where the running graph's own progress goes: the run's bar between two marks.
         self.report: Report = lambda fraction, message: None
         self._uploaded: dict[Path, str] = {}
-        self._reference: Path | None = None
+        self._frames: tuple[Path, Path] | None = None
         self._edits = 0
+        self._cuts = 0
 
     def reference(self) -> Path:
-        if self._reference is None:
-            graph = frame_graph(f"{self.prefix}{DRAFT_FOLDER}")
-            (self._reference,) = self._images(graph, [[self.image]], "framed subject")[0]
-        return self._reference
+        return self._framed()[0]
 
-    def mannequin(self) -> Path:
-        return self.base_body
+    def _framed(self) -> tuple[Path, Path]:
+        # The framed subject and its sharper copy, which the close-ups are cut from.
+        if self._frames is None:
+            graph = frame_graph(f"{self.prefix}{DRAFT_FOLDER}")
+            (reference,), (sharp,) = self._images(graph, [[self.image]], "framed subject")
+            self._frames = reference, sharp
+        return self._frames
 
     def edit(self, edits: Sequence[Edit]) -> list[list[Path]]:
         specs = []
+        images = []
         for edit in edits:
             self._edits += 1
             prefix = f"{self.prefix}{DRAFT_FOLDER}edit_{self._edits}"
+            picture, region = self._close_up(edit)
             specs.append(
                 EditSpec(
                     edit.prompt,
@@ -71,12 +88,112 @@ class EngineTools:
                     edit.label,
                     edit.second is not None,
                     edit.size,
+                    region,
+                    edit.lock is not None,
                 )
             )
-        images = [
-            [edit.image] if edit.second is None else [edit.image, edit.second] for edit in edits
-        ]
+            images.append(
+                [image for image in (picture, edit.second, edit.lock) if image is not None]
+            )
         return self._images(edit_graph(specs), images, "drawing")
+
+    def _close_up(self, edit: Edit) -> tuple[Path, Region | None]:
+        # A close-up of the framed subject is cut from its sharper copy: enlarged from the frame
+        # the size of the drawings, a small part or a face reaches the editor as a blur.
+        reference, sharp = self._framed()
+        if edit.region is None or edit.image != reference:
+            return edit.image, edit.region
+        return sharp, sharp_region(edit.region)
+
+    def locate(self, names: Sequence[str]) -> tuple[list[Found | None], Path]:
+        graph = locate_graph(names, f"{self.prefix}{DRAFT_FOLDER}")
+        nodes = _with_image(graph.nodes, graph.image_node, self._upload(self.reference()))
+        outputs = self._run(nodes, graph.weights)
+        found: list[Found | None] = []
+        for one, every, small_one, small_every in graph.saves:
+            best = self._mask(outputs, small_one)
+            spot = find_spot(best, PART_SIZE)
+            if spot is None:
+                found.append(None)
+                continue
+            paths = self._saved(outputs, one), self._saved(outputs, every)
+            found.append(Found(spot, *paths, best, self._mask(outputs, small_every)))
+        return found, self._saved(outputs, graph.shell)
+
+    def cut(self, cuts: Sequence[Cut]) -> list[Cutout | None]:
+        specs = []
+        for cut in cuts:
+            self._cuts += 1
+            prefix = f"{self.prefix}{DRAFT_FOLDER}cut_{self._cuts}"
+            specs.append(CutSpec(cut.name, cut.region, len(cut.others), prefix, cut.every))
+        graph = cut_graph(specs)
+        nodes = _with_image(graph.nodes, graph.frame_node, self._upload(self._framed()[1]))
+        for loads, cut in zip(graph.loads, cuts, strict=True):
+            for node, mask in zip(loads, (cut.own, *cut.others), strict=True):
+                nodes = _with_image(nodes, node, self._upload(mask))
+        outputs = self._run(nodes, graph.weights)
+        cutouts = [
+            self._cutout(outputs, saves, cut.free)
+            for saves, cut in zip(graph.saves, cuts, strict=True)
+        ]
+        return self._covered(cutouts, [spec.prefix for spec in specs])
+
+    def _cutout(
+        self, outputs: dict, saves: tuple[Saves, Saves], free: bool
+    ) -> tuple[Cutout | None, Path | None]:
+        # The cut-out along the outline the masks vouch for, with the picture that locks it, and
+        # the mask of its pieces in shadow, if any.
+        masks = [self._mask(outputs, mask) for _, mask, _ in saves]
+        choice = pick_outline(*masks)
+        if choice is None:
+            return None, None
+        picture, _, small = saves[choice]
+        part = masks[choice]
+        shaded = in_shadow(part, self._brightness(outputs, small))
+        image = self._saved(outputs, picture)
+        lock = image.with_name(f"{image.stem}_lock.png")
+        lock.write_bytes(mask_png(redrawn(part, free, shaded)))
+        cutout = Cutout(image, lock, mostly_hidden(part))
+        if not shaded.area:
+            return cutout, None
+        # A pixel wider, so no dark edge of the piece is left beside the white.
+        cover = image.with_name(f"{image.stem}_cover.png")
+        cover.write_bytes(mask_png(shaded.grown(1)))
+        return cutout, cover
+
+    def _covered(
+        self, cutouts: list[tuple[Cutout | None, Path | None]], prefixes: list[str]
+    ) -> list[Cutout | None]:
+        # The cut-outs with white over their pieces in shadow, all covered in one graph.
+        result = [cutout for cutout, _ in cutouts]
+        jobs = [
+            (index, cutout.image, cover)
+            for index, (cutout, cover) in enumerate(cutouts)
+            if cutout is not None and cover is not None
+        ]
+        if not jobs:
+            return result
+        graph = cover_graph([f"{prefixes[index]}_covered" for index, _, _ in jobs])
+        covered = self._images(graph, [[image, cover] for _, image, cover in jobs], "cut-out")
+        for (index, _, _), (image,) in zip(jobs, covered, strict=True):
+            result[index] = replace(result[index], image=image)
+        return result
+
+    def _saved(self, outputs: dict, node: str) -> Path:
+        return output_file(outputs, node, ("images",), "part mask", self.output_root)
+
+    def _mask(self, outputs: dict, node: str) -> Mask:
+        return self._read(outputs, node, read_mask)
+
+    def _brightness(self, outputs: dict, node: str) -> tuple[bytes, ...]:
+        return self._read(outputs, node, read_brightness)
+
+    def _read[T](self, outputs: dict, node: str, reader: Callable[[bytes], T]) -> T:
+        path = self._saved(outputs, node)
+        try:
+            return reader(path.read_bytes())
+        except (OSError, ValueError) as error:
+            raise GenerationError(f"Could not read the part mask {path.name}: {error}") from error
 
     def ask(self, asks: Sequence[Ask]) -> list[list[str]]:
         graph = ask_graph([(ask.questions, ask.framed) for ask in asks])
@@ -122,7 +239,6 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
     client: ComfyClient,
     request: PartsRequest,
     image: Path,
-    base_body: Path,
     output_root: Path,
     report: Report,
     cancelled: Cancelled,
@@ -132,12 +248,14 @@ def run_parts(  # noqa: PLR0913, PLR0917 - one run's context plus two keyword-on
 ) -> list[list[Path]]:
     check_cancel(cancelled)
     knobs = {"timeout": timeout, "poll_seconds": poll_seconds}
-    tools = EngineTools(client, image, base_body, output_root, request.prefix, cancelled, knobs)
+    tools = EngineTools(client, image, output_root, request.prefix, cancelled, knobs)
     names = [name.strip() for name in request.parts]
     bar = _Bar(report, tools)
     bar.step(0, "Reading the image")
     drawer = Drawer(tools, request.subject, request.known, request.seed)
-    drawn = run_tasks(tools, drawer.tasks(names, request.variations), bar.step)
+    bar.step(1, "Finding the parts")
+    tasks = drawer.tasks(names, request.variations)
+    drawn = run_tasks(tools, tasks, lambda batches, message: bar.step(batches + 1, message))
     bar.stretch(_FRAMING_START, 1.0, "Framing the parts")
     results = tools.finish(
         [(name, drawn[part_key(name, index)]) for index, name in enumerate(names)]
