@@ -701,13 +701,9 @@ class Drawer:
             draws = self._draws(
                 cutout.image, WIG_PROMPT, seed, part, size=ITEM_SIZE, lock=cutout.lock
             )
-            # A knight's hair cut from under his helmet kept a piece of the helmet beside it, and
-            # shown on its own as a product photo, a boy's long hair came back seen from behind
-            # (real PC tests). So the other rows' items are asked about and erased instead.
-            asked = self._asked_items()
-            repairs = self._erasers(asked, part, seed, ITEM_SIZE, cutout.lock)
-            judge = _hair_judge(asked)
-            return (yield from best_of(Attempt(draws, judge, part, repairs), count))
+            # Not finished as a product photo like other cut parts: shown on its own, a boy's long
+            # hair came back seen from behind (real PC test).
+            return (yield from best_of(Attempt(draws, _hair_judge(), part), count))
         # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
         # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
         boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))
@@ -758,11 +754,9 @@ def _bald_judge() -> Judge:
     return Judge((Question(HAIR_QUESTION, _TOP),), (HAIR_PROBLEM,))
 
 
-def _hair_judge(items: Sequence[str] = ()) -> Judge:
-    questions = [Question(FACE_QUESTION, tile) for tile in TILES]
-    tags = [SKIN_PROBLEM] * len(questions)
-    checks, checked = _item_checks(items)
-    return Judge(tuple(questions + checks), tuple(tags + checked))
+def _hair_judge() -> Judge:
+    questions = tuple(Question(FACE_QUESTION, tile) for tile in TILES)
+    return Judge(questions, (SKIN_PROBLEM,) * len(questions))
 
 
 # The number of batches run so far and what the next one does.
