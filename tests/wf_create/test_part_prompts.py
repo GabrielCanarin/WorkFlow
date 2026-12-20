@@ -26,6 +26,7 @@ from wf_create.core.part_prompts import (
     shown_question,
     singular,
     skin_color,
+    worn_question,
 )
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -271,6 +272,17 @@ def test_a_worn_cut_out_continues_its_own_material_where_something_crossed_it():
 
     assert "Where something crossed in front of it, continue the torso armor in its own " in prompt
     assert "crossed" not in complete_prompt("Torso armor", worn=False)
+
+
+def test_the_worn_question_counts_a_weapon_or_bag_strapped_on_as_not_worn():
+    # Asked whether it was worn rather than held or carried, the vision model said yes for a
+    # knife in a sheath on a ninja's leg (real PC test).
+    asked = worn_question("Combat knife")
+
+    assert asked.startswith(
+        "Is the Combat knife clothing, armor, shoes or jewelry worn on the body"
+    )
+    assert "tool, weapon, bag or other object that is held, carried or strapped on" in asked
 
 
 def test_the_product_prompt_shows_one_part_on_its_own_facing_the_camera():

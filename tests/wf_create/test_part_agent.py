@@ -585,14 +585,23 @@ def test_hair_sam_finds_is_completed_as_a_wig_without_drawing_the_head():
     assert tools.cuts[0].free
 
 
-def test_hair_sam_finds_ends_as_a_product_photo():
-    # A knight's hair cut from under his helmet kept a piece of the helmet beside it.
+def test_hair_sam_finds_is_not_redrawn_as_a_product_photo():
+    # Shown on its own as a product photo, a boy's long hair came back seen from behind.
     tools = FakeTools(found={"Hair": 8000})
 
-    assert draw(tools, ["Hair"]) == [[Path("edit2_0.png")]]
+    assert draw(tools, ["Hair"]) == [[Path("edit1_0.png")]]
 
-    assert prompts(tools) == [WIG_PROMPT, product_prompt("Hair")]
-    assert tools.edits[1].image == Path("edit1_0.png")
+    assert prompts(tools) == [WIG_PROMPT]
+
+
+def test_hair_sam_finds_loses_another_rows_item_left_beside_it():
+    # A knight's hair cut from under his helmet kept a piece of the helmet beside it.
+    tools = FakeTools([("Is there a helmet", "YES")], found={"Hair": 8000})
+
+    draw(tools, ["Hair"], known=["Hair", "Helmet"])
+
+    eraser = next(edit for edit in tools.edits if edit.prompt == erase_prompt("helmet"))
+    assert (eraser.image, eraser.lock) == (Path("edit1_0.png"), Path("Hair_lock.png"))
 
 
 def test_the_head_is_still_drawn_for_a_head_row_beside_cut_hair():
@@ -664,7 +673,7 @@ def test_nothing_is_located_when_no_asked_row_is_cut_from_the_picture():
 def test_a_cut_item_is_completed_once_and_only_repaired_after_that():
     # Its own pixels are locked, so a second drawing could not change what the judge saw in them.
     tools = FakeTools(
-        [("worn on the body", "YES")],
+        [("worn on the body", "YES"), ("broken", "NO")],
         bad={"edit1_0.png", "edit2_0.png", "edit3_0.png"},
         found={"Mask": 900},
     )
@@ -696,6 +705,31 @@ def test_a_character_part_or_a_set_in_pieces_keeps_its_best_copy(name, subject):
     assert (tools.cuts[0].own, tools.cuts[0].every) == (Path(f"{name}_one.png"), False)
 
 
+def test_a_worn_cut_item_the_judge_finds_broken_is_drawn_again_from_its_cut_out():
+    # Where a belt crossed a knight's armor, one drawing closed the armor over it and the next
+    # left it open with a dark band (real PC tests).
+    tools = FakeTools(
+        [("worn on the body", "YES"), ("broken, with a hole, a gap", "YES")],
+        found={"Torso armor": 900},
+    )
+
+    draw(tools, ["Torso armor"])
+
+    first, again = tools.edits
+    assert again.prompt == complete_prompt("Torso armor", worn=True)
+    assert (again.image, again.lock) == (first.image, first.lock)
+    assert again.seed != first.seed
+
+
+def test_a_cut_item_that_is_not_worn_is_not_asked_if_it_is_broken():
+    # It ends as a product photo, which draws it whole anyway.
+    tools = FakeTools(found={"Sword": 700})
+
+    draw(tools, ["Sword"])
+
+    assert not any("broken" in q.text for ask in tools.asks for q in ask.questions)
+
+
 def test_a_cut_part_named_as_a_pair_keeps_only_the_better_one():
     # SAM marked both of a fox girl's ears as its best copy of "ears".
     answers = [("two or more copies of the same Ear", "YES"), ("LEFT one or", "LEFT")]
@@ -703,7 +737,17 @@ def test_a_cut_part_named_as_a_pair_keeps_only_the_better_one():
 
     draw(tools, ["Ears"])
 
-    assert "Keep only the left Ear" in prompts(tools)[-2]
+    assert "Keep only the left Ear" in prompts(tools)[-1]
+
+
+def test_a_cut_part_named_as_a_pair_keeps_one_after_its_product_photo():
+    # As a product photo, the one ear kept of a fox girl's pair came back as a pair again.
+    answers = [("two or more copies of the same Ear", "YES"), ("LEFT one or", "LEFT")]
+    tools = FakeTools(answers, found={"Ears": 900})
+
+    draw(tools, ["Ears"])
+
+    assert prompts(tools)[-2:-1] == [product_prompt("Ears")]
     assert tools.edits[-1].image == Path(f"edit{len(tools.edits) - 1}_0.png")
 
 
