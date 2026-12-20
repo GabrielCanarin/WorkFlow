@@ -60,6 +60,7 @@ from ..core.part_prompts import (
     part_role,
     piece_of_question,
     plain_name,
+    product_prompt,
     shape_question,
     shape_word,
     shown_question,
@@ -148,7 +149,10 @@ class Cut:
 @dataclass(frozen=True)
 class Cutout:
     image: Path
+    # Two pictures that keep the part's own pixels: one lets the editor draw only close to them,
+    # the other anywhere around them.
     lock: Path
+    loose: Path
     # Most of the part is behind something else, so the editor has to be told its shape.
     hidden: bool = False
 
@@ -380,6 +384,17 @@ def one_each(part: str, images: list[Path], seed: int) -> Generator[Request, obj
     return result
 
 
+def product_shots(
+    part: str, images: list[Path], seed: int
+) -> Generator[Request, object, list[Path]]:
+    # The last drawing of a part completed from its cut-out, unlocked.
+    drawn = yield [
+        Edit(image, product_prompt(part), 1, seed + index, f"Finishing the {part}", size=ITEM_SIZE)
+        for index, image in enumerate(images)
+    ]
+    return [images[0] for images in drawn]
+
+
 def _checked(
     attempt: Attempt, images: list[Path]
 ) -> Generator[Request, object, list[tuple[Path, tuple[str, ...]]]]:
@@ -570,20 +585,26 @@ class Drawer:
 
     def _cut_item(self, part: str, seed: int, count: int, cutout: Cutout) -> Task:
         plan = yield from plan_cut(self.reference, self.subject, part, self.known, cutout.hidden)
+        # Free to draw anywhere, the editor gave a fingerless glove fingers and a boot its pair;
+        # drawn only close to its pixels, a fox's tail ended in the straight edges of the room it
+        # was given (real PC tests). So only what is worn is held close.
+        lock = cutout.lock if plan.worn else cutout.loose
         # A repair of a cut-out is locked like its drawing, so it cannot touch the part itself.
-        repairs = self._item_repairs(plan, part, seed, cutout.lock)
+        repairs = self._item_repairs(plan, part, seed, lock)
         prompt = complete_prompt(part, plan.worn, plan.shape)
-        draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=cutout.lock)
+        draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=lock)
         judge = item_judge(plan, part, compared=False)
         # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
         # change what the judge saw in them, and an oni mask the judge took for skin was drawn
         # ten times (real PC test).
         images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
-        if singular(part) == part:
+        if singular(part) != part:
+            # SAM's best copy of a pair can hold both: a fox girl's two ears came as one (real PC
+            # test).
+            images = yield from one_each(part, images, seed + 70)
+        if plan.worn:
             return images
-        # SAM's best copy of a pair can hold both: a fox girl's two ears came as one (real PC
-        # test).
-        return (yield from one_each(part, images, seed + 70))
+        return (yield from product_shots(part, images, seed + 80))
 
     def _asked_items(self) -> list[str]:
         # The item rows a body or head is checked for, less the anatomy it has anyway.
@@ -663,7 +684,10 @@ class Drawer:
             draws = self._draws(
                 cutout.image, WIG_PROMPT, seed, part, size=ITEM_SIZE, lock=cutout.lock
             )
-            return (yield from best_of(Attempt(draws, _hair_judge(), part), count))
+            images = yield from best_of(Attempt(draws, _hair_judge(), part), count)
+            # A knight's hair cut from under his helmet kept a piece of the helmet beside it
+            # until it was shown on its own (real PC test).
+            return (yield from product_shots(part, images, seed + 80))
         # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
         # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
         boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))

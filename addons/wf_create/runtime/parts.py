@@ -151,9 +151,12 @@ class EngineTools:
         part = masks[choice]
         shaded = in_shadow(part, self._brightness(outputs, small))
         image = self._saved(outputs, picture)
-        lock = image.with_name(f"{image.stem}_lock.png")
-        lock.write_bytes(mask_png(redrawn(part, free, shaded)))
-        cutout = Cutout(image, lock, mostly_hidden(part))
+        locks = []
+        for name, anywhere in (("lock", free), ("loose", True)):
+            lock = image.with_name(f"{image.stem}_{name}.png")
+            lock.write_bytes(mask_png(redrawn(part, anywhere, shaded)))
+            locks.append(lock)
+        cutout = Cutout(image, *locks, mostly_hidden(part))
         if not shaded.area:
             return cutout, None
         # A pixel wider, so no dark edge of the piece is left beside the white.
