@@ -20,6 +20,7 @@ from wf_create.core.part_prompts import (
     parse_suggestion,
     part_role,
     plain_name,
+    product_prompt,
     shape_question,
     shape_word,
     shown_question,
@@ -259,8 +260,26 @@ def test_the_shape_question_names_the_part_and_the_subject():
 def test_a_worn_cut_out_prompt_asks_for_the_lining_and_no_skin():
     prompt = complete_prompt("Hood", worn=True)
 
-    assert "dark inside lining of the hood" in prompt
+    assert "openings, where the body went in, show the dark inside lining" in prompt
     assert "no skin anywhere" in prompt
+
+
+def test_a_worn_cut_out_continues_its_own_material_where_something_crossed_it():
+    # Told only of the lining, the editor painted it where a belt crossed an armor and where the
+    # legs crossed a dress (real PC tests).
+    prompt = complete_prompt("Torso armor", worn=True)
+
+    assert "Where something crossed in front of it, continue the torso armor in its own " in prompt
+    assert "crossed" not in complete_prompt("Torso armor", worn=False)
+
+
+def test_the_product_prompt_shows_one_part_on_its_own_facing_the_camera():
+    prompt = product_prompt("Wheels")
+
+    assert prompt.startswith("Show the wheel from image 1 on its own as a product photo")
+    assert "whole, centered and facing the camera" in prompt
+    assert "Keep its colors, materials and details." in prompt
+    assert prompt.endswith("no text.")
 
 
 def test_cut_out_hair_is_completed_as_an_empty_wig():

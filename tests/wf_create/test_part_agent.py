@@ -21,6 +21,7 @@ from wf_create.core.part_prompts import (
     erase_prompt,
     figure_hair_prompt,
     parse_items,
+    product_prompt,
     shown_question,
     uncover_prompt,
 )
@@ -113,7 +114,10 @@ class FakeTools:
             None
             if cut.name in self.uncut
             else Cutout(
-                Path(f"{cut.name}_cut.png"), Path(f"{cut.name}_lock.png"), cut.name in self.hidden
+                Path(f"{cut.name}_cut.png"),
+                Path(f"{cut.name}_lock.png"),
+                Path(f"{cut.name}_loose.png"),
+                cut.name in self.hidden,
             )
             for cut in cuts
         ]
@@ -478,10 +482,10 @@ def test_short_hair_is_drawn_from_the_head():
 def test_an_item_sam_finds_is_completed_from_its_locked_cut_out():
     tools = FakeTools(found={"Hat": 5000})
 
-    assert draw(tools, ["Hat"]) == [[Path("edit1_0.png")]]
+    draw(tools, ["Hat"])
 
-    (edit,) = tools.edits
-    assert (edit.image, edit.lock) == (Path("Hat_cut.png"), Path("Hat_lock.png"))
+    edit = tools.edits[0]
+    assert (edit.image, edit.lock) == (Path("Hat_cut.png"), Path("Hat_loose.png"))
     assert edit.prompt == complete_prompt("Hat", worn=False)
     assert (edit.size, edit.region) == (ITEM_SIZE, None)
     assert tools.cuts == [Cut("Hat", REGION, Path("Hat_one.png"), ())]
@@ -516,13 +520,43 @@ def test_a_cut_item_is_judged_only_on_what_the_editor_added():
     assert prompts(tools) == [complete_prompt("Dress", worn=True)]
 
 
-def test_a_cut_item_with_nothing_to_ask_about_is_kept_as_drawn():
+def test_a_cut_item_with_nothing_to_ask_about_is_not_judged():
     tools = FakeTools(found={"Sword": 700})
 
     draw(tools, ["Sword"])
 
     assert not any(ask.framed for ask in tools.asks)
-    assert len(tools.edits) == 1
+    assert len(tools.edits) == 2
+
+
+def test_a_cut_item_that_is_not_worn_may_take_its_whole_shape():
+    # Drawn only close to its own pixels, a fox's tail ended in the straight edges of the room it
+    # was given, and a wheel kept the flat side the car's body cut into it (real PC tests).
+    tools = FakeTools(found={"Tail": 5000})
+
+    draw(tools, ["Tail"])
+
+    assert tools.edits[0].lock == Path("Tail_loose.png")
+
+
+def test_a_worn_cut_item_is_drawn_only_close_to_its_own_pixels():
+    # Free to draw anywhere, the editor gave a fingerless glove fingers and a boot its pair (real
+    # PC tests).
+    tools = FakeTools([("worn on the body", "YES")], found={"Gloves": 900})
+
+    draw(tools, ["Gloves"])
+
+    assert tools.edits[0].lock == Path("Gloves_lock.png")
+
+
+def test_a_cut_item_that_is_not_worn_ends_as_a_product_photo():
+    tools = FakeTools(found={"Sword": 700})
+
+    assert draw(tools, ["Sword"]) == [[Path("edit2_0.png")]]
+
+    last = tools.edits[-1]
+    assert (last.image, last.prompt) == (Path("edit1_0.png"), product_prompt("Sword"))
+    assert (last.lock, last.size, last.count) == (None, ITEM_SIZE, 1)
 
 
 def test_a_repair_of_a_cut_item_keeps_its_own_pixels_locked():
@@ -542,13 +576,23 @@ def test_hair_sam_finds_is_completed_as_a_wig_without_drawing_the_head():
 
     draw(tools, ["Hair"])
 
-    assert prompts(tools) == [WIG_PROMPT]
+    assert prompts(tools)[0] == WIG_PROMPT
     assert (tools.edits[0].image, tools.edits[0].lock) == (
         Path("Hair_cut.png"),
         Path("Hair_lock.png"),
     )
     # Hair is mostly hidden by the head, so the editor may draw anywhere around it.
     assert tools.cuts[0].free
+
+
+def test_hair_sam_finds_ends_as_a_product_photo():
+    # A knight's hair cut from under his helmet kept a piece of the helmet beside it.
+    tools = FakeTools(found={"Hair": 8000})
+
+    assert draw(tools, ["Hair"]) == [[Path("edit2_0.png")]]
+
+    assert prompts(tools) == [WIG_PROMPT, product_prompt("Hair")]
+    assert tools.edits[1].image == Path("edit1_0.png")
 
 
 def test_the_head_is_still_drawn_for_a_head_row_beside_cut_hair():
@@ -659,7 +703,8 @@ def test_a_cut_part_named_as_a_pair_keeps_only_the_better_one():
 
     draw(tools, ["Ears"])
 
-    assert "Keep only the left Ear" in prompts(tools)[-1]
+    assert "Keep only the left Ear" in prompts(tools)[-2]
+    assert tools.edits[-1].image == Path(f"edit{len(tools.edits) - 1}_0.png")
 
 
 def test_a_body_asks_about_extra_anatomy_but_not_the_kind_every_body_has():
@@ -699,7 +744,10 @@ def test_a_mostly_hidden_cut_item_is_drawn_in_the_shape_the_vision_model_names()
 
     draw(tools, ["Shield"])
 
-    assert prompts(tools) == [complete_prompt("Shield", worn=False, shape="round")]
+    assert prompts(tools) == [
+        complete_prompt("Shield", worn=False, shape="round"),
+        product_prompt("Shield"),
+    ]
 
 
 def test_a_cut_item_that_shows_is_not_asked_for_its_shape():
@@ -708,4 +756,4 @@ def test_a_cut_item_that_shows_is_not_asked_for_its_shape():
     draw(tools, ["Shield"])
 
     assert not any("What shape" in q.text for ask in tools.asks for q in ask.questions)
-    assert prompts(tools) == [complete_prompt("Shield", worn=False)]
+    assert prompts(tools)[0] == complete_prompt("Shield", worn=False)

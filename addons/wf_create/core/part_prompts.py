@@ -286,11 +286,27 @@ def complete_prompt(part: str, worn: bool, shape: str = "") -> str:
         # behind a knight as a teardrop (real PC test).
         prompt += f" The whole {one} is {shape}."
     if worn:
+        # Told only of the lining, the editor painted it where a belt crossed an armor and where
+        # the legs crossed a dress (real PC tests).
         prompt += (
-            f" Where the body was inside it, show the dark inside lining of the {one}: every "
-            "opening is empty, no skin anywhere."
+            f" Where something crossed in front of it, continue the {one} in its own material and "
+            "pattern. Its openings, where the body went in, show the dark inside lining, with no "
+            "skin anywhere."
         )
     return prompt + _LOOK
+
+
+def product_prompt(part: str) -> str:
+    # The last drawing of a part completed from its cut-out: it still had the slant it had in the
+    # picture and the edges the cut gave it, a sword held aslant with a second guard where the
+    # hand was, a wheel with the flat side the car's body cut into it. Shown on its own as a
+    # product photo, each came out whole and facing the camera, its look unchanged (real PC
+    # tests).
+    one = singular(part).lower()
+    return (
+        f"Show the {one} from image 1 on its own as a product photo: whole, centered and facing "
+        "the camera. Keep its colors, materials and details." + _LOOK
+    )
 
 
 def _completed(one: str) -> str:
