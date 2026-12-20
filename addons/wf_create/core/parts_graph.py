@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .graphs import GraphBuilder, ask_text, background_remover, vision_model
+from .graphs import GraphBuilder, ask_text, background_remover, close_up, scaled, vision_model
 from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
@@ -14,6 +14,9 @@ MAX_VARIATIONS = 8
 # items drew as well at 768 in about two thirds of the time on a 12 GB card; 640 lost cloth.
 PART_SIZE = 1024
 ITEM_SIZE = 768
+# The framed subject once more at twice the size: a part cut out of a close-up of this copy
+# keeps the detail the first one loses (real PC tests).
+SHARP_SIZE = 2 * PART_SIZE
 CHECK_SIZE = 960
 _UNET = "qwen_image_edit_2511_int8_convrot.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
@@ -67,9 +70,13 @@ class EditSpec:
     seed: int
     prefix: str
     label: str
-    # A second picture beside image 1, the mannequin for a person's body.
+    # A second picture beside image 1, the reference beside a drawing being uncovered.
     second: bool = False
     size: int = PART_SIZE
+    # (x, y, side) of image 1 to draw from, enlarged: a close-up of a small part.
+    region: tuple[int, int, int] | None = None
+    # A last picture, black where image 1 must stay as it is and white where it is redrawn.
+    lock: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,11 +128,19 @@ def frame_graph(prefix: str) -> ImageGraph:
     builder = GraphBuilder()
     image = builder.add("LoadImage", {"image": ""})
     remover = background_remover(builder)
-    framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _SUBJECT_PAD)
-    save = builder.add(
-        "SaveImage", {"images": [framed, 0], "filename_prefix": f"{prefix}source"}, 1, "Framing"
-    )
-    return ImageGraph(builder.nodes, builder.normalized_weights(), ((image,),), (save,))
+    mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": [image, 0]})
+    saves = []
+    for size, name in ((PART_SIZE, "source"), (SHARP_SIZE, "sharp")):
+        framed = _framed(builder, [image, 0], [mask, 0], size, _SUBJECT_PAD)
+        saves.append(
+            builder.add(
+                "SaveImage",
+                {"images": [framed, 0], "filename_prefix": f"{prefix}{name}"},
+                1,
+                "Framing",
+            )
+        )
+    return ImageGraph(builder.nodes, builder.normalized_weights(), ((image,),), tuple(saves))
 
 
 def edit_graph(edits: Sequence[EditSpec]) -> ImageGraph:
@@ -169,11 +184,13 @@ def _edit(
     builder: GraphBuilder, edit: EditSpec, model: str, encoder: str, vae: str
 ) -> tuple[tuple[str, ...], str]:
     image = builder.add("LoadImage", {"image": ""})
-    images = {"image1": [image, 0]}
     loads = [image]
+    if edit.region is not None:
+        image = close_up(builder, [image, 0], edit.region, "lanczos", edit.size)
+    images = {"image1": [image, 0]}
     if edit.second:
         # Without the VAE the second image only guides the text; the first stays the only latent
-        # reference, so a mannequin shapes the body without being copied into it.
+        # reference, so the second shapes the drawing without being copied into it.
         extra = builder.add("LoadImage", {"image": ""})
         images["image2"] = [extra, 0]
         loads.append(extra)
@@ -189,10 +206,14 @@ def _edit(
         {"conditioning": [referenced, 0], "reference_latents_method": "index_timestep_zero"},
     )
     negative = builder.add("ConditioningZeroOut", {"conditioning": [text, 0]})
-    latent = builder.add(
-        "EmptySD3LatentImage",
-        {"width": edit.size, "height": edit.size, "batch_size": edit.count},
-    )
+    if edit.lock:
+        latent, lock = _locked(builder, reference, edit.count)
+        loads.append(lock)
+    else:
+        latent = builder.add(
+            "EmptySD3LatentImage",
+            {"width": edit.size, "height": edit.size, "batch_size": edit.count},
+        )
     sampled = builder.add(
         "KSampler",
         {
@@ -215,6 +236,17 @@ def _edit(
     return tuple(loads), save
 
 
+def _locked(builder: GraphBuilder, reference: str, count: int) -> tuple[str, str]:
+    # The drawing starts from image 1 and only the white of the lock picture is drawn again, so
+    # what the lock keeps comes out pixel for pixel as it went in. Returns the latent and the
+    # lock picture's node.
+    picture = builder.add("LoadImage", {"image": ""})
+    mask = builder.add("ImageToMask", {"image": [picture, 0], "channel": "red"})
+    samples = builder.add("RepeatLatentBatch", {"samples": [reference, 0], "amount": count})
+    latent = builder.add("SetLatentNoiseMask", {"samples": [samples, 0], "mask": [mask, 0]})
+    return latent, picture
+
+
 def ask_graph(asks: Sequence[tuple[Sequence[Question], bool]]) -> AskGraph:
     # Every question about every waiting picture in one graph, so the vision model loads once.
     # Each ask is its questions and whether the picture is cut out and framed first.
@@ -232,7 +264,7 @@ def ask_graph(asks: Sequence[tuple[Sequence[Question], bool]]) -> AskGraph:
         images.append(image)
         picture = [image, 0]
         if framed and remover is not None:
-            picture = [_cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
+            picture = [cut_out(builder, picture, remover, CHECK_SIZE, _CHECK_PAD), 0]
         pair = None
         if reference is not None and any(question.paired for question in questions):
             pair = [_side_by_side(builder, [reference, 0], picture), 0]
@@ -266,7 +298,7 @@ def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
     for count, prefix in jobs:
         for _ in range(count):
             image = builder.add("LoadImage", {"image": ""})
-            framed = _cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
+            framed = cut_out(builder, [image, 0], remover, PART_SIZE, _PART_PAD)
             loads.append((image,))
             saves.append(
                 builder.add(
@@ -276,13 +308,17 @@ def finish_graph(jobs: Sequence[tuple[int, str]]) -> ImageGraph:
     return ImageGraph(builder.nodes, builder.normalized_weights(), tuple(loads), tuple(saves))
 
 
-def _cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:
+def cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: float) -> str:
     mask = builder.add("RemoveBackground", {"bg_removal_model": [remover, 0], "image": image})
+    return _framed(builder, image, [mask, 0], size, pad)
+
+
+def _framed(builder: GraphBuilder, image: list, mask: list, size: int, pad: float) -> str:
     return builder.add(
         "ImageCropToMask",
         {
             "images": image,
-            "masks": [mask, 0],
+            "masks": mask,
             "width": size,
             "height": size,
             "pad_factor": pad,
@@ -293,24 +329,12 @@ def _cut_out(builder: GraphBuilder, image: list, remover: str, size: int, pad: f
 
 
 def _side_by_side(builder: GraphBuilder, left: list, right: list) -> str:
-    scaled = [
-        builder.add(
-            "ImageScale",
-            {
-                "image": image,
-                "upscale_method": "area",
-                "width": _PAIR_SIZE,
-                "height": _PAIR_SIZE,
-                "crop": "disabled",
-            },
-        )
-        for image in (left, right)
-    ]
+    first, second = (scaled(builder, image, "area", _PAIR_SIZE) for image in (left, right))
     return builder.add(
         "ImageStitch",
         {
-            "image1": [scaled[0], 0],
-            "image2": [scaled[1], 0],
+            "image1": [first, 0],
+            "image2": [second, 0],
             "direction": "right",
             "match_image_size": True,
             "spacing_width": 16,

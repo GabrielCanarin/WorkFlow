@@ -1,4 +1,5 @@
-# The Parts card's loop: the vision model reads the image, the editor draws each part, the vision
+# The Parts card's loop: the vision model reads the image, SAM cuts each part it finds out of the
+# picture, the editor completes the cut-out (or draws the part when there is none), the vision
 # model checks every drawing against a fixed menu of problems, and each problem has one fix (a
 # sentence for the next drawing, or a second edit of the drawing itself). Each part is a generator
 # that yields the engine work it needs next; the scheduler runs the waiting work of all parts as
@@ -10,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from ..core.cutout import EVERY, Spot, find_spot, in_front, in_pieces
+from ..core.masks import Mask
 from ..core.part_prompts import (
     ANATOMY,
     BALD_PROMPT,
@@ -19,39 +22,68 @@ from ..core.part_prompts import (
     DRESSED_PROBLEM,
     DRESSED_QUESTION,
     FACE_QUESTION,
+    FINGERS_PROBLEM,
+    GONE_PROBLEM,
     HAIR_PROBLEM,
     HAIR_PROMPT,
     HAIR_QUESTION,
     ITEM_PROBLEM,
     MISSING_PROBLEM,
+    SKIN_COLOR_QUESTION,
     SKIN_PROBLEM,
     SUBJECT_QUESTION,
+    WIG_PROMPT,
     WORN_QUESTION,
     Kind,
     Role,
     Subject,
+    better_side_question,
     body_prompt,
     cleanup_prompt,
     color_question,
+    complete_prompt,
+    copies_question,
+    erase_prompt,
+    figure_hair_prompt,
+    fingers_question,
     fix_sentence,
     head_prompt,
     item_prompt,
     item_question,
+    keep_one_prompt,
+    locate_question,
     missing_question,
     near_question,
+    own_anatomy,
     parse_items,
     parse_subject,
     part_role,
     piece_of_question,
     plain_name,
+    shape_question,
+    shape_word,
+    shown_question,
+    singular,
+    skin_color,
     skin_question,
+    uncover_prompt,
     worn_question,
 )
 from ..core.parts_graph import CHECK_SIZE, ITEM_SIZE, PART_SIZE, Question
+from ..core.zoom import Region, close_up, reaches_below
 
 ROUNDS = 3
 MAX_ERASED = 10
+_BOX_TOKENS = 40
+_WORD_TOKENS = 6
+# Room around a part in its close-up. The head's stays tight: with the shoulders in it, a masked
+# boy's head came back with a suit (real PC test).
+_ITEM_MARGIN = 1.6
+_HEAD_MARGIN = 1.4
+# Hair this many times as tall as the head counts as long.
+_LONG_HAIR = 2.0
 _ASKED_ITEMS = 8
+_GONE = 100
 # The judge's close-ups: a 3 x 3 grid of overlapping squares over the framed drawing.
 _TILE = 400
 _STEP = 280
@@ -62,12 +94,17 @@ _TOP = (0, 0, CHECK_SIZE, 380)
 class Tools(Protocol):
     def reference(self) -> Path: ...
 
-    def mannequin(self) -> Path: ...
-
     # One result per request, in order: each drawing's images, each picture's answers.
     def edit(self, edits: Sequence["Edit"]) -> list[list[Path]]: ...
 
     def ask(self, asks: Sequence["Ask"]) -> list[list[str]]: ...
+
+    # Each named part as SAM marks it in the reference, or None, and the picture that is white
+    # over every part it marked.
+    def locate(self, names: Sequence[str]) -> tuple[list["Found | None"], Path]: ...
+
+    # One cut-out per request, or None when nothing of the part was left to cut.
+    def cut(self, cuts: Sequence["Cut"]) -> list["Cutout | None"]: ...
 
 
 @dataclass(frozen=True)
@@ -79,6 +116,41 @@ class Edit:
     label: str
     second: Path | None = None
     size: int = PART_SIZE
+    region: Region | None = None
+    # A picture that is black where image 1 stays exactly as it is and white where it is drawn.
+    lock: Path | None = None
+
+
+@dataclass(frozen=True)
+class Found:
+    spot: Spot
+    # The masks of the part's best copy and of all of its copies, over the reference, and the
+    # same two small enough to compare here.
+    one: Path
+    every: Path
+    small_one: Mask
+    small_every: Mask
+
+
+@dataclass(frozen=True)
+class Cut:
+    name: str
+    region: Region
+    own: Path
+    # The masks of the parts in front of this one, taken off it.
+    others: tuple[Path, ...]
+    # The editor may draw anywhere around the part instead of only close to it.
+    free: bool = False
+    # The part is in pieces: own holds every one of them, and so must its outline on the close-up.
+    every: bool = False
+
+
+@dataclass(frozen=True)
+class Cutout:
+    image: Path
+    lock: Path
+    # Most of the part is behind something else, so the editor has to be told its shape.
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -102,6 +174,8 @@ Task = Generator[Request, object, list[Path]]
 class Plan:
     erase: tuple[str, ...]
     worn: bool
+    region: Region | None = None
+    shape: str = ""
 
 
 def yes(answer: str) -> bool:
@@ -125,17 +199,20 @@ def plan_item(
     # What to erase: everything worn or held, what touches the part and the card's other rows,
     # less anatomy and anything the vision model calls a piece of the part itself (the armor's
     # breastplate, the dress's belt).
-    ((near, worn),) = yield [
+    ((near, worn, box),) = yield [
         Ask(
             reference,
-            (Question(near_question(part), tokens=60), Question(worn_question(part))),
+            (
+                Question(near_question(part), tokens=60),
+                Question(worn_question(part)),
+                Question(locate_question(part), tokens=_BOX_TOKENS),
+            ),
             False,
         )
     ]
     words = set(part.lower().split())
-    others = [name.lower() for name in known if part_role(name) is Role.ITEM]
     candidates: list[str] = []
-    for item in [*seen, *parse_items(near), *others]:
+    for item in [*seen, *parse_items(near), *_item_rows(known)]:
         if item.split()[-1] in ANATOMY or words & set(item.split()) or item in candidates:
             continue
         candidates.append(item)
@@ -151,8 +228,36 @@ def plan_item(
         candidates = [
             item for item, answer in zip(candidates, answers, strict=True) if not yes(answer)
         ]
-    wearable = subject.kind is not Kind.OBJECT and yes(worn)
-    return Plan(tuple(candidates), wearable)
+    region = close_up(box, PART_SIZE, _ITEM_MARGIN)
+    return Plan(tuple(candidates), _wearable(subject, part, worn), region)
+
+
+def plan_cut(
+    reference: Path, subject: Subject, part: str, known: Sequence[str], hidden: bool
+) -> Generator[Request, object, Plan]:
+    # A cut-out is not drawn by erasing what is around it, so its plan is one question: whether
+    # it is worn, for its lining. A mostly hidden one is asked for its shape too. The card's
+    # other rows are still asked about afterwards, in case the editor drew one beside it.
+    questions = [Question(worn_question(part))]
+    if hidden:
+        questions.append(Question(shape_question(subject, part), tokens=_WORD_TOKENS))
+    ((worn, *shape),) = yield [Ask(reference, tuple(questions), False)]
+    words = set(part.lower().split())
+    rows = dict.fromkeys(_item_rows(known))
+    erase = tuple(item for item in rows if not words & set(item.split()))
+    named = shape_word(shape[0]) if shape else ""
+    return Plan(erase[:MAX_ERASED], _wearable(subject, part, worn), shape=named)
+
+
+def _item_rows(known: Sequence[str]) -> list[str]:
+    return [name.lower() for name in known if part_role(name) is Role.ITEM]
+
+
+def _wearable(subject: Subject, part: str, worn: str) -> bool:
+    # Wings and tails are grown, whatever the vision model says: drawn as worn, an angel's white
+    # wings came back dark from the "dark inside lining" sentence (real PC test).
+    grown = part.lower().split()[-1] in ANATOMY
+    return subject.kind is not Kind.OBJECT and yes(worn) and not grown
 
 
 @dataclass(frozen=True)
@@ -173,22 +278,41 @@ class Judge:
         return tuple(found)
 
 
-def item_judge(plan: Plan, part: str) -> Judge:
+def _item_checks(items: Sequence[str]) -> tuple[list[Question], list[str]]:
+    # One question per item row a drawing may still show, tagged so its eraser fixes just that.
+    return [Question(item_question(item)) for item in items], [
+        ITEM_PROBLEM + item for item in items
+    ]
+
+
+def item_judge(plan: Plan, part: str, *, compared: bool) -> Judge | None:
+    # A cut-out holds the part's own pixels, so it is not compared with the picture again: only
+    # what the editor may have added is asked, and with nothing to ask there is no judge.
     questions = [Question(skin_question(part), tile) for tile in TILES] if plan.worn else []
     tags = [SKIN_PROBLEM] * len(questions)
-    for item in plan.erase[:_ASKED_ITEMS]:
-        questions.append(Question(item_question(item)))
-        tags.append(ITEM_PROBLEM + item)
-    questions += [
-        Question(color_question(part), paired=True),
-        Question(missing_question(part), paired=True),
-    ]
-    tags += [COLOR_PROBLEM, MISSING_PROBLEM]
-    return Judge(tuple(questions), tuple(tags), frozenset({COLOR_PROBLEM}))
+    if plan.worn:
+        questions.append(Question(fingers_question(part)))
+        tags.append(FINGERS_PROBLEM)
+    checks, checked = _item_checks(plan.erase[:_ASKED_ITEMS])
+    questions += checks
+    tags += checked
+    if compared:
+        questions += [
+            Question(shown_question(part)),
+            Question(color_question(part), paired=True),
+            Question(missing_question(part), paired=True),
+        ]
+        tags += [GONE_PROBLEM, COLOR_PROBLEM, MISSING_PROBLEM]
+    if not questions:
+        return None
+    return Judge(tuple(questions), tuple(tags), frozenset({GONE_PROBLEM, COLOR_PROBLEM}))
 
 
 def score(problems: Sequence[str]) -> int:
-    weights = {SKIN_PROBLEM: 3, HAIR_PROBLEM: 3}
+    # A drawing with the part gone weighs more than every other problem together: a cleanup that
+    # wiped a thin bracelet left nothing to find fault with, and the blank picture won (real PC
+    # test).
+    weights = {SKIN_PROBLEM: 3, FINGERS_PROBLEM: 3, HAIR_PROBLEM: 3, GONE_PROBLEM: _GONE}
     return sum(weights.get(p, 2 if p.startswith(ITEM_PROBLEM) else 1) for p in problems)
 
 
@@ -203,6 +327,8 @@ class Attempt:
     part: str
     # A problem fixed by editing the drawing itself (skin, hair), with the edit that fixes it.
     repairs: dict[str, Repair] = field(default_factory=dict)
+    # How many times a failed drawing is drawn in all.
+    rounds: int = ROUNDS
 
 
 def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Path]]:
@@ -210,7 +336,7 @@ def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Pat
     # it found, keeping whichever drawing of each slot has the fewest problems.
     (drawn,) = yield [attempt.draw(count, 0, "")]
     slots = yield from _checked(attempt, drawn)
-    for round_ in range(1, ROUNDS):
+    for round_ in range(1, attempt.rounds):
         failed = [index for index, (_, problems) in enumerate(slots) if problems]
         if not failed:
             break
@@ -222,6 +348,36 @@ def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Pat
             if score(trial[1]) < score(slots[index][1]):
                 slots[index] = trial
     return [image for image, _ in slots]
+
+
+def one_each(part: str, images: list[Path], seed: int) -> Generator[Request, object, list[Path]]:
+    # An item drawn as a pair or set (boots, ears, wings) comes back as one: the vision model
+    # picks the more complete copy and the editor erases the others.
+    one = singular(part)
+    questions = (Question(copies_question(one)), Question(better_side_question(one), tokens=4))
+    answers = yield [Ask(image, questions, framed=False) for image in images]
+    pairs = [
+        (index, "right" if "RIGHT" in said[1].upper() else "left")
+        for index, said in enumerate(answers)
+        if yes(said[0])
+    ]
+    if not pairs:
+        return images
+    kept = yield [
+        Edit(
+            images[index],
+            keep_one_prompt(one, side),
+            1,
+            seed + index,
+            f"Keeping one {one}",
+            size=ITEM_SIZE,
+        )
+        for index, side in pairs
+    ]
+    result = list(images)
+    for (index, _), drawn in zip(pairs, kept, strict=True):
+        result[index] = drawn[0]
+    return result
 
 
 def _checked(
@@ -263,33 +419,76 @@ class Drawer:
         self.reference = tools.reference()
         self.subject, self.seen = read_subject(tools, subject)
         self.known = tuple(known)
+        self.items = tuple(_item_rows(known))
         self.seed = seed
+        self.living = self.subject.kind is not Kind.OBJECT
+        # White over every piece of an object that SAM marked, and the names of those pieces.
+        self.shell: Path | None = None
+        self.marked: frozenset[str] = frozenset()
 
     def tasks(self, names: Sequence[str], count: int) -> dict[str, Task]:
-        # One task per part, keyed by part_key, plus the shared head when head or hair is asked.
+        # One task per part, keyed by part_key, plus the shared head when a part starts from it.
         roles = [part_role(name) for name in names]
-        living = self.subject.kind is not Kind.OBJECT
+        keys = [part_key(name, index) for index, name in enumerate(names)]
+        cutouts = self._cut_out(names, roles, keys)
         tasks: dict[str, Task] = {}
-        if living and {Role.HEAD, Role.HAIR} & set(roles):
+        from_head = (
+            role is Role.HEAD or (role is Role.HAIR and key not in cutouts)
+            for role, key in zip(roles, keys, strict=True)
+        )
+        if self.living and any(from_head):
             tasks[HEAD_TASK] = self._head_with_hair(self.seed + 70)
-        for index, (name, role) in enumerate(zip(names, roles, strict=True)):
+        for index, (name, role, key) in enumerate(zip(names, roles, keys, strict=True)):
             part = plain_name(name)
             seed = self.seed + 100 * index
-            if living and role is Role.HEAD:
-                tasks[part_key(name, index)] = self._from_head(
-                    part, BALD_PROMPT, _bald_judge(), seed, count
-                )
-            elif living and role is Role.HAIR:
-                tasks[part_key(name, index)] = self._from_head(
-                    part, HAIR_PROMPT, _hair_judge(), seed, count
-                )
+            if self.living and role is Role.HEAD:
+                tasks[key] = self._from_head(part, BALD_PROMPT, _bald_judge(), seed, count)
+            elif self.living and role is Role.HAIR:
+                tasks[key] = self._hair(part, seed, count, cutouts.get(key))
             elif role is Role.BODY:
-                tasks[part_key(name, index)] = best_of(self._body(part, seed), count)
+                tasks[key] = self._body(part, seed, count)
             else:
-                tasks[part_key(name, index)] = self._item(part, seed, count)
+                tasks[key] = self._item(part, seed, count, cutouts.get(key))
         return tasks
 
-    def _draws(  # noqa: PLR0913 - one drawing: picture, prompt, seed, part, mannequin, size
+    def _cut_from_picture(self, role: Role) -> bool:
+        # A body is what is left without the parts, and a living head is drawn uncovered.
+        return role is not Role.BODY and not (self.living and role is Role.HEAD)
+
+    def _cut_out(
+        self, names: Sequence[str], roles: Sequence[Role], keys: Sequence[str]
+    ) -> dict[str, Cutout]:
+        # SAM marks every row of the card in one go and cuts out the asked ones, so each part
+        # starts from its own pixels. A row SAM misses is left to be drawn from the picture.
+        asked = {
+            key: plain_name(name)
+            for name, role, key in zip(names, roles, keys, strict=True)
+            if self._cut_from_picture(role)
+        }
+        if not asked and (self.living or Role.BODY not in roles):
+            return {}
+        every = (*self.known, *names)
+        rows = list(
+            dict.fromkeys(
+                plain_name(name) for name in every if self._cut_from_picture(part_role(name))
+            )
+        )
+        if not rows:
+            return {}
+        found, shell = self.tools.locate(rows)
+        marks = {row: mark for row, mark in zip(rows, found, strict=True) if mark is not None}
+        if marks:
+            self.shell = shell
+            self.marked = frozenset(marks)
+        asked = {key: part for key, part in asked.items() if part in marks}
+        if not asked:
+            return {}
+        whole = {row for row, mark in marks.items() if not self.living and _split(row, mark)}
+        marks = {row: _whole(mark) if row in whole else mark for row, mark in marks.items()}
+        cuts = self.tools.cut([_cut(part, marks, part in whole) for part in asked.values()])
+        return {key: cut for key, cut in zip(asked, cuts, strict=True) if cut is not None}
+
+    def _draws(  # noqa: PLR0913 - one drawing: picture, prompt, seed, part, second image, size
         self,
         image: Path,
         prompt: str,
@@ -298,81 +497,217 @@ class Drawer:
         *,
         second: Path | None = None,
         size: int = PART_SIZE,
+        region: Region | None = None,
+        lock: Path | None = None,
     ) -> Callable[[int, int, str], Edit]:
         def draw(count: int, round_: int, fixes: str) -> Edit:
             label = f"Drawing the {part}"
-            return Edit(image, prompt + fixes, count, seed + 13 * round_, label, second, size)
+            seed_ = seed + 13 * round_
+            return Edit(image, prompt + fixes, count, seed_, label, second, size, region, lock)
 
         return draw
 
-    def _edit_one(self, prompt: str, seed: int, part: str, size: int = PART_SIZE) -> Repair:
+    def _edit_one(  # noqa: PLR0913 - one edit: prompt, seed, part, size, second image, lock
+        self,
+        prompt: str,
+        seed: int,
+        part: str,
+        size: int = PART_SIZE,
+        *,
+        second: Path | None = None,
+        lock: Path | None = None,
+    ) -> Repair:
         def repair(image: Path, number: int) -> Edit:
-            return Edit(image, prompt, 1, seed + number, f"Cleaning the {part}", size=size)
+            label = f"Cleaning the {part}"
+            return Edit(image, prompt, 1, seed + number, label, second, size, lock=lock)
 
         return repair
 
-    def _item(self, part: str, seed: int, count: int) -> Task:
-        plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
-        prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
-        repairs = (
-            {
-                SKIN_PROBLEM: self._edit_one(
-                    cleanup_prompt(self.subject, part), seed + 50, part, ITEM_SIZE
-                )
-            }
-            if plan.worn
-            else {}
-        )
-        attempt = Attempt(
-            self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE),
-            item_judge(plan, part),
-            part,
-            repairs,
-        )
-        return (yield from best_of(attempt, count))
-
-    def _body(self, part: str, seed: int) -> Attempt:
-        if self.subject.kind is Kind.OBJECT:
-            pieces = tuple(name.lower() for name in self.known if part_role(name) is Role.ITEM)
-            asked = pieces[:_ASKED_ITEMS]
-            judge = (
-                Judge(
-                    tuple(Question(item_question(item)) for item in asked),
-                    tuple(ITEM_PROBLEM + item for item in asked),
-                )
-                if asked
-                else None
+    def _erasers(
+        self,
+        names: Sequence[str],
+        part: str,
+        seed: int,
+        size: int = PART_SIZE,
+        lock: Path | None = None,
+    ) -> dict[str, Repair]:
+        # The judge found another row's thing in the drawing: a short edit erases just that,
+        # which keeps the rest of a good drawing instead of drawing it all again.
+        return {
+            ITEM_PROBLEM + name: self._edit_one(
+                erase_prompt(name), seed + 60, part, size, lock=lock
             )
-            prompt = body_prompt(self.subject, pieces)
-            return Attempt(self._draws(self.reference, prompt, seed, part), judge, part)
-        prompt = body_prompt(self.subject, tuple(self.seen[:MAX_ERASED]))
-        questions = [Question(DRESSED_QUESTION)]
-        tags = [DRESSED_PROBLEM]
+            for name in names
+        }
+
+    def _item(self, part: str, seed: int, count: int, cutout: Cutout | None) -> Task:
+        if cutout is None:
+            return self._drawn_item(part, seed, count)
+        return self._cut_item(part, seed, count, cutout)
+
+    def _item_repairs(
+        self, plan: Plan, part: str, seed: int, lock: Path | None
+    ) -> dict[str, Repair]:
         repairs: dict[str, Repair] = {}
-        second = None
-        if self.subject.kind is Kind.PERSON:
-            # The mannequin shapes a person's body; the bald edit then takes off the hair the
-            # editor keeps on it (real PC tests).
-            second = self.tools.mannequin()
-            questions.append(Question(HAIR_QUESTION, _TOP))
+        if plan.worn:
+            cleanup = cleanup_prompt(self.subject, part)
+            repairs[SKIN_PROBLEM] = self._edit_one(cleanup, seed + 50, part, ITEM_SIZE, lock=lock)
+            # The long cleanup kept a green ninja's fingers in his open gloves, and "hand" in a
+            # short erase took the whole glove; erasing only the fingers kept it (real PC test).
+            repairs[FINGERS_PROBLEM] = self._edit_one(
+                erase_prompt("fingers"), seed + 55, part, ITEM_SIZE, lock=lock
+            )
+        return repairs | self._erasers(plan.erase[:_ASKED_ITEMS], part, seed, ITEM_SIZE, lock)
+
+    def _drawn_item(self, part: str, seed: int, count: int) -> Task:
+        plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
+        repairs = self._item_repairs(plan, part, seed, None)
+        prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
+        draws = self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region)
+        judge = item_judge(plan, part, compared=True)
+        images = yield from best_of(Attempt(draws, judge, part, repairs), count)
+        return (yield from one_each(part, images, seed + 70))
+
+    def _cut_item(self, part: str, seed: int, count: int, cutout: Cutout) -> Task:
+        plan = yield from plan_cut(self.reference, self.subject, part, self.known, cutout.hidden)
+        # A repair of a cut-out is locked like its drawing, so it cannot touch the part itself.
+        repairs = self._item_repairs(plan, part, seed, cutout.lock)
+        prompt = complete_prompt(part, plan.worn, plan.shape)
+        draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=cutout.lock)
+        judge = item_judge(plan, part, compared=False)
+        # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
+        # change what the judge saw in them, and an oni mask the judge took for skin was drawn
+        # ten times (real PC test).
+        images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
+        if singular(part) == part:
+            return images
+        # SAM's best copy of a pair can hold both: a fox girl's two ears came as one (real PC
+        # test).
+        return (yield from one_each(part, images, seed + 70))
+
+    def _asked_items(self) -> list[str]:
+        # The item rows a body or head is checked for, less the anatomy it has anyway.
+        return [name for name in self.items if not own_anatomy(name)][:_ASKED_ITEMS]
+
+    def _body(self, part: str, seed: int, count: int) -> Task:
+        if self.subject.kind is Kind.OBJECT:
+            return (yield from best_of(self._object_body(part, seed), count))
+        # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
+        # kept her wings and a boy his mask otherwise (real PC tests).
+        # A person's body is the bald base under everything. A hair row is its own part, so the
+        # body loses it even on a creature (a long-haired demon kept hair to its feet otherwise,
+        # real PC test).
+        person = self.subject.kind is Kind.PERSON
+        hair = person or any(part_role(name) is Role.HAIR for name in self.known)
+        erase = tuple(
+            dict.fromkeys([*self.items, *self.seen, *(["all of its hair"] if hair else [])])
+        )
+        erase = erase[:MAX_ERASED]
+        skin = ""
+        if person:
+            asked_color = Question(SKIN_COLOR_QUESTION, tokens=_WORD_TOKENS)
+            ((said,),) = yield [Ask(self.reference, (asked_color,), False)]
+            skin = skin_color(said)
+        prompt = body_prompt(self.subject, erase, skin)
+        asked = self._asked_items()
+        checks, checked = _item_checks(asked)
+        questions = [Question(DRESSED_QUESTION), *checks]
+        tags = [DRESSED_PROBLEM, *checked]
+        repairs = self._erasers(asked, part, seed)
+        if hair:
+            # The bald edit takes off the hair the editor keeps on the body. The whole picture is
+            # asked: hair down to the feet stayed on a body checked only at the top.
+            questions.append(Question(HAIR_QUESTION))
             tags.append(HAIR_PROBLEM)
             repairs[HAIR_PROBLEM] = self._edit_one(BALD_PROMPT, seed + 50, part)
         judge = Judge(tuple(questions), tuple(tags))
-        return Attempt(
-            self._draws(self.reference, prompt, seed, part, second=second), judge, part, repairs
-        )
+        draws = self._draws(self.reference, prompt, seed, part)
+        return (yield from best_of(Attempt(draws, judge, part, repairs), count))
+
+    def _object_body(self, part: str, seed: int) -> Attempt:
+        pieces = [name for name in self.known if part_role(name) is Role.ITEM]
+        prompt = body_prompt(self.subject, tuple(name.lower() for name in pieces))
+        # With its pieces marked, the body keeps its own pixels and only the places the pieces
+        # leave are drawn: drawn whole, a car's body came back as another car. A marked piece
+        # is white under the lock already, so only the ones SAM missed are asked about: asked
+        # about them all, the judge saw wheels in the empty wheel wells and the body was drawn
+        # twelve times (real PC tests).
+        asked = [name.lower() for name in pieces if plain_name(name) not in self.marked]
+        asked = asked[:_ASKED_ITEMS]
+        checks, checked = _item_checks(asked)
+        judge = Judge(tuple(checks), tuple(checked)) if asked else None
+        # A missed piece is still in the locked pixels, so its eraser works without the lock.
+        erasers = self._erasers(asked, part, seed)
+        draws = self._draws(self.reference, prompt, seed, part, lock=self.shell)
+        rounds = ROUNDS if self.shell is None else 1
+        return Attempt(draws, judge, part, erasers, rounds)
 
     def _head_with_hair(self, seed: int) -> Task:
-        judge = Judge((Question(COVERED_QUESTION),), (COVERED_PROBLEM,))
+        # Every item row is asked about too, and erased alone if the head still shows it.
+        asked = self._asked_items()
+        checks, checked = _item_checks(asked)
+        judge = Judge((Question(COVERED_QUESTION), *checks), (COVERED_PROBLEM, *checked))
         prompt = head_prompt(self.subject)
-        attempt = Attempt(self._draws(self.reference, prompt, seed, "head"), judge, "head")
+        located = Question(locate_question("head"), tokens=_BOX_TOKENS)
+        ((box,),) = yield [Ask(self.reference, (located,), False)]
+        region = close_up(box, PART_SIZE, _HEAD_MARGIN)
+        fix = self._edit_one(uncover_prompt(self.subject), seed + 50, "head", second=self.reference)
+        uncover = {COVERED_PROBLEM: fix, **self._erasers(asked, "head", seed)}
+        attempt = Attempt(
+            self._draws(self.reference, prompt, seed, "head", region=region), judge, "head", uncover
+        )
         return (yield from best_of(attempt, 1))
+
+    def _hair(self, part: str, seed: int, count: int, cutout: Cutout | None) -> Task:
+        if cutout is not None:
+            draws = self._draws(
+                cutout.image, WIG_PROMPT, seed, part, size=ITEM_SIZE, lock=cutout.lock
+            )
+            return (yield from best_of(Attempt(draws, _hair_judge(), part), count))
+        # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
+        # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
+        boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))
+        ((hair, head),) = yield [Ask(self.reference, tuple(boxes), False)]
+        if not reaches_below(hair, head, _LONG_HAIR):
+            return (yield from self._from_head(part, HAIR_PROMPT, _hair_judge(), seed, count))
+        region = close_up(hair, PART_SIZE, _ITEM_MARGIN)
+        prompt = figure_hair_prompt(self.subject)
+        draws = self._draws(self.reference, prompt, seed, part, region=region)
+        return (yield from best_of(Attempt(draws, _hair_judge(), part), count))
 
     def _from_head(self, part: str, prompt: str, judge: Judge, seed: int, count: int) -> Task:
         (head,) = yield Wait(HEAD_TASK)
         return (
             yield from best_of(Attempt(self._draws(head, prompt, seed, part), judge, part), count)
         )
+
+
+def _split(name: str, mark: Found) -> bool:
+    # An object's part named as one thing (a blade, not wheels) that SAM finds in pieces is cut
+    # whole, from every piece; on a character the same word names separate things, such as a
+    # tube top and a band on the arm (real PC tests).
+    return singular(name) == name and in_pieces(mark.small_one, mark.small_every)
+
+
+def _whole(mark: Found) -> Found:
+    spot = find_spot(mark.small_every, PART_SIZE) or mark.spot
+    return Found(spot, mark.every, mark.every, mark.small_every, mark.small_every)
+
+
+def _cut(part: str, marks: dict[str, Found], every: bool) -> Cut:
+    # A smaller part sits in front of a bigger one (a pouch on a belt, a belt on a dress), so
+    # every copy of the smaller ones comes off the cut. Hair is mostly hidden by the head, so
+    # its outline says little about its shape and the editor draws freely around it.
+    mark = marks[part]
+    others = []
+    for name, other in marks.items():
+        if name == part or other.spot.area >= mark.spot.area:
+            continue
+        which = in_front(mark.small_one, other.small_one, other.small_every)
+        if which is not None:
+            others.append(other.every if which == EVERY else other.one)
+    hair = part_role(part) is Role.HAIR
+    return Cut(part, mark.spot.region, mark.one, tuple(others), hair, every)
 
 
 def _bald_judge() -> Judge:

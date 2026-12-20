@@ -44,9 +44,12 @@ from .runtime.fetch import Cancelled
 from .runtime.generation import (
     GenerationCancelled,
     MeshResult,
+    Shaped,
     TextureResult,
+    refine_mesh,
     run_mesh,
     run_texture,
+    shape_mesh,
 )
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, Report
@@ -56,8 +59,6 @@ from .runtime.views import run_views
 session: EngineSession | None = None
 job: Job | None = None
 background: BackgroundDownloads | None = None
-# A plain mannequin in the usual modeling pose: it shows the image editor what a bare base body is.
-BASE_BODY = Path(__file__).parent / "assets" / "base_body.png"
 
 
 def platform_name() -> str:
@@ -287,9 +288,16 @@ class Run[T]:
     result: T | None = None
 
 
+_RUNS = "wf_create"
+
+
 def run_folder(token: str) -> str:
     # One engine output folder per run: the mesh to paint goes in, the engine's files come out.
-    return f"wf_create/{token}/"
+    return f"{_RUNS}/{token}/"
+
+
+def runs_folder() -> Path:
+    return engine_paths().output / _RUNS
 
 
 def export_folder(token: str) -> Path:
@@ -324,6 +332,45 @@ def start_generation(
     )
 
 
+def start_shape(
+    request: MeshRequest,
+    image: Path,
+    profile: Profile,
+    token: str,
+    views: tuple[Path, ...] = (),
+) -> tuple[Run[Shaped], str | None]:
+    # The first half of a refined 3D card, run alone so Play can shape every card before refining.
+    graph = image_to_mesh(request)
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: shape_mesh(
+            client, graph, image, root, report, cancelled, views=views
+        ),
+    )
+
+
+def start_refine(  # noqa: PLR0913 - the refine's inputs plus the job's tag
+    request: MeshRequest,
+    image: Path,
+    shaped: Shaped,
+    profile: Profile,
+    token: str,
+    *,
+    free: bool,
+) -> tuple[Run[MeshResult], str | None]:
+    graph = refine_graph(request, shaped.refiner, os.sep)
+    return _start_run(
+        token,
+        profile,
+        image,
+        lambda client, root, report, cancelled: refine_mesh(
+            client, graph, image, shaped, root, report, cancelled, free=free
+        ),
+    )
+
+
 def start_texture(
     request: TextureRequest, mesh: Path, image: Path | None, profile: Profile, token: str
 ) -> tuple[Run[TextureResult], str | None]:
@@ -346,7 +393,7 @@ def start_parts(
         profile,
         image,
         lambda client, root, report, cancelled: run_parts(
-            client, request, image, BASE_BODY, root, report, cancelled
+            client, request, image, root, report, cancelled
         ),
     )
 

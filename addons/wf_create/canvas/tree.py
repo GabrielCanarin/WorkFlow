@@ -1,6 +1,8 @@
 # The Create 3D canvas: one node tree per .blend, made of cards wired together.
 import bpy
+from bpy.props import IntProperty
 
+from ..core.flow import Stage, read_stage
 from .cards import TREE_ID, WF_CreateNodeImage, WF_CreateNodeMesh, WF_CreateNodeTexture
 
 CANVAS_NAME = "Create 3D"
@@ -15,9 +17,27 @@ class WF_CreateTree(bpy.types.NodeTree):
     bl_description = "Canvas of the Create 3D stage: from an image to a 3D model"
     bl_icon = "MESH_MONKEY"
 
+    last_stage: IntProperty(
+        name="Last Stage",
+        description="The card type that ran last, by Play or by hand; Next Step runs the one after",
+        default=-1,
+    )
+
+
+def mark_stage(tree: bpy.types.NodeTree, stage: Stage) -> None:
+    tree.last_stage = stage
+
+
+def last_stage(tree: bpy.types.NodeTree) -> Stage | None:
+    return read_stage(tree.last_stage)
+
+
+def canvases(blend_data: bpy.types.BlendData) -> list[bpy.types.NodeTree]:
+    return [tree for tree in blend_data.node_groups if tree.bl_idname == TREE_ID]
+
 
 def find_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree | None:
-    return next((tree for tree in blend_data.node_groups if tree.bl_idname == TREE_ID), None)
+    return next(iter(canvases(blend_data)), None)
 
 
 def find_card(

@@ -5,18 +5,26 @@ from wf_create.core.part_prompts import (
     ITEM_PROBLEM,
     MAX_SUGGESTED,
     SUGGEST_PROMPT,
+    WIG_PROMPT,
     Kind,
     Role,
     Subject,
     body_prompt,
     cleanup_prompt,
+    complete_prompt,
     fix_sentence,
     head_prompt,
     item_prompt,
+    own_anatomy,
     parse_subject,
     parse_suggestion,
     part_role,
     plain_name,
+    shape_question,
+    shape_word,
+    shown_question,
+    singular,
+    skin_color,
 )
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -167,11 +175,98 @@ def test_an_object_piece_is_taken_apart():
     assert "lining" not in prompt
 
 
+@pytest.mark.parametrize(
+    ("answer", "color"),
+    [
+        ("Green.", "green"),
+        (" Light green\n", "light green"),
+        ("fair", ""),
+        ("Pale pink", ""),
+        ("light brown", ""),
+        ("The skin is pale green in color", ""),
+        ("None", ""),
+        ("not visible", ""),
+        ("#7fb069", ""),
+        ("", ""),
+    ],
+)
+def test_skin_color_keeps_only_a_plain_color_no_person_is_born_with(answer, color):
+    assert skin_color(answer) == color
+
+
+def test_a_person_body_names_the_skin_color_it_is_given():
+    # "The same color as the skin that shows" alone left a green ninja pink in every drawing; with
+    # the color named it came back green (real PC test).
+    told = body_prompt(WITCH, (), "green")
+
+    assert "smooth simple green skin, the same color as the skin that shows in image 1" in told
+    assert "smooth simple skin in the same color as the skin that shows" in body_prompt(WITCH, ())
+    assert "green" not in body_prompt(WOLF, (), "green")
+
+
 def test_body_prompts_follow_the_kind():
-    assert "mannequin in image 2" in body_prompt(WITCH, ("hat",))
-    assert "(hat)" in body_prompt(WITCH, ("hat",))
-    assert "mannequin" not in body_prompt(WOLF, ())
+    assert "like a toy figure with no anatomical details" in body_prompt(WITCH, ("hat",))
+    assert "wears, carries or holds (hat)." in body_prompt(WITCH, ("hat",))
+    assert "skin, fur or scales" in body_prompt(WOLF, ())
+    assert "toy figure" not in body_prompt(WOLF, ())
     assert "remove its wheels, glass completely" in body_prompt(CAR, ("wheels", "glass"))
+
+
+def test_a_cut_out_prompt_completes_one_part_and_changes_nothing_drawn():
+    prompt = complete_prompt("Gloves", worn=False)
+
+    assert prompt.startswith("Image 1 shows a glove cut out of a picture, with gaps")
+    assert "Complete it into one whole glove" in prompt
+    assert "Change nothing that is already drawn and add nothing else." in prompt
+    assert "lining" not in prompt
+
+
+def test_a_mostly_hidden_cut_out_is_told_its_shape():
+    # Left to guess, the editor drew a round shield behind a knight as a teardrop (real PC test).
+    prompt = complete_prompt("Shield", worn=False, shape="round")
+
+    assert "add nothing else. The whole shield is round." in prompt
+    assert "The whole" not in complete_prompt("Shield", worn=False)
+
+
+@pytest.mark.parametrize(
+    ("answer", "shape"),
+    [("Round.", "round"), ("heart shaped", "heart shaped"), ("It is a circle", ""), ("None", "")],
+)
+def test_shape_word_keeps_one_or_two_plain_words(answer, shape):
+    assert shape_word(answer) == shape
+
+
+@pytest.mark.parametrize(
+    ("name", "own"), [("Ears", True), ("Fox ears", True), ("Wings", False), ("Tail", False)]
+)
+def test_own_anatomy_is_a_body_part_every_body_has(name, own):
+    assert own_anatomy(name) is own
+
+
+def test_the_shown_question_names_the_part():
+    asked = shown_question("Gold ring")
+
+    assert asked == "Does this picture show a gold ring? Answer only YES or NO."
+
+
+def test_the_shape_question_names_the_part_and_the_subject():
+    asked = shape_question(WITCH, "Shield")
+
+    assert asked == "What shape is the shield of this witch? Answer in one or two words."
+
+
+def test_a_worn_cut_out_prompt_asks_for_the_lining_and_no_skin():
+    prompt = complete_prompt("Hood", worn=True)
+
+    assert "dark inside lining of the hood" in prompt
+    assert "no skin anywhere" in prompt
+
+
+def test_cut_out_hair_is_completed_as_an_empty_wig():
+    assert WIG_PROMPT.startswith("Image 1 shows a hair cut out of a picture")
+    assert "like an empty wig" in WIG_PROMPT
+    assert "no face and no skin" in WIG_PROMPT
 
 
 def test_no_prompt_names_the_back_view():
@@ -182,6 +277,8 @@ def test_no_prompt_names_the_back_view():
         body_prompt(CAR, ()),
         head_prompt(WITCH),
         cleanup_prompt(WITCH, "dress"),
+        complete_prompt("dress", worn=True),
+        WIG_PROMPT,
     ]
 
     assert not any("back view" in prompt or "its back" in prompt for prompt in prompts)
@@ -195,3 +292,24 @@ def test_each_problem_has_one_fix_sentence():
     assert "The belt must be erased" in fix_sentence(ITEM_PROBLEM + "belt", "dress")
     # Skin and hair are fixed by editing the drawing, not by a sentence.
     assert fix_sentence("skin", "dress") == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "one"),
+    [
+        ("Boots", "Boot"),
+        ("foxy ears", "foxy ear"),
+        ("Wings", "Wing"),
+        ("Accessories", "Accessory"),
+        ("Pouches", "Pouch"),
+        ("Brushes", "Brush"),
+        ("Boxes", "Box"),
+        ("Dress", "Dress"),
+        ("Shorts", "Shorts"),
+        ("Glasses", "Glasses"),
+        ("Sword", "Sword"),
+        ("Cactus", "Cactus"),
+    ],
+)
+def test_singular_names_one_of_a_pair_but_not_a_one_piece_item(name, one):
+    assert singular(name) == one

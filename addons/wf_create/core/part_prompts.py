@@ -46,9 +46,10 @@ SUGGEST_PROMPT = (
     f"nothing after the first line. Answer with one short English name per line, at most "
     f"{MAX_SUGGESTED} lines, no colors, no numbering, no extra words."
 )
-# The model lists anatomy and surface details even when told not to (real PC tests), so the code
-# drops a name whose last word is one of them.
-ANATOMY = frozenset(
+# Body parts every person or animal has: a row named for one (a fox girl's ears) is still taken
+# off a body or a head by its drawing prompt, but erasing it alone afterwards took the head with
+# the ears (real PC test).
+_OWN_ANATOMY = frozenset(
     [
         "arm",
         "arms",
@@ -62,15 +63,28 @@ ANATOMY = frozenset(
         "fingers",
         "toe",
         "toes",
+        "eye",
+        "eyes",
+        "ear",
+        "ears",
+        "nose",
+        "mouth",
+        "tooth",
+        "teeth",
+        "neck",
+        "torso",
+        "belly",
+    ]
+)
+# The model lists anatomy and surface details even when told not to (real PC tests), so the code
+# drops a name whose last word is one of them.
+ANATOMY = _OWN_ANATOMY | frozenset(
+    [
         "wing",
         "wings",
         "tail",
         "tails",
         "beak",
-        "eye",
-        "eyes",
-        "ear",
-        "ears",
         "horn",
         "horns",
         "claw",
@@ -78,15 +92,11 @@ ANATOMY = frozenset(
         "paw",
         "paws",
         "fur",
-        "tooth",
-        "teeth",
         "tentacle",
         "tentacles",
         "antenna",
         "antennae",
         "antennas",
-        "nose",
-        "mouth",
         "whisker",
         "whiskers",
         "fin",
@@ -95,9 +105,6 @@ ANATOMY = frozenset(
         "scales",
         "feather",
         "feathers",
-        "neck",
-        "torso",
-        "belly",
         "skin",
         "abdomen",
         "thorax",
@@ -146,6 +153,10 @@ _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
 _LIST_SPLIT = re.compile(r"[,\n;]")
 _ARTICLE = re.compile(r"^(?:a|an|the|her|his|its|their)\s+")
 _NOTHING = frozenset(["none", "no", "nothing", "n/a"])
+
+
+def own_anatomy(name: str) -> bool:
+    return name.lower().split()[-1] in _OWN_ANATOMY
 
 
 def part_role(name: str) -> Role:
@@ -205,9 +216,10 @@ def item_prompt(subject: Subject, part: str, erase: tuple[str, ...], worn: bool)
     prompt = (
         f"Erase the {subject.name} from image 1 and keep ONLY the {part}, in exactly the same "
         f"place, pose, size and shape as in image 1. Erase the body and the {removed}. The "
-        f"{part}: copy it exactly as it looks in image 1, with the same colors, materials and "
-        f"every detail. Anything that was in front of the {part} is removed, and the {part} "
-        "behind it is completed the way it continues, never with the removed things painted on it."
+        f"{part}: copy it exactly as it looks in image 1, with the same outline, colors, materials "
+        "and every detail, adding no piece it does not have there. Anything that was in front of "
+        f"the {part} is removed, and the {part} behind it is completed the way it continues, "
+        "never with the removed things painted on it."
     )
     if worn:
         prompt += (
@@ -235,7 +247,7 @@ def _object_piece(subject: Subject, part: str, erase: tuple[str, ...]) -> str:
     )
 
 
-def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
+def body_prompt(subject: Subject, erase: tuple[str, ...], skin: str = "") -> str:
     removed = f" ({', '.join(erase)})" if erase else ""
     if subject.kind is Kind.OBJECT:
         pieces = ", ".join(erase) or "separate pieces"
@@ -246,19 +258,46 @@ def body_prompt(subject: Subject, erase: tuple[str, ...]) -> str:
             "size, colors and materials. Where a removed part was, show the empty opening or bare "
             "mounting surface it left. None of the removed parts may appear anywhere." + _LOOK
         )
-    if subject.kind is Kind.CREATURE:
+    if subject.kind is Kind.PERSON:
+        # "A toy figure" gives the plain base body a 3D artist starts from instead of drawn
+        # muscles. A color no person is born with has to be named: told only "the same color as
+        # the skin that shows", a green ninja came back pink in every drawing (real PC tests).
+        colored = f"{skin} skin, the same color as" if skin else "skin in the same color as"
         return (
-            f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
-            f"carries or holds{removed}. Keep exactly the same body shape, proportions, pose, "
-            "colors, skin, fur or scales, face and art style as in image 1." + _LOOK
+            f"Remove everything the {subject.name} in image 1 wears, carries or holds{removed}. "
+            f"Show its bare body: the same body shape, proportions and pose, with smooth simple "
+            f"{colored} the skin that shows in image 1, like a toy figure with no anatomical "
+            "details. Keep the face exactly as it is. Same front view." + _LOOK
         )
     return (
-        f"Turn the {subject.name} in image 1 into its bare base body for 3D modeling, shaped like "
-        "the mannequin in image 2: remove all clothes, armor, shoes, socks, gloves, hats and "
-        f"accessories{removed}. Keep exactly the same body shape, proportions, height, pose with "
-        f"the arms where they are in image 1, skin color, face and art style as the {subject.name} "
-        "in image 1. Smooth simple bare skin like a doll, without anatomical details, simple bare "
-        "hands and feet. Same front view." + _LOOK
+        f"Turn the {subject.name} in image 1 into its bare body: remove everything it wears, "
+        f"carries or holds{removed}. Keep exactly the same body shape, proportions, pose, colors, "
+        "skin, fur or scales, face and art style as in image 1. Same front view." + _LOOK
+    )
+
+
+def complete_prompt(part: str, worn: bool, shape: str = "") -> str:
+    # For a part cut out of the picture, with its own pixels locked: the editor only fills what
+    # the things in front of it hid. One of a pair is cut, so the prompt names one.
+    one = singular(part).lower()
+    prompt = _completed(one)
+    if shape:
+        # Left to guess the shape of a part that hardly shows, the editor drew a round shield
+        # behind a knight as a teardrop (real PC test).
+        prompt += f" The whole {one} is {shape}."
+    if worn:
+        prompt += (
+            f" Where the body was inside it, show the dark inside lining of the {one}: every "
+            "opening is empty, no skin anywhere."
+        )
+    return prompt + _LOOK
+
+
+def _completed(one: str) -> str:
+    return (
+        f"Image 1 shows {_a(one)} cut out of a picture, with gaps where other things were in "
+        f"front of it. Complete it into one whole {one}: fill the gaps and missing pieces the "
+        f"way the {one} continues. Change nothing that is already drawn and add nothing else."
     )
 
 
@@ -272,6 +311,32 @@ def head_prompt(subject: Subject) -> str:
         f"in image 1, draw a plain face that fits the {subject.name}. Cut cleanly at the neck: no "
         "collar, clothing, armor or shoulders. Front view, the whole head and hair centered with "
         "white space around it." + _LOOK
+    )
+
+
+def uncover_prompt(subject: Subject) -> str:
+    # Run on the drawn head: from the whole figure the editor keeps a full mask as the face (real
+    # PC test), but asked alone on the head it takes the mask off.
+    # Image 2 is the whole figure: alone, "a natural face" came back as a realistic adult on a
+    # stylised child (real PC test).
+    return (
+        f"Take off everything the {subject.name} in image 1 wears on the head and face: remove the "
+        "whole mask, hat, helmet or hood, with everything attached to it, and draw the face that "
+        f"was hidden under it, with its own skin, eyes, nose and mouth, and no clothes. It is the "
+        f"face of the {subject.name} in image 2: the same art style, rendering, age and "
+        "proportions. Any part of the face already showing in image 1 stays exactly as it is. "
+        "Keep the hair, head shape and skin color exactly the same." + _LOOK
+    )
+
+
+def figure_hair_prompt(subject: Subject) -> str:
+    # Long hair is drawn from the whole figure: from the drawn head it was cut at the shoulders.
+    return (
+        f"Erase the face, head, ears, neck and the whole body of the {subject.name} in image 1, "
+        "with everything it wears, and keep ONLY its hair, in exactly the same place, shape, full "
+        "length down to its ends, volume, strands and color. Draw it like an empty wig with no "
+        "head or body inside: where the face, head and body were you see the dark inside of the "
+        "hair at the back, never skin or a face." + _LOOK
     )
 
 
@@ -290,10 +355,12 @@ HAIR_PROMPT = (
 
 def cleanup_prompt(subject: Subject, part: str) -> str:
     # Worn items kept hands in open sleeves and skin in cutouts in about half of the drawings; a
-    # second edit of the drawn item removes them and keeps the rest (real PC tests).
+    # second edit of the drawn item removes them and keeps the rest (real PC tests). Any color:
+    # a green ninja's mask kept his face and his gloves his hands.
     return (
         f"Image 1 shows {_a(part)} on an invisible {subject.name}. Erase every visible bit of skin "
-        "and body: the hands at the ends of the sleeves, and any skin, arms, legs or feet at the "
+        "and body, whatever its color: the face, eyes and head inside it, the hands at the ends of "
+        "the sleeves, and any skin, arms, legs or feet at the "
         "neckline, shoulders, cutouts or openings. Each opening ends empty, and where skin was, "
         f"show the inside lining of the {part}. Change nothing else: keep the same shape, pose, "
         "colors and details." + _LOOK
@@ -302,13 +369,29 @@ def cleanup_prompt(subject: Subject, part: str) -> str:
 
 def skin_question(part: str) -> str:
     return (
-        f"This is a close-up of part of {_a(part)}. Is there a human hand, fingers, face, or bare "
-        "human skin in it?" + YES_NO
+        f"This is a close-up of part of {_a(part)}. Is there a hand, fingers, a face, eyes or bare "
+        "skin of any color in it?" + YES_NO
+    )
+
+
+def fingers_question(part: str) -> str:
+    return f"Do fingers stick out of the {part} in this picture?" + YES_NO
+
+
+def erase_prompt(item: str) -> str:
+    # The short fix for something that should not be in a drawing: only that thing goes.
+    return (
+        f"Erase the {item} from image 1 completely, and fill where it was the way the rest "
+        "continues. Keep everything else exactly as it is." + _LOOK
     )
 
 
 def item_question(item: str) -> str:
     return f"Is there {_a(item)} anywhere in this picture?" + YES_NO
+
+
+def shown_question(part: str) -> str:
+    return f"Does this picture show {_a(part.lower())}?" + YES_NO
 
 
 def color_question(part: str) -> str:
@@ -325,13 +408,68 @@ def missing_question(part: str) -> str:
     )
 
 
+# Plural names of things that are one piece, so they are never split into "one of them".
+_ONE_PIECE = frozenset(
+    ["pants", "shorts", "trousers", "jeans", "leggings", "tights", "overalls", "glasses", "goggles"]
+)
+
+
+_ES_PLURALS = ("ches", "shes", "xes", "sses", "zzes")
+
+
+def singular(name: str) -> str:
+    # One of a pair or set ("boots" -> "boot", "foxy ears" -> "foxy ear") for the keep-one step.
+    *words, last = name.split() or [""]
+    lowered = last.lower()
+    if lowered in _ONE_PIECE or not lowered.endswith("s") or lowered.endswith(("ss", "us")):
+        return name
+    if lowered.endswith("ies"):
+        last = last[:-3] + "y"
+    elif lowered.endswith(_ES_PLURALS):
+        last = last[:-2]
+    else:
+        last = last[:-1]
+    return " ".join([*words, last])
+
+
+def locate_question(part: str) -> str:
+    return (
+        f"Locate the {part} in this image. Answer only with its bounding box as [x1, y1, x2, y2] "
+        "in 0 to 1000 coordinates."
+    )
+
+
+def copies_question(one: str) -> str:
+    return (
+        f"Does this picture show two or more copies of the same {one} (such as a left and a right "
+        "one)?" + YES_NO
+    )
+
+
+def better_side_question(one: str) -> str:
+    return (
+        f"Which {one} is more complete and less hidden, the LEFT one or the RIGHT one? Answer only "
+        "LEFT or RIGHT."
+    )
+
+
+def keep_one_prompt(one: str, side: str) -> str:
+    # Erasing the other copies keeps the chosen one exactly as drawn (real PC tests: boots, ears).
+    other = "left" if side == "right" else "right"
+    return (
+        f"Erase the {other} {one} completely and paint its place plain white. Keep only the "
+        f"{side} {one}, exactly as it is: same position, size, shape, colors and details. Only one "
+        f"{one} remains, on a plain white background."
+    )
+
+
 HAIR_QUESTION = "Is there any hair on this head?" + YES_NO
 FACE_QUESTION = (
     "This is a close-up of part of a wig. Is there a human face, eye, nose, mouth or bare skin in "
     "it?" + YES_NO
 )
 COVERED_QUESTION = (
-    "Is there a hat, helmet, hood, armor, collar or clothing in this picture?" + YES_NO
+    "Is there a mask, hat, helmet, hood, armor, collar or clothing in this picture?" + YES_NO
 )
 DRESSED_QUESTION = (
     "Is this body wearing any clothes, armor, shoes, socks, hat, helmet or jewelry?" + YES_NO
@@ -339,11 +477,13 @@ DRESSED_QUESTION = (
 
 
 SKIN_PROBLEM = "skin"
+FINGERS_PROBLEM = "fingers"
 HAIR_PROBLEM = "hair"
 COLOR_PROBLEM = "color"
 MISSING_PROBLEM = "missing"
 DRESSED_PROBLEM = "dressed"
 COVERED_PROBLEM = "covered"
+GONE_PROBLEM = "gone"
 ITEM_PROBLEM = "item:"
 
 
@@ -356,12 +496,23 @@ def fix_sentence(problem: str, part: str) -> str:
         COLOR_PROBLEM: f" The {part} keeps exactly the same colors as in image 1.",
         MISSING_PROBLEM: f" Draw the whole {part}, complete, with no piece missing or cut off.",
         DRESSED_PROBLEM: " Nothing may be worn: no clothes, armor, shoes, socks or jewelry.",
-        COVERED_PROBLEM: " Nothing may cover the head or neck: no hat, helmet, hood or collar.",
+        COVERED_PROBLEM: (
+            " Nothing may cover the face, head or neck: no mask, hat, helmet, hood, collar or "
+            "clothes; the bare face shows."
+        ),
     }.get(problem, "")
 
 
 def _a(name: str) -> str:
     return f"an {name}" if name[:1].lower() in "aeiou" else f"a {name}"
+
+
+# Hair cut out of the picture has a hole where the face was; drawn as a wig, the back of the hair
+# shows through it instead of a new face.
+WIG_PROMPT = (
+    _completed("hair") + " Draw it like an empty wig: where the head and face were, show the dark "
+    "inside of the hair at the back, with no face and no skin." + _LOOK
+)
 
 
 def parse_items(text: str | None) -> list[str]:
@@ -412,6 +563,39 @@ def _kept(name: str, subject: Subject | None) -> bool:
     if role is Role.HAIR:
         return True
     return role is Role.ITEM and last not in ANATOMY and last not in _DETAILS
+
+
+SKIN_COLOR_QUESTION = (
+    "What color is this character's skin where it shows? Answer with the color only, in one or "
+    "two words."
+)
+_PLAIN_WORDS = re.compile(r"[a-z]+(?: [a-z]+)?")
+_NO_ANSWER = frozenset(["none", "no", "unknown", "hidden", "covered", "not visible"])
+# The editor keeps a person's own skin tone by itself, and naming one overdoes it: "pale pink"
+# turned a pale boy bubblegum pink (real PC test).
+_HUMAN_TONE = re.compile(
+    r"fair|pale|light|medium|tan|tanned|beige|peach|pink|rosy|cream|ivory|olive|brown|dark|black"
+)
+
+
+def skin_color(answer: str) -> str:
+    # The color the vision model named when no person is born with it, otherwise nothing.
+    color = _plain_answer(answer)
+    return "" if all(_HUMAN_TONE.fullmatch(word) for word in color.split()) else color
+
+
+def shape_question(subject: Subject, part: str) -> str:
+    return f"What shape is the {part.lower()} of this {subject.name}? Answer in one or two words."
+
+
+def shape_word(answer: str) -> str:
+    return _plain_answer(answer)
+
+
+def _plain_answer(answer: str) -> str:
+    # The one or two plain words the vision model was asked for, or nothing when it said more.
+    words = answer.strip().strip(".").lower()
+    return words if _PLAIN_WORDS.fullmatch(words) and words not in _NO_ANSWER else ""
 
 
 def parse_subject(line: str) -> Subject | None:

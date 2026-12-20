@@ -209,6 +209,20 @@
    }
   }
  },
+ "CLIPTextEncode": {
+  "optional": {},
+  "output": [
+   "CONDITIONING"
+  ],
+  "required": {
+   "clip": {
+    "type": "CLIP"
+   },
+   "text": {
+    "type": "STRING"
+   }
+  }
+ },
  "CLIPVisionLoader": {
   "optional": {},
   "output": [
@@ -221,6 +235,21 @@
      "dino_v3_L_naf_fp32.safetensors",
      "dino_v3_vit_h_bf16.safetensors",
      "dinov2-large\\model.safetensors"
+    ]
+   }
+  }
+ },
+ "CheckpointLoaderSimple": {
+  "optional": {},
+  "output": [
+   "MODEL",
+   "CLIP",
+   "VAE"
+  ],
+  "required": {
+   "ckpt_name": {
+    "combo": [
+     "sam3.1_multiplex_fp16.safetensors"
     ]
    }
   }
@@ -462,6 +491,26 @@
    }
   }
  },
+ "EmptyImage": {
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "batch_size": {
+    "type": "INT"
+   },
+   "color": {
+    "type": "INT"
+   },
+   "height": {
+    "type": "INT"
+   },
+   "width": {
+    "type": "INT"
+   }
+  }
+ },
  "EmptySD3LatentImage": {
   "optional": {},
   "output": [
@@ -519,6 +568,23 @@
   "required": {
    "model_3d": {
     "type": "FILE_3D_GLB,FILE_3D_GLTF,FILE_3D_OBJ,FILE_3D_STL,FILE_3D"
+   }
+  }
+ },
+ "GrowMask": {
+  "optional": {},
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "expand": {
+    "type": "INT"
+   },
+   "mask": {
+    "type": "MASK"
+   },
+   "tapered_corners": {
+    "type": "BOOLEAN"
    }
   }
  },
@@ -678,6 +744,33 @@
    }
   }
  },
+ "ImageCompositeMasked": {
+  "optional": {
+   "mask": {
+    "type": "MASK"
+   }
+  },
+  "output": [
+   "IMAGE"
+  ],
+  "required": {
+   "destination": {
+    "type": "IMAGE"
+   },
+   "resize_source": {
+    "type": "BOOLEAN"
+   },
+   "source": {
+    "type": "IMAGE"
+   },
+   "x": {
+    "type": "INT"
+   },
+   "y": {
+    "type": "INT"
+   }
+  }
+ },
  "ImageCrop": {
   "optional": {},
   "output": [
@@ -823,6 +916,25 @@
    },
    "spacing_width": {
     "type": "INT"
+   }
+  }
+ },
+ "ImageToMask": {
+  "optional": {},
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "channel": {
+    "combo": [
+     "red",
+     "green",
+     "blue",
+     "alpha"
+    ]
+   },
+   "image": {
+    "type": "IMAGE"
    }
   }
  },
@@ -1345,6 +1457,20 @@
    }
   }
  },
+ "RepeatLatentBatch": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "amount": {
+    "type": "INT"
+   },
+   "samples": {
+    "type": "LATENT"
+   }
+  }
+ },
  "RescaleCFG": {
   "optional": {},
   "output": [
@@ -1391,6 +1517,43 @@
    }
   }
  },
+ "SAM3_Detect": {
+  "optional": {
+   "bboxes": {
+    "type": "BOUNDING_BOX"
+   },
+   "conditioning": {
+    "type": "CONDITIONING"
+   },
+   "negative_coords": {
+    "type": "STRING"
+   },
+   "positive_coords": {
+    "type": "STRING"
+   }
+  },
+  "output": [
+   "MASK",
+   "BOUNDING_BOX"
+  ],
+  "required": {
+   "image": {
+    "type": "IMAGE"
+   },
+   "individual_masks": {
+    "type": "BOOLEAN"
+   },
+   "model": {
+    "type": "MODEL"
+   },
+   "refine_iterations": {
+    "type": "INT"
+   },
+   "threshold": {
+    "type": "FLOAT"
+   }
+  }
+ },
  "SaveGLB": {
   "optional": {},
   "output": [],
@@ -1414,6 +1577,20 @@
    },
    "images": {
     "type": "IMAGE"
+   }
+  }
+ },
+ "SetLatentNoiseMask": {
+  "optional": {},
+  "output": [
+   "LATENT"
+  ],
+  "required": {
+   "mask": {
+    "type": "MASK"
+   },
+   "samples": {
+    "type": "LATENT"
    }
   }
  },
@@ -1523,6 +1700,20 @@
       "top_p"
      ]
     }
+   }
+  }
+ },
+ "ThresholdMask": {
+  "optional": {},
+  "output": [
+   "MASK"
+  ],
+  "required": {
+   "mask": {
+    "type": "MASK"
+   },
+   "value": {
+    "type": "FLOAT"
    }
   }
  },

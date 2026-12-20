@@ -7,6 +7,7 @@ from wf_create.core.graphs import check_graph
 from wf_create.core.parts_graph import (
     CHECK_SIZE,
     PART_SIZE,
+    SHARP_SIZE,
     EditSpec,
     PartsRequest,
     Question,
@@ -29,16 +30,55 @@ def source(nodes: dict[str, dict], node: dict, field: str) -> dict:
     return nodes[node["inputs"][field][0]]
 
 
-def test_frame_graph_cuts_the_subject_out_on_white():
+def test_frame_graph_cuts_the_subject_out_on_white_with_a_sharper_copy_for_close_ups():
     graph = frame_graph("run/drafts/")
 
     assert check_graph(graph.nodes, OBJECT_INFO) == []
-    (crop,) = nodes_of(graph.nodes, "ImageCropToMask")
-    assert crop["inputs"]["width"] == crop["inputs"]["height"] == PART_SIZE
-    assert crop["inputs"]["background"] == "#ffffff"
-    (save,) = graph.saves
-    assert graph.nodes[save]["inputs"]["filename_prefix"] == "run/drafts/source"
+    crops = nodes_of(graph.nodes, "ImageCropToMask")
+    assert [crop["inputs"]["width"] for crop in crops] == [PART_SIZE, SHARP_SIZE]
+    assert all(crop["inputs"]["background"] == "#ffffff" for crop in crops)
+    # One mask frames both, so a square of the picture is the same square of the sharper copy.
+    assert len({tuple(crop["inputs"]["masks"]) for crop in crops}) == 1
+    assert len({crop["inputs"]["pad_factor"] for crop in crops}) == 1
+    assert [graph.nodes[save]["inputs"]["filename_prefix"] for save in graph.saves] == [
+        "run/drafts/source",
+        "run/drafts/sharp",
+    ]
     assert [len(loads) for loads in graph.loads] == [1]
+
+
+def test_edit_graph_redraws_only_the_white_of_a_lock_picture():
+    job = EditSpec("Complete the hood.", 2, 5, "p", "Drawing", size=768, lock=True)
+
+    graph = edit_graph([job])
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+    ((image, lock),) = graph.loads
+    (sampler,) = nodes_of(graph.nodes, "KSampler")
+    locked = source(graph.nodes, sampler, "latent_image")
+    assert locked["class_type"] == "SetLatentNoiseMask"
+    assert source(graph.nodes, locked, "mask")["inputs"]["image"] == [lock, 0]
+    # The drawing starts from the picture itself, once per image asked for.
+    repeated = source(graph.nodes, locked, "samples")
+    assert (repeated["class_type"], repeated["inputs"]["amount"]) == ("RepeatLatentBatch", 2)
+    assert source(graph.nodes, repeated, "samples")["inputs"]["pixels"] == [image, 0]
+    assert nodes_of(graph.nodes, "EmptySD3LatentImage") == []
+
+
+def test_edit_graph_draws_a_close_up_from_the_region_enlarged_to_the_drawing_size():
+    job = EditSpec(
+        "Keep only the necklace.", 1, 3, "p", "Drawing", size=768, region=(400, 380, 210)
+    )
+
+    graph = edit_graph([job])
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+    (crop,) = nodes_of(graph.nodes, "ImageCrop")
+    assert (crop["inputs"]["x"], crop["inputs"]["y"], crop["inputs"]["width"]) == (400, 380, 210)
+    (scale,) = nodes_of(graph.nodes, "ImageScale")
+    assert scale["inputs"]["width"] == scale["inputs"]["height"] == 768
+    (text,) = nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+    assert source(graph.nodes, text, "image1") is scale
 
 
 def test_edit_graph_draws_every_job_with_the_models_loaded_once():
@@ -60,7 +100,7 @@ def test_edit_graph_draws_every_job_with_the_models_loaded_once():
     assert [latent["inputs"]["batch_size"] for latent in latents] == [3, 1]
     samplers = nodes_of(graph.nodes, "KSampler")
     assert [(s["inputs"]["seed"], s["inputs"]["steps"]) for s in samplers] == [(11, 4), (12, 4)]
-    # Only image 1 is a latent reference, so the mannequin guides without being copied.
+    # Only image 1 is a latent reference, so the second image guides without being copied.
     encodes = nodes_of(graph.nodes, "VAEEncode")
     assert [e["inputs"]["pixels"] for e in encodes] == [[loads[0], 0] for loads in graph.loads]
     assert [graph.nodes[s]["inputs"]["filename_prefix"] for s in graph.saves] == [
