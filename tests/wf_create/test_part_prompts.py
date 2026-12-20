@@ -300,7 +300,9 @@ def test_the_clean_prompt_keeps_the_part_as_it_is_and_smooths_its_edges():
 
     assert prompt.startswith("Clean up image 1: keep the same glove with the same shape")
     assert "colors, materials and details" in prompt
-    assert "remove specks, seams, jagged steps and stray bits" in prompt
+    assert "with no specks, seams or jagged steps" in prompt
+    # Told to remove what is not part of it, the editor took a knight's crest off his tabard.
+    assert "not part of it" not in prompt
     assert prompt.endswith("no text.")
 
 
