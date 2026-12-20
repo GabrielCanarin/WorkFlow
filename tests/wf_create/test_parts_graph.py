@@ -65,6 +65,21 @@ def test_edit_graph_redraws_only_the_white_of_a_lock_picture():
     assert nodes_of(graph.nodes, "EmptySD3LatentImage") == []
 
 
+def test_edit_graph_draws_image_1_again_lightly_from_itself():
+    job = EditSpec("Clean up the hood.", 1, 5, "p", "Finishing", size=768, denoise=0.65)
+
+    graph = edit_graph([job])
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+    ((image,),) = graph.loads
+    (sampler,) = nodes_of(graph.nodes, "KSampler")
+    assert sampler["inputs"]["denoise"] == 0.65
+    repeated = source(graph.nodes, sampler, "latent_image")
+    assert (repeated["class_type"], repeated["inputs"]["amount"]) == ("RepeatLatentBatch", 1)
+    assert source(graph.nodes, repeated, "samples")["inputs"]["pixels"] == [image, 0]
+    assert nodes_of(graph.nodes, "EmptySD3LatentImage") == []
+
+
 def test_edit_graph_draws_a_close_up_from_the_region_enlarged_to_the_drawing_size():
     job = EditSpec(
         "Keep only the necklace.", 1, 3, "p", "Drawing", size=768, region=(400, 380, 210)
@@ -100,6 +115,7 @@ def test_edit_graph_draws_every_job_with_the_models_loaded_once():
     assert [latent["inputs"]["batch_size"] for latent in latents] == [3, 1]
     samplers = nodes_of(graph.nodes, "KSampler")
     assert [(s["inputs"]["seed"], s["inputs"]["steps"]) for s in samplers] == [(11, 4), (12, 4)]
+    assert [s["inputs"]["denoise"] for s in samplers] == [1.0, 1.0]
     # Only image 1 is a latent reference, so the second image guides without being copied.
     encodes = nodes_of(graph.nodes, "VAEEncode")
     assert [e["inputs"]["pixels"] for e in encodes] == [[loads[0], 0] for loads in graph.loads]

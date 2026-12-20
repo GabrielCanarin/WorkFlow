@@ -90,6 +90,7 @@ class EngineTools:
                     edit.size,
                     region,
                     edit.lock is not None,
+                    edit.denoise,
                 )
             )
             images.append(

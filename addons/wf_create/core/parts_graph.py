@@ -77,6 +77,8 @@ class EditSpec:
     region: tuple[int, int, int] | None = None
     # A last picture, black where image 1 must stay as it is and white where it is redrawn.
     lock: bool = False
+    # Below 1, image 1 is drawn again from itself, changed less the lower it is.
+    denoise: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -209,6 +211,8 @@ def _edit(
     if edit.lock:
         latent, lock = _locked(builder, reference, edit.count)
         loads.append(lock)
+    elif edit.denoise < 1:
+        latent = builder.add("RepeatLatentBatch", {"samples": [reference, 0], "amount": edit.count})
     else:
         latent = builder.add(
             "EmptySD3LatentImage",
@@ -226,7 +230,7 @@ def _edit(
             "cfg": 1.0,
             "sampler_name": "euler",
             "scheduler": "simple",
-            "denoise": 1.0,
+            "denoise": edit.denoise,
         },
         2 * edit.count,
         edit.label,

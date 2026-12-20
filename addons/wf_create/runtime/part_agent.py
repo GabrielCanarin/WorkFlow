@@ -41,6 +41,7 @@ from ..core.part_prompts import (
     better_side_question,
     body_prompt,
     broken_question,
+    clean_prompt,
     cleanup_prompt,
     color_question,
     complete_prompt,
@@ -92,6 +93,10 @@ _TILE = 400
 _STEP = 280
 TILES = tuple((x * _STEP, y * _STEP, _TILE, _TILE) for y in range(3) for x in range(3))
 _TOP = (0, 0, CHECK_SIZE, 380)
+# How much of a part completed around its locked pixels is drawn again at the end. At 0.65 the
+# seams, stair-steps and specks where its own pixels met the drawn ones went away and every shape
+# stayed; 0.35 left them and 0.5 left specks in hair (real PC tests).
+CLEAN_DENOISE = 0.65
 
 
 class Tools(Protocol):
@@ -122,6 +127,8 @@ class Edit:
     region: Region | None = None
     # A picture that is black where image 1 stays exactly as it is and white where it is drawn.
     lock: Path | None = None
+    # Below 1, image 1 is drawn again from itself instead of from nothing.
+    denoise: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -408,6 +415,23 @@ def product_shots(
     return [images[0] for images in drawn]
 
 
+def cleaned(part: str, images: list[Path], seed: int) -> Generator[Request, object, list[Path]]:
+    # The last drawing of a part completed around its locked pixels: the same picture drawn again
+    # lightly, unlocked, so its own pixels and the drawn ones become one picture.
+    drawn = yield [
+        Edit(
+            image,
+            clean_prompt(part),
+            1,
+            seed + index,
+            f"Finishing the {part}",
+            denoise=CLEAN_DENOISE,
+        )
+        for index, image in enumerate(images)
+    ]
+    return [images[0] for images in drawn]
+
+
 def _checked(
     attempt: Attempt, images: list[Path]
 ) -> Generator[Request, object, list[tuple[Path, tuple[str, ...]]]]:
@@ -617,11 +641,13 @@ class Drawer:
         images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
         if not plan.worn:
             images = yield from product_shots(part, images, seed + 80)
-        if singular(part) == part:
-            return images
-        # SAM's best copy of a pair can hold both, and a product photo of one ear drew the pair
-        # again (real PC tests), so the last step keeps one.
-        return (yield from one_each(part, images, seed + 70))
+        if singular(part) != part:
+            # SAM's best copy of a pair can hold both, and a product photo of one ear drew the
+            # pair again (real PC tests), so one is kept after it.
+            images = yield from one_each(part, images, seed + 70)
+        if plan.worn:
+            images = yield from cleaned(part, images, seed + 90)
+        return images
 
     def _asked_items(self) -> list[str]:
         # The item rows a body or head is checked for, less the anatomy it has anyway.
@@ -629,7 +655,10 @@ class Drawer:
 
     def _body(self, part: str, seed: int, count: int) -> Task:
         if self.subject.kind is Kind.OBJECT:
-            return (yield from best_of(self._object_body(part, seed), count))
+            images = yield from best_of(self._object_body(part, seed), count)
+            if self.shell is None:
+                return images
+            return (yield from cleaned(part, images, seed + 90))
         # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
         # kept her wings and a boy his mask otherwise (real PC tests).
         # A person's body is the bald base under everything. A hair row is its own part, so the
@@ -701,9 +730,10 @@ class Drawer:
             draws = self._draws(
                 cutout.image, WIG_PROMPT, seed, part, size=ITEM_SIZE, lock=cutout.lock
             )
-            # Not finished as a product photo like other cut parts: shown on its own, a boy's long
-            # hair came back seen from behind (real PC test).
-            return (yield from best_of(Attempt(draws, _hair_judge(), part), count))
+            # Finished lightly, not as a product photo like a held part: shown on its own, a boy's
+            # long hair came back seen from behind (real PC test).
+            images = yield from best_of(Attempt(draws, _hair_judge(), part), count)
+            return (yield from cleaned(part, images, seed + 90))
         # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
         # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
         boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))
