@@ -94,8 +94,8 @@ _STEP = 280
 TILES = tuple((x * _STEP, y * _STEP, _TILE, _TILE) for y in range(3) for x in range(3))
 _TOP = (0, 0, CHECK_SIZE, 380)
 # How much of a part completed around its locked pixels is drawn again at the end. At 0.65 the
-# seams, stair-steps and specks where its own pixels met the drawn ones went away and every shape
-# stayed; 0.35 left them and 0.5 left specks in hair (real PC tests).
+# seams, stair-steps and specks where its own pixels met the drawn ones went away in most tries
+# and every shape and print stayed; 0.35 left them and 0.5 left specks in hair (real PC tests).
 CLEAN_DENOISE = 0.65
 
 

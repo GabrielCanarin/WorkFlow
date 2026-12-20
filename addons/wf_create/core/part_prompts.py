@@ -314,12 +314,13 @@ def product_prompt(part: str) -> str:
 
 def clean_prompt(part: str) -> str:
     # Drawn lightly over a part completed around its locked pixels, where the copied pixels and
-    # the drawn ones met in stair-steps, seams and specks (real PC tests).
+    # the drawn ones met in stair-steps, seams and specks. Asked to remove stray bits that were
+    # not part of it, the editor took the crest off a knight's tabard in 1 of 13 tries; asked to
+    # keep its prints, it printed letters on a plain belt (real PC tests).
     one = singular(part).lower()
     return (
         f"Clean up image 1: keep the same {one} with the same shape, pose, colors, materials and "
-        "details. Make every edge smooth and clean, and remove specks, seams, jagged steps and "
-        "stray bits that are not part of it." + _LOOK
+        "details. Make every edge smooth and clean, with no specks, seams or jagged steps." + _LOOK
     )
 
 
