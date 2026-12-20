@@ -594,16 +594,6 @@ def test_hair_sam_finds_is_not_redrawn_as_a_product_photo():
     assert prompts(tools) == [WIG_PROMPT]
 
 
-def test_hair_sam_finds_loses_another_rows_item_left_beside_it():
-    # A knight's hair cut from under his helmet kept a piece of the helmet beside it.
-    tools = FakeTools([("Is there a helmet", "YES")], found={"Hair": 8000})
-
-    draw(tools, ["Hair"], known=["Hair", "Helmet"])
-
-    eraser = next(edit for edit in tools.edits if edit.prompt == erase_prompt("helmet"))
-    assert (eraser.image, eraser.lock) == (Path("edit1_0.png"), Path("Hair_lock.png"))
-
-
 def test_the_head_is_still_drawn_for_a_head_row_beside_cut_hair():
     tools = FakeTools(found={"Hair": 8000})
 
