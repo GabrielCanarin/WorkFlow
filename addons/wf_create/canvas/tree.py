@@ -32,8 +32,12 @@ def last_stage(tree: bpy.types.NodeTree) -> Stage | None:
     return read_stage(tree.last_stage)
 
 
+def canvases(blend_data: bpy.types.BlendData) -> list[bpy.types.NodeTree]:
+    return [tree for tree in blend_data.node_groups if tree.bl_idname == TREE_ID]
+
+
 def find_canvas(blend_data: bpy.types.BlendData) -> bpy.types.NodeTree | None:
-    return next((tree for tree in blend_data.node_groups if tree.bl_idname == TREE_ID), None)
+    return next(iter(canvases(blend_data)), None)
 
 
 def find_card(

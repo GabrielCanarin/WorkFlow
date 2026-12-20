@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .graphs import GraphBuilder, ask_text, background_remover, vision_model
+from .graphs import GraphBuilder, ask_text, background_remover, close_up, scaled, vision_model
 from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
@@ -186,20 +186,7 @@ def _edit(
     image = builder.add("LoadImage", {"image": ""})
     loads = [image]
     if edit.region is not None:
-        x, y, side = edit.region
-        crop = builder.add(
-            "ImageCrop", {"image": [image, 0], "width": side, "height": side, "x": x, "y": y}
-        )
-        image = builder.add(
-            "ImageScale",
-            {
-                "image": [crop, 0],
-                "upscale_method": "lanczos",
-                "width": edit.size,
-                "height": edit.size,
-                "crop": "disabled",
-            },
-        )
+        image = close_up(builder, [image, 0], edit.region, "lanczos", edit.size)
     images = {"image1": [image, 0]}
     if edit.second:
         # Without the VAE the second image only guides the text; the first stays the only latent
@@ -342,24 +329,12 @@ def _framed(builder: GraphBuilder, image: list, mask: list, size: int, pad: floa
 
 
 def _side_by_side(builder: GraphBuilder, left: list, right: list) -> str:
-    scaled = [
-        builder.add(
-            "ImageScale",
-            {
-                "image": image,
-                "upscale_method": "area",
-                "width": _PAIR_SIZE,
-                "height": _PAIR_SIZE,
-                "crop": "disabled",
-            },
-        )
-        for image in (left, right)
-    ]
+    first, second = (scaled(builder, image, "area", _PAIR_SIZE) for image in (left, right))
     return builder.add(
         "ImageStitch",
         {
-            "image1": [scaled[0], 0],
-            "image2": [scaled[1], 0],
+            "image1": [first, 0],
+            "image2": [second, 0],
             "direction": "right",
             "match_image_size": True,
             "spacing_width": 16,

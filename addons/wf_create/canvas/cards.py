@@ -581,6 +581,8 @@ class WF_CREATE_PG_shaped(bpy.types.PropertyGroup):
     refiner: StringProperty(name="Refiner", default="")
     source: StringProperty(name="Refine From", default="", subtype="FILE_PATH")
     fallback: StringProperty(name="Fallback", default="", subtype="FILE_PATH")
+    # The pictures the mesh was shaped from, so a changed picture shapes it again.
+    stamp: StringProperty(name="Shaped From", default="")
 
 
 class WF_CreateNodeMesh(RunningCard, bpy.types.Node):

@@ -135,9 +135,6 @@ class WF_CREATE_OT_generate_parts(_RunOperator, bpy.types.Operator):
     bl_label = "Generate Parts"
     bl_description = "Let the AI draw each part alone and whole, in the pose of the image"
 
-    # Play draws one variation of each part; 0 keeps the card's own count.
-    variations: IntProperty(default=0, min=0, max=MAX_VARIATIONS, options={"HIDDEN", "SKIP_SAVE"})
-
     def execute(self, context: bpy.types.Context) -> set[str]:
         parts = find_card(context.blend_data, self.tree_name, self.node_name, WF_CreateNodeParts)
         if parts is None:
@@ -147,7 +144,7 @@ class WF_CREATE_OT_generate_parts(_RunOperator, bpy.types.Operator):
         try:
             if not rows or any(not 0 <= row < len(parts.items) for row in rows):
                 raise ValueError("Add or tick at least one part.")
-            token, run, note = _start(context, parts, rows, self.variations or parts.variations)
+            token, run, note = _start(context, parts, rows, parts.variations)
         except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

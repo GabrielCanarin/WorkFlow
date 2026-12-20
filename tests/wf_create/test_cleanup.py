@@ -2,7 +2,7 @@ import os
 import time
 
 from wf_create.core.keep import DAY_SECONDS
-from wf_create.runtime.cleanup import delete_expired, move_to_temporary
+from wf_create.runtime.cleanup import delete_expired, keep_fresh, move_to_temporary
 
 
 def age(path, days: float) -> None:
@@ -51,3 +51,13 @@ def test_moving_twice_the_same_name_keeps_both(tmp_path):
         move_to_temporary(folder, tmp_path / "Temp")
 
     assert len(list((tmp_path / "Temp").iterdir())) == 2
+
+
+def test_an_entry_kept_fresh_waits_another_week_and_a_gone_one_is_skipped(tmp_path):
+    run = tmp_path / "output" / "run"
+    run.mkdir(parents=True)
+    age(run, 8)
+
+    keep_fresh([run, tmp_path / "output" / "gone"])
+
+    assert delete_expired([tmp_path / "output"]) == 0

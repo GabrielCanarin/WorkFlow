@@ -288,9 +288,16 @@ class Run[T]:
     result: T | None = None
 
 
+_RUNS = "wf_create"
+
+
 def run_folder(token: str) -> str:
     # One engine output folder per run: the mesh to paint goes in, the engine's files come out.
-    return f"wf_create/{token}/"
+    return f"{_RUNS}/{token}/"
+
+
+def runs_folder() -> Path:
+    return engine_paths().output / _RUNS
 
 
 def export_folder(token: str) -> Path:

@@ -40,6 +40,7 @@ class _Pending:
     scene: str
     placement: MeshPlacement
     run: state.Run[MeshResult]
+    stamp: str = ""
 
 
 def _removes_background(image: bpy.types.Node, path: Path) -> bool:
@@ -61,6 +62,26 @@ def _views(image: bpy.types.Node) -> tuple[tuple[View, ...], tuple[Path, ...]]:
     found[View(image.reference)] = str(path)
     views = ordered(list(found))
     return views, tuple(Path(bpy.path.abspath(found[view])) for view in views)
+
+
+def _stamp(paths: tuple[Path, ...]) -> str:
+    # By size and time, not by path: saving copies the picture beside the .blend unchanged.
+    # A missing picture is reported by the engine checks with a clearer message.
+    stamps = []
+    for path in paths:
+        found = path.stat() if path.is_file() else None
+        stamps.append(f"{found.st_size}:{found.st_mtime_ns}" if found else "missing")
+    return "|".join(stamps)
+
+
+def shape_stamp(card: bpy.types.Node) -> str:
+    # The pictures the card would shape from now.
+    return _stamp(_views(wired_image(card))[1])
+
+
+def kept_glb(card: bpy.types.Node) -> Path | None:
+    glb = card.shaped.glb
+    return Path(glb) if glb and Path(glb).is_file() else None
 
 
 def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> MeshPlacement:
@@ -128,7 +149,7 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
         return
     card.last_mesh = generated
     card.error = warning or ""
-    _keep_shaped(card, None)
+    _keep_shaped(card, None, "")
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 
@@ -143,11 +164,12 @@ def finish_shape(pending: _Pending, run: state.Run[Shaped], finished: JobState) 
     if finished.outcome is not Outcome.DONE or run.result is None:
         card.error = finished.error or "The generation failed without saying why."
         return
-    _keep_shaped(card, run.result)
+    _keep_shaped(card, run.result, pending.stamp)
 
 
-def _keep_shaped(card: bpy.types.Node, shaped: Shaped | None) -> None:
+def _keep_shaped(card: bpy.types.Node, shaped: Shaped | None, stamp: str) -> None:
     kept = card.shaped
+    kept.stamp = stamp
     kept.glb = str(shaped.glb) if shaped else ""
     kept.crop = str(shaped.crop) if shaped else ""
     kept.refiner = shaped.refiner.value if shaped else ""
@@ -156,11 +178,12 @@ def _keep_shaped(card: bpy.types.Node, shaped: Shaped | None) -> None:
 
 
 def _kept_shape(card: bpy.types.Node) -> Shaped:
-    kept = card.shaped
-    if not kept.glb or not Path(kept.glb).is_file():
+    glb = kept_glb(card)
+    if glb is None:
         raise ValueError("Shape the mesh on this 3D card first.")
+    kept = card.shaped
     return Shaped(
-        Path(kept.glb),
+        glb,
         Path(kept.crop),
         Refiner(kept.refiner),
         Path(kept.source) if kept.source else None,
@@ -202,6 +225,7 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
             image = wired_image(card)
             views, paths = _views(image)
             path = paths[0]
+            stamp = _stamp(paths)
             profile = Profile(context.window_manager.wf_create.profile)
             token = uuid.uuid4().hex
             request = MeshRequest(
@@ -231,7 +255,9 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
         mark_stage(card.id_data, Stage.MESH)
         card.error = ""
         placement = _placement(context, card, path)
-        pending = _Pending(token, card.id_data.name, card.name, context.scene.name, placement, run)
+        pending = _Pending(
+            token, card.id_data.name, card.name, context.scene.name, placement, run, stamp
+        )
         if step == "SHAPE":
             completion.watch(functools.partial(finish_shape, pending, run))
         else:

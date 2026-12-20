@@ -30,8 +30,12 @@ def safe_name(object_name: str) -> str:
     return f"{safe or _FALLBACK}_{digest}"
 
 
+def map_prefix(folder_name: str) -> str:
+    return f"T_{folder_name}_"
+
+
 def map_file_name(object_name: str, kind: MapKind) -> str:
-    return f"T_{safe_name(object_name)}_{_SUFFIXES[kind]}.png"
+    return f"{map_prefix(safe_name(object_name))}{_SUFFIXES[kind]}.png"
 
 
 def texture_folder(blend_path: str, object_name: str) -> Path | None:

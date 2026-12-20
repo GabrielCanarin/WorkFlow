@@ -167,6 +167,28 @@ def _crop(builder: GraphBuilder, image: Link, mask: Link) -> str:
     )
 
 
+def scaled(builder: GraphBuilder, image: Link, method: str, size: int) -> str:
+    return builder.add(
+        "ImageScale",
+        {
+            "image": image,
+            "upscale_method": method,
+            "width": size,
+            "height": size,
+            "crop": "disabled",
+        },
+    )
+
+
+def close_up(
+    builder: GraphBuilder, image: Link, region: tuple[int, int, int], method: str, size: int
+) -> str:
+    # The square at x, y with the given side, brought to size on both sides.
+    x, y, side = region
+    crop = builder.add("ImageCrop", {"image": image, "width": side, "height": side, "x": x, "y": y})
+    return scaled(builder, [crop, 0], method, size)
+
+
 def scaled_to_megapixel(builder: GraphBuilder, image: Link) -> str:
     return builder.add(
         "ImageScaleToTotalPixels",

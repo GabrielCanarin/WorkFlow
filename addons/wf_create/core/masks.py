@@ -46,7 +46,7 @@ class Mask:
                 "Masks must be the same size, got "
                 f"{self.width}x{self.height} and {other.width}x{other.height}."
             )
-        both = sum((a & b).bit_count() for a, b in zip(self.rows, other.rows, strict=True))
+        both = self.overlap(other)
         either = sum((a | b).bit_count() for a, b in zip(self.rows, other.rows, strict=True))
         return both / either if either else 0.0
 

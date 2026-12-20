@@ -4,13 +4,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from ..core.cut_graph import CutSpec, Saves, cover_graph, cut_graph, locate_graph
+from ..core.cut_graph import CutSpec, Saves, cover_graph, cut_graph, locate_graph, sharp_region
 from ..core.cutout import find_spot, in_shadow, mostly_hidden, pick_outline, redrawn
 from ..core.masks import Mask, mask_png, read_brightness, read_mask
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
     PART_SIZE,
-    SHARP_SIZE,
     EditSpec,
     ImageGraph,
     PartsRequest,
@@ -28,6 +27,7 @@ from .generation import (
     GenerationError,
     check_cancel,
     filled,
+    output_file,
     output_files,
     run_graph,
     text_output,
@@ -103,9 +103,7 @@ class EngineTools:
         reference, sharp = self._framed()
         if edit.region is None or edit.image != reference:
             return edit.image, edit.region
-        sharper = SHARP_SIZE // PART_SIZE
-        x, y, side = edit.region
-        return sharp, (x * sharper, y * sharper, side * sharper)
+        return sharp, sharp_region(edit.region)
 
     def locate(self, names: Sequence[str]) -> tuple[list[Found | None], Path]:
         graph = locate_graph(names, f"{self.prefix}{DRAFT_FOLDER}")
@@ -142,13 +140,13 @@ class EngineTools:
 
     def _cutout(
         self, outputs: dict, saves: tuple[Saves, Saves], free: bool
-    ) -> tuple[Cutout, Path | None] | None:
+    ) -> tuple[Cutout | None, Path | None]:
         # The cut-out along the outline the masks vouch for, with the picture that locks it, and
         # the mask of its pieces in shadow, if any.
         masks = [self._mask(outputs, mask) for _, mask, _ in saves]
         choice = pick_outline(*masks)
         if choice is None:
-            return None
+            return None, None
         picture, _, small = saves[choice]
         part = masks[choice]
         shaded = in_shadow(part, self._brightness(outputs, small))
@@ -164,15 +162,15 @@ class EngineTools:
         return cutout, cover
 
     def _covered(
-        self, cutouts: list[tuple[Cutout, Path | None] | None], prefixes: list[str]
+        self, cutouts: list[tuple[Cutout | None, Path | None]], prefixes: list[str]
     ) -> list[Cutout | None]:
         # The cut-outs with white over their pieces in shadow, all covered in one graph.
+        result = [cutout for cutout, _ in cutouts]
         jobs = [
-            (index, found[0].image, cover)
-            for index, found in enumerate(cutouts)
-            if found is not None and (cover := found[1]) is not None
+            (index, cutout.image, cover)
+            for index, (cutout, cover) in enumerate(cutouts)
+            if cutout is not None and cover is not None
         ]
-        result = [None if found is None else found[0] for found in cutouts]
         if not jobs:
             return result
         graph = cover_graph([f"{prefixes[index]}_covered" for index, _, _ in jobs])
@@ -182,7 +180,7 @@ class EngineTools:
         return result
 
     def _saved(self, outputs: dict, node: str) -> Path:
-        return output_files(outputs, node, ("images",), "part mask", self.output_root)[0]
+        return output_file(outputs, node, ("images",), "part mask", self.output_root)
 
     def _mask(self, outputs: dict, node: str) -> Mask:
         return self._read(outputs, node, read_mask)

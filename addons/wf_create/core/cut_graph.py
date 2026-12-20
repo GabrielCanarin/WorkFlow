@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .graphs import GraphBuilder
+from .graphs import GraphBuilder, close_up, scaled
 from .parts_graph import ITEM_SIZE, PART_SIZE, SHARP_SIZE, ImageGraph
 from .zoom import Region
 
@@ -73,8 +73,7 @@ def locate_graph(names: Sequence[str], prefix: str) -> LocateGraph:
     builder = GraphBuilder()
     image = builder.add("LoadImage", {"image": ""})
     sam = _sam(builder)
-    saves = []
-    covered = None
+    saves, covered = [], []
     for index, name in enumerate(names):
         text = _plain(name)
         one = _detect(builder, sam, [image, 0], text, _FOUND, "Finding the parts")
@@ -88,9 +87,10 @@ def locate_graph(names: Sequence[str], prefix: str) -> LocateGraph:
                 _save_mask(builder, every, f"{stem}_all_small", SMALL),
             )
         )
-        covered = every if covered is None else _both(builder, covered, every, "or")
+        covered.append(every)
     rim = builder.add(
-        "GrowMask", {"mask": [covered, 0], "expand": _SHELL_RIM, "tapered_corners": False}
+        "GrowMask",
+        {"mask": [_union(builder, covered), 0], "expand": _SHELL_RIM, "tapered_corners": False},
     )
     shell = _save_mask(builder, rim, f"{prefix}find_shell")
     return LocateGraph(builder.nodes, builder.normalized_weights(), image, tuple(saves), shell)
@@ -102,10 +102,7 @@ def cut_graph(cuts: Sequence[CutSpec]) -> CutGraph:
     builder = GraphBuilder()
     frame = builder.add("LoadImage", {"image": ""})
     sam = _sam(builder)
-    paper = builder.add(
-        "EmptyImage",
-        {"width": ITEM_SIZE, "height": ITEM_SIZE, "batch_size": 1, "color": _WHITE},
-    )
+    paper = _paper(builder)
     loads, saves = [], []
     for cut in cuts:
         cut_loads, cut_saves = _cut(builder, cut, frame, sam, paper)
@@ -120,27 +117,14 @@ def cover_graph(prefixes: Sequence[str]) -> ImageGraph:
     if not prefixes:
         raise ValueError("Cover at least one cut-out.")
     builder = GraphBuilder()
-    paper = builder.add(
-        "EmptyImage",
-        {"width": ITEM_SIZE, "height": ITEM_SIZE, "batch_size": 1, "color": _WHITE},
-    )
+    paper = _paper(builder)
     loads, saves = [], []
     for prefix in prefixes:
         picture = builder.add("LoadImage", {"image": ""})
         cover = builder.add("LoadImage", {"image": ""})
-        scaled = _scaled(builder, cover, "nearest-exact", ITEM_SIZE)
-        mask = builder.add("ImageToMask", {"image": [scaled, 0], "channel": "red"})
-        pasted = builder.add(
-            "ImageCompositeMasked",
-            {
-                "destination": [picture, 0],
-                "source": [paper, 0],
-                "x": 0,
-                "y": 0,
-                "resize_source": False,
-                "mask": [mask, 0],
-            },
-        )
+        sized = scaled(builder, [cover, 0], "nearest-exact", ITEM_SIZE)
+        mask = builder.add("ImageToMask", {"image": [sized, 0], "channel": "red"})
+        pasted = _pasted(builder, picture, paper, mask)
         loads.append((picture, cover))
         saves.append(
             builder.add(
@@ -156,14 +140,10 @@ def cover_graph(prefixes: Sequence[str]) -> ImageGraph:
 def _cut(
     builder: GraphBuilder, cut: CutSpec, frame: str, sam: str, paper: str
 ) -> tuple[tuple[str, ...], tuple[Saves, Saves]]:
-    sharper = SHARP_SIZE // PART_SIZE
-    x, y, side = cut.region
-    picture = _close_up(builder, frame, (x * sharper, y * sharper, side * sharper), "lanczos")
+    picture = close_up(builder, [frame, 0], sharp_region(cut.region), "lanczos", ITEM_SIZE)
     loads = [builder.add("LoadImage", {"image": ""}) for _ in range(1 + cut.others)]
     rough, *others = (_mask_close_up(builder, load, cut.region) for load in loads)
-    taken = None
-    for other in others:
-        taken = other if taken is None else _both(builder, taken, other, "or")
+    taken = _union(builder, others) if others else None
     text = f"{_plain(cut.name)}:{_COPIES}" if cut.every else _plain(cut.name)
     found = _detect(builder, sam, [picture, 0], text, _FOUND, "Cutting out the parts")
     skin = _detect(builder, sam, [picture, 0], "skin", _SKIN, "Cutting out the parts")
@@ -177,19 +157,9 @@ def _cut(
             part = builder.add(
                 "GrowMask", {"mask": [part, 0], "expand": expand, "tapered_corners": False}
             )
-        pasted = builder.add(
-            "ImageCompositeMasked",
-            {
-                "destination": [paper, 0],
-                "source": [picture, 0],
-                "x": 0,
-                "y": 0,
-                "resize_source": False,
-                "mask": [part, 0],
-            },
-        )
+        pasted = _pasted(builder, paper, picture, part)
         stem = f"{cut.prefix}_{name}"
-        small = _scaled(builder, pasted, "area", SMALL)
+        small = scaled(builder, [pasted, 0], "area", SMALL)
         saves.append(
             (
                 builder.add("SaveImage", {"images": [pasted, 0], "filename_prefix": stem}),
@@ -243,35 +213,48 @@ def _both(builder: GraphBuilder, mask: str, other: str, operation: str) -> str:
     )
 
 
+def _union(builder: GraphBuilder, masks: Sequence[str]) -> str:
+    union = masks[0]
+    for mask in masks[1:]:
+        union = _both(builder, union, mask, "or")
+    return union
+
+
+def _paper(builder: GraphBuilder) -> str:
+    return builder.add(
+        "EmptyImage", {"width": ITEM_SIZE, "height": ITEM_SIZE, "batch_size": 1, "color": _WHITE}
+    )
+
+
+def _pasted(builder: GraphBuilder, destination: str, source: str, mask: str) -> str:
+    return builder.add(
+        "ImageCompositeMasked",
+        {
+            "destination": [destination, 0],
+            "source": [source, 0],
+            "x": 0,
+            "y": 0,
+            "resize_source": False,
+            "mask": [mask, 0],
+        },
+    )
+
+
 def _save_mask(builder: GraphBuilder, mask: str, prefix: str, size: int | None = None) -> str:
     picture = builder.add("MaskToImage", {"mask": [mask, 0]})
     if size is not None:
-        picture = _scaled(builder, picture, "area", size)
+        picture = scaled(builder, [picture, 0], "area", size)
     return builder.add("SaveImage", {"images": [picture, 0], "filename_prefix": prefix})
 
 
-def _close_up(builder: GraphBuilder, image: str, region: Region, method: str) -> str:
+def sharp_region(region: Region) -> Region:
+    # The same square on the sharper copy of the frame.
+    sharper = SHARP_SIZE // PART_SIZE
     x, y, side = region
-    crop = builder.add(
-        "ImageCrop", {"image": [image, 0], "width": side, "height": side, "x": x, "y": y}
-    )
-    return _scaled(builder, crop, method, ITEM_SIZE)
+    return x * sharper, y * sharper, side * sharper
 
 
 def _mask_close_up(builder: GraphBuilder, load: str, region: Region) -> str:
-    picture = _close_up(builder, load, region, "bilinear")
+    picture = close_up(builder, [load, 0], region, "bilinear", ITEM_SIZE)
     mask = builder.add("ImageToMask", {"image": [picture, 0], "channel": "red"})
     return builder.add("ThresholdMask", {"mask": [mask, 0], "value": 0.5})
-
-
-def _scaled(builder: GraphBuilder, image: str, method: str, size: int) -> str:
-    return builder.add(
-        "ImageScale",
-        {
-            "image": [image, 0],
-            "upscale_method": method,
-            "width": size,
-            "height": size,
-            "crop": "disabled",
-        },
-    )
