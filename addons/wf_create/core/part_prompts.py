@@ -46,9 +46,10 @@ SUGGEST_PROMPT = (
     f"nothing after the first line. Answer with one short English name per line, at most "
     f"{MAX_SUGGESTED} lines, no colors, no numbering, no extra words."
 )
-# The model lists anatomy and surface details even when told not to (real PC tests), so the code
-# drops a name whose last word is one of them.
-ANATOMY = frozenset(
+# Body parts every person or animal has: a row named for one (a fox girl's ears) is still taken
+# off a body or a head by its drawing prompt, but erasing it alone afterwards took the head with
+# the ears (real PC test).
+_OWN_ANATOMY = frozenset(
     [
         "arm",
         "arms",
@@ -62,15 +63,28 @@ ANATOMY = frozenset(
         "fingers",
         "toe",
         "toes",
+        "eye",
+        "eyes",
+        "ear",
+        "ears",
+        "nose",
+        "mouth",
+        "tooth",
+        "teeth",
+        "neck",
+        "torso",
+        "belly",
+    ]
+)
+# The model lists anatomy and surface details even when told not to (real PC tests), so the code
+# drops a name whose last word is one of them.
+ANATOMY = _OWN_ANATOMY | frozenset(
+    [
         "wing",
         "wings",
         "tail",
         "tails",
         "beak",
-        "eye",
-        "eyes",
-        "ear",
-        "ears",
         "horn",
         "horns",
         "claw",
@@ -78,15 +92,11 @@ ANATOMY = frozenset(
         "paw",
         "paws",
         "fur",
-        "tooth",
-        "teeth",
         "tentacle",
         "tentacles",
         "antenna",
         "antennae",
         "antennas",
-        "nose",
-        "mouth",
         "whisker",
         "whiskers",
         "fin",
@@ -95,9 +105,6 @@ ANATOMY = frozenset(
         "scales",
         "feather",
         "feathers",
-        "neck",
-        "torso",
-        "belly",
         "skin",
         "abdomen",
         "thorax",
@@ -146,38 +153,6 @@ _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
 _LIST_SPLIT = re.compile(r"[,\n;]")
 _ARTICLE = re.compile(r"^(?:a|an|the|her|his|its|their)\s+")
 _NOTHING = frozenset(["none", "no", "nothing", "n/a"])
-
-
-# Body parts every person or animal has: a row named for one (a fox girl's ears) is still taken
-# off a body or a head by its drawing prompt, but erasing it alone afterwards took the head with
-# the ears (real PC test).
-_OWN_ANATOMY = frozenset(
-    [
-        "arm",
-        "arms",
-        "leg",
-        "legs",
-        "foot",
-        "feet",
-        "hand",
-        "hands",
-        "finger",
-        "fingers",
-        "toe",
-        "toes",
-        "eye",
-        "eyes",
-        "ear",
-        "ears",
-        "nose",
-        "mouth",
-        "tooth",
-        "teeth",
-        "neck",
-        "torso",
-        "belly",
-    ]
-)
 
 
 def own_anatomy(name: str) -> bool:

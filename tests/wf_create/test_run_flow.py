@@ -1,3 +1,6 @@
+from pathlib import Path
+from types import SimpleNamespace
+
 import bpy
 import pytest
 from blend_builders import save_image
@@ -7,6 +10,9 @@ from wf_create.canvas.tree import ensure_canvas, last_stage, mark_stage
 from wf_create.core.flow import Stage
 from wf_create.core.sides import View
 from wf_create.operators import run_flow
+from wf_create.operators.generate import shape_stamp
+from wf_create.operators.suggest_parts import NOTHING_TO_TAKE_APART
+from wf_create.services.keep_files import keep_references
 from wf_create.services.part_cards import set_images, take_apart
 
 pytestmark = pytest.mark.blender
@@ -34,6 +40,24 @@ class FakeButtons:
             then(card)
         card.run_token = ""
         run_flow.tick()
+
+
+class FakeJob:
+    # The engine job while a card runs: Pause and Stop cancel it; the bar reads its progress.
+    def __init__(self, cancelled: list[int]) -> None:
+        self.cancelled = cancelled
+
+    def cancel(self) -> None:
+        self.cancelled.append(1)
+
+    def snapshot(self) -> SimpleNamespace:
+        return SimpleNamespace(progress=0.0)
+
+    def abort(self) -> None:
+        pass
+
+    def join(self, timeout: float) -> None:
+        pass
 
 
 @pytest.fixture
@@ -102,7 +126,6 @@ def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canva
     tree, _, buttons = canvas
 
     run_flow.start(tree, list(Stage), from_image=True)
-    take_apart(tree)
     run_flow.tick()
     assert [press[0] for press in buttons.pressed] == ["wf_create.suggest_parts"]
 
@@ -125,13 +148,16 @@ def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canva
     assert buttons.pressed[-1][0] == "wf_create.generate_views"
 
 
+def nothing_found(card) -> None:
+    card.error = NOTHING_TO_TAKE_APART
+
+
 def test_a_picture_with_nothing_to_take_apart_goes_whole_into_views_3d_and_texture(canvas):
     tree, image, buttons = canvas
 
     run_flow.start(tree, list(Stage), from_image=True)
-    take_apart(tree)
     run_flow.tick()
-    buttons.finish()
+    buttons.finish(nothing_found)
 
     assert "WF_CreateNodeParts" not in kinds(tree)
     flow = image.outputs[0].links[0].to_node
@@ -154,7 +180,12 @@ def test_next_step_runs_the_stage_after_the_last_one(canvas):
 
 
 def shaped(card) -> None:
-    card.shaped.glb = "mesh.glb"
+    # What the card's follow-up keeps once Play shaped its mesh.
+    image = next(node for node in card.id_data.nodes if node.bl_idname == "WF_CreateNodeImage")
+    glb = Path(image.image_path).with_name(f"{card.name}.glb")
+    glb.write_bytes(b"glb")
+    card.shaped.glb = str(glb)
+    card.shaped.stamp = shape_stamp(card)
 
 
 def test_next_step_shapes_every_3d_card_before_refining_any(canvas):
@@ -205,12 +236,7 @@ def test_a_pause_during_a_refine_keeps_the_shapes_already_made(canvas, monkeypat
     buttons.finish(shaped)
     buttons.finish(shaped)
     monkeypatch.setattr(state, "generation_running", lambda token: True)
-    job = type(
-        "Job",
-        (),
-        {"cancel": lambda self: None, "abort": lambda self: None, "join": lambda self, t: None},
-    )
-    monkeypatch.setattr(state, "job", job())
+    monkeypatch.setattr(state, "job", FakeJob([]))
 
     run_flow.pause()
     tree.nodes[buttons.pressed[-1][1]].run_token = ""
@@ -232,16 +258,7 @@ def test_pause_starts_the_interrupted_card_over_on_play(canvas, monkeypatch):
     run_flow.tick()
     cancelled = []
     monkeypatch.setattr(state, "generation_running", lambda token: True)
-    job = type(
-        "Job",
-        (),
-        {
-            "cancel": lambda self: cancelled.append(1),
-            "abort": lambda self: None,
-            "join": lambda self, timeout: None,
-        },
-    )
-    monkeypatch.setattr(state, "job", job())
+    monkeypatch.setattr(state, "job", FakeJob(cancelled))
 
     run_flow.pause()
     card = tree.nodes[buttons.pressed[-1][1]]
@@ -349,11 +366,45 @@ def test_a_parts_card_with_some_parts_drawn_draws_only_the_rest(canvas):
 def test_a_shaped_card_only_refines(canvas):
     tree, _, _ = canvas
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
-    mesh_card.shaped.glb = "mesh.glb"
+    shaped(mesh_card)
 
     steps = run_flow.stage_steps(tree, Stage.MESH)
 
     assert [step.action.name for step in steps] == ["REFINE"]
+
+
+def test_a_shape_made_from_another_picture_is_made_again(canvas, tmp_path):
+    tree, image, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    shaped(mesh_card)
+    image.image_path = str(save_image(tmp_path / "fox.png", 8, 8))
+
+    steps = run_flow.stage_steps(tree, Stage.MESH)
+
+    assert [step.action.name for step in steps] == ["SHAPE", "REFINE"]
+
+
+def test_a_shape_stays_ready_once_saving_keeps_its_picture_beside_the_blend(canvas, tmp_path):
+    tree, _, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    shaped(mesh_card)
+
+    keep_references(tree, tmp_path / "project" / "witch.blend", [tmp_path])
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project" / "witch.blend"))
+
+    steps = run_flow.stage_steps(tree, Stage.MESH)
+    assert [step.action.name for step in steps] == ["REFINE"]
+
+
+def test_a_shape_whose_file_is_gone_is_made_again(canvas):
+    tree, _, _ = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    shaped(mesh_card)
+    Path(mesh_card.shaped.glb).unlink()
+
+    steps = run_flow.stage_steps(tree, Stage.MESH)
+
+    assert [step.action.name for step in steps] == ["SHAPE", "REFINE"]
 
 
 def test_the_running_card_is_lit_until_it_finishes(canvas):
@@ -387,19 +438,64 @@ def test_stop_forgets_the_run_and_cancels_the_running_card(canvas, monkeypatch):
     run_flow.tick()
     cancelled = []
     monkeypatch.setattr(state, "generation_running", lambda token: True)
-    job = type(
-        "Job",
-        (),
-        {
-            "cancel": lambda self: cancelled.append(1),
-            "abort": lambda self: None,
-            "join": lambda self, timeout: None,
-        },
-    )
-    monkeypatch.setattr(state, "job", job())
+    monkeypatch.setattr(state, "job", FakeJob(cancelled))
 
     run_flow.finish()
 
     assert cancelled == [1]
     assert run_flow.current_plan() is None
     assert not mesh_card.use_custom_color
+
+
+def test_a_failed_suggestion_keeps_the_parts_card_and_its_message(canvas):
+    tree, _, buttons = canvas
+    run_flow.start(tree, [Stage.PARTS], from_image=True)
+    run_flow.tick()
+
+    buttons.finish(lambda card: setattr(card, "error", "The engine stopped answering."))
+
+    parts = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeParts")
+    assert parts.error == "The engine stopped answering."
+    assert [press[0] for press in buttons.pressed] == ["wf_create.suggest_parts"]
+    assert run_flow.current_plan() is None
+
+
+def test_a_parts_card_of_the_user_stays_when_nothing_is_found(canvas):
+    tree, image, buttons = canvas
+    take_apart(tree)
+    parts = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeParts")
+    run_flow.start(tree, [Stage.PARTS], from_image=True)
+    run_flow.tick()
+
+    buttons.finish(nothing_found)
+
+    assert parts.name in tree.nodes
+    assert image.outputs[0].links[0].to_node == parts
+
+
+def test_a_pause_after_the_card_finished_does_not_run_it_again(canvas, monkeypatch):
+    tree, _, buttons = canvas
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh_card.refine = False
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+    monkeypatch.setattr(state, "generation_running", lambda token: False)
+
+    run_flow.pause()
+    mesh_card.run_token = ""
+    run_flow.resume()
+    run_flow.tick()
+
+    assert len(buttons.pressed) == 1
+    assert run_flow.current_plan() is None
+
+
+def test_opening_another_file_forgets_the_run(canvas):
+    tree, _, _ = canvas
+    run_flow.start(tree, [Stage.MESH])
+    run_flow.tick()
+
+    run_flow.before_load()
+
+    assert run_flow.current_plan() is None
+    assert run_flow.before_load in bpy.app.handlers.load_pre

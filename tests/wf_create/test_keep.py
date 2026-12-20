@@ -1,12 +1,10 @@
 from pathlib import Path
 
-import pytest
-
 from wf_create.core.keep import (
     DAY_SECONDS,
     MAX_AGE_DAYS,
     expired,
-    is_inside,
+    held_entries,
     kept_name,
     made_textures,
 )
@@ -30,20 +28,22 @@ def test_a_kept_copy_has_a_path_safe_name():
     assert ":" not in kept_name('Hat: "big"', ".png", set())
 
 
-@pytest.mark.parametrize(
-    ("path", "folder", "expected"),
-    [
-        (Path("/a/b/c.png"), Path("/a"), True),
-        (Path("/a/b/c.png"), Path("/a/b"), True),
-        (Path("/ab/c.png"), Path("/a"), False),
-        (Path("/x/c.png"), Path("/a"), False),
-    ],
-)
-def test_inside_a_folder(path, folder, expected):
-    assert is_inside(path, folder) is expected
-
-
 def test_only_a_folder_of_add_on_textures_counts_as_made_by_it():
     assert made_textures("Shark", ["T_Shark_BaseColor.png", "T_Shark_AO.png"])
     assert not made_textures("Shark", ["T_Shark_BaseColor.png", "notes.txt"])
     assert not made_textures("Shark", [])
+
+
+def test_a_held_file_keeps_the_whole_entry_it_sits_in_under_a_temporary_folder():
+    output, pasted = Path("/engine/output"), Path("/pasted")
+    held = [
+        Path("/engine/output/run1/cut/hat.png"),
+        Path("/engine/output/run1/body.png"),
+        Path("/pasted/fox.png"),
+        Path("/project/references/Hat.png"),
+        Path("/engine/output"),
+    ]
+
+    entries = held_entries(held, [output, pasted])
+
+    assert entries == {output / "run1", pasted / "fox.png"}

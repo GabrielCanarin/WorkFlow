@@ -8,9 +8,11 @@ from wf_create.canvas.cards import image_source
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.sides import View
 from wf_create.services.keep_files import (
+    held_paths,
     keep_references,
     leftover_textures,
     prune_missing,
+    undo_changes,
 )
 from wf_create.services.part_cards import add_flow, set_images
 
@@ -121,13 +123,56 @@ def textured(name: str, folder: Path) -> bpy.types.Object:
     return obj
 
 
-def test_textures_of_meshes_no_longer_in_a_scene_are_left_over(canvas, tmp_path):
+def test_textures_of_meshes_gone_from_the_file_are_left_over(canvas, tmp_path):
     textures = tmp_path / "project" / "textures"
     kept = textured("Dog", textures / "Dog")
     gone = textured("Cat", textures / "Cat")
     kept.name = "Renamed Dog"
+    mesh = gone.data
     bpy.data.objects.remove(gone)
+    # Reopening the file drops the mesh no object uses any more.
+    bpy.data.meshes.remove(mesh)
     (textures / "Mine").mkdir()
     (textures / "Mine" / "wood.png").write_bytes(b"x")
 
     assert leftover_textures(tmp_path / "project" / "x.blend") == [textures / "Cat"]
+
+
+def test_textures_of_a_mesh_deleted_since_the_file_was_opened_stay(canvas, tmp_path):
+    # Undo can still bring the mesh back until the file is opened again.
+    textures = tmp_path / "project" / "textures"
+    gone = textured("Cat", textures / "Cat")
+    bpy.data.objects.remove(gone)
+
+    assert leftover_textures(tmp_path / "project" / "x.blend") == []
+
+
+def test_the_paths_every_card_holds_are_found_however_deep(canvas, temporary, tmp_path):
+    tree, image = canvas
+    image.image_path = str(tmp_path / "fox.png")
+    part = part_with(tree, [temporary / "v0.png", temporary / "v1.png"])
+    views = add_flow(tree, part)[0]
+    views.slot(View.BACK).path = str(temporary / "back.png")
+    mesh = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    mesh.shaped.glb = str(temporary / "coarse.glb")
+
+    held = held_paths(tree)
+
+    expected = [tmp_path / "fox.png", temporary / "v0.png", temporary / "v1.png"]
+    expected += [temporary / "back.png", temporary / "coarse.glb"]
+    assert set(expected) <= set(held)
+
+
+def test_undoing_the_kept_references_gives_every_path_back(canvas, temporary, tmp_path):
+    tree, _ = canvas
+    made = save_image(temporary / "v0.png", 4, 4)
+    part = part_with(tree, [made])
+    views = add_flow(tree, part)[0]
+    views.slot(View.BACK).made_from = views.stamp()
+    stamp = views.slot(View.BACK).made_from
+
+    changes = keep_references(tree, tmp_path / "copy" / "witch.blend", [temporary])
+    undo_changes(tree, changes)
+
+    assert part.images[0].path == str(made)
+    assert views.slot(View.BACK).made_from == stamp

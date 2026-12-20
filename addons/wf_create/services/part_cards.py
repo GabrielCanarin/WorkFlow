@@ -12,8 +12,9 @@ IMAGE_CARD_ID = "WF_CreateNodeImage"
 PARTS_CARD_ID = "WF_CreateNodeParts"
 MESH_CARD_ID = "WF_CreateNodeMesh"
 TEXTURE_CARD_ID = "WF_CreateNodeTexture"
+VIEWS_CARD_ID = "WF_CreateNodeViews"
 # The cards each new part flows into, left to right.
-FLOW_CARD_IDS = ("WF_CreateNodeViews", MESH_CARD_ID, TEXTURE_CARD_ID)
+FLOW_CARD_IDS = (VIEWS_CARD_ID, MESH_CARD_ID, TEXTURE_CARD_ID)
 _GAP = 60.0
 _STACK_GAP = 40.0
 # A card not drawn yet has no size; this is about the height of a Part card with its big preview.

@@ -40,7 +40,7 @@ def draw() -> None:
     width, height = _WIDTH * scale, _HEIGHT * scale
     x = (region.width - width) / 2
     y = region.height - (_TOP_GAP * scale) - height
-    # The theme's own progress bar colours, as the header bar had them.
+    # The theme's own progress bar colours, like Blender's own bars.
     theme = context.preferences.themes[0].user_interface.wcol_progress
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
     gpu.state.blend_set("ALPHA")

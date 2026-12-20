@@ -16,8 +16,12 @@ def default_engine_root(windows: bool, env: Mapping[str, str], home: Path) -> Pa
     return Path(base) / _FOLDER
 
 
+def pasted_folder(engine_root: Path) -> Path:
+    return engine_root.parent / _PASTED
+
+
 def pasted_image_path(engine_root: Path, name: str) -> Path:
-    return engine_root.parent / _PASTED / f"{name}.png"
+    return pasted_folder(engine_root) / f"{name}.png"
 
 
 def temporary_folder(engine_root: Path) -> Path:

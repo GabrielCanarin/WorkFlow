@@ -211,9 +211,8 @@ def plan_item(
         )
     ]
     words = set(part.lower().split())
-    others = [name.lower() for name in known if part_role(name) is Role.ITEM]
     candidates: list[str] = []
-    for item in [*seen, *parse_items(near), *others]:
+    for item in [*seen, *parse_items(near), *_item_rows(known)]:
         if item.split()[-1] in ANATOMY or words & set(item.split()) or item in candidates:
             continue
         candidates.append(item)
@@ -244,10 +243,14 @@ def plan_cut(
         questions.append(Question(shape_question(subject, part), tokens=_WORD_TOKENS))
     ((worn, *shape),) = yield [Ask(reference, tuple(questions), False)]
     words = set(part.lower().split())
-    others = [name.lower() for name in known if part_role(name) is Role.ITEM]
-    erase = tuple(item for item in dict.fromkeys(others) if not words & set(item.split()))
+    rows = dict.fromkeys(_item_rows(known))
+    erase = tuple(item for item in rows if not words & set(item.split()))
     named = shape_word(shape[0]) if shape else ""
     return Plan(erase[:MAX_ERASED], _wearable(subject, part, worn), shape=named)
+
+
+def _item_rows(known: Sequence[str]) -> list[str]:
+    return [name.lower() for name in known if part_role(name) is Role.ITEM]
 
 
 def _wearable(subject: Subject, part: str, worn: str) -> bool:
@@ -275,7 +278,14 @@ class Judge:
         return tuple(found)
 
 
-def item_judge(plan: Plan, part: str, compared: bool = True) -> Judge | None:
+def _item_checks(items: Sequence[str]) -> tuple[list[Question], list[str]]:
+    # One question per item row a drawing may still show, tagged so its eraser fixes just that.
+    return [Question(item_question(item)) for item in items], [
+        ITEM_PROBLEM + item for item in items
+    ]
+
+
+def item_judge(plan: Plan, part: str, *, compared: bool) -> Judge | None:
     # A cut-out holds the part's own pixels, so it is not compared with the picture again: only
     # what the editor may have added is asked, and with nothing to ask there is no judge.
     questions = [Question(skin_question(part), tile) for tile in TILES] if plan.worn else []
@@ -283,9 +293,9 @@ def item_judge(plan: Plan, part: str, compared: bool = True) -> Judge | None:
     if plan.worn:
         questions.append(Question(fingers_question(part)))
         tags.append(FINGERS_PROBLEM)
-    for item in plan.erase[:_ASKED_ITEMS]:
-        questions.append(Question(item_question(item)))
-        tags.append(ITEM_PROBLEM + item)
+    checks, checked = _item_checks(plan.erase[:_ASKED_ITEMS])
+    questions += checks
+    tags += checked
     if compared:
         questions += [
             Question(shown_question(part)),
@@ -340,9 +350,7 @@ def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Pat
     return [image for image, _ in slots]
 
 
-def one_each(
-    part: str, images: list[Path], seed: int, size: int
-) -> Generator[Request, object, list[Path]]:
+def one_each(part: str, images: list[Path], seed: int) -> Generator[Request, object, list[Path]]:
     # An item drawn as a pair or set (boots, ears, wings) comes back as one: the vision model
     # picks the more complete copy and the editor erases the others.
     one = singular(part)
@@ -362,7 +370,7 @@ def one_each(
             1,
             seed + index,
             f"Keeping one {one}",
-            size=size,
+            size=ITEM_SIZE,
         )
         for index, side in pairs
     ]
@@ -411,6 +419,7 @@ class Drawer:
         self.reference = tools.reference()
         self.subject, self.seen = read_subject(tools, subject)
         self.known = tuple(known)
+        self.items = tuple(_item_rows(known))
         self.seed = seed
         self.living = self.subject.kind is not Kind.OBJECT
         # White over every piece of an object that SAM marked, and the names of those pieces.
@@ -533,13 +542,12 @@ class Drawer:
 
     def _item(self, part: str, seed: int, count: int, cutout: Cutout | None) -> Task:
         if cutout is None:
-            plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
-        else:
-            plan = yield from plan_cut(
-                self.reference, self.subject, part, self.known, cutout.hidden
-            )
-        # A repair of a cut-out is locked like its drawing, so it cannot touch the part itself.
-        lock = None if cutout is None else cutout.lock
+            return self._drawn_item(part, seed, count)
+        return self._cut_item(part, seed, count, cutout)
+
+    def _item_repairs(
+        self, plan: Plan, part: str, seed: int, lock: Path | None
+    ) -> dict[str, Repair]:
         repairs: dict[str, Repair] = {}
         if plan.worn:
             cleanup = cleanup_prompt(self.subject, part)
@@ -549,19 +557,24 @@ class Drawer:
             repairs[FINGERS_PROBLEM] = self._edit_one(
                 erase_prompt("fingers"), seed + 55, part, ITEM_SIZE, lock=lock
             )
-        repairs |= self._erasers(plan.erase[:_ASKED_ITEMS], part, seed, ITEM_SIZE, lock)
-        if cutout is None:
-            prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
-            draws = self._draws(
-                self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region
-            )
-        else:
-            prompt = complete_prompt(part, plan.worn, plan.shape)
-            draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=lock)
-        judge = item_judge(plan, part, compared=cutout is None)
-        if cutout is None:
-            images = yield from best_of(Attempt(draws, judge, part, repairs), count)
-            return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
+        return repairs | self._erasers(plan.erase[:_ASKED_ITEMS], part, seed, ITEM_SIZE, lock)
+
+    def _drawn_item(self, part: str, seed: int, count: int) -> Task:
+        plan = yield from plan_item(self.reference, self.subject, part, self.seen, self.known)
+        repairs = self._item_repairs(plan, part, seed, None)
+        prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
+        draws = self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region)
+        judge = item_judge(plan, part, compared=True)
+        images = yield from best_of(Attempt(draws, judge, part, repairs), count)
+        return (yield from one_each(part, images, seed + 70))
+
+    def _cut_item(self, part: str, seed: int, count: int, cutout: Cutout) -> Task:
+        plan = yield from plan_cut(self.reference, self.subject, part, self.known, cutout.hidden)
+        # A repair of a cut-out is locked like its drawing, so it cannot touch the part itself.
+        repairs = self._item_repairs(plan, part, seed, cutout.lock)
+        prompt = complete_prompt(part, plan.worn, plan.shape)
+        draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=cutout.lock)
+        judge = item_judge(plan, part, compared=False)
         # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
         # change what the judge saw in them, and an oni mask the judge took for skin was drawn
         # ten times (real PC test).
@@ -570,20 +583,25 @@ class Drawer:
             return images
         # SAM's best copy of a pair can hold both: a fox girl's two ears came as one (real PC
         # test).
-        return (yield from one_each(part, images, seed + 70, ITEM_SIZE))
+        return (yield from one_each(part, images, seed + 70))
+
+    def _asked_items(self) -> list[str]:
+        # The item rows a body or head is checked for, less the anatomy it has anyway.
+        return [name for name in self.items if not own_anatomy(name)][:_ASKED_ITEMS]
 
     def _body(self, part: str, seed: int, count: int) -> Task:
         if self.subject.kind is Kind.OBJECT:
             return (yield from best_of(self._object_body(part, seed), count))
         # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
         # kept her wings and a boy his mask otherwise (real PC tests).
-        listed = tuple(name.lower() for name in self.known if part_role(name) is Role.ITEM)
         # A person's body is the bald base under everything. A hair row is its own part, so the
         # body loses it even on a creature (a long-haired demon kept hair to its feet otherwise,
         # real PC test).
         person = self.subject.kind is Kind.PERSON
         hair = person or any(part_role(name) is Role.HAIR for name in self.known)
-        erase = tuple(dict.fromkeys([*listed, *self.seen, *(["all of its hair"] if hair else [])]))
+        erase = tuple(
+            dict.fromkeys([*self.items, *self.seen, *(["all of its hair"] if hair else [])])
+        )
         erase = erase[:MAX_ERASED]
         skin = ""
         if person:
@@ -591,9 +609,10 @@ class Drawer:
             ((said,),) = yield [Ask(self.reference, (asked_color,), False)]
             skin = skin_color(said)
         prompt = body_prompt(self.subject, erase, skin)
-        asked = [name for name in listed if not own_anatomy(name)][:_ASKED_ITEMS]
-        questions = [Question(DRESSED_QUESTION), *(Question(item_question(n)) for n in asked)]
-        tags = [DRESSED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)]
+        asked = self._asked_items()
+        checks, checked = _item_checks(asked)
+        questions = [Question(DRESSED_QUESTION), *checks]
+        tags = [DRESSED_PROBLEM, *checked]
         repairs = self._erasers(asked, part, seed)
         if hair:
             # The bald edit takes off the hair the editor keeps on the body. The whole picture is
@@ -615,14 +634,8 @@ class Drawer:
         # twelve times (real PC tests).
         asked = [name.lower() for name in pieces if plain_name(name) not in self.marked]
         asked = asked[:_ASKED_ITEMS]
-        judge = (
-            Judge(
-                tuple(Question(item_question(item)) for item in asked),
-                tuple(ITEM_PROBLEM + item for item in asked),
-            )
-            if asked
-            else None
-        )
+        checks, checked = _item_checks(asked)
+        judge = Judge(tuple(checks), tuple(checked)) if asked else None
         # A missed piece is still in the locked pixels, so its eraser works without the lock.
         erasers = self._erasers(asked, part, seed)
         draws = self._draws(self.reference, prompt, seed, part, lock=self.shell)
@@ -631,12 +644,9 @@ class Drawer:
 
     def _head_with_hair(self, seed: int) -> Task:
         # Every item row is asked about too, and erased alone if the head still shows it.
-        listed = [name.lower() for name in self.known if part_role(name) is Role.ITEM]
-        asked = [name for name in listed if not own_anatomy(name)][:_ASKED_ITEMS]
-        judge = Judge(
-            (Question(COVERED_QUESTION), *(Question(item_question(n)) for n in asked)),
-            (COVERED_PROBLEM, *(ITEM_PROBLEM + n for n in asked)),
-        )
+        asked = self._asked_items()
+        checks, checked = _item_checks(asked)
+        judge = Judge((Question(COVERED_QUESTION), *checks), (COVERED_PROBLEM, *checked))
         prompt = head_prompt(self.subject)
         located = Question(locate_question("head"), tokens=_BOX_TOKENS)
         ((box,),) = yield [Ask(self.reference, (located,), False)]
@@ -684,7 +694,7 @@ def _whole(mark: Found) -> Found:
     return Found(spot, mark.every, mark.every, mark.small_every, mark.small_every)
 
 
-def _cut(part: str, marks: dict[str, Found], every: bool = False) -> Cut:
+def _cut(part: str, marks: dict[str, Found], every: bool) -> Cut:
     # A smaller part sits in front of a bigger one (a pouch on a belt, a belt on a dress), so
     # every copy of the smaller ones comes off the cut. Hair is mostly hidden by the head, so
     # its outline says little about its shape and the editor draws freely around it.

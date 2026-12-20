@@ -1,6 +1,11 @@
 from pathlib import Path
 
-from wf_create.core.engine_location import default_engine_root, pasted_image_path, temporary_folder
+from wf_create.core.engine_location import (
+    default_engine_root,
+    pasted_folder,
+    pasted_image_path,
+    temporary_folder,
+)
 
 HOME = Path("/home/ana")
 
@@ -49,3 +54,4 @@ def test_files_waiting_to_be_deleted_sit_beside_the_engine():
     root = Path("/data/WorkFlow/Engine")
 
     assert temporary_folder(root) == Path("/data/WorkFlow/Temp")
+    assert pasted_folder(root) == Path("/data/WorkFlow/Pasted")

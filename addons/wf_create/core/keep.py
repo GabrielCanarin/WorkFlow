@@ -2,8 +2,10 @@
 # in a scene, the chosen image of each part, the pasted images and the textures; everything else
 # the engine made waits in a temporary folder for a week and is then deleted.
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
+
+from .texture_files import map_prefix
 
 REFERENCE_DIRECTORY = "references"
 MAX_AGE_DAYS = 7
@@ -12,8 +14,8 @@ _FALLBACK = "Image"
 _UNSAFE = re.compile(r"[^A-Za-z0-9-]+")
 
 
-def expired(modified: float, now: float, days: int = MAX_AGE_DAYS) -> bool:
-    return now - modified > days * DAY_SECONDS
+def expired(modified: float, now: float) -> bool:
+    return now - modified > MAX_AGE_DAYS * DAY_SECONDS
 
 
 def kept_name(stem: str, suffix: str, taken: Collection[str]) -> str:
@@ -27,12 +29,18 @@ def kept_name(stem: str, suffix: str, taken: Collection[str]) -> str:
     return name
 
 
-def is_inside(path: Path, folder: Path) -> bool:
-    return path.is_relative_to(folder)
+def held_entries(paths: Iterable[Path], roots: Sequence[Path]) -> set[Path]:
+    # What sits right under a temporary folder, a run folder or a pasted file, holding each path.
+    entries = set()
+    for path in paths:
+        for root in roots:
+            if path != root and path.is_relative_to(root):
+                entries.add(root / path.relative_to(root).parts[0])
+    return entries
 
 
 def made_textures(folder_name: str, file_names: Iterable[str]) -> bool:
     # A textures folder the add-on wrote holds only its own maps; anything else is the user's.
     names = list(file_names)
-    prefix = f"T_{folder_name}_"
+    prefix = map_prefix(folder_name)
     return bool(names) and all(name.startswith(prefix) and name.endswith(".png") for name in names)

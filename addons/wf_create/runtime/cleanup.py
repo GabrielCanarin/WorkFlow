@@ -1,5 +1,7 @@
-# Deletes what waited in the temporary folders for more than a week, and moves what the project no
-# longer needs into one. Files still open elsewhere are left for the next time.
+# Deletes what waited in the temporary folders for more than a week, moves what the project no
+# longer needs into one, and starts the week again for what an opened project still uses. Files
+# still open elsewhere are left for the next time.
+import contextlib
 import os
 import shutil
 import time
@@ -27,6 +29,12 @@ def delete_expired(folders: Iterable[Path]) -> int:
                 continue
             deleted += 1
     return deleted
+
+
+def keep_fresh(entries: Iterable[Path]) -> None:
+    for entry in entries:
+        with contextlib.suppress(OSError):
+            os.utime(entry)
 
 
 def move_to_temporary(path: Path, temporary: Path) -> Path:
