@@ -103,7 +103,8 @@ CLEAN_DENOISE = 0.65
 # tests).
 MEND_DENOISE = 0.8
 # Over this share of narrow cuts a mended part is mended this many times more, with another seed:
-# the brim of the hat had 0.4 to 1.2% where its notches stayed and 0.03% where they went.
+# the brim of the hat had 0.3 to 1.2% where its notches stayed and at most 0.03% where they went
+# (real PC tests).
 _TORN_SHARE = 0.0015
 _MORE_MENDS = 2
 

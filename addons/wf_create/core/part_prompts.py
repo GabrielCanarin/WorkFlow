@@ -328,8 +328,9 @@ def mend_prompt(part: str) -> str:
     # The last drawing of a worn part: the rips and loose threads painted on it, and those the
     # editor adds in the same style, become holes and loose bits in 3D. Cleaned with the prompt
     # above, a witch's hat and dress kept theirs; asked for a "brand new" one with nothing on
-    # what to keep, the hat lost its ribbon and the dress came back seen from behind (real PC
-    # tests).
+    # what to keep, the hat lost its ribbon and the dress came back seen from behind. A helmet,
+    # an armor with a crest, a glove, a belt and a boot kept their details; a cloth mask came
+    # back with two small holes it never had (real PC tests).
     one = singular(part).lower()
     return (
         f"Mend image 1: show the same {one} whole and like new, with the same shape, pose, "
