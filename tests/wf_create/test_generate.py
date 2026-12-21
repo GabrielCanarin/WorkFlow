@@ -13,7 +13,7 @@ from wf_create import completion, state
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
-from wf_create.core.refine import Refiner, refine_graph
+from wf_create.core.refine import COVER_DISTANCE, Refiner, refine_graph
 from wf_create.operators import generate as generate_operator
 from wf_create.operators.generate import WF_CREATE_OT_generate
 from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
@@ -538,24 +538,30 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
 
 
-def test_generate_keeps_the_unrefined_mesh_when_refining_capped_its_openings(
+def test_generate_takes_off_what_refining_laid_over_the_openings(
     canvas, engine, fake_comfy, monkeypatch
 ):
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
     serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
-    measured = []
+    measured, cut = [], []
     monkeypatch.setattr(generate_operator, "capped", lambda share: measured.append(share) or True)
+    monkeypatch.setattr(
+        generate_operator,
+        "cut_away",
+        lambda objects, base, distance: cut.append((len(objects), len(base), distance)),
+    )
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
     [generated] = created_meshes()
     assert measured == [0.0]
-    assert "wf_refiner" not in generated
+    assert cut == [(1, 1, COVER_DISTANCE)]
+    assert generated["wf_refiner"] == "hi3d"
     assert mesh.last_mesh == generated
-    assert mesh.error == generate_operator.CAPPED_WARNING.format("Hi3D")
+    assert mesh.error == ""
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
 
 
