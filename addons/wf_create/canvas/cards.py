@@ -578,9 +578,6 @@ class WF_CREATE_PG_shaped(bpy.types.PropertyGroup):
     # A mesh shaped and waiting for its refine, while Play shapes every 3D card first.
     glb: StringProperty(name="Mesh", default="", subtype="FILE_PATH")
     crop: StringProperty(name="Crop", default="", subtype="FILE_PATH")
-    refiner: StringProperty(name="Refiner", default="")
-    source: StringProperty(name="Refine From", default="", subtype="FILE_PATH")
-    fallback: StringProperty(name="Fallback", default="", subtype="FILE_PATH")
     # The pictures the mesh was shaped from, so a changed picture shapes it again.
     stamp: StringProperty(name="Shaped From", default="")
 
@@ -595,7 +592,7 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
 
     refine: BoolProperty(
         name="Refine",
-        description="Add fine detail with Hi3D or Direct3D, chosen for the object by the AI",
+        description="Add fine detail with Hi3D. Takes a few minutes more",
         default=True,
     )
     final_faces: IntProperty(

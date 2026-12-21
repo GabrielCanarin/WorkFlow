@@ -13,7 +13,7 @@ from wf_create import completion, state
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
-from wf_create.core.refine import COVER_DISTANCE, Refiner, refine_graph
+from wf_create.core.refine import COVER_DISTANCE, refine_graph
 from wf_create.operators import generate as generate_operator
 from wf_create.operators.generate import WF_CREATE_OT_generate
 from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
@@ -417,17 +417,13 @@ def test_generate_supports_undo():
     assert "UNDO" in WF_CREATE_OT_generate.bl_options
 
 
-def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
+def serve_refined(fake_comfy, profile: Profile) -> None:
     request = MeshRequest(True, 30_000, 1, "wf_create/run/", profile, refine=True)
     graph = image_to_mesh(request)
-    judged = graph.judge_node is not None and verdict == "HARD"
-    refiner = Refiner.DIRECT3D if judged else Refiner.HI3D
-    refined = refine_graph(request, refiner, os.sep)
+    refined = refine_graph(request, os.sep)
     folder = fake_comfy.output_root / "wf_create" / "run"
     folder.mkdir(parents=True)
     export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 1.0)])
-    export_glb(folder / "coarse_00001_.glb", [(0.0, 0.0, 1.0)])
-    export_glb(folder / "fallback_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 1.0)])
     save_image(folder / "crop_00001_.png", 4, 4)
 
@@ -437,12 +433,8 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
     outputs = {
         graph.mesh_node: {"3d": [saved("mesh_00001_.glb")]},
         graph.crop_node: {"images": [saved("crop_00001_.png")]},
-        graph.coarse_node: {"3d": [saved("coarse_00001_.glb")]},
-        graph.fallback_node: {"3d": [saved("fallback_00001_.glb")]},
         refined.mesh_node: {"3d": [saved("refined_00001_.glb")]},
     }
-    if graph.judge_node is not None:
-        outputs[graph.judge_node] = {"text": [verdict]}
     fake_comfy.script = [event("executing", node=None, prompt_id=PROMPT_ID)]
     fake_comfy.history_entry = {
         "outputs": outputs,
@@ -450,44 +442,33 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("profile", "verdict", "refiner", "model"),
-    [
-        (Profile.STANDARD, "HARD", "direct3d", "Direct3DV3Decode"),
-        (Profile.STANDARD, "ORGANIC", "hi3d", "Hi3DRefineMesh"),
-        (Profile.LIGHT, "HARD", "hi3d", "Hi3DRefineMesh"),
-    ],
-)
-def test_generate_refines_with_the_judged_refiner(  # noqa: PLR0913, PLR0917 - fixtures + case
-    canvas, engine, fake_comfy, profile, verdict, refiner, model
-):
+@pytest.mark.parametrize("profile", list(Profile))
+def test_generate_refines_with_hi3d_on_every_profile(canvas, engine, fake_comfy, profile):
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = profile.value
-    serve_refined(fake_comfy, profile, verdict)
+    serve_refined(fake_comfy, profile)
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
     _, second = (body["prompt"] for body in fake_comfy.prompts)
-    assert model in {node["class_type"] for node in second.values()}
+    assert "Hi3DRefineMesh" in {node["class_type"] for node in second.values()}
     assert len(fake_comfy.frees) == 1
     assert mesh.error == ""
     [generated] = created_meshes()
-    assert generated["wf_refiner"] == refiner
     assert mesh.last_mesh == generated
     assert generated.dimensions.z == pytest.approx(1.0)
 
 
-def test_generate_without_refine_marks_no_refiner(canvas, engine, fake_comfy):
+def test_generate_without_refine_runs_one_graph(canvas, engine, fake_comfy):
     serve_result(fake_comfy)
     _, mesh = canvas
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
     finish_job()
 
-    [generated] = created_meshes()
-    assert "wf_refiner" not in generated
+    assert len(created_meshes()) == 1
     assert len(fake_comfy.prompts) == 1
 
 
@@ -497,11 +478,10 @@ def test_generate_keeps_the_unrefined_mesh_and_says_why_when_refining_fails(
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
-    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    serve_refined(fake_comfy, Profile.LIGHT)
     del fake_comfy.history_entry["outputs"][
         refine_graph(
             MeshRequest(True, 30_000, 1, "wf_create/run/", Profile.LIGHT, refine=True),
-            Refiner.HI3D,
             os.sep,
         ).mesh_node
     ]
@@ -510,9 +490,8 @@ def test_generate_keeps_the_unrefined_mesh_and_says_why_when_refining_fails(
     finish_job()
 
     [generated] = created_meshes()
-    assert "wf_refiner" not in generated
     assert mesh.last_mesh == generated
-    assert mesh.error.startswith("Refining with Hi3D failed, kept the unrefined mesh")
+    assert mesh.error.startswith("Refining failed, kept the unrefined mesh")
 
 
 def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
@@ -521,7 +500,7 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
-    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    serve_refined(fake_comfy, Profile.LIGHT)
     counted = []
     monkeypatch.setattr(
         generate_operator, "tore", lambda before, after: counted.append((before, after)) or True
@@ -532,9 +511,8 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
 
     [generated] = created_meshes()
     assert counted == [(0, 0)]
-    assert "wf_refiner" not in generated
     assert mesh.last_mesh == generated
-    assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
+    assert mesh.error == generate_operator.TORN_WARNING
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
 
 
@@ -544,7 +522,7 @@ def test_generate_patches_what_refining_laid_over_the_openings(
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
-    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    serve_refined(fake_comfy, Profile.LIGHT)
     measured, patched = [], []
     monkeypatch.setattr(generate_operator, "capped", lambda share: measured.append(share) or True)
     monkeypatch.setattr(
@@ -559,7 +537,6 @@ def test_generate_patches_what_refining_laid_over_the_openings(
     [generated] = created_meshes()
     assert measured == [0.0]
     assert patched == [(1, 1, COVER_DISTANCE)]
-    assert generated["wf_refiner"] == "hi3d"
     assert mesh.last_mesh == generated
     assert mesh.error == ""
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
@@ -569,7 +546,7 @@ def test_shape_keeps_the_mesh_on_the_card_for_its_refine(canvas, engine, fake_co
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.STANDARD.value
-    serve_refined(fake_comfy, Profile.STANDARD, "ORGANIC")
+    serve_refined(fake_comfy, Profile.STANDARD)
 
     bpy.ops.wf_create.generate(node_name=mesh.name, step="SHAPE")
     finish_job()
@@ -577,8 +554,7 @@ def test_shape_keeps_the_mesh_on_the_card_for_its_refine(canvas, engine, fake_co
     assert len(fake_comfy.prompts) == 1
     assert not created_meshes()
     assert mesh.shaped.glb.endswith("mesh_00001_.glb")
-    assert mesh.shaped.source.endswith("coarse_00001_.glb")
-    assert mesh.shaped.refiner == "hi3d"
+    assert mesh.shaped.crop.endswith("crop_00001_.png")
     assert mesh.run_token == ""
 
 
@@ -586,7 +562,7 @@ def test_refine_finishes_the_mesh_the_card_shaped(canvas, engine, fake_comfy):
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.STANDARD.value
-    serve_refined(fake_comfy, Profile.STANDARD, "ORGANIC")
+    serve_refined(fake_comfy, Profile.STANDARD)
     bpy.ops.wf_create.generate(node_name=mesh.name, step="SHAPE")
     finish_job()
 
@@ -598,7 +574,6 @@ def test_refine_finishes_the_mesh_the_card_shaped(canvas, engine, fake_comfy):
         node["class_type"] for node in fake_comfy.prompts[1]["prompt"].values()
     }
     assert fake_comfy.frees == []
-    assert generated["wf_refiner"] == "hi3d"
     assert mesh.last_mesh == generated
     assert mesh.shaped.glb == ""
 

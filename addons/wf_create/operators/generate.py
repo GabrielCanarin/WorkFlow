@@ -22,9 +22,9 @@ from ..canvas.tree import find_card, mark_stage
 from ..core.flow import Stage
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
-from ..core.refine import COVER_DISTANCE, REFINER_KEY, Refiner, capped, tore
+from ..core.refine import COVER_DISTANCE, capped, tore
 from ..core.sides import View, ordered
-from ..runtime.generation import MeshResult, Shaped
+from ..runtime.generation import MeshResult
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import MeshPlacement, discard_imported, place_mesh
 from ..services.mesh_data import away_share, patch, tunnels
@@ -89,7 +89,7 @@ def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> 
     return MeshPlacement(path, card.target_height, (x, y, 0.0))
 
 
-TORN_WARNING = "Refining with {} punched holes in this mesh, so it was kept unrefined."
+TORN_WARNING = "Refining punched holes in this mesh, so it was kept unrefined."
 
 
 def _import_mesh(
@@ -99,19 +99,16 @@ def _import_mesh(
     if result is None:
         raise RuntimeError("The engine finished without a result.")
     objects = import_glb(context, result.glb, scene)
-    warning, refiner = result.warning, result.refiner
+    warning = result.warning
     unrefined = _import_unrefined(context, result.unrefined, scene)
     if unrefined is not None:
         if tore(_tunnels(unrefined), _tunnels(objects)):
             discard_imported(objects)
-            objects, warning, refiner = unrefined, TORN_WARNING.format(refiner.label), None
+            objects, warning = unrefined, TORN_WARNING
         else:
             _uncap(_meshes(objects), _meshes(unrefined))
             discard_imported(unrefined)
-    generated = place_mesh(objects, card, scene, pending.placement)
-    if refiner is not None:
-        generated[REFINER_KEY] = refiner.value
-    return generated, warning
+    return place_mesh(objects, card, scene, pending.placement), warning
 
 
 def _import_unrefined(
@@ -127,7 +124,7 @@ def _import_unrefined(
 
 
 def _uncap(refined: list[bpy.types.Object], unrefined: list[bpy.types.Object]) -> None:
-    # Takes off the plates the refiner laid over the mesh's openings, if it laid any, and fills
+    # Takes off the plates refining laid over the mesh's openings, if it laid any, and fills
     # the holes they hid with the unrefined surface.
     if capped(away_share(refined, unrefined, COVER_DISTANCE)):
         patch(refined, unrefined, COVER_DISTANCE)
@@ -166,41 +163,32 @@ def finish_generation(pending: _Pending, finished: JobState) -> None:
         bpy.ops.ed.undo_push(message=f"Generate {generated.name}")
 
 
-def finish_shape(pending: _Pending, run: state.Run[Shaped], finished: JobState) -> None:
+def finish_shape(pending: _Pending, finished: JobState) -> None:
     card = find_card(bpy.context.blend_data, pending.tree, pending.node, WF_CreateNodeMesh)
     if card is None or card.run_token != pending.token:
         return
     card.run_token = ""
     if finished.outcome is Outcome.CANCELLED:
         return
-    if finished.outcome is not Outcome.DONE or run.result is None:
+    shaped = pending.run.result
+    if finished.outcome is not Outcome.DONE or shaped is None:
         card.error = finished.error or "The generation failed without saying why."
         return
-    _keep_shaped(card, run.result, pending.stamp)
+    _keep_shaped(card, shaped, pending.stamp)
 
 
-def _keep_shaped(card: bpy.types.Node, shaped: Shaped | None, stamp: str) -> None:
+def _keep_shaped(card: bpy.types.Node, shaped: MeshResult | None, stamp: str) -> None:
     kept = card.shaped
     kept.stamp = stamp
     kept.glb = str(shaped.glb) if shaped else ""
     kept.crop = str(shaped.crop) if shaped else ""
-    kept.refiner = shaped.refiner.value if shaped else ""
-    kept.source = str(shaped.source) if shaped and shaped.source else ""
-    kept.fallback = str(shaped.fallback) if shaped else ""
 
 
-def _kept_shape(card: bpy.types.Node) -> Shaped:
+def _kept_shape(card: bpy.types.Node) -> MeshResult:
     glb = kept_glb(card)
     if glb is None:
         raise ValueError("Shape the mesh on this 3D card first.")
-    kept = card.shaped
-    return Shaped(
-        glb,
-        Path(kept.crop),
-        Refiner(kept.refiner),
-        Path(kept.source) if kept.source else None,
-        Path(kept.fallback),
-    )
+    return MeshResult(glb, Path(card.shaped.crop))
 
 
 class WF_CREATE_OT_generate(bpy.types.Operator):
@@ -250,15 +238,15 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
                 views=views,
             )
             step = self.step if card.refine else "ALL"
-            if step == "SHAPE":
-                run, note = state.start_shape(request, path, profile, token, paths[1:])
-            elif step == "REFINE":
+            if step == "REFINE":
                 shaped = _kept_shape(card)
                 run, note = state.start_refine(
                     request, path, shaped, profile, token, free=self.free_first
                 )
             else:
-                run, note = state.start_generation(request, path, profile, token, paths[1:])
+                run, note = state.start_generation(
+                    request, path, profile, token, paths[1:], shape_only=step == "SHAPE"
+                )
         except (RuntimeError, ValueError, OSError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -270,10 +258,8 @@ class WF_CREATE_OT_generate(bpy.types.Operator):
         pending = _Pending(
             token, card.id_data.name, card.name, context.scene.name, placement, run, stamp
         )
-        if step == "SHAPE":
-            completion.watch(functools.partial(finish_shape, pending, run))
-        else:
-            completion.watch(functools.partial(finish_generation, pending))
+        finish = finish_shape if step == "SHAPE" else finish_generation
+        completion.watch(functools.partial(finish, pending))
         if note is not None:
             self.report({"WARNING"}, note)
         self.report({"INFO"}, f"Generating a 3D model from {path.name}")
