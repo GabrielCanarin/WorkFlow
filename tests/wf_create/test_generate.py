@@ -428,7 +428,7 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
     export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "coarse_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "fallback_00001_.glb", [(0.0, 0.0, 1.0)])
-    export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 2.0)])
+    export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 1.0)])
     save_image(folder / "crop_00001_.png", 4, 4)
 
     def saved(name: str) -> dict:
@@ -535,6 +535,27 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert "wf_refiner" not in generated
     assert mesh.last_mesh == generated
     assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
+    assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
+
+
+def test_generate_keeps_the_unrefined_mesh_when_refining_capped_its_openings(
+    canvas, engine, fake_comfy, monkeypatch
+):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
+    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    measured = []
+    monkeypatch.setattr(generate_operator, "capped", lambda share: measured.append(share) or True)
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    [generated] = created_meshes()
+    assert measured == [0.0]
+    assert "wf_refiner" not in generated
+    assert mesh.last_mesh == generated
+    assert mesh.error == generate_operator.CAPPED_WARNING.format("Hi3D")
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
 
 

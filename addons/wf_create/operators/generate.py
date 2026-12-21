@@ -22,12 +22,12 @@ from ..canvas.tree import find_card, mark_stage
 from ..core.flow import Stage
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
-from ..core.refine import REFINER_KEY, Refiner, tore
+from ..core.refine import COVER_DISTANCE, REFINER_KEY, Refiner, capped, tore
 from ..core.sides import View, ordered
 from ..runtime.generation import MeshResult, Shaped
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import MeshPlacement, discard_imported, place_mesh
-from ..services.mesh_data import tunnels
+from ..services.mesh_data import away_share, tunnels
 from ..services.transparency import has_transparency
 from .gltf import import_glb
 
@@ -90,6 +90,7 @@ def _placement(context: bpy.types.Context, card: bpy.types.Node, path: Path) -> 
 
 
 TORN_WARNING = "Refining with {} punched holes in this mesh, so it was kept unrefined."
+CAPPED_WARNING = "Refining with {} closed the openings of this mesh, so it was kept unrefined."
 
 
 def _import_mesh(
@@ -102,9 +103,10 @@ def _import_mesh(
     warning, refiner = result.warning, result.refiner
     unrefined = _import_unrefined(context, result.unrefined, scene)
     if unrefined is not None:
-        if tore(_tunnels(unrefined), _tunnels(objects)):
+        damage = _damage(objects, unrefined)
+        if damage is not None:
             discard_imported(objects)
-            objects, warning, refiner = unrefined, TORN_WARNING.format(refiner.label), None
+            objects, warning, refiner = unrefined, damage.format(refiner.label), None
         else:
             discard_imported(unrefined)
     generated = place_mesh(objects, card, scene, pending.placement)
@@ -123,6 +125,17 @@ def _import_unrefined(
         return import_glb(context, path, scene)
     except RuntimeError:
         return None
+
+
+def _damage(refined: list[bpy.types.Object], unrefined: list[bpy.types.Object]) -> str | None:
+    # The warning for what refining broke, or None when the refined mesh is kept.
+    if tore(_tunnels(unrefined), _tunnels(refined)):
+        return TORN_WARNING
+    meshes = [obj for obj in refined if obj.type == "MESH"]
+    unrefined_meshes = [obj for obj in unrefined if obj.type == "MESH"]
+    if capped(away_share(meshes, unrefined_meshes, COVER_DISTANCE)):
+        return CAPPED_WARNING
+    return None
 
 
 def _tunnels(objects: list[bpy.types.Object]) -> int:
