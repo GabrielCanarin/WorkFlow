@@ -192,7 +192,8 @@ def tore(before: int, after: int) -> bool:
 # dress came back with a plate across its open front and another under its hem, and a hat closed
 # under its brim, on every seed and whichever image brightness (real PC tests). Farther than 3% of
 # their object's size from the unrefined mesh lay 4% to 10% of those dresses and that hat, against
-# at most 0.01% of a refined body, head, hair, boots and staff.
+# at most 0.01% of a refined body, head, hair, boots and staff. Keeping the unrefined dress
+# instead left it looking melted; taking the plates off keeps the refined folds and lacing.
 COVER_DISTANCE = 0.03
 _COVER_SHARE = 0.01
 

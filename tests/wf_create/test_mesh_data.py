@@ -6,7 +6,7 @@ from blend_builders import box_geometry
 from mathutils import Matrix
 
 from wf_create.core.refine import capped, tore
-from wf_create.services.mesh_data import away_share, tunnels
+from wf_create.services.mesh_data import away_share, cut_away, tunnels
 
 pytestmark = pytest.mark.blender
 
@@ -100,6 +100,34 @@ def test_away_share_measures_where_the_objects_are_placed():
 
     assert away_share([moved], [base], 0.03) == 0.0
     assert away_share([elsewhere], [base], 0.03) == 1.0
+
+
+def test_cut_away_takes_off_a_face_laid_over_an_opening():
+    base = object_of(box_without_bottom())
+    closed = object_of(mesh_of(*box_geometry((0.0, 0.0, 0.0))))
+
+    cut_away([closed], [base], 0.03)
+
+    assert len(closed.data.polygons) == 5
+    assert min(polygon.center.z for polygon in closed.data.polygons) == pytest.approx(0.0)
+
+
+def test_cut_away_takes_the_rim_of_a_plate_with_it_and_keeps_detail_apart_from_it():
+    # A floor 1 wide; a wall rises from its edge, its first 4 cm within the cut distance of the
+    # floor and the rest beyond it; a small tile floats 2 cm above the floor, alone.
+    base = object_of(mesh_of([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2, 3)]))
+    vertices = [
+        (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+        (1, 0, 0.04), (1, 1, 0.04), (1, 0, 0.5), (1, 1, 0.5),
+        (0.4, 0.4, 0.02), (0.5, 0.4, 0.02), (0.5, 0.5, 0.02), (0.4, 0.5, 0.02),
+    ]  # fmt: skip
+    faces = [(0, 1, 2, 3), (1, 4, 5, 2), (4, 6, 7, 5), (8, 9, 10, 11)]
+    refined = object_of(mesh_of(vertices, faces))
+
+    cut_away([refined], [base], 0.03)
+
+    heights = sorted(round(polygon.center.z, 3) for polygon in refined.data.polygons)
+    assert heights == [0.0, 0.02]
 
 
 @pytest.mark.parametrize(("share", "covered"), [(0.0, False), (0.01, False), (0.03, True)])

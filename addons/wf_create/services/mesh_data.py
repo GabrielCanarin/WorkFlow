@@ -1,4 +1,5 @@
 # Fast reads of mesh data through foreach_get, shared by the services that need vertex positions.
+import bmesh
 import bpy
 import numpy
 from mathutils.bvhtree import BVHTree
@@ -35,14 +36,77 @@ def away_share(
 ) -> float:
     # The share of the objects' surface farther from the base's surface than distance times the
     # base's size, read at the centers of evenly spread faces, each weighed by its area.
-    positions, triangles = _world_triangles(base)
     centers, areas = _sampled_faces(objects)
-    if not len(triangles) or not areas.sum():
+    surface = _surface(base, distance)
+    if surface is None or not areas.sum():
         return 0.0
-    tree = BVHTree.FromPolygons(positions.tolist(), triangles.tolist(), all_triangles=True)
-    reach = distance * float((positions.max(axis=0) - positions.min(axis=0)).max())
+    tree, reach = surface
     far = numpy.array([tree.find_nearest(center, reach)[0] is None for center in centers.tolist()])
     return float(areas[far].sum() / areas.sum())
+
+
+def cut_away(
+    objects: list[bpy.types.Object], base: list[bpy.types.Object], distance: float
+) -> None:
+    # Deletes the objects' faces farther from the base's surface than distance times the base's
+    # size, then the faces joined to them that lie farther than a third of it, so the rim where
+    # such a plate met the real surface goes with it while detail elsewhere stays.
+    surface = _surface(base, distance)
+    if surface is None:
+        return
+    tree, reach = surface
+    for obj in objects:
+        mesh = obj.data
+        middle = numpy.empty(len(mesh.polygons) * 3, dtype=numpy.float32)
+        mesh.polygons.foreach_get("center", middle)
+        centers = _in_world(obj, middle.reshape(-1, 3)).tolist()
+        nearest = [tree.find_nearest(center, reach)[3] for center in centers]
+        gaps = numpy.array([reach if gap is None else gap for gap in nearest])
+        _delete_faces(mesh, _grown(mesh, gaps >= reach, gaps > reach / 3))
+
+
+def _surface(objects: list[bpy.types.Object], distance: float) -> tuple[BVHTree, float] | None:
+    # A tree of the objects' surface and distance times their size; None when they have none.
+    positions, triangles = _world_triangles(objects)
+    if not len(triangles):
+        return None
+    tree = BVHTree.FromPolygons(positions.tolist(), triangles.tolist(), all_triangles=True)
+    return tree, distance * float((positions.max(axis=0) - positions.min(axis=0)).max())
+
+
+def _grown(mesh: bpy.types.Mesh, seeds: numpy.ndarray, open_to: numpy.ndarray) -> numpy.ndarray:
+    # The seed faces and every face open_to allows that reaches them through shared corners.
+    if not seeds.any():
+        return seeds
+    corners = _welded(mesh)
+    loops = numpy.empty(len(mesh.loops), dtype=numpy.int32)
+    mesh.loops.foreach_get("vertex_index", loops)
+    starts = numpy.empty(len(mesh.polygons), dtype=numpy.int32)
+    mesh.polygons.foreach_get("loop_start", starts)
+    owners = numpy.repeat(numpy.arange(len(starts)), numpy.diff(numpy.append(starts, len(loops))))
+    loop_corners = corners[loops]
+    taken = seeds.copy()
+    while True:
+        marked = numpy.zeros(int(corners.max()) + 1, dtype=bool)
+        marked[loop_corners[taken[owners]]] = True
+        touching = numpy.zeros(len(starts), dtype=bool)
+        touching[owners[marked[loop_corners]]] = True
+        reached = touching & open_to & ~taken
+        if not reached.any():
+            return taken
+        taken |= reached
+
+
+def _delete_faces(mesh: bpy.types.Mesh, doomed: numpy.ndarray) -> None:
+    if not doomed.any():
+        return
+    edited = bmesh.new()
+    edited.from_mesh(mesh)
+    edited.faces.ensure_lookup_table()
+    faces = [edited.faces[index] for index in numpy.flatnonzero(doomed).tolist()]
+    bmesh.ops.delete(edited, geom=faces, context="FACES")
+    edited.to_mesh(mesh)
+    edited.free()
 
 
 def _world_triangles(objects: list[bpy.types.Object]) -> tuple[numpy.ndarray, numpy.ndarray]:
