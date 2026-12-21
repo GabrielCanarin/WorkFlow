@@ -6,7 +6,7 @@ from blend_builders import box_geometry
 from mathutils import Matrix
 
 from wf_create.core.refine import capped, tore
-from wf_create.services.mesh_data import away_share, cut_away, tunnels
+from wf_create.services.mesh_data import away_share, patch, tunnels
 
 pytestmark = pytest.mark.blender
 
@@ -102,17 +102,17 @@ def test_away_share_measures_where_the_objects_are_placed():
     assert away_share([elsewhere], [base], 0.03) == 1.0
 
 
-def test_cut_away_takes_off_a_face_laid_over_an_opening():
+def test_patch_takes_off_a_face_laid_over_an_opening():
     base = object_of(box_without_bottom())
     closed = object_of(mesh_of(*box_geometry((0.0, 0.0, 0.0))))
 
-    cut_away([closed], [base], 0.03)
+    patch([closed], [base], 0.03)
 
     assert len(closed.data.polygons) == 5
     assert min(polygon.center.z for polygon in closed.data.polygons) == pytest.approx(0.0)
 
 
-def test_cut_away_takes_the_rim_of_a_plate_with_it_and_keeps_detail_apart_from_it():
+def test_patch_takes_the_rim_of_a_plate_with_it_and_keeps_detail_apart_from_it():
     # A floor 1 wide; a wall rises from its edge, its first 4 cm within the cut distance of the
     # floor and the rest beyond it; a small tile floats 2 cm above the floor, alone.
     base = object_of(mesh_of([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2, 3)]))
@@ -124,10 +124,35 @@ def test_cut_away_takes_the_rim_of_a_plate_with_it_and_keeps_detail_apart_from_i
     faces = [(0, 1, 2, 3), (1, 4, 5, 2), (4, 6, 7, 5), (8, 9, 10, 11)]
     refined = object_of(mesh_of(vertices, faces))
 
-    cut_away([refined], [base], 0.03)
+    patch([refined], [base], 0.03)
 
     heights = sorted(round(polygon.center.z, 3) for polygon in refined.data.polygons)
     assert heights == [0.0, 0.02]
+
+
+def test_patch_fills_where_the_objects_lost_the_base_surface():
+    base = object_of(mesh_of(*box_geometry((0.0, 0.0, 0.0))))
+    opened = object_of(box_without_bottom())
+
+    patch([opened], [base], 0.03)
+
+    bottom = [polygon for polygon in opened.data.polygons if polygon.center.z < -0.9]
+    assert sum(polygon.area for polygon in bottom) == pytest.approx(1.0)
+    assert len(opened.data.polygons) == 5 + len(bottom)
+
+
+def test_patch_puts_the_filling_where_the_object_is_placed():
+    base = object_of(mesh_of(*box_geometry((0.0, 0.0, 0.0))))
+    vertices, faces = box_geometry((-5.0, 0.0, 0.0))
+    opened = object_of(
+        mesh_of(vertices, [face for face in faces if face != (0, 2, 6, 4)]), location=(5.0, 0, 0)
+    )
+
+    patch([opened], [base], 0.03)
+
+    bottom = [polygon for polygon in opened.data.polygons if polygon.center.z < -0.9]
+    assert bottom
+    assert all(polygon.center.x == pytest.approx(-5.0, abs=0.5) for polygon in bottom)
 
 
 @pytest.mark.parametrize(("share", "covered"), [(0.0, False), (0.01, False), (0.03, True)])

@@ -45,24 +45,77 @@ def away_share(
     return float(areas[far].sum() / areas.sum())
 
 
-def cut_away(
-    objects: list[bpy.types.Object], base: list[bpy.types.Object], distance: float
-) -> None:
-    # Deletes the objects' faces farther from the base's surface than distance times the base's
-    # size, then the faces joined to them that lie farther than a third of it, so the rim where
-    # such a plate met the real surface goes with it while detail elsewhere stays.
+def patch(objects: list[bpy.types.Object], base: list[bpy.types.Object], distance: float) -> None:
+    # Swaps what the objects laid away from the base for the base itself. Their faces farther from
+    # the base's surface than distance times its size go, with the faces joined to them farther
+    # than a third of it, so the rim where such a plate met the real surface goes too; then the
+    # base's faces farther than a third of it from what stays fill where they had lost surface.
     surface = _surface(base, distance)
-    if surface is None:
+    if surface is None or not objects:
         return
     tree, reach = surface
-    for obj in objects:
-        mesh = obj.data
-        middle = numpy.empty(len(mesh.polygons) * 3, dtype=numpy.float32)
-        mesh.polygons.foreach_get("center", middle)
-        centers = _in_world(obj, middle.reshape(-1, 3)).tolist()
-        nearest = [tree.find_nearest(center, reach)[3] for center in centers]
-        gaps = numpy.array([reach if gap is None else gap for gap in nearest])
-        _delete_faces(mesh, _grown(mesh, gaps >= reach, gaps > reach / 3))
+    doomed = [_doomed(obj, tree, reach) for obj in objects]
+    filling = _filling(objects, doomed, base, reach / 3)
+    for index, (obj, faces) in enumerate(zip(objects, doomed, strict=True)):
+        _rebuilt(obj, faces, filling if index == 0 else None)
+
+
+def _doomed(obj: bpy.types.Object, tree: BVHTree, reach: float) -> numpy.ndarray:
+    mesh = obj.data
+    middle = numpy.empty(len(mesh.polygons) * 3, dtype=numpy.float32)
+    mesh.polygons.foreach_get("center", middle)
+    centers = _in_world(obj, middle.reshape(-1, 3)).tolist()
+    nearest = [tree.find_nearest(center, reach)[3] for center in centers]
+    gaps = numpy.array([reach if gap is None else gap for gap in nearest])
+    return _grown(mesh, gaps >= reach, gaps > reach / 3)
+
+
+def _filling(
+    objects: list[bpy.types.Object],
+    doomed: list[numpy.ndarray],
+    base: list[bpy.types.Object],
+    reach: float,
+) -> tuple[numpy.ndarray, numpy.ndarray] | None:
+    # The base's triangles farther than reach from the objects' faces that stay, in world space.
+    positions, triangles = _world_triangles(objects, doomed)
+    base_positions, base_triangles = _world_triangles(base)
+    if not len(base_triangles):
+        return None
+    centers = base_positions[base_triangles].mean(axis=1).tolist()
+    if len(triangles):
+        tree = BVHTree.FromPolygons(positions.tolist(), triangles.tolist(), all_triangles=True)
+        missing = numpy.array([tree.find_nearest(center, reach)[0] is None for center in centers])
+    else:
+        missing = numpy.ones(len(centers), dtype=bool)
+    if not missing.any():
+        return None
+    used, corners = numpy.unique(base_triangles[missing], return_inverse=True)
+    return base_positions[used], corners.reshape(-1, 3)
+
+
+def _rebuilt(
+    obj: bpy.types.Object,
+    doomed: numpy.ndarray,
+    filling: tuple[numpy.ndarray, numpy.ndarray] | None,
+) -> None:
+    if not doomed.any() and filling is None:
+        return
+    mesh = obj.data
+    edited = bmesh.new()
+    edited.from_mesh(mesh)
+    edited.faces.ensure_lookup_table()
+    faces = [edited.faces[index] for index in numpy.flatnonzero(doomed).tolist()]
+    bmesh.ops.delete(edited, geom=faces, context="FACES")
+    if filling is not None:
+        positions, triangles = filling
+        inverse = numpy.linalg.inv(numpy.array(obj.matrix_world, dtype=numpy.float64))
+        local = positions @ inverse[:3, :3].T + inverse[:3, 3]
+        piece = bpy.data.meshes.new("filling")
+        piece.from_pydata(local.tolist(), [], triangles.tolist())
+        edited.from_mesh(piece)
+        bpy.data.meshes.remove(piece)
+    edited.to_mesh(mesh)
+    edited.free()
 
 
 def _surface(objects: list[bpy.types.Object], distance: float) -> tuple[BVHTree, float] | None:
@@ -109,15 +162,23 @@ def _delete_faces(mesh: bpy.types.Mesh, doomed: numpy.ndarray) -> None:
     edited.free()
 
 
-def _world_triangles(objects: list[bpy.types.Object]) -> tuple[numpy.ndarray, numpy.ndarray]:
+def _world_triangles(
+    objects: list[bpy.types.Object], skipped: list[numpy.ndarray] | None = None
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The objects' triangles in world space, leaving out those of each object's skipped faces.
     positions, triangles, offset = [], [], 0
-    for obj in objects:
+    for index, obj in enumerate(objects):
         mesh = obj.data
         mesh.calc_loop_triangles()
         corners = numpy.empty(len(mesh.loop_triangles) * 3, dtype=numpy.int32)
         mesh.loop_triangles.foreach_get("vertices", corners)
+        corners = corners.reshape(-1, 3).astype(numpy.int64)
+        if skipped is not None:
+            owners = numpy.empty(len(mesh.loop_triangles), dtype=numpy.int32)
+            mesh.loop_triangles.foreach_get("polygon_index", owners)
+            corners = corners[~skipped[index][owners]]
         positions.append(_in_world(obj, vertex_positions(mesh)))
-        triangles.append(corners.reshape(-1, 3).astype(numpy.int64) + offset)
+        triangles.append(corners + offset)
         offset += len(mesh.vertices)
     if not positions:
         return numpy.empty((0, 3)), numpy.empty((0, 3), dtype=numpy.int64)
