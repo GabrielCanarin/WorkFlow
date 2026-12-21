@@ -313,14 +313,28 @@ def product_prompt(part: str) -> str:
 
 
 def clean_prompt(part: str) -> str:
-    # Drawn lightly over a part completed around its locked pixels, where the copied pixels and
-    # the drawn ones met in stair-steps, seams and specks. Asked to remove stray bits that were
-    # not part of it, the editor took the crest off a knight's tabard in 1 of 13 tries; asked to
-    # keep its prints, it printed letters on a plain belt (real PC tests).
+    # Drawn lightly over hair or a body completed around its locked pixels, where the copied
+    # pixels and the drawn ones met in stair-steps, seams and specks. Asked to remove stray bits
+    # that were not part of it, the editor took the crest off a knight's tabard in 1 of 13 tries;
+    # asked to keep its prints, it printed letters on a plain belt (real PC tests).
     one = singular(part).lower()
     return (
         f"Clean up image 1: keep the same {one} with the same shape, pose, colors, materials and "
         "details. Make every edge smooth and clean, with no specks, seams or jagged steps." + _LOOK
+    )
+
+
+def mend_prompt(part: str) -> str:
+    # The last drawing of a worn part: the rips and loose threads painted on it, and those the
+    # editor adds in the same style, become holes and loose bits in 3D. Cleaned with the prompt
+    # above, a witch's hat and dress kept theirs; asked for a "brand new" one with nothing on
+    # what to keep, the hat lost its ribbon and the dress came back seen from behind (real PC
+    # tests).
+    one = singular(part).lower()
+    return (
+        f"Mend image 1: show the same {one} whole and like new, with the same shape, pose, "
+        "colors, materials and details. Close every tear, hole and slit with its own material "
+        "and take off every loose thread. Make every edge smooth and clean." + _LOOK
     )
 
 

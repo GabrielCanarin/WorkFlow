@@ -5,6 +5,7 @@ from wf_create.core.cutout import (
     EVERY,
     ONE,
     Spot,
+    crossed,
     find_spot,
     in_front,
     in_pieces,
@@ -12,6 +13,7 @@ from wf_create.core.cutout import (
     mostly_hidden,
     pick_outline,
     redrawn,
+    slits,
 )
 from wf_create.core.masks import Mask, read_mask
 
@@ -139,10 +141,50 @@ def test_in_shadow_is_nothing_for_a_part_in_one_piece():
     assert shaded.area == 0
 
 
+_BRIM = (40, 100, 200, 160)
+
+
+def test_crossed_is_the_edge_of_the_part_along_what_lay_over_it():
+    # A lock of hair falls over the brim of a hat: SAM cuts the brim along a ragged line there.
+    lock_of_hair = (110, 60, 140, 200)
+    brim = _box_mask(_BRIM).minus(_box_mask(lock_of_hair))
+
+    edge = crossed(brim, _lit((_BRIM, 40), (lock_of_hair, 200)))
+
+    assert _white(edge, 108, 130)
+    assert _white(edge, 141, 130)
+    assert not _white(edge, 90, 130)
+
+
+def test_crossed_is_nothing_where_the_part_only_meets_the_background():
+    edge = crossed(_box_mask(_BRIM), _lit((_BRIM, 40)))
+
+    assert edge.area == 0
+
+
+def test_crossed_leaves_a_thin_part_whole():
+    # A staff in a hand is thinner than the edge itself: drawn again, nothing of it would be kept.
+    staff = (100, 20, 106, 240)
+    hand = (106, 100, 140, 130)
+
+    edge = crossed(_box_mask(staff), _lit((staff, 40), (hand, 180)))
+
+    assert edge.area == 0
+
+
+def test_crossed_is_nothing_beside_a_faint_line():
+    # The soft edge of the subject is a pixel of gray around the part, not something over it.
+    outline = (39, 99, 201, 100)
+
+    edge = crossed(_box_mask(_BRIM), _lit((_BRIM, 40), (outline, 200)))
+
+    assert edge.area == 0
+
+
 def test_redrawn_draws_a_piece_in_shadow_again_and_keeps_the_rest():
     part = _two_boxes(_TAIL, _ROOT)
 
-    lock = redrawn(part, shaded=_box_mask(_ROOT))
+    lock = redrawn(part, again=_box_mask(_ROOT))
 
     assert _white(lock, 170, 130)
     assert _white(lock, 150, 130)
@@ -196,3 +238,18 @@ def test_in_pieces_is_not_one_copy_a_pair_or_a_far_copy(one, every):
     copies = best if every is None else _two_boxes(one, every)
 
     assert not in_pieces(best, copies)
+
+
+def test_slits_is_the_share_of_the_part_its_narrow_cuts_would_fill():
+    # The notches in the brim of a hat, in a drawing on white.
+    notch = (118, 130, 120, 160)
+
+    assert slits(_lit((_BRIM, 40), (notch, 255))) == pytest.approx(60 / (9600 - 60))
+
+
+def test_slits_leaves_out_the_wide_openings_and_a_drawing_with_nothing_in_it():
+    # The room between two boots is part of their shape.
+    left, right = (40, 100, 100, 200), (130, 100, 190, 200)
+
+    assert slits(_lit((left, 40), (right, 40))) == 0
+    assert slits(_lit()) == 0

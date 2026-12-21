@@ -5,7 +5,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .masks import Mask
+from .masks import Mask, darker
 from .zoom import Region, square
 
 # Under this share of the frame SAM marked a speck, not a part: a visor slit read as "hair", or
@@ -37,6 +37,18 @@ _SAME = 0.5
 # one color. The two halves of an axe's blade and the locks of hair beside a face kept two
 # thirds of the brightness or more (real PC tests).
 _SHADE = 0.5
+
+# Darker than this on the close-up is the subject, not the white behind it.
+_PAPER = 235
+# What crosses a part leaves a ragged edge on it: slits a few pixels wide and stray light hairs.
+# Kept, they came back as tears, loose threads and holes in a hat's brim (real PC test). The edge
+# drawn again reaches this far into the part, in pixels of the small masks, and only where the
+# part is thicker than twice the second number: a staff would lose all of itself.
+_RAGGED = 4
+_THICK = 5
+# A gap in the outline of a drawing narrower than two of these is a cut, not an opening: a share
+# of the drawing's width.
+_SLIT = 1 / 192
 
 SHARP = 0
 ROUGH = 1
@@ -119,15 +131,32 @@ def _brightness(piece: Mask, brightness: Sequence[bytes]) -> float:
     return total / piece.area if piece.area else 0.0
 
 
+def crossed(part: Mask, close_up: Sequence[bytes]) -> Mask:
+    # The edge of the part along whatever lies over it or against it, from how bright each pixel
+    # of its close-up is at the mask's size. The edges against the background stay out.
+    others = darker(close_up, _PAPER).minus(part).shrunk(1).grown(1)
+    return part.both(others.grown(_RAGGED)).both(part.shrunk(_THICK).grown(_THICK + 1))
+
+
 def mostly_hidden(part: Mask) -> bool:
     return part.area < _SHOWN * part.filled().area
 
 
-def redrawn(part: Mask, free: bool = False, shaded: Mask | None = None) -> Mask:
+def redrawn(part: Mask, free: bool = False, again: Mask | None = None) -> Mask:
     # On where the editor draws: the gaps between the part's pieces and a rim around it, or the
     # whole close-up when it is free to or the part is mostly hidden. The part's own pixels,
-    # less the edge the cut left ragged and the pieces in shadow, stay exactly as they are.
-    kept = (part if shaded is None else part.minus(shaded)).shrunk(1)
+    # less a pixel around them and those to draw again, stay exactly as they are.
+    kept = (part if again is None else part.minus(again)).shrunk(1)
     if free or mostly_hidden(part):
         return kept.inverted()
     return part.filled().grown(round(_REACH * part.width)).minus(kept)
+
+
+def slits(drawing: Sequence[bytes]) -> float:
+    # How much of the part its narrow cuts would fill, from how bright each pixel of a drawing on
+    # white is: the notches in a hat's brim, but also the gaps between a chain's links, so it only
+    # compares drawings of the same part.
+    part = darker(drawing, _PAPER)
+    reach = round(_SLIT * part.width)
+    closed = part.grown(reach).shrunk(reach)
+    return closed.minus(part).area / part.area if part.area else 0.0

@@ -22,6 +22,7 @@ from wf_create.core.part_prompts import (
     complete_prompt,
     erase_prompt,
     figure_hair_prompt,
+    mend_prompt,
     parse_items,
     product_prompt,
     shown_question,
@@ -31,6 +32,7 @@ from wf_create.core.parts_graph import ITEM_SIZE, PART_SIZE
 from wf_create.runtime import part_agent
 from wf_create.runtime.part_agent import (
     CLEAN_DENOISE,
+    MEND_DENOISE,
     Ask,
     Attempt,
     Cut,
@@ -67,6 +69,7 @@ class FakeTools:
         hidden: set[str] = frozenset(),
         wiped: set[str] = frozenset(),
         split: set[str] = frozenset(),
+        slits: dict[str, float] | None = None,
     ):
         self.answers = list(answers)
         # Drawings on which the judge finds every problem it asks about, with the part still in
@@ -83,6 +86,8 @@ class FakeTools:
         # piece and a smaller one beside it.
         self.hidden = set(hidden)
         self.split = set(split)
+        # How much of a drawing its narrow cuts would fill.
+        self.cut_shares = slits or {}
         self.edits: list[Edit] = []
         self.asks: list[Ask] = []
         self.located: list[list[str]] = []
@@ -133,6 +138,9 @@ class FakeTools:
             number = len(self.edits)
             drawn.append([Path(f"edit{number}_{n}.png") for n in range(edit.count)])
         return drawn
+
+    def slits(self, image):
+        return self.cut_shares.get(image.name, 0.0)
 
     def ask(self, asks):
         self.batches.append("ask")
@@ -520,7 +528,7 @@ def test_a_cut_item_is_judged_only_on_what_the_editor_added():
     assert any("Is there a hat" in text for text in asked)
     assert not any("same colors" in text or "two or more copies" in text for text in asked)
     assert shown_question("Dress") not in asked
-    assert prompts(tools) == [complete_prompt("Dress", worn=True), clean_prompt("Dress")]
+    assert prompts(tools) == [complete_prompt("Dress", worn=True), mend_prompt("Dress")]
 
 
 def test_a_cut_item_with_nothing_to_ask_about_is_not_judged():
@@ -681,7 +689,7 @@ def test_a_cut_item_is_completed_once_and_only_repaired_after_that():
     assert prompts(tools)[1:] == [
         cleanup_prompt(WITCH, "Mask"),
         erase_prompt("fingers"),
-        clean_prompt("Mask"),
+        mend_prompt("Mask"),
     ]
 
 
@@ -755,7 +763,6 @@ def test_a_cut_part_named_as_a_pair_keeps_one_after_its_product_photo():
 @pytest.mark.parametrize(
     ("tools", "name", "subject", "known"),
     [
-        (FakeTools([("worn on the body", "YES")], found={"Dress": 9000}), "Dress", WITCH, []),
         (FakeTools(found={"Hair": 8000}), "Hair", WITCH, []),
         (FakeTools(found={"Wheels": 4000}), "Main body", CAR, ["Wheels"]),
     ],
@@ -763,9 +770,9 @@ def test_a_cut_part_named_as_a_pair_keeps_one_after_its_product_photo():
 def test_a_part_drawn_around_its_locked_pixels_ends_drawn_again_lightly_and_unlocked(
     tools, name, subject, known
 ):
-    # Where its own pixels met the drawn ones, a witch's dress and hair and a knight's armor kept
-    # stair-step edges, seams and specks; drawn again lightly without the lock, they went away
-    # and every shape stayed (real PC tests).
+    # Where its own pixels met the drawn ones, a witch's hair kept stair-step edges, seams and
+    # specks; drawn again lightly without the lock, they went away and every shape stayed (real
+    # PC tests).
     (images,) = draw(tools, [name], subject=subject, known=[name, *known])
 
     last = tools.edits[-1]
@@ -778,7 +785,44 @@ def test_a_part_drawn_around_its_locked_pixels_ends_drawn_again_lightly_and_unlo
     assert 0 < CLEAN_DENOISE < 1
 
 
-def test_a_worn_cut_pair_keeps_one_before_it_is_drawn_again_lightly():
+def test_a_worn_part_ends_mended():
+    # The tears and threads of a witch's hat and dress became holes and loose bits in 3D. The
+    # light redraw kept them, and drawn from nothing the dress lost its slit (real PC tests).
+    tools = FakeTools([("worn on the body", "YES")], found={"Dress": 9000})
+
+    (images,) = draw(tools, ["Dress"])
+
+    last = tools.edits[-1]
+    assert images == [Path(f"edit{len(tools.edits)}_0.png")]
+    assert last.image == Path(f"edit{len(tools.edits) - 1}_0.png")
+    assert last.prompt == mend_prompt("Dress")
+    assert (last.lock, last.count, last.denoise) == (None, 1, MEND_DENOISE)
+    assert CLEAN_DENOISE < MEND_DENOISE < 1
+
+
+def test_a_mended_part_that_kept_its_cuts_is_mended_again_and_the_most_whole_one_stays():
+    # One seed closed the notches in a hat's brim and the next cut them clean through (real PC
+    # tests).
+    shares = {"edit2_0.png": 0.01, "edit3_0.png": 0.004, "edit3_1.png": 0.0002}
+    tools = FakeTools([("worn on the body", "YES")], found={"Hat": 9000}, slits=shares)
+
+    (images,) = draw(tools, ["Hat"])
+
+    first, again = tools.edits[-2:]
+    assert images == [Path("edit3_1.png")]
+    assert (again.image, again.prompt, again.denoise) == (first.image, first.prompt, first.denoise)
+    assert again.seed != first.seed
+
+
+def test_a_part_whose_cuts_are_its_own_keeps_its_first_mend_when_no_other_is_more_whole():
+    # The links of a chain leave narrow gaps in every drawing of it.
+    shares = {"edit2_0.png": 0.1, "edit3_0.png": 0.1, "edit3_1.png": 0.12}
+    tools = FakeTools([("worn on the body", "YES")], found={"Necklace": 900}, slits=shares)
+
+    assert draw(tools, ["Necklace"]) == [[Path("edit2_0.png")]]
+
+
+def test_a_worn_cut_pair_keeps_one_before_it_is_mended():
     answers = [
         ("worn on the body", "YES"),
         ("two or more copies of the same Glove", "YES"),
@@ -789,7 +833,7 @@ def test_a_worn_cut_pair_keeps_one_before_it_is_drawn_again_lightly():
     draw(tools, ["Gloves"])
 
     assert "Keep only the left Glove" in prompts(tools)[-2]
-    assert prompts(tools)[-1] == clean_prompt("Gloves")
+    assert prompts(tools)[-1] == mend_prompt("Gloves")
     assert tools.edits[-1].image == Path(f"edit{len(tools.edits) - 1}_0.png")
 
 
