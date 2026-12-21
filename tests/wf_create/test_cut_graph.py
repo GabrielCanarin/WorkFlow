@@ -107,6 +107,12 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
     small = source(graph.nodes, graph.nodes[sharp[2]], "images")
     assert (small["class_type"], small["inputs"]["width"]) == ("ImageScale", SMALL)
     assert source(graph.nodes, small, "image") is pasted
+    # And the close-up before the cut, to read where something else touches the part.
+    (close_up,) = graph.close_ups
+    assert prefixes(graph.nodes, [close_up]) == ["run/drafts/cut_1_close_up"]
+    small = source(graph.nodes, graph.nodes[close_up], "images")
+    assert (small["class_type"], small["inputs"]["width"]) == ("ImageScale", SMALL)
+    assert source(graph.nodes, small, "image") is source(graph.nodes, pasted, "source")
 
 
 def test_cut_graph_of_a_part_in_pieces_asks_sam_for_every_piece_on_the_close_up():

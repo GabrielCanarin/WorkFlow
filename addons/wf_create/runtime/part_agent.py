@@ -55,6 +55,7 @@ from ..core.part_prompts import (
     item_question,
     keep_one_prompt,
     locate_question,
+    mend_prompt,
     missing_question,
     near_question,
     own_anatomy,
@@ -97,6 +98,14 @@ _TOP = (0, 0, CHECK_SIZE, 380)
 # seams, stair-steps and specks where its own pixels met the drawn ones went away in most tries
 # and every shape and print stayed; 0.35 left them and 0.5 left specks in hair (real PC tests).
 CLEAN_DENOISE = 0.65
+# The same for a worn part, whose tears go too. At 0.65 the notches in the brim of a witch's hat
+# stayed; drawn from nothing, her dress lost the slit in its skirt in 1 of 3 tries (real PC
+# tests).
+MEND_DENOISE = 0.8
+# Over this share of narrow cuts a mended part is mended this many times more, with another seed:
+# the brim of the hat had 0.4 to 1.2% where its notches stayed and 0.03% where they went.
+_TORN_SHARE = 0.0015
+_MORE_MENDS = 2
 
 
 class Tools(Protocol):
@@ -113,6 +122,9 @@ class Tools(Protocol):
 
     # One cut-out per request, or None when nothing of the part was left to cut.
     def cut(self, cuts: Sequence["Cut"]) -> list["Cutout | None"]: ...
+
+    # How much of the part in a drawing its narrow cuts would fill.
+    def slits(self, image: Path) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -404,29 +416,14 @@ def _drawn_again(draw: Callable[[int, int, str], Edit]) -> Repair:
     return repair
 
 
-def product_shots(
-    part: str, images: list[Path], seed: int
+def finished(
+    part: str, images: list[Path], seed: int, prompt: str, denoise: float = 1.0
 ) -> Generator[Request, object, list[Path]]:
-    # The last drawing of a part completed from its cut-out, unlocked.
+    # The last drawing of a part completed around its locked pixels: the whole picture drawn again
+    # unlocked, so its own pixels and the drawn ones become one picture.
+    label = f"Finishing the {part}"
     drawn = yield [
-        Edit(image, product_prompt(part), 1, seed + index, f"Finishing the {part}", size=ITEM_SIZE)
-        for index, image in enumerate(images)
-    ]
-    return [images[0] for images in drawn]
-
-
-def cleaned(part: str, images: list[Path], seed: int) -> Generator[Request, object, list[Path]]:
-    # The last drawing of a part completed around its locked pixels: the same picture drawn again
-    # lightly, unlocked, so its own pixels and the drawn ones become one picture.
-    drawn = yield [
-        Edit(
-            image,
-            clean_prompt(part),
-            1,
-            seed + index,
-            f"Finishing the {part}",
-            denoise=CLEAN_DENOISE,
-        )
+        Edit(image, prompt, 1, seed + index, label, size=ITEM_SIZE, denoise=denoise)
         for index, image in enumerate(images)
     ]
     return [images[0] for images in drawn]
@@ -640,14 +637,40 @@ class Drawer:
         # ten times (real PC test).
         images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
         if not plan.worn:
-            images = yield from product_shots(part, images, seed + 80)
+            images = yield from finished(part, images, seed + 80, product_prompt(part))
         if singular(part) != part:
             # SAM's best copy of a pair can hold both, and a product photo of one ear drew the
             # pair again (real PC tests), so one is kept after it.
             images = yield from one_each(part, images, seed + 70)
         if plan.worn:
-            images = yield from cleaned(part, images, seed + 90)
+            images = yield from self._mended(part, images, seed + 90)
         return images
+
+    def _mended(
+        self, part: str, images: list[Path], seed: int
+    ) -> Generator[Request, object, list[Path]]:
+        # Whether a mend closes the cuts in a part's outline changes from one seed to the next, so
+        # a drawing that kept them is mended again and the one with the fewest stays.
+        prompt = mend_prompt(part)
+        mended = yield from finished(part, images, seed, prompt, MEND_DENOISE)
+        torn = [i for i, image in enumerate(mended) if self.tools.slits(image) > _TORN_SHARE]
+        if not torn:
+            return mended
+        again = yield [
+            Edit(
+                images[index],
+                prompt,
+                _MORE_MENDS,
+                seed + len(images) + index,
+                f"Finishing the {part}",
+                size=ITEM_SIZE,
+                denoise=MEND_DENOISE,
+            )
+            for index in torn
+        ]
+        for index, more in zip(torn, again, strict=True):
+            mended[index] = min((mended[index], *more), key=self.tools.slits)
+        return mended
 
     def _asked_items(self) -> list[str]:
         # The item rows a body or head is checked for, less the anatomy it has anyway.
@@ -658,7 +681,8 @@ class Drawer:
             images = yield from best_of(self._object_body(part, seed), count)
             if self.shell is None:
                 return images
-            return (yield from cleaned(part, images, seed + 90))
+            prompt = clean_prompt(part)
+            return (yield from finished(part, images, seed + 90, prompt, CLEAN_DENOISE))
         # Every item row comes off, even one the worn list missed or counts as anatomy: an angel
         # kept her wings and a boy his mask otherwise (real PC tests).
         # A person's body is the bald base under everything. A hair row is its own part, so the
@@ -733,7 +757,8 @@ class Drawer:
             # Finished lightly, not as a product photo like a held part: shown on its own, a boy's
             # long hair came back seen from behind (real PC test).
             images = yield from best_of(Attempt(draws, _hair_judge(), part), count)
-            return (yield from cleaned(part, images, seed + 90))
+            prompt = clean_prompt(part)
+            return (yield from finished(part, images, seed + 90, prompt, CLEAN_DENOISE))
         # Hair much longer than the head is drawn from a close-up of all of it; drawn from the
         # head it came out cut at the shoulders (real PC test). Shorter hair comes from the head.
         boxes = (Question(locate_question(name), tokens=_BOX_TOKENS) for name in ("hair", "head"))

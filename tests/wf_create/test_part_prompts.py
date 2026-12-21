@@ -16,6 +16,7 @@ from wf_create.core.part_prompts import (
     fix_sentence,
     head_prompt,
     item_prompt,
+    mend_prompt,
     own_anatomy,
     parse_subject,
     parse_suggestion,
@@ -303,6 +304,16 @@ def test_the_clean_prompt_keeps_the_part_as_it_is_and_smooths_its_edges():
     assert "with no specks, seams or jagged steps" in prompt
     # Told to remove what is not part of it, the editor took a knight's crest off his tabard.
     assert "not part of it" not in prompt
+    assert prompt.endswith("no text.")
+
+
+def test_the_mend_prompt_asks_for_the_same_part_without_its_tears_and_threads():
+    prompt = mend_prompt("Gloves")
+
+    assert prompt.startswith("Mend image 1: show the same glove whole and like new")
+    assert "same shape, pose, colors, materials and details" in prompt
+    assert "Close every tear, hole and slit with its own material" in prompt
+    assert "loose thread" in prompt
     assert prompt.endswith("no text.")
 
 

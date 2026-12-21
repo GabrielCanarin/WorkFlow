@@ -9,15 +9,15 @@ from wf_create.core.masks import read_mask
 from wf_create.core.part_prompts import (
     Kind,
     Subject,
-    clean_prompt,
     complete_prompt,
+    mend_prompt,
     product_prompt,
 )
 from wf_create.core.parts_graph import PartsRequest, suggest_graph
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import GenerationCancelled, GenerationError
-from wf_create.runtime.part_agent import CLEAN_DENOISE
-from wf_create.runtime.parts import DRAFT_FOLDER, run_parts, run_suggest
+from wf_create.runtime.part_agent import MEND_DENOISE
+from wf_create.runtime.parts import DRAFT_FOLDER, EngineTools, run_parts, run_suggest
 
 WITCH = Subject("witch", Kind.PERSON)
 GOOD = png_bytes(16, 16, centered())
@@ -40,13 +40,15 @@ class Engine:
     # Answers each queued graph: one file per image a SaveImage would write, one answer per
     # question by the first rule whose words the question holds (by default, the one that passes).
     # SAM marks only the part names in found.
-    def __init__(
+    def __init__(  # noqa: PLR0913 - what the fake engine answers, finds and cuts
         self,
         fake_comfy,
         answers: dict[str, str] | None = None,
         found: set[str] = frozenset(),
+        *,
         cut: bytes = MASK,
         small: bytes = GOOD,
+        close_up: bytes = GOOD,
     ) -> None:
         self.fake_comfy = fake_comfy
         self.answers = answers or {}
@@ -54,6 +56,8 @@ class Engine:
         # The outline of every cut-out, and the cut-out at the outline's size.
         self.cut = cut
         self.small = small
+        # What the cut-outs were cut from, at the same size.
+        self.close_up = close_up
         self.numbers = itertools.count()
         fake_comfy.script = [event("execution_success", prompt_id=PROMPT_ID)]
         fake_comfy.respond = self.respond
@@ -90,6 +94,8 @@ class Engine:
             return MASK if _searched(nodes, save) in self.found else NOTHING
         if prefix.endswith("_small"):
             return self.small
+        if prefix.endswith("_close_up"):
+            return self.close_up
         return self.cut if prefix.endswith("_mask") else GOOD
 
     @staticmethod
@@ -184,9 +190,9 @@ def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy
 
     run(fake_comfy, request, files, reports)
 
-    edit, cleaned = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
+    edit, mended = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
     assert edit["inputs"]["prompt"] == complete_prompt("Hat", worn=True)
-    assert cleaned["inputs"]["prompt"] == clean_prompt("Hat")
+    assert mended["inputs"]["prompt"] == mend_prompt("Hat")
     searched = [node["inputs"]["text"] for node in queued(fake_comfy, "CLIPTextEncode")]
     assert searched == ["hat", "hat:8", "boots", "boots:8", "hat", "skin"]
     drawing, finishing = (
@@ -195,10 +201,10 @@ def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy
         if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
     )
     assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
-    # The drawing again, lightly and without the lock.
+    # The drawing again, mended and without the lock.
     assert loaded(finishing) == ["edit_1"]
     (sampler,) = (node for node in finishing.values() if node["class_type"] == "KSampler")
-    assert sampler["inputs"]["denoise"] == CLEAN_DENOISE
+    assert sampler["inputs"]["denoise"] == MEND_DENOISE
     lock = next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))
     # Black over the cut-out's own pixels, white from its ragged edge outwards.
     redraw = read_mask(lock["data"])
@@ -291,6 +297,49 @@ def test_run_parts_draws_a_piece_of_the_part_in_shadow_again(fake_comfy, files):
     )
     assert lock.rows[8] >> 13 & 1
     assert not lock.rows[8] >> 5 & 1
+
+
+def test_engine_tools_measures_the_narrow_cuts_of_a_drawing_from_its_file(fake_comfy, files):
+    tools = EngineTools(
+        ComfyClient(fake_comfy.port), files, fake_comfy.output_root, "run/", lambda: False, {}
+    )
+    hat = files.with_name("hat.png")
+    hat.write_bytes(png_bytes(192, 192, (20, 20, 120, 120), hole=(60, 20, 61, 120)))
+
+    assert tools.slits(hat) == pytest.approx(100 / 9900)
+
+
+def test_engine_tools_names_a_drawing_it_cannot_read(fake_comfy, files):
+    tools = EngineTools(
+        ComfyClient(fake_comfy.port), files, fake_comfy.output_root, "run/", lambda: False, {}
+    )
+    files.write_bytes(b"not a picture")
+
+    with pytest.raises(GenerationError, match=r"witch\.png"):
+        tools.slits(files)
+
+
+def test_run_parts_draws_the_edge_of_a_part_again_where_another_one_crossed_it(fake_comfy, files):
+    # Hair falls over the right end of a hat: the cut leaves slits and stray hairs along it.
+    hat, hair = (0, 0, 12, 16), (12, 0, 16, 16)
+    Engine(
+        fake_comfy,
+        found={"hat"},
+        cut=mask_bytes(16, 16, hat),
+        small=_shades((hat, 40)),
+        close_up=_shades((hat, 40), (hair, 200)),
+    )
+    request = PartsRequest(("Hat",), 1, 5, "run/", ("Hat",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    lock = read_mask(
+        next(u for u in fake_comfy.uploads if u["filename"].endswith("_loose.png"))["data"]
+    )
+    assert lock.rows[8] >> 9 & 1
+    assert not lock.rows[8] >> 5 & 1
+    # White over that edge would leave a white line where the editor's grid is coarser than it.
+    assert not any(u["filename"].endswith("_cover.png") for u in fake_comfy.uploads)
 
 
 def test_run_parts_keeps_every_piece_of_a_part_that_is_lit_alike(fake_comfy, files):

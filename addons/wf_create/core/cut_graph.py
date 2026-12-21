@@ -65,6 +65,8 @@ class CutGraph:
     # Per cut, for the sharp outline and then the rough one: the cut-out, its small mask and the
     # cut-out at that small size.
     saves: tuple[tuple[Saves, Saves], ...]
+    # Per cut: the close-up it was cut from, at that small size too.
+    close_ups: tuple[str, ...]
 
 
 def locate_graph(names: Sequence[str], prefix: str) -> LocateGraph:
@@ -103,12 +105,14 @@ def cut_graph(cuts: Sequence[CutSpec]) -> CutGraph:
     frame = builder.add("LoadImage", {"image": ""})
     sam = _sam(builder)
     paper = _paper(builder)
-    loads, saves = [], []
+    loads, saves, close_ups = [], [], []
     for cut in cuts:
-        cut_loads, cut_saves = _cut(builder, cut, frame, sam, paper)
+        cut_loads, cut_saves, cut_close_up = _cut(builder, cut, frame, sam, paper)
         loads.append(cut_loads)
         saves.append(cut_saves)
-    return CutGraph(builder.nodes, builder.normalized_weights(), frame, tuple(loads), tuple(saves))
+        close_ups.append(cut_close_up)
+    weights = builder.normalized_weights()
+    return CutGraph(builder.nodes, weights, frame, tuple(loads), tuple(saves), tuple(close_ups))
 
 
 def cover_graph(prefixes: Sequence[str]) -> ImageGraph:
@@ -139,7 +143,7 @@ def cover_graph(prefixes: Sequence[str]) -> ImageGraph:
 
 def _cut(
     builder: GraphBuilder, cut: CutSpec, frame: str, sam: str, paper: str
-) -> tuple[tuple[str, ...], tuple[Saves, Saves]]:
+) -> tuple[tuple[str, ...], tuple[Saves, Saves], str]:
     picture = close_up(builder, [frame, 0], sharp_region(cut.region), "lanczos", ITEM_SIZE)
     loads = [builder.add("LoadImage", {"image": ""}) for _ in range(1 + cut.others)]
     rough, *others = (_mask_close_up(builder, load, cut.region) for load in loads)
@@ -159,17 +163,15 @@ def _cut(
             )
         pasted = _pasted(builder, paper, picture, part)
         stem = f"{cut.prefix}_{name}"
-        small = scaled(builder, [pasted, 0], "area", SMALL)
         saves.append(
             (
                 builder.add("SaveImage", {"images": [pasted, 0], "filename_prefix": stem}),
                 _save_mask(builder, part, f"{stem}_mask", SMALL),
-                builder.add(
-                    "SaveImage", {"images": [small, 0], "filename_prefix": f"{stem}_small"}
-                ),
+                _save_small(builder, pasted, f"{stem}_small"),
             )
         )
-    return tuple(loads), (saves[0], saves[1])
+    close = _save_small(builder, picture, f"{cut.prefix}_close_up")
+    return tuple(loads), (saves[0], saves[1]), close
 
 
 def _sam(builder: GraphBuilder) -> str:
@@ -245,6 +247,11 @@ def _save_mask(builder: GraphBuilder, mask: str, prefix: str, size: int | None =
     if size is not None:
         picture = scaled(builder, [picture, 0], "area", size)
     return builder.add("SaveImage", {"images": [picture, 0], "filename_prefix": prefix})
+
+
+def _save_small(builder: GraphBuilder, picture: str, prefix: str) -> str:
+    small = scaled(builder, [picture, 0], "area", SMALL)
+    return builder.add("SaveImage", {"images": [small, 0], "filename_prefix": prefix})
 
 
 def sharp_region(region: Region) -> Region:
