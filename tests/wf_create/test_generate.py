@@ -538,19 +538,19 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
 
 
-def test_generate_takes_off_what_refining_laid_over_the_openings(
+def test_generate_patches_what_refining_laid_over_the_openings(
     canvas, engine, fake_comfy, monkeypatch
 ):
     _, mesh = canvas
     mesh.refine = True
     bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
     serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
-    measured, cut = [], []
+    measured, patched = [], []
     monkeypatch.setattr(generate_operator, "capped", lambda share: measured.append(share) or True)
     monkeypatch.setattr(
         generate_operator,
-        "cut_away",
-        lambda objects, base, distance: cut.append((len(objects), len(base), distance)),
+        "patch",
+        lambda objects, base, distance: patched.append((len(objects), len(base), distance)),
     )
 
     bpy.ops.wf_create.generate(node_name=mesh.name)
@@ -558,7 +558,7 @@ def test_generate_takes_off_what_refining_laid_over_the_openings(
 
     [generated] = created_meshes()
     assert measured == [0.0]
-    assert cut == [(1, 1, COVER_DISTANCE)]
+    assert patched == [(1, 1, COVER_DISTANCE)]
     assert generated["wf_refiner"] == "hi3d"
     assert mesh.last_mesh == generated
     assert mesh.error == ""

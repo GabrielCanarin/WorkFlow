@@ -27,7 +27,7 @@ from ..core.sides import View, ordered
 from ..runtime.generation import MeshResult, Shaped
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import MeshPlacement, discard_imported, place_mesh
-from ..services.mesh_data import away_share, cut_away, tunnels
+from ..services.mesh_data import away_share, patch, tunnels
 from ..services.transparency import has_transparency
 from .gltf import import_glb
 
@@ -127,9 +127,10 @@ def _import_unrefined(
 
 
 def _uncap(refined: list[bpy.types.Object], unrefined: list[bpy.types.Object]) -> None:
-    # Takes off the plates the refiner laid over the mesh's openings, if it laid any.
+    # Takes off the plates the refiner laid over the mesh's openings, if it laid any, and fills
+    # the holes they hid with the unrefined surface.
     if capped(away_share(refined, unrefined, COVER_DISTANCE)):
-        cut_away(refined, unrefined, COVER_DISTANCE)
+        patch(refined, unrefined, COVER_DISTANCE)
 
 
 def _meshes(objects: list[bpy.types.Object]) -> list[bpy.types.Object]:
