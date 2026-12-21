@@ -49,7 +49,7 @@ def patch(objects: list[bpy.types.Object], base: list[bpy.types.Object], distanc
     # Swaps what the objects laid away from the base for the base itself. Their faces farther from
     # the base's surface than distance times its size go, with the faces joined to them farther
     # than a third of it, so the rim where such a plate met the real surface goes too; then the
-    # base's faces farther than a third of it from what stays fill where they had lost surface.
+    # base's faces fill wherever what stays leaves the base's surface bare.
     surface = _surface(base, distance)
     if surface is None or not objects:
         return
@@ -76,21 +76,68 @@ def _filling(
     base: list[bpy.types.Object],
     reach: float,
 ) -> tuple[numpy.ndarray, numpy.ndarray] | None:
-    # The base's triangles farther than reach from the objects' faces that stay, in world space.
+    # The base's triangles, in world space, whose middle has no face that stays within reach or
+    # that have a bare corner, and those within half of reach around them, so the filling tucks
+    # under the edge of what stays instead of leaving a slit along it.
     positions, triangles = _world_triangles(objects, doomed)
     base_positions, base_triangles = _world_triangles(base)
     if not len(base_triangles):
         return None
-    centers = base_positions[base_triangles].mean(axis=1).tolist()
+    centers = base_positions[base_triangles].mean(axis=1)
     if len(triangles):
         tree = BVHTree.FromPolygons(positions.tolist(), triangles.tolist(), all_triangles=True)
-        missing = numpy.array([tree.find_nearest(center, reach)[0] is None for center in centers])
+        far = [tree.find_nearest(center, reach)[0] is None for center in centers.tolist()]
+        normals = _vertex_normals(base_positions, base_triangles)
+        bare = _bare(tree, base_positions, normals, reach)
+        missing = numpy.array(far, dtype=bool) | bare[base_triangles].any(axis=1)
     else:
-        missing = numpy.ones(len(centers), dtype=bool)
+        missing = numpy.ones(len(base_triangles), dtype=bool)
     if not missing.any():
         return None
+    missing |= _around(base_positions, base_triangles[missing], centers, reach / 2)
     used, corners = numpy.unique(base_triangles[missing], return_inverse=True)
     return base_positions[used], corners.reshape(-1, 3)
+
+
+def _bare(
+    tree: BVHTree, points: numpy.ndarray, normals: numpy.ndarray, reach: float
+) -> numpy.ndarray:
+    # Points no face touches, nor crosses within reach straight over or under them: past a torn
+    # edge, or beside a deep fold, the nearest face is close but off to the side.
+    touch = reach / 100
+    starts = points - normals * reach
+    bare = numpy.zeros(len(points), dtype=bool)
+    for index, (point, start, normal) in enumerate(
+        zip(points.tolist(), starts.tolist(), normals.tolist(), strict=True)
+    ):
+        if tree.find_nearest(point, touch)[0] is None:
+            bare[index] = tree.ray_cast(start, normal, 2 * reach)[0] is None
+    return bare
+
+
+def _vertex_normals(positions: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
+    # Each vertex's normal: the sum of its triangles' normals, which weighs them by their area.
+    corners = positions[triangles]
+    faces = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    owners = triangles.reshape(-1)
+    normals = numpy.stack(
+        [
+            numpy.bincount(owners, numpy.repeat(faces[:, axis], 3), len(positions))
+            for axis in range(3)
+        ],
+        axis=1,
+    )
+    return normals / numpy.maximum(numpy.linalg.norm(normals, axis=1), 1e-30)[:, None]
+
+
+def _around(
+    positions: numpy.ndarray, triangles: numpy.ndarray, points: numpy.ndarray, distance: float
+) -> numpy.ndarray:
+    # Which points lie within distance of the triangles.
+    tree = BVHTree.FromPolygons(positions.tolist(), triangles.tolist(), all_triangles=True)
+    return numpy.array(
+        [tree.find_nearest(point, distance)[0] is not None for point in points.tolist()]
+    )
 
 
 def _rebuilt(
@@ -148,18 +195,6 @@ def _grown(mesh: bpy.types.Mesh, seeds: numpy.ndarray, open_to: numpy.ndarray) -
         if not reached.any():
             return taken
         taken |= reached
-
-
-def _delete_faces(mesh: bpy.types.Mesh, doomed: numpy.ndarray) -> None:
-    if not doomed.any():
-        return
-    edited = bmesh.new()
-    edited.from_mesh(mesh)
-    edited.faces.ensure_lookup_table()
-    faces = [edited.faces[index] for index in numpy.flatnonzero(doomed).tolist()]
-    bmesh.ops.delete(edited, geom=faces, context="FACES")
-    edited.to_mesh(mesh)
-    edited.free()
 
 
 def _world_triangles(
