@@ -59,6 +59,29 @@ def box_without_bottom() -> bpy.types.Mesh:
     return mesh_of(vertices, [face for face in faces if face != (0, 2, 6, 4)])
 
 
+def strip(
+    height: float, hole: tuple[float, float] | None = None, margin: int = 0
+) -> bpy.types.Mesh:
+    # A strip 1 long and 0.1 wide of 2.5 mm squares at the given height, `margin` squares wider
+    # on every side, without the squares whose middle lies between the hole's two x.
+    cell = 0.0025
+    columns, rows = 400 + 2 * margin, 40 + 2 * margin
+    vertices = [
+        ((column - margin) * cell, (row - margin) * cell, height)
+        for row in range(rows + 1)
+        for column in range(columns + 1)
+    ]
+    faces = []
+    for row in range(rows):
+        for column in range(columns):
+            middle = (column - margin + 0.5) * cell
+            if hole is not None and hole[0] < middle < hole[1]:
+                continue
+            first = row * (columns + 1) + column
+            faces.append((first, first + 1, first + columns + 2, first + columns + 1))
+    return mesh_of(vertices, faces)
+
+
 def test_tunnels_counts_holes_through_the_surface():
     assert tunnels([split_box()]) == 0
     assert tunnels([torus()]) == 1
@@ -139,6 +162,33 @@ def test_patch_fills_where_the_objects_lost_the_base_surface():
     bottom = [polygon for polygon in opened.data.polygons if polygon.center.z < -0.9]
     assert sum(polygon.area for polygon in bottom) == pytest.approx(1.0)
     assert len(opened.data.polygons) == 5 + len(bottom)
+
+
+def test_patch_fills_up_to_under_the_edge_of_what_stays():
+    # Squares finer than the fill distance: a filling kept that far from what stays would leave
+    # a slit along the hole's edges.
+    base = object_of(strip(0.0))
+    torn = object_of(strip(0.002, hole=(0.4, 0.6), margin=2))
+    kept = len(torn.data.polygons)
+
+    patch([torn], [base], 0.03)
+
+    filling = torn.data.polygons[kept:]
+    reached = [torn.data.vertices[index].co.x for face in filling for index in face.vertices]
+    assert min(reached) < 0.399
+    assert max(reached) > 0.601
+    across = (0.4005, 0.45, 0.5, 0.55, 0.5995)
+    assert all(any(abs(face.center.x - x) < 0.002 for face in filling) for x in across)
+
+
+def test_patch_adds_nothing_where_the_objects_lie_over_the_base():
+    base = object_of(strip(0.0))
+    lifted = object_of(strip(0.008, margin=2))
+    faces = len(lifted.data.polygons)
+
+    patch([lifted], [base], 0.03)
+
+    assert len(lifted.data.polygons) == faces
 
 
 def test_patch_puts_the_filling_where_the_object_is_placed():
