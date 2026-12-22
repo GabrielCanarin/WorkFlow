@@ -164,6 +164,16 @@ def test_patch_fills_where_the_objects_lost_the_base_surface():
     assert len(opened.data.polygons) == 5 + len(bottom)
 
 
+def test_patch_shades_the_filling_smooth():
+    base = object_of(mesh_of(*box_geometry((0.0, 0.0, 0.0))))
+    opened = object_of(box_without_bottom())
+    opened.data.shade_smooth()
+
+    patch([opened], [base], 0.03)
+
+    assert all(polygon.use_smooth for polygon in opened.data.polygons)
+
+
 def test_patch_fills_up_to_under_the_edge_of_what_stays():
     # Squares finer than the fill distance: a filling kept that far from what stays would leave
     # a slit along the hole's edges.

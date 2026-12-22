@@ -158,7 +158,7 @@ def _rebuilt(
         inverse = numpy.linalg.inv(numpy.array(obj.matrix_world, dtype=numpy.float64))
         local = positions @ inverse[:3, :3].T + inverse[:3, 3]
         piece = bpy.data.meshes.new("filling")
-        piece.from_pydata(local.tolist(), [], triangles.tolist())
+        piece.from_pydata(local.tolist(), [], triangles.tolist(), shade_flat=False)
         edited.from_mesh(piece)
         bpy.data.meshes.remove(piece)
     edited.to_mesh(mesh)
