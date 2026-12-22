@@ -16,7 +16,7 @@ Only the operator (and the UI's `draw`) reads `bpy.context`. It extracts what it
 
 ## Example in the repository
 
-`addons/wf_reference/operators/import_image.py` reads `context.scene.wf_reference` and passes `context.scene` to `reference.ensure_collection`. The service creates the object with `bpy.data.objects.new`, not `bpy.ops.object.empty_add`.
+`addons/wf_create/services/importer.py` takes the objects, the card, the scene and the placement as parameters, and creates the mesh object with `bpy.data.objects.new`, not with an operator. The glTF importer exists only as an operator, so its calls are isolated in `addons/wf_create/operators/gltf.py`.
 
 ## Common mistakes
 

@@ -5,10 +5,10 @@ argument-hint: "<feature description>"
 
 Build through the TDD flow: **$ARGUMENTS**
 
-1. **Identify the target stage** (`addons/wf_<stage>/`). New stage: run `/new-stage` first.
+1. **Name the behavior** the user asked for, and the card, button or rule it belongs to.
 2. **Separate the rule from Blender.** Whatever can be computed from values goes to `core/` (test without a scene). Whatever touches datablocks goes to `services/` and is exercised through the operator (`pytest.mark.blender` test). User configuration becomes a property in `properties.py`.
 3. **Write ONE failing test** describing the next behavior (`.claude/rules/tests.md`).
-4. **Confirm red** for the right reason: `uv run pytest tests/wf_<stage>/test_<file>.py -q`. Import errors or typos do not count as red.
+4. **Confirm red** for the right reason: `uv run pytest tests/wf_create/test_<file>.py -q`. Import errors or typos do not count as red.
 5. **Minimal implementation** that makes the test pass.
 6. **Confirm green** with the same run.
 7. **Refactor** while green: names, duplication, large functions, rules in the wrong layer.

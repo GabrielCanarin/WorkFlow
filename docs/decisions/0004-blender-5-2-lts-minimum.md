@@ -9,7 +9,7 @@ The extensions format has existed since Blender 4.2. Between 4.2 and 5.x the API
 
 ## Decision
 
-Every stage declares `blender_version_min = "5.2.0"`. The test environment uses `bpy==5.2.*`. `tests/test_manifests.py` enforces the same minimum everywhere.
+Every stage declares `blender_version_min = "5.2.0"`. The test environment uses `bpy==5.2.*`. `tests/test_manifest.py` enforces the same minimum everywhere.
 
 ## Alternatives considered
 

@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+      - run: uv run python scripts/build.py
+      - name: The tag must match the manifest version
+        run: test -f "dist/wf_create-${GITHUB_REF_NAME#v}.zip"
+      - name: Publish the zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/wf_create-${GITHUB_REF_NAME#v}.zip" \
+            --title "WorkFlow Create 3D ${GITHUB_REF_NAME#v}" --generate-notes

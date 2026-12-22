@@ -6,17 +6,17 @@ A magic number in the middle of the code (default height, merge tolerance, textu
 
 ## Rule
 
-Everything the user might want to tweak is a property declared in the stage's `PropertyGroup` (`Scene.wf_<stage>`), with name, description, default, limits and unit. Fixed options are an `Enum` in `core/`, and the property is generated from it.
+Everything the user might want to tweak is a declared property of the card it belongs to, with name, description, default, limits and unit. Fixed options are an `Enum` in `core/`, and the property is generated from it.
 
 ## How to apply
 
-- New configuration value: first the property in `properties.py`, then the test that uses it, then the code.
-- A tweak for a single execution (shown in Redo) is an operator property; stage configuration belongs to the scene.
-- A per-user preference (valid for every file) goes in `AddonPreferences`, only when one exists.
+- New configuration value: first the property on the card, then the test that uses it, then the code.
+- A tweak for a single execution (shown in Redo) is an operator property; what the user sets and keeps belongs to the card.
+- A per-user preference (valid for every file) goes in `AddonPreferences`.
 
 ## Example in the repository
 
-`addons/wf_reference/properties.py` declares `target_height` (length unit), `opacity` (0 to 1 factor) and `view` (generated from `View` in `core/framing.py`). The test `test_import_image_applies_scene_settings` proves the operator honors all three.
+`WF_CreateNodeMesh` in `addons/wf_create/canvas/cards.py` declares `refine`, `final_faces` and `target_height` (length unit). The test `test_generate_scales_to_the_3d_card_height_on_the_ground_at_the_cursor` proves the operator honors the height.
 
 ## Common mistakes
 

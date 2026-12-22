@@ -4,7 +4,7 @@ One rule per file type in the repository. Each one states **where the file lives
 
 **Read the rule for a file type before creating or changing a file of that type.** It is not a suggestion: it is the repository's writing standard.
 
-## Add-on (`addons/wf_<stage>/`)
+## Add-on (`addons/wf_create/`)
 
 | Rule | File | Layer |
 |---|---|---|
@@ -17,7 +17,7 @@ One rule per file type in the repository. Each one states **where the file lives
 | `registration.md` | `__init__.py` | register/unregister |
 | `manifest.md` | `blender_manifest.toml` | identity, version, permissions |
 | `performance.md` | `services/*.py`, `core/*.py` | large meshes, loops, numpy |
-| `stages.md` | `addons/**` | anatomy of a stage and the contract between stages |
+| `anatomy.md` | `addons/**` | folders of the add-on and the marks it leaves on its meshes |
 
 ## Support
 
@@ -29,10 +29,10 @@ One rule per file type in the repository. Each one states **where the file lives
 
 ## File header
 
-One to three comment lines at the top saying **what the file is and what it is for**, when the name does not tell the whole story. Living example: `addons/wf_reference/services/reference.py`.
+One to three comment lines at the top saying **what the file is and what it is for**, when the name does not tell the whole story. Living example: `addons/wf_create/core/scale.py`.
 
 ```python
-# Creates the reference empty from an image using only the data API, never bpy.context or bpy.ops.
+# The scale that brings an imported mesh to the height typed on the 3D card.
 ```
 
 | | Types |
@@ -48,10 +48,10 @@ Applies to every file. Each rule's checklist only adds what is specific to it.
 
 - [ ] Test written first and seen failing on the assertion, not on an import error
 - [ ] Dependencies follow `ui → operators → services → core`; `core/` has no Blender
-- [ ] Relative imports inside the add-on; no import from another `wf_*`
+- [ ] Relative imports inside the add-on
 - [ ] Header where the table requires it; no comment repeating the code; no commented-out code
 - [ ] Simplest solution for today's problem, without speculative abstraction or dead code
-- [ ] Everything in English, following the `wf_<stage>` / `WF_<STAGE>_` prefixes
+- [ ] Everything in English, following the `wf_create` / `WF_CREATE_` prefixes
 - [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest` green
 
 ## Creating a new rule

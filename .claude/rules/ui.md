@@ -7,10 +7,10 @@ paths:
 
 | | |
 |---|---|
-| **Where** | `addons/wf_<stage>/ui/` |
-| **Class** | `WF_<STAGE>_PT_<name>` for panels, `WF_<STAGE>_MT_<name>` for menus |
+| **Where** | `addons/wf_create/ui/` |
+| **Class** | `WF_CREATE_PT_<name>` for panels, `WF_CREATE_MT_<name>` for menus |
 | **bl_idname** | same as the class name |
-| **Test** | not required; registration is covered by the stage tests |
+| **Test** | not required; registration is covered by `test_register.py`; text and state helpers in `panel.py` are plain functions with tests |
 
 ## Responsibility
 
@@ -18,18 +18,17 @@ Showing properties and buttons. The UI is the **view**: it reads state and draws
 
 ## Required standard
 
-- Every panel in the collection uses `bl_space_type = "VIEW_3D"`, `bl_region_type = "UI"`, `bl_category = "WorkFlow"`, so the user finds every stage in a single tab.
-- `bl_label` is the stage name ("Reference", "Retopology"). Subpanels use `bl_parent_id`.
+- The panel uses `bl_space_type = "VIEW_3D"`, `bl_region_type = "UI"`, `bl_category = "WorkFlow"`.
 - `layout.use_property_split = True` and `layout.use_property_decorate = False`, matching Blender's native interfaces.
 - Operators are referenced through `<Class>.bl_idname`, never a duplicated string.
-- A panel's `poll` hides it when it makes no sense (e.g. no object from the previous stage).
-- Native Blender icons (`icon="IMAGE_REFERENCE"`); no custom images.
+- A panel's `poll` hides it when it makes no sense (e.g. no canvas open).
+- Native Blender icons (`icon="MESH_MONKEY"`); no custom images.
 - Context or import/export menu entries are added with `bpy.types.<MENU>.append(func)` in `register` and `remove(func)` in `unregister`.
 - Interface text in English (Blender can translate it through `bpy.app.translations` if ever needed).
 
 ## Canonical example
 
-`addons/wf_reference/ui/panel.py`.
+`addons/wf_create/ui/panel.py`.
 
 ## Prohibited
 

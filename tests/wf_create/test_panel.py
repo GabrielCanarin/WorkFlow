@@ -14,6 +14,7 @@ from wf_create.ui.panel import (
     needs_acceptance,
     problem_lines,
     progress_text,
+    shown_findings,
     stage_of,
     stage_text,
 )
@@ -65,7 +66,7 @@ def test_install_button_is_hidden_when_there_is_nothing_to_install(stage):
 def test_progress_text_shows_the_step_and_the_percentage():
     job = JobState(running=True, progress=0.42, message="Downloading PyTorch")
 
-    assert progress_text(job) == "Installing: Downloading PyTorch 42%"
+    assert progress_text(job) == "Downloading PyTorch 42%"
 
 
 def test_problem_lines_list_only_what_is_not_ok():
@@ -81,6 +82,16 @@ def test_problem_lines_list_only_what_is_not_ok():
         ("GPU: RTX 3050 6 GB (needs 8 GB)", Level.BELOW_MINIMUM),
         ("RAM: 16 GB (works better with 32 GB)", Level.BELOW_RECOMMENDED),
     ]
+
+
+def test_shown_findings_once_the_install_started_leave_out_the_disk():
+    ram = Finding("RAM", "16 GB", "16 GB", "32 GB", Level.BELOW_RECOMMENDED)
+    disk = Finding("Disk", "20 GB free", "90 GB free", "100 GB free", Level.BELOW_MINIMUM)
+
+    shown = {stage: shown_findings([ram, disk], stage) for stage in Stage}
+
+    assert shown[Stage.NOT_INSTALLED] == [ram, disk]
+    assert shown[Stage.PAUSED] == shown[Stage.READY] == shown[Stage.UPDATE] == [ram]
 
 
 def test_problem_lines_are_empty_when_everything_is_ok():
