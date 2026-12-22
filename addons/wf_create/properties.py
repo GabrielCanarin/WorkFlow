@@ -1,10 +1,12 @@
-# Machine detection lives on the WindowManager so it is never saved into the .blend file.
+# Machine detection lives on the WindowManager so it is never saved into the .blend file. The
+# retopology settings live on the mesh they are for, so each piece keeps its own.
 import bpy
 from bpy.props import (
     BoolProperty,
     CollectionProperty,
     EnumProperty,
     FloatProperty,
+    IntProperty,
     PointerProperty,
     StringProperty,
 )
@@ -59,6 +61,34 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
 
 
+class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
+    quads: IntProperty(
+        name="Quads",
+        description="About how many quads the new mesh has",
+        default=12_000,
+        min=100,
+        max=50_000,
+        soft_min=500,
+        step=100,
+    )
+    source: PointerProperty(
+        type=bpy.types.Object,
+        name="Source",
+        description="The mesh this one was generated from",
+    )
+    result: PointerProperty(
+        type=bpy.types.Object,
+        name="Result",
+        description="The last mesh generated from this one, replaced by the next",
+    )
+
+
+def retopology_source(obj: bpy.types.Object) -> bpy.types.Object:
+    # A generated mesh stands for the one it came from, while that one is still in the file.
+    source = obj.wf_create_retopology.source
+    return source if source is not None and source.users_scene else obj
+
+
 def store_findings(settings: bpy.types.PropertyGroup, findings: list[Finding]) -> None:
     settings.findings.clear()
     for finding in findings:
@@ -77,15 +107,17 @@ def stored_findings(settings: bpy.types.PropertyGroup) -> list[Finding]:
     ]
 
 
-classes = (WF_CREATE_PG_finding, WF_CREATE_PG_settings)
+classes = (WF_CREATE_PG_finding, WF_CREATE_PG_settings, WF_CREATE_PG_retopology)
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 
 def register() -> None:
     _register_classes()
     bpy.types.WindowManager.wf_create = PointerProperty(type=WF_CREATE_PG_settings)
+    bpy.types.Object.wf_create_retopology = PointerProperty(type=WF_CREATE_PG_retopology)
 
 
 def unregister() -> None:
+    del bpy.types.Object.wf_create_retopology
     del bpy.types.WindowManager.wf_create
     _unregister_classes()

@@ -39,7 +39,7 @@ index c4d50ab..c188a0d 100644
      add_library( OpenMesh::Core ALIAS OpenMeshCore)
  else()
 diff --git a/components/field_computation/AutoRemesher.h b/components/field_computation/AutoRemesher.h
-index f05452f..58ef3b8 100644
+index f05452f..6f6061b 100644
 --- a/components/field_computation/AutoRemesher.h
 +++ b/components/field_computation/AutoRemesher.h
 @@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
@@ -50,18 +50,19 @@ index f05452f..58ef3b8 100644
  #include <vcg/complex/allocate.h>
  #include <vcg/complex/algorithms/clean.h>
  #include <vcg/complex/algorithms/crease_cut.h>
-@@ -314,6 +315,9 @@ public:
+@@ -314,6 +315,10 @@ public:
                                      size_t TargetSph=2000,
                                      size_t MinFaces=10000)
      {
-+        // WorkFlow: the working surface grows with the requested quad count, to keep fine detail.
++        // WorkFlow: the working surface follows the requested quad count. The estimate below asks
++        // for millions of faces when the model encloses little volume, such as clothes.
 +        const char* requested=std::getenv("WF_SURFACE_FACES");
-+        if (requested && std::atoi(requested)>0) MinFaces=std::atoi(requested);
++        if (requested && std::atoi(requested)>0) return sqrt((m.Area()*2.309)/std::atoi(requested));
          ScalarType Vol=m.Volume();
          ScalarType A=m.Area();
          ScalarType FaceA=A/TargetSph;
 diff --git a/components/quad_from_patches/main.cpp b/components/quad_from_patches/main.cpp
-index a7b7220..10bf1aa 100644
+index a7b7220..ad1f7ab 100644
 --- a/components/quad_from_patches/main.cpp
 +++ b/components/quad_from_patches/main.cpp
 @@ -1,3 +1,9 @@
@@ -74,7 +75,7 @@ index a7b7220..10bf1aa 100644
  /***************************************************************************/
  /* Copyright(C) 2021
  
-@@ -202,8 +208,66 @@ int actual_main(int argc, char *argv[])
+@@ -202,8 +208,70 @@ int actual_main(int argc, char *argv[])
      QuadRetopology::internal::updateAllMeshAttributes(trimesh);
      double EdgeSize=avgEdge(trimesh)*scaleFactor;
      std::cout<<"Edge Size "<<EdgeSize<<std::endl;
@@ -116,7 +117,7 @@ index a7b7220..10bf1aa 100644
 +    const int targetQuads = targetText ? std::atoi(targetText) : 0;
 +    const int maxAttempts = targetQuads > 0 ? 8 : 1;
 +    const double goodEnough = 0.02;
-+    double bestError = std::numeric_limits<double>::max(), bestSize = EdgeSize;
++    double bestError = std::numeric_limits<double>::max(), bestSize = EdgeSize, lastCount = 0.0;
 +    std::optional<qfp::QuadrangulationResult> result;
 +    auto quadrangulate = [&]() {
 +        std::vector<double> edgeFactor(patchSize);
@@ -135,6 +136,10 @@ index a7b7220..10bf1aa 100644
 +        std::cout << "attempt " << attempt << " quads " << quadmesh.face.size() << std::endl;
 +        if (error < bestError) { bestError = error; bestSize = EdgeSize; }
 +        if (error <= goodEnough) break;
++        // Every patch takes a few quads: with thousands of them, the count stops going down.
++        const double count = double(quadmesh.face.size());
++        if (error > 0.1 && std::abs(count - lastCount) < 0.05 * lastCount) break;
++        lastCount = count;
 +        EdgeSize *= std::sqrt(ratio);
 +    }
 +    // the smoothing below is the slow part, so only the attempt that is kept goes through it
@@ -274,3 +279,16 @@ index bdf1f9d..9367126 100644
  
      //    int t4=clock();
      //    std::cout<<"Internal T0: "<<t1-t0<<std::endl;
+diff --git a/quadwild/functions.cpp b/quadwild/functions.cpp
+index 5152077..202fa63 100644
+--- a/quadwild/functions.cpp
++++ b/quadwild/functions.cpp
+@@ -12,7 +12,7 @@ inline void remeshAndField(
+     BPar.DoRemesh=parameters.remesh;
+     BPar.feature_erode_dilate=4;
+     BPar.remesher_aspect_ratio=0.35; // from field_computation/basic_setup*.txt
+-    BPar.remesher_iterations=15;
++    BPar.remesher_iterations=5;
+     BPar.remesher_termination_delta=10000;
+     BPar.remesher_edge_length=parameters.remeshEdgeLength;
+     BPar.SharpFactor=6;

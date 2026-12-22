@@ -2,8 +2,9 @@ import bpy
 
 from . import add_menu, flow_bar
 from .panel import WF_CREATE_PT_engine
+from .retopology_panel import WF_CREATE_PT_retopology
 
-classes = (WF_CREATE_PT_engine,)
+classes = (WF_CREATE_PT_engine, WF_CREATE_PT_retopology)
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 

@@ -12,7 +12,7 @@ canvas ──► operators ──► core ──► runtime ──────�
 the .blend ◄── services ◄────────────────────────────────── images, meshes, textures
 ```
 
-The extension is `addons/wf_create/`. The heavy AI work happens in a ComfyUI engine it installs and runs by itself (ADR 0007), so Blender stays usable while a card runs. Nothing leaves the computer: the network is only used to download the engine and the models.
+The extension is `addons/wf_create/`. The heavy AI work happens in a ComfyUI engine it installs and runs by itself (ADR 0007), so Blender stays usable while a card runs. Retopology runs the same way without that engine: its programs come in the zip, and a second Blender in the background does the heavy geometry (`addons/wf_create/geometry_worker.py`, ADR 0010). Nothing leaves the computer: the network is only used to download the engine and the models.
 
 ## Layers
 

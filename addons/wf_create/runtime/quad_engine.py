@@ -6,7 +6,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from ..core.quads import QuadMesh, TriangleMesh, edge_scale, setup_text, surface_faces
@@ -39,7 +39,7 @@ def programs_folder(files: Path) -> Path:
 
 class QuadEngine:
     def __init__(self, files: Path) -> None:
-        self._files = files
+        self.files = files
 
     def quadrangulate(
         self,
@@ -53,7 +53,7 @@ class QuadEngine:
         quadwild, quad_from_patches = self._programs()
         work.mkdir(parents=True, exist_ok=True)
         for name in _SETTINGS:
-            shutil.copyfile(self._files / name, work / name)
+            shutil.copyfile(self.files / name, work / name)
 
         report(0.0, "Preparing the surface")
         _write_obj(work / "mesh.obj", mesh)
@@ -61,7 +61,7 @@ class QuadEngine:
         (work / "rebuild.txt").write_text(_REBUILD, encoding="ascii")
         prepared = [work / f"mesh_rem.{kind}" for kind in _SURFACE_KINDS]
         with _expecting(prepared, "The engine could not prepare the surface"):
-            _run(
+            run_step(
                 [quadwild, "mesh.obj", "1", "rebuild.txt", "mesh.sharp"],
                 work,
                 cancelled,
@@ -74,7 +74,7 @@ class QuadEngine:
         (work / "keep.txt").write_text(_KEEP, encoding="ascii")
         patches = work / "layout_rem_p0.obj"
         with _expecting([patches], "The engine could not trace the flow"):
-            _run(
+            run_step(
                 [quadwild, "layout.obj", "2", "keep.txt", "layout.sharp", "layout.rosy"],
                 work,
                 cancelled,
@@ -83,11 +83,11 @@ class QuadEngine:
 
         report(0.9, "Placing the quads")
         scale = edge_scale(TriangleMesh(traced.vertices, traced.faces), target_quads)
-        template = (self._files / "setup.txt").read_text(encoding="ascii")
+        template = (self.files / "setup.txt").read_text(encoding="ascii")
         (work / "setup.txt").write_text(setup_text(template, scale), encoding="ascii")
         result = work / _RESULT
         with _expecting([result], "The engine could not place the quads"):
-            _run(
+            run_step(
                 [quad_from_patches, patches.name, "0", "setup.txt"],
                 work,
                 cancelled,
@@ -97,7 +97,7 @@ class QuadEngine:
 
     def _programs(self) -> list[Path]:
         suffix = ".exe" if sys.platform == "win32" else ""
-        programs = [programs_folder(self._files) / f"{name}{suffix}" for name in PROGRAMS]
+        programs = [programs_folder(self.files) / f"{name}{suffix}" for name in PROGRAMS]
         for program in programs:
             if not program.is_file():
                 raise QuadEngineError(
@@ -121,8 +121,8 @@ def _expecting(outputs: list[Path], failure: str) -> Iterator[None]:
         raise QuadEngineError(f"{failure}.")
 
 
-def _run(
-    command: list[Path | str],
+def run_step(
+    command: Sequence[Path | str],
     work: Path,
     cancelled: Cancelled,
     settings: dict[str, str] | None = None,

@@ -1,6 +1,12 @@
 import pytest
 
-from wf_create.core.quads import TriangleMesh, edge_scale, setup_text, surface_faces
+from wf_create.core.quads import (
+    TriangleMesh,
+    edge_scale,
+    input_triangles,
+    setup_text,
+    surface_faces,
+)
 
 SQUARE = TriangleMesh(((0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)), ((0, 1, 2), (0, 2, 3)))
 
@@ -16,6 +22,10 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
 def test_surface_faces_target_without_quads_raises(target):
     with pytest.raises(ValueError, match=str(target)):
         surface_faces(target)
+
+
+def test_input_triangles_leave_the_engine_more_than_it_keeps():
+    assert input_triangles(12_000) == 120_000
 
 
 @pytest.mark.parametrize("target", [0, -5])

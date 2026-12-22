@@ -1,0 +1,71 @@
+import math
+
+import numpy
+import pytest
+from mathutils.bvhtree import BVHTree
+
+from wf_create.services.surface_fit import fit_quads, folded_vertices
+
+pytestmark = pytest.mark.blender
+
+
+def grid(side: int) -> tuple[numpy.ndarray, numpy.ndarray]:
+    line = numpy.linspace(-1, 1, side + 1)
+    x, y = numpy.meshgrid(line, line, indexing="ij")
+    points = numpy.stack((x, y, numpy.zeros_like(x)), axis=2).reshape(-1, 3)
+    corner = (numpy.arange(side)[:, None] * (side + 1) + numpy.arange(side)).reshape(-1)
+    return points, numpy.stack((corner, corner + side + 1, corner + side + 2, corner + 1), axis=1)
+
+
+def dome(points: numpy.ndarray) -> numpy.ndarray:
+    height = 0.3 * numpy.cos(points[:, 0] * math.pi / 2) * numpy.cos(points[:, 1] * math.pi / 2)
+    return numpy.column_stack((points[:, :2], height))
+
+
+def dome_surface() -> BVHTree:
+    points, quads = grid(80)
+    return BVHTree.FromPolygons(dome(points).tolist(), quads.tolist())
+
+
+def test_fit_quads_lays_every_vertex_on_the_surface():
+    points, quads = grid(12)
+    surface = dome_surface()
+
+    fitted = fit_quads(points, quads, surface)
+
+    assert max(surface.find_nearest(point)[3] for point in fitted.tolist()) < 1e-5
+    assert not folded_vertices(fitted, quads).any()
+
+
+def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():
+    points, quads = grid(12)
+    surface = dome_surface()
+    straight = fit_quads(points, quads, surface)
+    crossed = points.copy()
+    middle = 6 * 13 + 6
+    crossed[[middle, middle + 1]] = crossed[[middle + 1, middle]]
+    assert folded_vertices(crossed, quads).any()
+
+    fitted = fit_quads(crossed, quads, surface)
+
+    assert not folded_vertices(fitted, quads).any()
+    assert fitted[:13] == pytest.approx(straight[:13])
+
+
+def test_fit_quads_brings_back_a_vertex_thrown_away():
+    points, quads = grid(12)
+    points[6 * 13 + 6] = (0, 0, 50)
+
+    fitted = fit_quads(points, quads, dome_surface())
+
+    assert numpy.linalg.norm(fitted[6 * 13 + 6] - (0, 0, 0.3)) < 0.1
+
+
+def test_folded_vertices_marks_only_the_corners_of_the_folded_quad():
+    points = numpy.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0), (2, 1, 0)], float)
+    quads = numpy.array([(0, 1, 2, 3), (1, 4, 5, 2)])
+    assert not folded_vertices(points, quads).any()
+
+    points[4] = (0.5, 0.9, 0)
+
+    assert folded_vertices(points, quads).tolist() == [False, True, True, False, True, True]

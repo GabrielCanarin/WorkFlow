@@ -13,3 +13,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0007-managed-comfyui-engine.md` | Managed ComfyUI engine | Accepted |
 | `0008-one-plugin.md` | One plugin instead of one extension per stage | Accepted |
 | `0009-bundled-retopology-engine.md` | Retopology engine compiled from pinned sources and shipped in the zip | Accepted |
+| `0010-retopology-panel-and-background-blender.md` | Retopology in a panel, its geometry in a background Blender | Accepted |
