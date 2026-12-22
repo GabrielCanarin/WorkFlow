@@ -1,6 +1,6 @@
 # WorkFlow. — AI guide for this repository
 
-A collection of Blender add-ons (extensions, Blender 5.2 LTS+) that take an image to an engine-ready asset, **one add-on per stage**. This file is the hub: detailed rules live in `.claude/rules/`, the reasoning in `docs/`.
+A Blender add-on (extension, Blender 5.2 LTS+) that turns **one image into textured 3D models** with AI that runs on the user's own computer. This file is the hub: detailed rules live in `.claude/rules/`, the reasoning in `docs/`.
 
 ## Language
 
@@ -8,7 +8,7 @@ A collection of Blender add-ons (extensions, Blender 5.2 LTS+) that take an imag
 
 ## The 6 pillars
 
-1. **One stage, one extension**: each stage is an independent add-on in `addons/wf_<stage>/`, installable on its own. Stages never import each other; they only talk through the data contract. → `docs/pillars/01-one-stage-one-extension.md`
+1. **One plugin, independent cards**: the project ships one extension, `addons/wf_create/`. Each card on its canvas does one job, runs on its own and only knows the others through its wires. → `docs/pillars/01-one-plugin-independent-cards.md`
 2. **Pure core, thin edges**: rules live in `core/` (plain Python, no `bpy`); `operators/` and `ui/` only translate between Blender and the core. → `docs/pillars/02-pure-core-thin-edges.md`
 3. **Explicit data, never hidden context**: `services/` receive datablocks as parameters and use the data API (`bpy.data`, `bmesh`). `bpy.context` only in operators; `bpy.ops` never inside a service. → `docs/pillars/03-explicit-data.md`
 4. **Declared configuration**: everything the user can tweak is a `Property` in a `PropertyGroup`; no magic numbers scattered around. → `docs/pillars/04-declared-configuration.md`
@@ -19,22 +19,21 @@ A collection of Blender add-ons (extensions, Blender 5.2 LTS+) that take an imag
 
 | Path | Purpose |
 |---|---|
-| `addons/wf_<stage>/` | One extension per stage (manifest, `core/`, `services/`, `operators/`, `ui/`, `properties.py`) |
-| `addons/wf_reference/` | Stage 1 and the **living reference**: when in doubt, copy its pattern |
-| `tests/wf_<stage>/` | Tests for the stage (outside the add-on so they are not shipped in the zip) |
-| `tests/test_manifests.py`, `tests/test_contract.py` | Policies that apply to every stage |
-| `scripts/build.py` | Validates and packs the extensions into `dist/` |
-| `docs/` | Architecture, pipeline and stage contract, pillars, design patterns, guides and ADRs |
+| `addons/wf_create/` | The extension (`core/`, `runtime/`, `services/`, `canvas/`, `operators/`, `ui/`, manifest) |
+| `tests/wf_create/` | Its tests (outside the add-on so they are not shipped in the zip) |
+| `tests/test_manifest.py`, `tests/test_readme.py` | Checks on the manifest and the READMEs |
+| `scripts/build.py` | Validates and packs the extension into `dist/` |
+| `docs/` | Architecture, the cards, pillars, design patterns, guides, ADRs and the README pictures (`docs/images/`) |
 | `.claude/rules/` | Writing standard per file type (loaded by glob) |
-| `.claude/commands/` | Workflows: `/new-stage`, `/tdd`, `/run-tests`, `/package`, `/review`, `/commit` |
+| `.claude/commands/` | Workflows: `/tdd`, `/run-tests`, `/package`, `/review`, `/commit` |
 | `.claude/agents/` | `architecture-guard` (audits layers) and `test-writer` (writes tests) |
 | `docs/superpowers/` | Specs and plans written by the Superpowers skills |
 
 ## Golden rule
 
-Before creating or editing a file, read the rule for its type in `.claude/rules/` (index in `.claude/rules/README.md`): `python.md` always applies; then `core.md`, `services.md`, `operators.md`, `ui.md`, `properties.md`, `registration.md`, `manifest.md`, `tests.md`, `performance.md`, `stages.md`, `scripts.md`, `markdown-docs.md`.
+Before creating or editing a file, read the rule for its type in `.claude/rules/` (index in `.claude/rules/README.md`): `python.md` always applies; then `core.md`, `services.md`, `operators.md`, `ui.md`, `properties.md`, `registration.md`, `manifest.md`, `tests.md`, `performance.md`, `anatomy.md`, `scripts.md`, `markdown-docs.md`.
 
-When unsure where code belongs, read `docs/architecture.md`. When unsure how to write it, **copy the pattern from `addons/wf_reference/`**.
+When unsure where code belongs, read `docs/architecture.md`. When unsure how to write it, **copy the pattern of the nearest file in `addons/wf_create/`**.
 
 ## Dependency direction
 
@@ -54,7 +53,7 @@ ui ──────► operators ──────► services ────�
 
 1. Understand the request; if it is ambiguous, ask before coding.
 2. Pick the layer: computable rules go to `core/`; touching datablocks goes to `services/`.
-3. Write ONE failing test (`tests/wf_<stage>/`).
+3. Write ONE failing test (`tests/wf_create/`).
 4. Run it and confirm it fails for the right reason.
 5. Minimal implementation. 6. Green. 7. Refactor. 8. Repeat.
 9. At the end: `ruff check`, `ruff format --check` and the full suite.
@@ -67,7 +66,7 @@ The project enables the [Superpowers](https://github.com/obra/superpowers) plugi
 
 | Moment | Superpowers skill | How it fits this repository |
 |---|---|---|
-| New stage or feature with open questions | `brainstorming` | Design is saved in `docs/superpowers/specs/`, in English. A new stage also updates `docs/pipeline.md` |
+| New card or feature with open questions | `brainstorming` | Design is saved in `docs/superpowers/specs/`, in English. A new card also updates `docs/pipeline.md` |
 | Multi-step work | `writing-plans`, `executing-plans`, `subagent-driven-development` | Plans go to `docs/superpowers/plans/`; every task follows the layer and file-type rules |
 | Any production code | `test-driven-development` | Same red → green → refactor as `/tdd`; tests follow `.claude/rules/tests.md` |
 | Bugs and failing tests | `systematic-debugging` | Root cause first; never weaken an assertion |
@@ -85,15 +84,15 @@ uv sync                                  # installs Python 3.13, bpy 5.2, pytest
 uv run pytest                            # full suite (core + integration with bpy)
 uv run pytest -m "not blender"           # only tests that do not open a scene
 uv run ruff check . && uv run ruff format --check .
-uv run python scripts/build.py           # installable zips in dist/
+uv run python scripts/build.py           # installable zip in dist/
 ```
 
 A failing test is **never** fixed by weakening the assertion.
 
 ## Quick conventions
 
-- Prefix for everything that gets registered: extension id `wf_<stage>`, operator `wf_<stage>.<action>`, class `WF_<STAGE>_OT_<action>`, panel `WF_<STAGE>_PT_<name>`, group `WF_<STAGE>_PG_<name>`, scene property `Scene.wf_<stage>`.
-- Every panel lives in the `WorkFlow` tab of the 3D View sidebar.
+- Prefix for everything that gets registered: extension id `wf_create`, operator `wf_create.<action>`, class `WF_CREATE_OT_<action>`, panel `WF_CREATE_PT_<name>`, group `WF_CREATE_PG_<name>`, node `WF_CreateNode<Card>`.
+- The panel lives in the `WorkFlow` tab of the 3D View sidebar.
 - Comments: at most a 1 to 3 line header at the top of the file, when the name does not tell the whole story, plus **why** comments when the reason cannot be inferred. Nothing line by line, no docstrings repeating the name, no commented-out code.
 - Type hints on every function in `core/`, `services/` and `scripts/`.
 - Relevant architecture decisions become an ADR in `docs/decisions/`. If the code diverges from the docs, update the docs in the same commit.
@@ -101,7 +100,6 @@ A failing test is **never** fixed by weakening the assertion.
 
 ## Prohibited
 
-- Importing another add-on from the collection (`wf_*`); the contract is data-based, see `docs/pipeline.md`.
 - `bpy.ops` inside `core/` or `services/`; `bpy.context` outside `operators/` and `ui/`.
 - Mutable global state (module variables that hold state, datablock caches in globals).
 - Keeping a Python reference to a datablock across executions (a `bpy.types.ID` may be freed by any undo).
@@ -111,4 +109,4 @@ A failing test is **never** fixed by weakening the assertion.
 - External dependencies without an ADR; if approved, they ship as wheels declared in the manifest, never `pip install` at runtime.
 - Network access without the `network` permission in the manifest and without checking `bpy.app.online_access`.
 - Writing documentation in any language other than English (except `README.pt-BR.md`).
-- Committing `.blend` files, images or test models: fixtures are generated inside the test.
+- Committing `.blend` files, images or test models: fixtures are generated inside the test. The README pictures in `docs/images/` are the one exception.

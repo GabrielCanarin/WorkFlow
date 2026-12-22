@@ -1,4 +1,4 @@
-# The glTF importer and exporter exist only as operators; these are the stage's only bpy.ops calls
+# The glTF importer and exporter exist only as operators; these are the add-on's only bpy.ops calls
 # for meshes. Imports leave nothing behind but the new objects; exports restore the selection.
 from pathlib import Path
 
@@ -28,7 +28,7 @@ def import_glb(
         discard_imported([obj for obj in context.blend_data.objects if obj not in before])
         raise RuntimeError(f"Could not import the engine's mesh {path.name}: {error}") from error
     finally:
-        # Only collections the importer made go; stage collections are created by the caller.
+        # Only collections the importer made go; the add-on's own are created by the caller.
         discard_collections(
             [item for item in context.blend_data.collections if item not in collections]
         )

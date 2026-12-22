@@ -6,17 +6,17 @@ The patterns below are the ones Blender itself imposes or that solve a real prob
 |---|---|---|
 | Command | `operators/` | A user action with undo, redo, shortcut and search. Each operator is a command with `poll` (can it run?) and `execute` (run it). |
 | Adapter | `services/` | Turns datablocks into values for `core/` and applies the result back. The core never sees Blender. |
-| Value Object | `core/` (`PixelSize`, `Placement`) | Immutable data, validated on creation, compared by value. Tests stay simple and side-effect free. |
-| Strategy | `core/` with an `Enum` plus a table or functions (`_ROTATIONS[view]`) | Variations of the same calculation (front, side, top view; export format) without chained `if`s. |
-| Registry | `classes` + `register_classes_factory` | Symmetric registration and unregistration of everything the stage exposes. |
+| Value Object | `core/` (`Machine`, `Finding`) | Immutable data, validated on creation, compared by value. Tests stay simple and side-effect free. |
+| Strategy | `core/` with an `Enum` plus a table or functions (`Profile`) | Variations of the same calculation (front, side, top view; export format) without chained `if`s. |
+| Registry | `classes` + `register_classes_factory` | Symmetric registration and unregistration of everything the add-on exposes. |
 | Observer (Blender's) | `update=` on properties, `bpy.app.handlers`, `msgbus` | Reacting to changes. Use sparingly: every registered observer must be removed in `unregister`. |
-| Pipeline / data contract | `docs/pipeline.md`, `core/contract.py` | Independent stages that chain together without knowing each other. |
+| Pipeline | `docs/pipeline.md`, `canvas/`, `operators/run_flow.py` | Independent cards that chain through their wires without knowing each other. |
 
 ## Principles above the patterns
 
 - **SOLID in moderation**: one responsibility per function and per file; dependencies come in as parameters.
 - **YAGNI**: no base class, factory or interface before the second concrete use.
-- **DRY without excess**: duplicating three lines between stages beats coupling stages.
+- **DRY without excess**: duplicating three lines between cards beats coupling the cards.
 - **Composition over inheritance**: only inherit from Blender classes (`Operator`, `Panel`, `PropertyGroup`) and `bpy_extras` helpers.
 - **Early returns** instead of nested `if`s; expected errors are specific exceptions.
 

@@ -1,6 +1,6 @@
 # ADR 0001: One Blender extension per stage
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0008
 - **Date:** 2026-12-12
 
 ## Context

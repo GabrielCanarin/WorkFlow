@@ -5,7 +5,7 @@ import bpy
 
 from .. import properties, state
 from ..core.install_plan import BYTES_PER_GB, EngineStatus
-from ..core.requirements import Finding, Level, install_allowed
+from ..core.requirements import DISK, Finding, Level, install_allowed
 from ..operators.background_downloads import (
     WF_CREATE_OT_resume_downloads,
     WF_CREATE_OT_stop_downloads,
@@ -53,7 +53,7 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
             settings.update_available,
             job.running,
         )
-        findings = properties.stored_findings(settings)
+        findings = shown_findings(properties.stored_findings(settings), stage)
         if stage is not Stage.INSTALLING:
             self._draw_requirements(layout, settings, findings)
         if stage is Stage.INSTALLING:
@@ -148,7 +148,15 @@ def install_button_text(stage: Stage, download_gb: float) -> str | None:
 
 
 def progress_text(job: JobState) -> str:
-    return f"Installing: {job.message} {job.progress:.0%}"
+    return f"{job.message} {job.progress:.0%}"
+
+
+def shown_findings(findings: list[Finding], stage: Stage) -> list[Finding]:
+    # The disk minimum is for a whole install. Once some of it is done less is needed, and the
+    # installer measures what is left before it downloads anything.
+    if stage in (Stage.CHECKING, Stage.NOT_INSTALLED):
+        return findings
+    return [finding for finding in findings if finding.item != DISK]
 
 
 def problem_lines(findings: list[Finding]) -> list[tuple[str, Level]]:

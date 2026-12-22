@@ -25,5 +25,5 @@ paths:
 
 - Documenting something as existing when it does not exist yet. Plans are marked as plans.
 - Duplicating content across docs: link to the single source.
-- Images or binaries in the documentation.
+- Images anywhere but `docs/images/`, which holds the README pictures. Each one shows a real result or the real interface, and stays under 5 MB.
 - Documentation in any language other than English, except `README.pt-BR.md`.
