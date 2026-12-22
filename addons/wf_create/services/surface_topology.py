@@ -25,9 +25,10 @@ def surface_edges(triangles: numpy.ndarray) -> Edges:
     order = numpy.lexsort((pairs[:, 1], pairs[:, 0]))
     pairs = pairs[order]
     same = (pairs[1:] == pairs[:-1]).all(axis=1)
-    first = numpy.flatnonzero(same)
-    lonely = numpy.ones(len(pairs), dtype=bool)
-    lonely[first] = lonely[first + 1] = False
+    # Among three or more triangles on one edge there are no two sides: it is left out.
+    around = numpy.concatenate(([False], same, [False]))
+    first = numpy.flatnonzero(same & ~around[:-2] & ~around[2:])
+    lonely = ~(around[:-1] | around[1:])[: len(pairs)]
     left, right, alone = order[first], order[first + 1], order[lonely]
     return Edges(
         pairs[first],
@@ -62,9 +63,7 @@ class Surface:
         return self.points[self.triangles].mean(axis=1)
 
     def tree(self) -> BVHTree:
-        return BVHTree.FromPolygons(
-            self.points.tolist(), self.triangles.tolist(), all_triangles=True
-        )
+        return triangle_tree(self.points, self.triangles)
 
 
 def half_edges(triangles: numpy.ndarray) -> numpy.ndarray:
@@ -79,6 +78,10 @@ def cross(first: numpy.ndarray, second: numpy.ndarray) -> numpy.ndarray:
 
 def unit(vectors: numpy.ndarray) -> numpy.ndarray:
     return vectors / (numpy.linalg.norm(vectors, axis=1)[:, None] + 1e-20)
+
+
+def triangle_tree(points: numpy.ndarray, triangles: numpy.ndarray) -> BVHTree:
+    return BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
 
 
 def face_normals(

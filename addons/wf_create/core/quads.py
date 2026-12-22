@@ -46,6 +46,11 @@ def surface_faces(target_quads: int) -> int:
     return min(max(target_quads * _TRIANGLES_PER_QUAD, _MIN_SURFACE), _MAX_SURFACE)
 
 
+def quad_size(area: float, target_quads: int) -> float:
+    _require_quads(target_quads)
+    return math.sqrt(area / target_quads)
+
+
 def input_triangles(target_quads: int) -> int:
     # The engine rebuilds the surface anyway: denser input only makes it slower.
     return surface_faces(target_quads) * 5 // 3
@@ -63,7 +68,7 @@ def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
         length += sum(sides)
     if area <= 0:
         raise ValueError(f"The mesh has no area, got {area}.")
-    return math.sqrt(area / target_quads) / (length / (3 * len(mesh.triangles)))
+    return quad_size(area, target_quads) / (length / (3 * len(mesh.triangles)))
 
 
 def setup_text(template: str, scale: float) -> str:

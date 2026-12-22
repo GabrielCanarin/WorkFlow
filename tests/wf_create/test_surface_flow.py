@@ -1,5 +1,6 @@
 import math
 
+import bmesh
 import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
@@ -85,6 +86,20 @@ def test_irregular_vertices_of_a_cube_are_its_eight_corners():
 
     assert len(irregular) == 8
     assert numpy.abs(box.points[irregular]).min() > 0.7
+
+
+def test_quad_directions_of_a_ball_without_a_main_bend_stay_calm():
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=6, radius=1)
+    points = numpy.array([vertex.co[:] for vertex in bm.verts])
+    triangles = numpy.array([[vertex.index for vertex in face.verts] for face in bm.faces])
+    bm.free()
+    ball = Surface.of(points, triangles)
+
+    directions = quad_directions(ball, surface_curvature(ball), [], NOTHING, 0.08)
+
+    # A ball needs at least 8.
+    assert 8 <= len(irregular_vertices(ball, directions)) < 60
 
 
 def test_closed_rings_go_around_a_cylinder_and_close():

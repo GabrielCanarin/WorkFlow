@@ -14,7 +14,7 @@ _FAINT_BEND = 0.12
 _LINE_PULL = 4.0
 _HARD = 1e3
 _MAX_STRETCH = 5.0
-_ROUNDS, _CHECK_EVERY, _ENOUGH = 1_500, 10, 2e-5
+_ROUNDS, _CHECK_EVERY, _ENOUGH = 1_500, 10, 3e-5
 
 
 @dataclass(frozen=True)
@@ -175,7 +175,9 @@ def _smoothest(
         field = field + amount * direction
         left_over = left_over - amount * pushed
         scaled = left_over / weight
-        if step % _CHECK_EVERY == 0 and numpy.sqrt(numpy.mean(numpy.abs(scaled) ** 2)) < _ENOUGH:
+        # Against the field itself, which is faint where the surface has no main bend.
+        settled = _ENOUGH * numpy.linalg.norm(field)
+        if step % _CHECK_EVERY == 0 and numpy.linalg.norm(scaled) < settled:
             break
         following = numpy.vdot(left_over, scaled).real
         direction = scaled + following / size * direction

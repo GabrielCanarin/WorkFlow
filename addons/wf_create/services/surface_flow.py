@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy
 from mathutils.bvhtree import BVHTree
 
+from ..core.quads import quad_size
 from .polylines import Line, smoothed
 from .surface_chains import lay_lines
 from .surface_field import irregular_vertices, quad_directions
@@ -30,7 +31,7 @@ class Flow:
 
 def design_flow(points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int) -> Flow:
     surface = Surface.of(points, triangles)
-    quad = float((surface.areas.sum() / target_quads) ** 0.5)
+    quad = quad_size(float(surface.areas.sum()), target_quads)
     soft = surface.moved(softened(surface))
     lines = [
         smoothed(Line(carried(line.points, surface, soft.points), line.closed), _CARRIED_BLUR)
@@ -57,7 +58,7 @@ def carried_back(
     # From the softened surface to the same place of the one it came from.
     surface = Surface.of(points, triangles)
     soft = surface.moved(softened(surface))
-    quad = float((surface.areas.sum() / target_quads) ** 0.5)
+    quad = quad_size(float(surface.areas.sum()), target_quads)
     return carried(vertices, soft, points, facing, _WALL_REACH * quad)
 
 

@@ -39,6 +39,8 @@ _LONGEST_BRIDGE = 1.6
 _APART = 2.5
 _MIN_RING, _MIN_OPEN = 6.0, 10.0
 _RING_BEND, _OPEN_BEND = 0.3, 0.33
+# A ring that keeps at least this share of its way clear of other lines stays closed.
+_WHOLE_RING = 0.97
 
 
 @dataclass(frozen=True)
@@ -57,19 +59,24 @@ class _Grid:
 
 
 def surface_curvature(surface: Surface, blur: int = _CURVATURE_BLUR) -> Curvature:
-    points, triangles, normals, areas = (
-        surface.points,
-        surface.triangles,
-        surface.normals,
-        surface.areas,
-    )
-    count = len(points)
+    triangles, normals, areas = surface.triangles, surface.normals, surface.areas
+    count = len(surface.points)
     corners, weights = triangles.ravel(), numpy.repeat(areas, 3)
     at_vertex = unit(vertex_sum(count, corners, numpy.repeat(normals * areas[:, None], 3, axis=0)))
-    across = unit(points[triangles[:, 1]] - points[triangles[:, 0]])
-    along = cross(normals, across)
+    bends = _triangle_bends(surface, at_vertex) * areas[:, None]
+    total = vertex_sum(count, corners, numpy.repeat(bends, 3, axis=0))
+    tensor = total / numpy.maximum(numpy.bincount(corners, weights, count), 1e-30)[:, None]
+    for _ in range(blur):
+        tensor = 0.5 * tensor + 0.5 * neighbour_mean(tensor, surface.edges.pairs)
+    flatten = numpy.eye(3) - at_vertex[:, :, None] * at_vertex[:, None, :]
+    return Curvature(*numpy.linalg.eigh(flatten @ tensor.reshape(-1, 3, 3) @ flatten))
 
+
+def _triangle_bends(surface: Surface, at_vertex: numpy.ndarray) -> numpy.ndarray:
     # Each triangle's bend explains, as well as it can, how the normal turns along its edges.
+    points, triangles = surface.points, surface.triangles
+    across = unit(points[triangles[:, 1]] - points[triangles[:, 0]])
+    along = cross(surface.normals, across)
     rows, turns = [], []
     for corner in range(3):
         start, end = triangles[:, corner], triangles[:, (corner + 1) % 3]
@@ -80,19 +87,12 @@ def surface_curvature(surface: Surface, blur: int = _CURVATURE_BLUR) -> Curvatur
         turns += [(turn * across).sum(axis=1), (turn * along).sum(axis=1)]
     equations, results = numpy.stack(rows, axis=1), numpy.stack(turns, axis=1)
     normal_equations = numpy.einsum("fki,fkj->fij", equations, equations)
-    normal_equations += 1e-9 * (areas.mean() + 1e-30) * numpy.eye(3)
+    normal_equations += 1e-9 * (surface.areas.mean() + 1e-30) * numpy.eye(3)
     right_side = numpy.einsum("fki,fk->fi", equations, results)[..., None]
     a, b, c = numpy.linalg.solve(normal_equations, right_side)[..., 0].T
     flat = numpy.stack((a, b, b, c), axis=1).reshape(-1, 2, 2)
     frame = numpy.stack((across, along), axis=2)
-    bends = numpy.einsum("fai,fij,fbj->fab", frame, flat, frame).reshape(-1, 9)
-
-    total = vertex_sum(count, corners, numpy.repeat(bends * areas[:, None], 3, axis=0))
-    tensor = total / numpy.maximum(numpy.bincount(corners, weights, count), 1e-30)[:, None]
-    for _ in range(blur):
-        tensor = 0.5 * tensor + 0.5 * neighbour_mean(tensor, surface.edges.pairs)
-    flatten = numpy.eye(3) - at_vertex[:, :, None] * at_vertex[:, None, :]
-    return Curvature(*numpy.linalg.eigh(flatten @ tensor.reshape(-1, 3, 3) @ flatten))
+    return numpy.einsum("fai,fij,fbj->fab", frame, flat, frame).reshape(-1, 9)
 
 
 def crease_lines(surface: Surface, quad: float) -> list[Line]:
@@ -254,36 +254,34 @@ def _spaced_out(
     ranked = []
     for line in lines:
         even = smoothed(resampled(line, quad / 3), _LINE_BLUR)
-        bends = numpy.array(
-            [
-                max(bend[index] for _, index, _ in vertices.find_n(place, 4))
-                for place in even.points.tolist()
-            ]
-        )
-        weight = (
-            float(numpy.median(bends))
-            * min(line.length / quad, 40)
-            * (1.5 - 0.5 * (not line.closed))
-        )
-        ranked.append((weight, even, bends))
+        nearest = (vertices.find_n(place, 4) for place in even.points.tolist())
+        bends = numpy.array([max(bend[index] for _, index, _ in found) for found in nearest])
+        weight = float(numpy.median(bends)) * min(line.length / quad, 40)
+        ranked.append((weight * (1.5 if line.closed else 1), even, bends))
     ranked.sort(key=lambda entry: -entry[0])
 
     kept: list[Line] = []
-    for _, line, bends in ranked:
-        free = numpy.ones(len(line.points), dtype=bool)
-        if kept:
-            taken = point_tree(numpy.concatenate([other.points for other in kept]))
-            gaps = [taken.find(place)[2] for place in line.points.tolist()]
-            free = numpy.array(gaps) > _APART * quad
-        if not line.closed or free.mean() < 0.97:
-            start, end = _longest_run(free)
-            line, bends = Line(line.points[start:end]), bends[start:end]  # noqa: PLW2901
-            if len(line.points) < 4:
-                continue
+    for _, whole, bends in ranked:
+        line, chosen = _with_room(whole, kept, quad)
         shortest, weakest = (_MIN_RING, _RING_BEND) if line.closed else (_MIN_OPEN, _OPEN_BEND)
-        if line.length >= shortest * quad and numpy.median(bends) >= weakest:
+        if len(line.points) < 4 or line.length < shortest * quad:
+            continue
+        if numpy.median(bends[chosen]) >= weakest:
             kept.append(line)
     return kept
+
+
+def _with_room(line: Line, others: list[Line], quad: float) -> tuple[Line, slice]:
+    # The longest stretch of the line that runs away from the others, and where it is.
+    free = numpy.ones(len(line.points), dtype=bool)
+    if others:
+        taken = point_tree(numpy.concatenate([other.points for other in others]))
+        gaps = [taken.find(place)[2] for place in line.points.tolist()]
+        free = numpy.array(gaps) > _APART * quad
+    if line.closed and free.mean() >= _WHOLE_RING:
+        return line, slice(None)
+    stretch = slice(*_longest_run(free))
+    return Line(line.points[stretch]), stretch
 
 
 def _longest_run(chosen: numpy.ndarray) -> tuple[int, int]:

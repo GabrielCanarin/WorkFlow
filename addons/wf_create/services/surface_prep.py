@@ -1,10 +1,11 @@
 # Gets a mesh ready for the retopology engine: split vertices welded, triangles without area gone,
-# on a dense mesh only as many triangles as the engine makes use of, and the tears closed.
+# only as many triangles as the engine makes use of, the surface repaired and the tears closed.
 import bpy
 import numpy
 
-from ..core.quads import input_triangles
+from ..core.quads import input_triangles, quad_size
 from .mesh_data import triangle_corners, vertex_positions
+from .surface_repair import repaired
 from .surface_tears import close_tears
 from .surface_topology import face_normals
 
@@ -24,7 +25,8 @@ def prepare_surface(
     if len(triangles) > limit:
         points, triangles = _decimated(points, triangles, limit / len(triangles), scene)
     _, areas = face_normals(points, triangles)
-    quad = float((areas.sum() / target_quads) ** 0.5)
+    quad = quad_size(float(areas.sum()), target_quads)
+    points, triangles = repaired(points, triangles, _TEAR * quad)
     return close_tears(points, triangles, _TEAR * quad, _TEAR_SEARCH * quad)
 
 

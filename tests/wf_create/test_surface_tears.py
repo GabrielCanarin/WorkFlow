@@ -49,22 +49,19 @@ def test_close_tears_caps_a_missing_triangle():
     assert not len(Surface.of(points, triangles).edges.border)
 
 
-def test_close_tears_drops_a_third_wall_on_an_edge():
-    whole = ring(24, 12)
-    fin = numpy.append(whole.triangles[0, :2], len(whole.points))
-    points = numpy.append(whole.points, [(0, 0, 3)], axis=0)
+def test_close_tears_of_a_surface_with_a_single_side_changes_nothing():
+    # A Moebius strip has no outside.
+    count = 40
+    turn = numpy.arange(count) / count * numpy.pi
+    middle = numpy.stack((numpy.cos(2 * turn), numpy.sin(2 * turn), 0 * turn), axis=1)
+    across = middle * numpy.cos(turn)[:, None] + numpy.outer(numpy.sin(turn), (0, 0, 1))
+    points = numpy.concatenate((middle - 0.3 * across, middle + 0.3 * across))
+    triangles = []
+    for here in range(count):
+        a, b = here, here + count
+        c, d = (here + 1, here + 1 + count) if here + 1 < count else (count, 0)
+        triangles += [(a, c, d), (a, d, b)]
 
-    points, triangles = close_tears(points, numpy.append(whole.triangles, [fin], axis=0), 2.0, 0.1)
-
-    assert not len(Surface.of(points, triangles).edges.border)
-    assert points[:, 2].max() < 1
-
-
-def test_close_tears_of_a_surface_without_an_outside_changes_nothing():
-    whole = ring(24, 12)
-    triangles = whole.triangles.copy()
-    triangles[0] = triangles[0, ::-1]
-
-    _, kept = close_tears(whole.points, triangles, 1.0, 0.1)
+    _, kept = close_tears(points, numpy.array(triangles), 1.0, 0.1)
 
     assert len(kept) == len(triangles)

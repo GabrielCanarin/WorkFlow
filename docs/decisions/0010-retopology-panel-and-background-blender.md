@@ -25,6 +25,7 @@ ADR 0009 brought the engine that turns triangles into quads. This one decides ho
   2. solves the direction of the quads on a softened copy of the surface, because a dent smaller than a quad only adds irregular vertices (`surface_field.py`). The quads are carried back to the real surface at the end;
   3. walks that direction, and where a loop comes back almost to its start holds one ring closed, so the loops beside it close too (`surface_rings.py`);
   4. moves vertices onto the lines so that they are edges of the mesh, which the engine must keep (`surface_chains.py`).
+- Before that the mesh is made a proper surface (`surface_repair.py`): every triangle faces the same side as its neighbours, and walls that share one edge are told apart.
 - Tears smaller than two quads across are closed first (`surface_tears.py`): the shortest loop around each one is cut and both sides are capped. A loop around material, such as a handle, is left alone. Larger openings are part of the model.
 
 ## Alternatives considered
@@ -60,7 +61,7 @@ The engine ships in the zip with no way to use it.
 ## Consequences
 
 - **Positive:** Blender stays free; Cancel is immediate; a crash in the geometry never reaches the user's file.
-- **Negative:** each run starts Blender three times, which costs a few seconds and the memory of a second copy of the mesh; a crease shorter than about ten quads is not followed until the user can draw it.
+- **Negative:** each run starts Blender three times, which costs a few seconds and the memory of a second copy of the mesh; a crease shorter than about ten quads is not followed until the user can draw it; the edge of a perfectly sharp corner comes out as a narrow chamfer, because the first step of the engine rounds it before the lines are drawn. Telling that step where the sharp edges are fixed a cube and nearly doubled the irregular vertices of the dress.
 
 ## How to revert
 

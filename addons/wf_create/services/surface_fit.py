@@ -16,10 +16,6 @@ _STRAY_EDGE = 4.0
 _STRAY_ROUNDS = 6
 
 
-def surface_tree(points: numpy.ndarray, triangles: numpy.ndarray) -> BVHTree:
-    return BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
-
-
 def fit_quads(vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -> numpy.ndarray:
     edges = _edges(quads)
     points = _without_strays(vertices, edges)

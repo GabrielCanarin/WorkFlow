@@ -4,6 +4,7 @@ from wf_create.core.quads import (
     TriangleMesh,
     edge_scale,
     input_triangles,
+    quad_size,
     setup_text,
     surface_faces,
 )
@@ -22,6 +23,10 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
 def test_surface_faces_target_without_quads_raises(target):
     with pytest.raises(ValueError, match=str(target)):
         surface_faces(target)
+
+
+def test_quad_size_is_the_side_of_one_of_the_quads_that_cover_the_area():
+    assert quad_size(400.0, 100) == 2.0
 
 
 def test_input_triangles_leave_the_engine_more_than_it_keeps():

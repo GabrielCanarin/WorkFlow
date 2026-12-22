@@ -38,12 +38,13 @@ def design(target_quads: int, surface: Path, output: Path) -> None:
 
 def fit(target_quads: int, surface: Path, rebuilt: Path, quads: Path, output: Path) -> None:
     service, flow = _service("surface_fit"), _service("surface_flow")
+    triangle_tree = _service("surface_topology").triangle_tree
     with numpy.load(surface) as original, numpy.load(rebuilt) as base, numpy.load(quads) as placed:
         facing = service.quad_vertex_normals(placed["points"], placed["quads"])
         points = flow.carried_back(
             placed["points"], facing, base["points"], base["triangles"], target_quads
         )
-        tree = service.surface_tree(original["points"], original["triangles"])
+        tree = triangle_tree(original["points"], original["triangles"])
         points = service.fit_quads(points, placed["quads"], tree)
         points, faces = service.without_crumbs(points, placed["quads"])
     numpy.savez(output, points=points, quads=faces)

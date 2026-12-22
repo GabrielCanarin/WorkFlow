@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy
 
-from .surface_topology import connected_labels, cross, half_edges, vertex_sum
+from .surface_topology import cross, half_edges, surface_edges, vertex_sum
 
 _ROUNDS = 12
 # Around a rod the same cut would break it in two: only a thread this thin is a mistake.
@@ -35,9 +35,9 @@ class _Graph:
 def close_tears(
     points: numpy.ndarray, triangles: numpy.ndarray, longest: float, spacing: float
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # `longest` is the loop around the largest tear, `spacing` the distance between searches.
-    points, triangles = _single_fans(points, _without_crowded_edges(triangles))
-    if not len(triangles) or _disagrees(triangles):
+    # On a repaired surface. `longest` is the loop around the largest tear, `spacing` the distance
+    # between searches.
+    if _disagrees(triangles):
         return points, triangles
     small = [loop for loop in _border_loops(triangles) if _around(points, loop) < longest]
     points, triangles = _capped(points, triangles, small)
@@ -52,45 +52,6 @@ def close_tears(
 def _around(points: numpy.ndarray, loop: list[int]) -> float:
     corners = points[loop]
     return float(numpy.linalg.norm(corners - numpy.roll(corners, -1, axis=0), axis=1).sum())
-
-
-def _without_crowded_edges(triangles: numpy.ndarray) -> numpy.ndarray:
-    # Where three walls meet there is no inside: those triangles go and the hole is capped.
-    while len(triangles):
-        pairs = numpy.sort(half_edges(triangles), axis=1)
-        _, edge, uses = numpy.unique(pairs, axis=0, return_inverse=True, return_counts=True)
-        crowded = (uses[edge.reshape(-1)] > 2).reshape(-1, 3).any(axis=1)
-        if not crowded.any():
-            break
-        triangles = triangles[~crowded]
-    return triangles
-
-
-def _single_fans(
-    points: numpy.ndarray, triangles: numpy.ndarray
-) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # Two sheets that touch at one vertex get a vertex each.
-    ends = half_edges(triangles)
-    pairs = numpy.sort(ends, axis=1)
-    order = numpy.lexsort((pairs[:, 1], pairs[:, 0]))
-    pairs = pairs[order]
-    shared = numpy.flatnonzero((pairs[1:] == pairs[:-1]).all(axis=1))
-    one, other = order[shared], order[shared + 1]
-    corner = numpy.arange(triangles.size)
-    following = numpy.where(corner % 3 == 2, corner - 2, corner + 1)
-    same_way = ends[one, 0] == ends[other, 0]
-    label = connected_labels(
-        triangles.size,
-        numpy.concatenate((one, following[one])),
-        numpy.concatenate(
-            (
-                numpy.where(same_way, other, following[other]),
-                numpy.where(same_way, following[other], other),
-            )
-        ),
-    )
-    kept, renamed = numpy.unique(label, return_inverse=True)
-    return points[triangles.ravel()[kept]], renamed.reshape(-1, 3)
 
 
 def _disagrees(triangles: numpy.ndarray) -> bool:
@@ -141,19 +102,8 @@ def _tear_loops(
     real = len(points)
     points, triangles = _capped(points, triangles, _border_loops(triangles))
     graph = _tunnel_graph(points, triangles, real)
-    starts = {
-        vertex
-        for first, second, tunnels in zip(graph.first, graph.second, graph.tunnels, strict=True)
-        if tunnels
-        for vertex in (first, second)
-        if vertex < real
-    }
-    if not starts:
-        return []
-    chosen = numpy.array(sorted(starts))
-    cells = numpy.floor(points[chosen] / spacing).astype(numpy.int64)
-    _, one_per_cell = numpy.unique(cells, axis=0, return_index=True)
-    found = [_shortest_loop(graph, start, longest / 2) for start in chosen[one_per_cell].tolist()]
+    starts = _search_starts(graph, points[:real], spacing)
+    found = [_shortest_loop(graph, start, longest / 2) for start in starts]
     normals = _vertex_normals(points, triangles)
 
     used: set[int] = set()
@@ -178,6 +128,15 @@ def _tear_loops(
     return loops
 
 
+def _search_starts(graph: _Graph, points: numpy.ndarray, spacing: float) -> list[int]:
+    # Every loop around a tunnel crosses one of these edges. One start per cell is enough.
+    ends = numpy.stack((graph.first, graph.second), axis=1)
+    starts = numpy.unique(ends[[tunnels != 0 for tunnels in graph.tunnels]])
+    starts = starts[starts < len(points)]
+    cells = numpy.floor(points[starts] / spacing).astype(numpy.int64)
+    return starts[numpy.unique(cells, axis=0, return_index=True)[1]].tolist()
+
+
 def _vertex_normals(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
     a, b, c = (points[triangles[:, corner]] for corner in range(3))
     faces = numpy.repeat(cross(b - a, c - a), 3, axis=0)
@@ -194,10 +153,9 @@ def _tunnel_graph(points: numpy.ndarray, triangles: numpy.ndarray, real: int) ->
     # A tree over the vertices and one over the triangles leave two edges per tunnel out. A loop
     # goes around a tunnel when it crosses the closed strip of one of those edges once.
     count = len(points)
-    pairs = numpy.sort(half_edges(triangles), axis=1)
-    order = numpy.lexsort((pairs[:, 1], pairs[:, 0]))
-    ends = pairs[order][::2]
-    left, right = (order[::2] // 3).tolist(), (order[1::2] // 3).tolist()
+    edges = surface_edges(triangles)
+    ends = edges.pairs
+    left, right = edges.left.tolist(), edges.right.tolist()
     first, second = ends[:, 0].tolist(), ends[:, 1].tolist()
     around: list[list[int]] = [[] for _ in range(count)]
     for edge, (one, other) in enumerate(zip(first, second, strict=True)):

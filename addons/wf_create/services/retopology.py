@@ -12,14 +12,14 @@ from .mesh_data import triangle_corners, vertex_positions
 
 
 @dataclass(frozen=True)
-class Surface:
+class SourceSurface:
     points: numpy.ndarray
     triangles: numpy.ndarray
     # From the engine's space back to the object's own.
     to_local: Matrix
 
 
-def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Surface:
+def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> SourceSurface:
     evaluated = obj.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh()
     try:
@@ -37,7 +37,9 @@ def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Surfa
     if not size:
         raise ValueError(f"{obj.name} has no size, all its points are in one place.")
     to_world = Matrix.Translation(Vector(centre)) @ Matrix.Scale(size, 4)
-    return Surface((points - centre) / size, triangles, obj.matrix_world.inverted() @ to_world)
+    return SourceSurface(
+        (points - centre) / size, triangles, obj.matrix_world.inverted() @ to_world
+    )
 
 
 def place_quads(
