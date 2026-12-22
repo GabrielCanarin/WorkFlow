@@ -91,7 +91,11 @@ def compile_programs(tree: Path, build: Path) -> None:
     if platform.system() == "Linux":
         options.append("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc")
     subprocess.run(["cmake", "-S", tree, "-B", build, "-G", "Ninja", *options], check=True)
-    subprocess.run(["cmake", "--build", build, "--target", *PROGRAMS], check=True)
+    # -k 0 lists every error of a broken build at once, instead of stopping at the first.
+    subprocess.run(
+        ["cmake", "--build", build, "--target", *PROGRAMS, "--", "-k", "0"],
+        check=True,
+    )
 
 
 def install(build: Path) -> None:
