@@ -13,9 +13,11 @@ from wf_create.core.part_prompts import (
     clean_prompt,
     cleanup_prompt,
     complete_prompt,
+    distinct,
     fix_sentence,
     head_prompt,
     item_prompt,
+    mend_prompt,
     own_anatomy,
     parse_subject,
     parse_suggestion,
@@ -65,6 +67,21 @@ def test_part_role_reads_the_name(name, role):
 )
 def test_plain_name_drops_colour_words(name, plain):
     assert plain_name(name) == plain
+
+
+@pytest.mark.parametrize(
+    ("names", "kept"),
+    [
+        (["crop top", "denim shorts", "top", "shorts"], ["top", "shorts"]),
+        (["necklace", "gold thin necklace"], ["necklace"]),
+        (["wing", "wings"], ["wing"]),
+        (["belt", "belt pouch"], ["belt", "belt pouch"]),
+        (["left glove", "right glove"], ["left glove", "right glove"]),
+        (["hat", "hat"], ["hat"]),
+    ],
+)
+def test_distinct_keeps_the_shorter_name_of_each_thing(names, kept):
+    assert distinct(names) == kept
 
 
 def test_suggest_prompt_asks_for_the_subject_first():
@@ -303,6 +320,16 @@ def test_the_clean_prompt_keeps_the_part_as_it_is_and_smooths_its_edges():
     assert "with no specks, seams or jagged steps" in prompt
     # Told to remove what is not part of it, the editor took a knight's crest off his tabard.
     assert "not part of it" not in prompt
+    assert prompt.endswith("no text.")
+
+
+def test_the_mend_prompt_asks_for_the_same_part_without_its_tears_and_threads():
+    prompt = mend_prompt("Gloves")
+
+    assert prompt.startswith("Mend image 1: show the same glove whole and like new")
+    assert "same shape, pose, colors, materials and details" in prompt
+    assert "Close every tear, hole and slit with its own material" in prompt
+    assert "loose thread" in prompt
     assert prompt.endswith("no text.")
 
 

@@ -3,6 +3,7 @@
 # a bit per pixel, so counting and comparing stay fast without numpy.
 import struct
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import accumulate
 from operator import or_
@@ -53,6 +54,9 @@ class Mask:
     def overlap(self, other: "Mask") -> int:
         return sum((a & b).bit_count() for a, b in zip(self.rows, other.rows, strict=True))
 
+    def both(self, other: "Mask") -> "Mask":
+        return self._with(a & b for a, b in zip(self.rows, other.rows, strict=True))
+
     def minus(self, other: "Mask") -> "Mask":
         return self._with(a & ~b for a, b in zip(self.rows, other.rows, strict=True))
 
@@ -68,14 +72,23 @@ class Mask:
             top = next(y for y, row in enumerate(rest) if row)
             piece = self._with(row & -row if y == top else 0 for y, row in enumerate(rest))
             while True:
-                spread = piece.grown(1)
-                spread = self._with(a & b for a, b in zip(spread.rows, rest, strict=True))
+                spread = piece.grown(1).both(self._with(rest))
                 if spread == piece:
                     break
                 piece = spread
             rest = [a & ~b for a, b in zip(rest, piece.rows, strict=True)]
             found.append(piece)
         return sorted(found, key=lambda piece: piece.area, reverse=True)
+
+    def enlarged(self, times: int) -> "Mask":
+        # The same mask over a picture that many times as big.
+        dot = (1 << times) - 1
+        wide = (
+            sum(dot << x * times for x in range(row.bit_length()) if row >> x & 1)
+            for row in self.rows
+        )
+        rows = tuple(row for row in wide for _ in range(times))
+        return Mask(self.width * times, self.height * times, rows)
 
     def inverted(self) -> "Mask":
         whole = (1 << self.width) - 1
@@ -113,6 +126,12 @@ class Mask:
 def _span(row: int) -> int:
     # Every bit from the lowest to the highest one that is set.
     return ((1 << row.bit_length()) - 1) & ~((row & -row) - 1) if row else 0
+
+
+def darker(brightness: Sequence[bytes], limit: int) -> Mask:
+    # On where a picture is darker than the limit.
+    rows = (sum(1 << x for x, value in enumerate(row) if value < limit) for row in brightness)
+    return Mask(len(brightness[0]), len(brightness), tuple(rows))
 
 
 def read_mask(data: bytes) -> Mask:

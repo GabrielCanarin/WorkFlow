@@ -8,6 +8,8 @@ _SCALE = 1000
 # A close-up is worth it only when it enlarges the part; past this share of the frame it would not.
 _MAX_SHARE = 0.7
 _MIN_SHARE = 0.2
+# Under this, in the same grid, a part covers about one patch of what the vision model sees.
+_SMALL = 50
 
 Region = tuple[int, int, int]
 
@@ -29,6 +31,11 @@ def reaches_below(text: str | None, other: str | None, ratio: float) -> bool:
     if box is None or base is None:
         return False
     return box[3] - box[1] > ratio * (base[3] - base[1])
+
+
+def shows_small(text: str | None) -> bool:
+    box = parse_box(text)
+    return box is not None and max(box[2] - box[0], box[3] - box[1]) < _SMALL
 
 
 def close_up(text: str | None, size: int, margin: float) -> Region | None:

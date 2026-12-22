@@ -3,6 +3,7 @@
 # the editor copies the part from the image itself, since written descriptions of it brought wrong
 # colors and shapes into the drawing (real PC tests).
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -170,6 +171,24 @@ def plain_name(name: str) -> str:
     return " ".join([word for word in words if not _COLORS.fullmatch(word)] + [last])
 
 
+def distinct(names: Iterable[str]) -> list[str]:
+    # One name per thing. Read from the picture and from the card, one thing comes under two names
+    # ("top" and "crop top"), and was asked about and erased twice; the shorter one covers both.
+    # "Belt pouch" is not a belt, so only names that end in the same word are compared.
+    things = []
+    for name in dict.fromkeys(names):
+        words = [singular(word) for word in name.lower().split()]
+        things.append((name, words[-1], frozenset(words)))
+    return [
+        name
+        for index, (name, end, words) in enumerate(things)
+        if not any(
+            end == other_end and (other < words or (other == words and place < index))
+            for place, (_, other_end, other) in enumerate(things)
+        )
+    ]
+
+
 SUBJECT_QUESTION = (
     "What is the main subject of this picture? Answer in one line: what it is in 2 to 4 English "
     "words, then ' | ', then PERSON if it is a human or humanoid character, CREATURE if it is an "
@@ -313,14 +332,29 @@ def product_prompt(part: str) -> str:
 
 
 def clean_prompt(part: str) -> str:
-    # Drawn lightly over a part completed around its locked pixels, where the copied pixels and
-    # the drawn ones met in stair-steps, seams and specks. Asked to remove stray bits that were
-    # not part of it, the editor took the crest off a knight's tabard in 1 of 13 tries; asked to
-    # keep its prints, it printed letters on a plain belt (real PC tests).
+    # Drawn lightly over hair or a body completed around its locked pixels, where the copied
+    # pixels and the drawn ones met in stair-steps, seams and specks. Asked to remove stray bits
+    # that were not part of it, the editor took the crest off a knight's tabard in 1 of 13 tries;
+    # asked to keep its prints, it printed letters on a plain belt (real PC tests).
     one = singular(part).lower()
     return (
         f"Clean up image 1: keep the same {one} with the same shape, pose, colors, materials and "
         "details. Make every edge smooth and clean, with no specks, seams or jagged steps." + _LOOK
+    )
+
+
+def mend_prompt(part: str) -> str:
+    # The last drawing of a worn part: the rips and loose threads painted on it, and those the
+    # editor adds in the same style, become holes and loose bits in 3D. Cleaned with the prompt
+    # above, a witch's hat and dress kept theirs; asked for a "brand new" one with nothing on
+    # what to keep, the hat lost its ribbon and the dress came back seen from behind. A helmet,
+    # an armor with a crest, a glove, a belt and a boot kept their details; a cloth mask came
+    # back with two small holes it never had (real PC tests).
+    one = singular(part).lower()
+    return (
+        f"Mend image 1: show the same {one} whole and like new, with the same shape, pose, "
+        "colors, materials and details. Close every tear, hole and slit with its own material "
+        "and take off every loose thread. Make every edge smooth and clean." + _LOOK
     )
 
 
