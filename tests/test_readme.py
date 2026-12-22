@@ -32,6 +32,13 @@ def test_readme_is_titled_with_the_plugin_name(name):
 
 
 @pytest.mark.parametrize("name", READMES)
+def test_readme_links_to_the_repository_by_its_current_address(name):
+    addresses = re.findall(r"github\.com/GabrielCanarin/([\w.-]+)", _read(name))
+
+    assert set(addresses) == {"WorkFlow"}
+
+
+@pytest.mark.parametrize("name", READMES)
 def test_readme_shows_pictures_that_exist_and_load_fast(name):
     images = _images(name)
 

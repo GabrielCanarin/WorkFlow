@@ -13,8 +13,8 @@ An installed Blender is not needed to run the tests or build the zip: the enviro
 ## First time
 
 ```bash
-git clone https://github.com/GabrielCanarin/WorkFlow..git
-cd WorkFlow.
+git clone https://github.com/GabrielCanarin/WorkFlow.git
+cd WorkFlow
 uv sync
 uv run pytest
 ```
