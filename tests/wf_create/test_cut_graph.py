@@ -1,4 +1,5 @@
 import json
+from dataclasses import astuple
 from pathlib import Path
 
 import pytest
@@ -91,7 +92,7 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
     ]
     assert asked == [("hood", 0.4), ("skin", 0.8)]
     ((sharp, rough),) = graph.saves
-    assert prefixes(graph.nodes, [*sharp, *rough]) == [
+    assert prefixes(graph.nodes, [*astuple(sharp), *astuple(rough)]) == [
         "run/drafts/cut_1_sharp",
         "run/drafts/cut_1_sharp_mask",
         "run/drafts/cut_1_sharp_small",
@@ -101,16 +102,16 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
         "run/drafts/cut_1_rough_small",
         "run/drafts/cut_1_rough_own",
     ]
-    pasted = source(graph.nodes, graph.nodes[sharp[0]], "images")
+    pasted = source(graph.nodes, graph.nodes[sharp.picture], "images")
     assert pasted["class_type"] == "ImageCompositeMasked"
     paper = source(graph.nodes, pasted, "destination")
     assert (paper["inputs"]["color"], paper["inputs"]["width"]) == (_WHITE, ITEM_SIZE)
     # The cut-out again at the masks' size, for the code to read how bright each piece is.
-    small = source(graph.nodes, graph.nodes[sharp[2]], "images")
+    small = source(graph.nodes, graph.nodes[sharp.small], "images")
     assert (small["class_type"], small["inputs"]["width"]) == ("ImageScale", SMALL)
     assert source(graph.nodes, small, "image") is pasted
     # The part once more with the soft edge of its outline, which the cut-out goes without.
-    own = source(graph.nodes, graph.nodes[sharp[3]], "images")
+    own = source(graph.nodes, graph.nodes[sharp.own], "images")
     assert source(graph.nodes, own, "destination") is paper
     edge = source(graph.nodes, own, "mask")
     assert (edge["class_type"], edge["inputs"]["expand"]) == ("GrowMask", 3)

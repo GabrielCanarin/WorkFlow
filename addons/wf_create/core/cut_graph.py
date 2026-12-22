@@ -31,7 +31,15 @@ _SHELL_RIM = 8
 _WHITE = 0xFFFFFF
 _NOT_A_WORD = re.compile(r"[^a-z0-9]+")
 
-Saves = tuple[str, str, str, str]
+
+@dataclass(frozen=True)
+class OutlineSaves:
+    # The save nodes of a part cut along one outline: the cut-out, its small mask, the cut-out at
+    # that small size and the part with the soft edge of its outline, for the finished picture.
+    picture: str
+    mask: str
+    small: str
+    own: str
 
 
 @dataclass(frozen=True)
@@ -64,10 +72,8 @@ class CutGraph:
     frame_node: str
     # Per cut: its own mask, then the other parts' masks.
     loads: tuple[tuple[str, ...], ...]
-    # Per cut, for the sharp outline and then the rough one: the cut-out, its small mask, the
-    # cut-out at that small size and the part with the soft edge of its outline, for the finished
-    # picture.
-    saves: tuple[tuple[Saves, Saves], ...]
+    # Per cut: along the sharp outline, then along the rough one.
+    saves: tuple[tuple[OutlineSaves, OutlineSaves], ...]
     # Per cut: the close-up it was cut from, at that small size too.
     close_ups: tuple[str, ...]
 
@@ -146,7 +152,7 @@ def cover_graph(prefixes: Sequence[str]) -> ImageGraph:
 
 def _cut(
     builder: GraphBuilder, cut: CutSpec, frame: str, sam: str, paper: str
-) -> tuple[tuple[str, ...], tuple[Saves, Saves], str]:
+) -> tuple[tuple[str, ...], tuple[OutlineSaves, OutlineSaves], str]:
     picture = close_up(builder, [frame, 0], sharp_region(cut.region), "lanczos", ITEM_SIZE)
     loads = [builder.add("LoadImage", {"image": ""}) for _ in range(1 + cut.others)]
     rough, *others = (_mask_close_up(builder, load, cut.region) for load in loads)
@@ -171,7 +177,7 @@ def _cut(
         own = paste(builder, paper, picture, edge)
         stem = f"{cut.prefix}_{name}"
         saves.append(
-            (
+            OutlineSaves(
                 builder.add("SaveImage", {"images": [pasted, 0], "filename_prefix": stem}),
                 _save_mask(builder, part, f"{stem}_mask", SMALL),
                 _save_small(builder, pasted, f"{stem}_small"),
