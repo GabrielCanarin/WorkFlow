@@ -22,6 +22,15 @@ class TriangleMesh:
 
 
 @dataclass(frozen=True)
+class Layout:
+    mesh: TriangleMesh
+    # One side of an edge the quads must follow: 1 when convex, the triangle, its corner.
+    sharp: tuple[tuple[int, int, int], ...]
+    # The way the quads run on each triangle.
+    directions: tuple[Vector3, ...]
+
+
+@dataclass(frozen=True)
 class QuadMesh:
     vertices: tuple[Vector3, ...]
     faces: tuple[tuple[int, ...], ...]

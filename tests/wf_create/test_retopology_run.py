@@ -61,6 +61,7 @@ def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, 
     assert list(dict.fromkeys(message for _, message in reports)) == [
         "Reading the mesh",
         "Preparing the surface",
+        "Designing the flow",
         "Tracing the flow",
         "Placing the quads",
         "Laying the quads on the surface",

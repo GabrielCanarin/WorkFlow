@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 import wf_create
-from wf_create.core.quads import TriangleMesh
+from wf_create.core.quads import Layout, QuadMesh, TriangleMesh
+from wf_create.runtime.files import Cancelled
 from wf_create.runtime.quad_engine import QuadEngine, programs_folder
 
 ENGINE_FILES = Path(wf_create.__file__).parent / "quad_engine"
@@ -37,6 +38,23 @@ def torus(around: int = 96, across: int = 48) -> TriangleMesh:
     return TriangleMesh(tuple(points), tuple(triangles))
 
 
+def around_the_ring(mesh: TriangleMesh) -> Layout:
+    directions = []
+    for corners in mesh.triangles:
+        x, y, _ = (sum(mesh.vertices[corner][axis] for corner in corners) for axis in range(3))
+        length = math.hypot(x, y)
+        directions.append((-y / length, x / length, 0.0))
+    return Layout(mesh, (), tuple(directions))
+
+
+def quadrangulate(
+    engine: QuadEngine, mesh: TriangleMesh, target: int, work: Path, cancelled: Cancelled
+) -> QuadMesh:
+    rebuilt = engine.rebuild(mesh, target, work, cancelled)
+    traced = engine.trace(around_the_ring(rebuilt), work, cancelled)
+    return engine.place(traced, target, work, cancelled)
+
+
 def silent(_progress: float, _message: str) -> None:
     pass
 
@@ -45,15 +63,15 @@ def never() -> bool:
     return False
 
 
-PREPARE = "for kind in obj sharp rosy; do echo > mesh_rem.$kind; done"
+REBUILD = "cp mesh.obj mesh_rem.obj"
 TRIANGLE = "printf 'v 0 0 0\\nv 1 0 0\\nv 0 1 0\\nf 1 2 3\\n'"
 QUAD = "printf 'v 0 0 0\\nv 1 0 0\\nv 1 1 0\\nv 0 1 0\\nf 1 2 3 4\\n'"
 RESULT = "layout_rem_p0_0_quadrangulation_smooth.obj"
 
 
-def steps(prepare: str = PREPARE, trace: str = "", place: str = "") -> str:
+def steps(rebuild: str = REBUILD, trace: str = "", place: str = "") -> str:
     return f"""case "$2" in
-1) {prepare or ":"} ;;
+1) {rebuild or ":"} ;;
 2) {trace or ":"} ;;
 0) {place or ":"} ;;
 esac"""

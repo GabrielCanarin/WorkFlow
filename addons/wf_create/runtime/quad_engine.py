@@ -9,9 +9,8 @@ import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from ..core.quads import QuadMesh, TriangleMesh, edge_scale, setup_text, surface_faces
+from ..core.quads import Layout, QuadMesh, TriangleMesh, edge_scale, setup_text, surface_faces
 from .files import Cancelled
-from .jobs import Report
 from .processes import clean_environment, kill_tree, process_options
 
 PROGRAMS = ("quadwild", "quad_from_patches")
@@ -21,7 +20,7 @@ _LOG_LINES = 3
 _REBUILD = "do_remesh 1\nsharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
 _KEEP = _REBUILD.replace("do_remesh 1", "do_remesh 0")
 _SETTINGS = ("flow.json", "matching.json")
-_SURFACE_KINDS = ("obj", "sharp", "rosy")
+_PATCHES = "layout_rem_p0.obj"
 _RESULT = "layout_rem_p0_0_quadrangulation_smooth.obj"
 
 
@@ -41,54 +40,56 @@ class QuadEngine:
     def __init__(self, files: Path) -> None:
         self.files = files
 
-    def quadrangulate(
-        self,
-        mesh: TriangleMesh,
-        target_quads: int,
-        work: Path,
-        report: Report,
-        cancelled: Cancelled,
-    ) -> QuadMesh:
-        surface = surface_faces(target_quads)
-        quadwild, quad_from_patches = self._programs()
+    def rebuild(
+        self, mesh: TriangleMesh, target_quads: int, work: Path, cancelled: Cancelled
+    ) -> TriangleMesh:
+        # The same surface with even triangles, as many as the quads need.
+        quadwild, _ = self._programs()
         work.mkdir(parents=True, exist_ok=True)
-        for name in _SETTINGS:
-            shutil.copyfile(self.files / name, work / name)
-
-        report(0.0, "Preparing the surface")
         _write_obj(work / "mesh.obj", mesh)
         (work / "mesh.sharp").write_text("0\n", encoding="ascii")
         (work / "rebuild.txt").write_text(_REBUILD, encoding="ascii")
-        prepared = [work / f"mesh_rem.{kind}" for kind in _SURFACE_KINDS]
-        with _expecting(prepared, "The engine could not prepare the surface"):
+        rebuilt = work / "mesh_rem.obj"
+        with _expecting(rebuilt, "The engine could not prepare the surface"):
             run_step(
                 [quadwild, "mesh.obj", "1", "rebuild.txt", "mesh.sharp"],
                 work,
                 cancelled,
-                {"WF_SURFACE_FACES": str(surface)},
+                {"WF_SURFACE_FACES": str(surface_faces(target_quads))},
             )
+        surface = _read_obj(rebuilt, "The engine could not prepare the surface")
+        return TriangleMesh(surface.vertices, surface.faces)
 
-        report(0.5, "Tracing the flow")
-        for path in prepared:
-            path.replace(work / f"layout{path.suffix}")
+    def trace(self, layout: Layout, work: Path, cancelled: Cancelled) -> TriangleMesh:
+        # The surface divided into the patches the quads fill.
+        quadwild, _ = self._programs()
+        work.mkdir(parents=True, exist_ok=True)
+        _write_layout(work, layout)
         (work / "keep.txt").write_text(_KEEP, encoding="ascii")
-        patches = work / "layout_rem_p0.obj"
-        with _expecting([patches], "The engine could not trace the flow"):
+        patches = work / _PATCHES
+        with _expecting(patches, "The engine could not trace the flow"):
             run_step(
                 [quadwild, "layout.obj", "2", "keep.txt", "layout.sharp", "layout.rosy"],
                 work,
                 cancelled,
             )
         traced = _read_obj(patches, "The engine could not trace the flow")
+        return TriangleMesh(traced.vertices, traced.faces)
 
-        report(0.9, "Placing the quads")
-        scale = edge_scale(TriangleMesh(traced.vertices, traced.faces), target_quads)
+    def place(
+        self, traced: TriangleMesh, target_quads: int, work: Path, cancelled: Cancelled
+    ) -> QuadMesh:
+        # Reads the files `trace` left in the same folder.
+        _, quad_from_patches = self._programs()
+        for name in _SETTINGS:
+            shutil.copyfile(self.files / name, work / name)
         template = (self.files / "setup.txt").read_text(encoding="ascii")
-        (work / "setup.txt").write_text(setup_text(template, scale), encoding="ascii")
+        setup = setup_text(template, edge_scale(traced, target_quads))
+        (work / "setup.txt").write_text(setup, encoding="ascii")
         result = work / _RESULT
-        with _expecting([result], "The engine could not place the quads"):
+        with _expecting(result, "The engine could not place the quads"):
             run_step(
-                [quad_from_patches, patches.name, "0", "setup.txt"],
+                [quad_from_patches, _PATCHES, "0", "setup.txt"],
                 work,
                 cancelled,
                 {"WF_TARGET_QUADS": str(target_quads)},
@@ -112,12 +113,11 @@ class QuadEngine:
 
 
 @contextlib.contextmanager
-def _expecting(outputs: list[Path], failure: str) -> Iterator[None]:
+def _expecting(output: Path, failure: str) -> Iterator[None]:
     # A file left by an earlier run must not pass for the result of this one.
-    for path in outputs:
-        path.unlink(missing_ok=True)
+    output.unlink(missing_ok=True)
     yield
-    if not all(path.is_file() for path in outputs):
+    if not output.is_file():
         raise QuadEngineError(f"{failure}.")
 
 
@@ -160,6 +160,16 @@ def _write_obj(path: Path, mesh: TriangleMesh) -> None:
     with path.open("w", encoding="ascii", newline="\n") as stream:
         stream.writelines(f"v {x:.9g} {y:.9g} {z:.9g}\n" for x, y, z in mesh.vertices)
         stream.writelines(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in mesh.triangles)
+
+
+def _write_layout(work: Path, layout: Layout) -> None:
+    _write_obj(work / "layout.obj", layout.mesh)
+    with (work / "layout.sharp").open("w", encoding="ascii", newline="\n") as stream:
+        stream.write(f"{len(layout.sharp)}\n")
+        stream.writelines(f"{kind},{face},{corner}\n" for kind, face, corner in layout.sharp)
+    with (work / "layout.rosy").open("w", encoding="ascii", newline="\n") as stream:
+        stream.write(f"{len(layout.directions)}\n4\n")
+        stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)
 
 
 def _read_obj(path: Path, failure: str) -> QuadMesh:

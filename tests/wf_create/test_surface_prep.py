@@ -3,6 +3,7 @@ import numpy
 import pytest
 from test_surface_fit import dome, grid
 
+from wf_create.core.quads import input_triangles
 from wf_create.services.surface_prep import prepare_surface
 
 pytestmark = pytest.mark.blender
@@ -32,9 +33,9 @@ def test_prepare_surface_drops_triangles_with_repeated_corners(clean_scene):
 
 
 def test_prepare_surface_reduces_a_large_mesh_and_leaves_nothing_behind(clean_scene):
-    points, triangles = prepare_surface(*loose_triangles(300), 20_000, clean_scene)
+    points, triangles = prepare_surface(*loose_triangles(300), 1_000, clean_scene)
 
-    assert len(triangles) == pytest.approx(20_000, rel=0.02)
+    assert len(triangles) == pytest.approx(input_triangles(1_000), rel=0.02)
     assert points.min(axis=0) == pytest.approx((-1, -1, 0), abs=1e-3)
     assert points.max(axis=0) == pytest.approx((1, 1, 0.3), abs=1e-3)
     assert not bpy.data.objects
