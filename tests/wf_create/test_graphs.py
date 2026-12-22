@@ -83,7 +83,6 @@ def test_graph_standard_upsamples_to_1024():
 
     upsample = only(graph.nodes, "Trellis2UpsampleStage")["inputs"]
     assert upsample["target_resolution"] == 1024
-    assert only(graph.nodes, "RemeshMesh")["inputs"]["resolution"] == 768
 
 
 def test_graph_strong_upsamples_to_1536():
@@ -91,7 +90,6 @@ def test_graph_strong_upsamples_to_1536():
 
     upsample = only(graph.nodes, "Trellis2UpsampleStage")["inputs"]
     assert upsample["target_resolution"] == 1536
-    assert only(graph.nodes, "RemeshMesh")["inputs"]["resolution"] == 1024
 
 
 def test_graph_light_skips_upsample():
@@ -101,7 +99,6 @@ def test_graph_light_skips_upsample():
     assert nodes_of(graph.nodes, "Trellis2UpsampleStage") == []
     assert len(nodes_of(graph.nodes, "KSampler")) == 2
     assert graph.nodes[shape_sampler]["inputs"]["seed"] == 7
-    assert only(graph.nodes, "RemeshMesh")["inputs"]["resolution"] == 512
 
 
 def test_graph_saves_glb_and_crop_with_the_prefix():
@@ -357,37 +354,33 @@ def test_graph_with_views_saves_the_crop_of_the_first_view():
     assert conditioning["front"] == graph.nodes[graph.crop_node]["inputs"]["images"]
 
 
-def test_graph_with_one_view_is_the_single_image_graph():
-    graph = image_to_mesh(request(views=(View.BACK,)))
-
-    assert nodes_of(graph.nodes, "Pixal3DMultiViewConditioning") == []
-    assert len(graph.loads) == 1
-
-
-def test_mesh_request_rejects_views_out_of_order():
-    with pytest.raises(ValueError, match="order"):
-        request(views=(View.BACK, View.FRONT))
-
-
 @pytest.mark.parametrize("refine", [False, True])
-def test_graph_smooths_its_remeshes_lightly(refine):
+@pytest.mark.parametrize(
+    ("profile", "grid"), [(Profile.LIGHT, 512), (Profile.STANDARD, 1024), (Profile.STRONG, 1024)]
+)
+def test_graph_cleans_the_mesh_twice_before_simplifying_it(refine, profile, grid):
+    graph = image_to_mesh(request(refine=refine, profile=profile))
+
+    decimate = only(graph.nodes, "DecimateMesh")["inputs"]
+    second = graph.nodes[decimate["mesh"][0]]
+    first = graph.nodes[second["inputs"]["mesh"][0]]
+    source = graph.nodes[first["inputs"]["mesh"][0]]
+    assert [first["class_type"], second["class_type"]] == ["RemeshMesh", "RemeshMesh"]
+    assert source["class_type"] == "VaeDecodeShapeTrellis"
+    assert {node["inputs"]["resolution"] for node in (first, second)} == {grid}
+    assert {node["inputs"]["sign_mode"] for node in (first, second)} == {"solid"}
+
+
+def test_graph_smooths_only_its_last_clean():
     # 20 smoothing passes turned the mesh to putty; 2 still clear the voxel steps.
-    graph = image_to_mesh(request(refine=refine))
+    graph = image_to_mesh(request())
 
-    remeshes = nodes_of(graph.nodes, "RemeshMesh")
-    assert remeshes
-    assert {node["inputs"]["smooth_iters"] for node in remeshes} == {2}
-
-
-def test_refining_graph_also_saves_the_clean_mesh_cut_like_a_refined_one():
-    graph = image_to_mesh(request(refine=True))
-
-    save = graph.nodes[graph.fallback_node]
-    decimate = graph.nodes[save["inputs"]["mesh"][0]]
-    assert save["class_type"] == "SaveGLB"
-    assert decimate["class_type"] == "DecimateMesh"
-    assert decimate["inputs"]["target_face_count"] == REFINED_FACE_CAP
+    smoothing = [node["inputs"]["smooth_iters"] for node in nodes_of(graph.nodes, "RemeshMesh")]
+    assert smoothing == [0, 2]
 
 
-def test_graph_without_refining_needs_no_fallback():
-    assert image_to_mesh(request()).fallback_node is None
+@pytest.mark.parametrize(("refine", "faces"), [(False, 30_000), (True, REFINED_FACE_CAP)])
+def test_graph_to_refine_keeps_the_faces_of_a_refined_mesh(refine, faces):
+    graph = image_to_mesh(request(refine=refine, final_faces=30_000))
+
+    assert only(graph.nodes, "DecimateMesh")["inputs"]["target_face_count"] == faces

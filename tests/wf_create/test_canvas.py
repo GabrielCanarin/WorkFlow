@@ -281,7 +281,6 @@ def test_mesh_card_without_refine_draws_the_final_faces_over_the_height(canvas_f
 def test_mesh_card_offers_to_select_its_last_mesh_without_any_text(canvas_file, monkeypatch):
     mesh = bpy.data.objects.new("Refined", bpy.data.meshes.new("Refined"))
     bpy.context.scene.collection.objects.link(mesh)
-    mesh["wf_refiner"] = "hi3d"
     calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
 
     assert ("operator", "wf_create.select_mesh") in calls
@@ -290,7 +289,6 @@ def test_mesh_card_offers_to_select_its_last_mesh_without_any_text(canvas_file, 
 
 def test_mesh_card_hides_a_mesh_removed_from_the_scene(canvas_file, monkeypatch):
     mesh = bpy.data.objects.new("Gone", bpy.data.meshes.new("Gone"))
-    mesh["wf_refiner"] = "hi3d"
     calls = draw_mesh_card(canvas_file, monkeypatch, last_mesh=mesh)
 
     assert ("operator", "wf_create.select_mesh") not in calls

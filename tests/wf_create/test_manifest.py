@@ -294,9 +294,6 @@ REFINE_PROFILES = {
     "clip_vit_large": frozenset(Profile),
     "hi3d_transformer_1024": frozenset({Profile.STANDARD, Profile.STRONG}),
     "hi3d_transformer_1024_config": frozenset({Profile.STANDARD, Profile.STRONG}),
-    "direct3d_1024": frozenset({Profile.STANDARD, Profile.STRONG}),
-    "direct3d_1536": frozenset({Profile.STANDARD, Profile.STRONG}),
-    "dinov3_vit_h": frozenset({Profile.STANDARD, Profile.STRONG}),
     "judge_qwen3vl_4b": frozenset(Profile),
 }
 

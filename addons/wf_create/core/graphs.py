@@ -1,6 +1,5 @@
-# ComfyUI API graph for image to mesh (Pixal3D + TRELLIS.2 shape), with the refiner's judge when
-# refining, and its check against the engine's /object_info, so a node, input or value the engine
-# lacks fails in tests.
+# ComfyUI API graph for image to mesh (Pixal3D + TRELLIS.2 shape), and its check against the
+# engine's /object_info, so a node, input or value the engine lacks fails in tests.
 from dataclasses import dataclass
 
 from .profiles import Profile
@@ -12,9 +11,12 @@ LONG_UPSAMPLE_ABOVE = 1024
 # Refined meshes, and the clean mesh kept in their place, stop here: enough detail to paint.
 REFINED_FACE_CAP = 1_000_000
 _RESOLUTIONS = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1536}
-_REMESH = {Profile.LIGHT: 512, Profile.STANDARD: 768, Profile.STRONG: 1024}
+# Standard cleans on the grid its shape was sculpted on, as a coarser one only loses detail: a
+# dress cleaned at 768 looked melted (real PC run). Strong stops at 1024, the finest grid a clean
+# has run at on a real PC.
+_CLEAN_GRID = {Profile.LIGHT: 512, Profile.STANDARD: 1024, Profile.STRONG: 1024}
 _STRUCTURE_SEED_OFFSET = 14
-# Smoothing passes after each remesh: 2 clear the voxel steps, while 20 (the maximum) left a
+# Smoothing passes after the last clean: 2 clear the voxel steps, while 20 (the maximum) left a
 # refined dress like putty, its lacing and seams gone (real PC tests).
 _SMOOTHING = 2
 # The template's schedule: 8 / 12 / 8 saved only a few seconds and left thin cloth full of holes
@@ -25,14 +27,8 @@ _UPSAMPLE_STEPS = 12
 # Seeds stay below the signed 32-bit range once the structure offset is added.
 SEED_LIMIT = 2**31 - _STRUCTURE_SEED_OFFSET
 _SAMPLER = {"cfg": 7.5, "sampler_name": "euler", "denoise": 1.0}
-JUDGE_MODEL = "qwen3vl_4b_fp8_scaled.safetensors"
+VISION_MODEL = "qwen3vl_4b_fp8_scaled.safetensors"
 BACKGROUND_MODEL = "birefnet.safetensors"
-JUDGE_PROMPT = (
-    "Look at the object in the image. Answer with one word: HARD if it is mostly rigid "
-    "manufactured parts with flat faces, sharp edges or mechanical detail (vehicles, tools, "
-    "furniture, lamps, weapons, armor), or ORGANIC if it is mostly smooth curved natural forms "
-    "(people, animals, creatures, cloth, plants)."
-)
 _LITERAL_TYPES: dict[str, tuple[type, ...]] = {
     "INT": (int,),
     "FLOAT": (int, float),
@@ -71,16 +67,6 @@ class Graph:
     crop_node: str
     # The LoadImage nodes, one per view in the request's order (one for a single image).
     loads: tuple[str, ...]
-    judge_node: str | None = None
-    # The 512 mesh as an open surface, saved when refining: Hi3D tears thin parts of a closed one.
-    coarse_node: str | None = None
-    # The clean mesh cut to the refined face count, kept when refining fails or tears: the clean
-    # mesh itself has millions of faces, too heavy to paint.
-    fallback_node: str | None = None
-
-
-def uses_judge(profile: Profile) -> bool:
-    return profile is not Profile.LIGHT
 
 
 class GraphBuilder:
@@ -114,41 +100,19 @@ def image_to_mesh(request: MeshRequest) -> Graph:
     crop_save = builder.add(
         "SaveImage", {"images": [crop, 0], "filename_prefix": f"{request.prefix}crop"}
     )
-    coarse, latent, shape_vae = _shape_latent(builder, crop, crops, request)
+    latent, shape_vae = _shape_latent(builder, crop, crops, request)
     mesh = builder.add(
         "VaeDecodeShapeTrellis", {"samples": latent, "vae": shape_vae}, 4, "Building the mesh"
     )
-    clean = close_mesh(builder, [mesh, 0], _REMESH[request.profile])
-    if request.refine:
-        judge = _judge(builder, crop) if uses_judge(request.profile) else None
-        glb = save_mesh(builder, [clean, 0], request.prefix)
-        raw = mesh
-        if coarse is not None:
-            raw = builder.add(
-                "VaeDecodeShapeTrellis",
-                {"samples": coarse, "vae": shape_vae},
-                2,
-                "Building the mesh",
-            )
-        # Hi3D refines the raw 512 mesh, as its own example workflow does. Rebuilt as a surface,
-        # Hi3D at 1024 shredded a sitting dog; closed as a solid, it tore a dress's thin skirt
-        # (real PC tests, three seeds each).
-        coarse_glb = save_mesh(builder, [raw, 0], request.prefix, "coarse")
-        simple = decimate_mesh(builder, [clean, 0], REFINED_FACE_CAP)
-        fallback = save_mesh(builder, [simple, 0], request.prefix, "fallback")
-        return Graph(
-            builder.nodes,
-            builder.normalized_weights(),
-            glb,
-            crop_save,
-            loads,
-            judge,
-            coarse_glb,
-            fallback,
-        )
-
-    decimate = decimate_mesh(builder, [clean, 0], request.final_faces)
-    glb = save_mesh(builder, [decimate, 0], request.prefix)
+    # Twice, as the published Hi3D workflows do against stair steps and broken thin parts.
+    grid = _CLEAN_GRID[request.profile]
+    closed = close_mesh(builder, [mesh, 0], grid, smoothing=0)
+    clean = close_mesh(builder, [closed, 0], grid)
+    # Hi3D reads the mesh on a 64-cell grid, so the cap costs the refine nothing, and the same
+    # mesh is light enough to paint when refining fails.
+    faces = REFINED_FACE_CAP if request.refine else request.final_faces
+    simple = decimate_mesh(builder, [clean, 0], faces)
+    glb = save_mesh(builder, [simple, 0], request.prefix)
     return Graph(builder.nodes, builder.normalized_weights(), glb, crop_save, loads)
 
 
@@ -245,7 +209,9 @@ def _framed_views(
     return tuple(loads), crops
 
 
-def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
+def close_mesh(
+    builder: GraphBuilder, mesh: Link, resolution: int, smoothing: int = _SMOOTHING
+) -> str:
     # One watertight solid: double shells go and small holes and cracks close (AZE's clean step).
     return builder.add(
         "RemeshMesh",
@@ -258,7 +224,7 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
             "band": 1.0,
             "project_back": 0.0,
             "fix_poles": False,
-            "smooth_iters": _SMOOTHING,
+            "smooth_iters": smoothing,
             "drop_small_components": 0.01,
             "precluster_max_verts": 20_000_000,
         },
@@ -267,24 +233,15 @@ def close_mesh(builder: GraphBuilder, mesh: Link, resolution: int) -> str:
     )
 
 
-def remesh_resolution(profile: Profile) -> int:
-    return _REMESH[profile]
-
-
 def save_mesh(builder: GraphBuilder, mesh: Link, prefix: str, name: str = "mesh") -> str:
     return builder.add(
         "SaveGLB", {"mesh": mesh, "filename_prefix": f"{prefix}{name}"}, 1, "Saving the mesh"
     )
 
 
-def _judge(builder: GraphBuilder, crop: str) -> str:
-    model = vision_model(builder, "Choosing the refiner")
-    return ask_text(builder, model, JUDGE_PROMPT, [crop, 0], 8, 3, "Choosing the refiner")
-
-
 def vision_model(builder: GraphBuilder, message: str) -> str:
     return builder.add(
-        "CLIPLoader", {"clip_name": JUDGE_MODEL, "type": "stable_diffusion"}, 2, message
+        "CLIPLoader", {"clip_name": VISION_MODEL, "type": "stable_diffusion"}, 2, message
     )
 
 
@@ -344,8 +301,8 @@ def subject_mask(builder: GraphBuilder, image: str, remove_background: bool) -> 
 
 def _shape_latent(
     builder: GraphBuilder, crop: str, crops: dict[str, str] | None, request: MeshRequest
-) -> tuple[Link | None, Link, Link]:
-    # The 512 shape latent when the profile upsamples it (None on Light), the final one and the VAE.
+) -> tuple[Link, Link]:
+    # The shape latent at the profile's resolution and the VAE that decodes it.
     unet = builder.add(
         "UNETLoader",
         {"unet_name": "pixal3d_bf16.safetensors", "weight_dtype": "default"},
@@ -394,7 +351,7 @@ def _shape_latent(
     )
     resolution = _RESOLUTIONS[request.profile]
     if resolution <= UPSAMPLE_ABOVE:
-        return None, [shape_sampler, 0], [vae, 0]
+        return [shape_sampler, 0], [vae, 0]
 
     upsample = builder.add(
         "Trellis2UpsampleStage",
@@ -412,7 +369,7 @@ def _shape_latent(
         16 if resolution > LONG_UPSAMPLE_ABOVE else 10,
         "Refining the shape",
     )
-    return [shape_sampler, 0], [upsample_sampler, 0], [vae, 0]
+    return [upsample_sampler, 0], [vae, 0]
 
 
 def _conditioning(builder: GraphBuilder, crop: str, crops: dict[str, str] | None, dino: str) -> str:

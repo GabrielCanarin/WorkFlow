@@ -233,7 +233,6 @@
     "combo": [
      "clip-vit-large-patch14\\model.safetensors",
      "dino_v3_L_naf_fp32.safetensors",
-     "dino_v3_vit_h_bf16.safetensors",
      "dinov2-large\\model.safetensors"
     ]
    }
@@ -390,87 +389,6 @@
    },
    "target_face_count": {
     "type": "INT"
-   }
-  }
- },
- "Direct3DV3Conditioning": {
-  "optional": {
-   "back_image": {
-    "type": "IMAGE"
-   },
-   "back_mask": {
-    "type": "MASK"
-   },
-   "front_mask": {
-    "type": "MASK"
-   },
-   "left_image": {
-    "type": "IMAGE"
-   },
-   "left_mask": {
-    "type": "MASK"
-   },
-   "right_image": {
-    "type": "IMAGE"
-   },
-   "right_mask": {
-    "type": "MASK"
-   }
-  },
-  "output": [
-   "CONDITIONING",
-   "CONDITIONING",
-   "LATENT"
-  ],
-  "required": {
-   "clip_vision": {
-    "type": "CLIP_VISION"
-   },
-   "front_image": {
-    "type": "IMAGE"
-   },
-   "mesh": {
-    "type": "MESH"
-   },
-   "resolution": {
-    "combo": [
-     "512",
-     "1024",
-     "1536"
-    ]
-   }
-  }
- },
- "Direct3DV3Decode": {
-  "optional": {},
-  "output": [
-   "MESH"
-  ],
-  "required": {
-   "samples": {
-    "type": "LATENT"
-   }
-  }
- },
- "Direct3DV3UpsampleStage": {
-  "optional": {},
-  "output": [
-   "CONDITIONING",
-   "CONDITIONING",
-   "LATENT"
-  ],
-  "required": {
-   "positive": {
-    "type": "CONDITIONING"
-   },
-   "resolution": {
-    "combo": [
-     "1024",
-     "1536"
-    ]
-   },
-   "samples": {
-    "type": "LATENT"
    }
   }
  },
@@ -1769,8 +1687,6 @@
   "required": {
    "unet_name": {
     "combo": [
-     "direct3d_v3_1.1_1024_int8_convrot.safetensors",
-     "direct3d_v3_1.1_1536_int8_convrot.safetensors",
      "flux-2-klein-base-9b_int8_convrot.safetensors",
      "hi3d\\transformer_1024\\model.safetensors",
      "hi3d\\transformer_512\\model.safetensors",
