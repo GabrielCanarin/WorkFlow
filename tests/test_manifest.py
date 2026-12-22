@@ -23,6 +23,7 @@ def test_manifest_follows_project_policy():
 
     assert data["id"] == ADDON_ID
     assert data["name"] == "WorkFlow."
+    assert data["website"] == "https://github.com/GabrielCanarin/WorkFlow"
     assert data["schema_version"] == "1.0.0"
     assert data["type"] == "add-on"
     assert SEMVER.match(data["version"])

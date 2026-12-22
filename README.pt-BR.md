@@ -6,7 +6,7 @@
 
 Sem conta. Sem créditos. Sem enviar nada para a nuvem. Gratuito e de código aberto.
 
-[![Baixar](https://img.shields.io/badge/Baixar-vers%C3%A3o%20mais%20recente-e87d0d?style=for-the-badge&logo=blender&logoColor=white)](https://github.com/GabrielCanarin/WorkFlow./releases/latest)
+[![Baixar](https://img.shields.io/badge/Baixar-vers%C3%A3o%20mais%20recente-e87d0d?style=for-the-badge&logo=blender&logoColor=white)](https://github.com/GabrielCanarin/WorkFlow/releases/latest)
 [![Blender 5.2 ou mais novo](https://img.shields.io/badge/Blender-5.2%2B-265787?style=for-the-badge)](https://www.blender.org/download/)
 [![NVIDIA com 8 GB ou mais](https://img.shields.io/badge/NVIDIA-8%20GB%2B-5a8f00?style=for-the-badge)](#roda-no-meu-pc)
 [![Licença GPL-3.0](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-555?style=for-the-badge)](LICENSE)
@@ -72,7 +72,7 @@ O painel confere tudo isso sozinho antes de baixar qualquer coisa.
 
 Placas AMD e Intel e o macOS ainda não são suportados. O Linux não foi testado.
 
-A extensão foi desenvolvida e medida em uma RTX 5070 de 12 GB com 32 GB de RAM. O mínimo de 8 GB é uma estimativa que ainda precisa de quem teste. Se a sua placa tem 8 GB, [conte como foi](https://github.com/GabrielCanarin/WorkFlow./issues).
+A extensão foi desenvolvida e medida em uma RTX 5070 de 12 GB com 32 GB de RAM. O mínimo de 8 GB é uma estimativa que ainda precisa de quem teste. Se a sua placa tem 8 GB, [conte como foi](https://github.com/GabrielCanarin/WorkFlow/issues).
 
 ## Quanto tempo leva?
 
@@ -89,7 +89,7 @@ A primeira geração do dia demora mais, porque os modelos precisam carregar.
 
 ## Instalação
 
-1. **[Baixe a versão mais recente](https://github.com/GabrielCanarin/WorkFlow./releases/latest)** (`wf_create-<versão>.zip`) e arraste o zip para a janela do Blender.
+1. **[Baixe a versão mais recente](https://github.com/GabrielCanarin/WorkFlow/releases/latest)** (`wf_create-<versão>.zip`) e arraste o zip para a janela do Blender.
 2. Em Edit → Preferences → System → Network, ligue **Allow Online Access**.
 3. Na vista 3D aperte `N`, abra a aba **WorkFlow** e clique em **Install AI engine**.
 4. Quando o painel mostrar Ready, clique em **Create 3D**.
@@ -136,7 +136,7 @@ A etapa Texture é a que pede atenção: o modelo dela não pode ser rodado para
 ## Ajude a crescer
 
 - **Dê uma estrela no repositório.** Leva um segundo e ajuda muito.
-- **Mostre o que você fez** ou conte o que quebrou nas [issues](https://github.com/GabrielCanarin/WorkFlow./issues).
+- **Mostre o que você fez** ou conte o que quebrou nas [issues](https://github.com/GabrielCanarin/WorkFlow/issues).
 - **Teste na sua placa de vídeo** e conte o modelo, a VRAM e os tempos.
 - **Mande código.** Comece por [getting started](docs/guides/getting-started.md) e pela [arquitetura](docs/architecture.md). Os testes rodam sem Blender e sem placa de vídeo:
 
