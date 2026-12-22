@@ -7,7 +7,7 @@ The goal of the collection is to take an **image** to an **engine-ready asset**.
 | # | Extension | Receives | Delivers | Status |
 |---|---|---|---|---|
 | 1 | `wf_reference` | Image file | Sized image empty in the `WF Reference` collection | Implemented |
-| 2 | `wf_create` | Image file | Textured 3D model | Phase 4: canvas, image to mesh at real scale, automatic refinement (Hi3D or Direct3D), Texture card (color, metal, roughness, AO) |
+| 2 | `wf_create` | Image file | Textured 3D model | Phase 4: canvas, image to mesh at real scale, automatic refinement (Hi3D), Texture card (color, metal, roughness, AO) |
 | 3 | Cleanup and retopology | Base mesh | Optimized mesh | Planned |
 | 4 | UV and textures | Optimized mesh | Mesh with UVs and materials | Planned |
 | 5 | Export | Final mesh | File for the engine | Planned (engine to be defined) |
@@ -34,7 +34,7 @@ A stage **may** accept unmarked objects (a hand-made model, for example), as lon
 
 Stage 2 (`wf_create`) is the one exception to the collection name: its output collection is `High Poly`, because its meshes are the high-poly source for the later stages. Later stages find those meshes through `wf_stage == "create"`, never through the collection name. Files that already have a `WF Create` collection keep it untouched; new meshes go to `High Poly`.
 
-Stage 2 also marks each generated mesh with `obj["wf_card"]` (the canvas card that made it) and, when it was refined, `obj["wf_refiner"]` (`hi3d` or `direct3d`). These keys are local to `wf_create` and later stages must not depend on them.
+Stage 2 also marks each generated mesh with `obj["wf_card"]` (the canvas card that made it). This key is local to `wf_create` and later stages must not depend on it.
 
 ## Changing the contract
 
