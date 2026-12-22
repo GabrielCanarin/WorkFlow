@@ -95,9 +95,11 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
         "run/drafts/cut_1_sharp",
         "run/drafts/cut_1_sharp_mask",
         "run/drafts/cut_1_sharp_small",
+        "run/drafts/cut_1_sharp_own",
         "run/drafts/cut_1_rough",
         "run/drafts/cut_1_rough_mask",
         "run/drafts/cut_1_rough_small",
+        "run/drafts/cut_1_rough_own",
     ]
     pasted = source(graph.nodes, graph.nodes[sharp[0]], "images")
     assert pasted["class_type"] == "ImageCompositeMasked"
@@ -107,6 +109,12 @@ def test_cut_graph_cuts_a_part_out_of_its_close_up_with_a_sharp_and_a_rough_outl
     small = source(graph.nodes, graph.nodes[sharp[2]], "images")
     assert (small["class_type"], small["inputs"]["width"]) == ("ImageScale", SMALL)
     assert source(graph.nodes, small, "image") is pasted
+    # The part once more with the soft edge of its outline, which the cut-out goes without.
+    own = source(graph.nodes, graph.nodes[sharp[3]], "images")
+    assert source(graph.nodes, own, "destination") is paper
+    edge = source(graph.nodes, own, "mask")
+    assert (edge["class_type"], edge["inputs"]["expand"]) == ("GrowMask", 3)
+    assert source(graph.nodes, edge, "mask") is source(graph.nodes, pasted, "mask")
     # And the close-up before the cut, to read where something else touches the part.
     (close_up,) = graph.close_ups
     assert prefixes(graph.nodes, [close_up]) == ["run/drafts/cut_1_close_up"]

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,7 @@ from wf_create.runtime.part_agent import (
     Edit,
     Found,
     Judge,
+    Own,
     best_of,
     part_key,
     plan_item,
@@ -54,6 +56,10 @@ AXE = Subject("axe", Kind.OBJECT)
 REFERENCE = Path("source.png")
 SHELL = Path("shell.png")
 REGION = (100, 200, 300)
+
+
+def own_of(name: str) -> Own:
+    return Own(Path(f"{name}_own.png"), Path(f"{name}_kept.png"), Mask(8, 1, (0x0F,)))
 
 
 class FakeTools:
@@ -92,6 +98,8 @@ class FakeTools:
         self.asks: list[Ask] = []
         self.located: list[list[str]] = []
         self.cuts: list[Cut] = []
+        # The pixels each measured drawing keeps from the picture.
+        self.measured: list[Own | None] = []
         # The kind of each batch, to count how often the engine would swap models.
         self.batches: list[str] = []
 
@@ -126,6 +134,7 @@ class FakeTools:
                 Path(f"{cut.name}_lock.png"),
                 Path(f"{cut.name}_loose.png"),
                 cut.name in self.hidden,
+                own_of(cut.name),
             )
             for cut in cuts
         ]
@@ -139,7 +148,8 @@ class FakeTools:
             drawn.append([Path(f"edit{number}_{n}.png") for n in range(edit.count)])
         return drawn
 
-    def slits(self, image):
+    def slits(self, image, own):
+        self.measured.append(own)
         return self.cut_shares.get(image.name, 0.0)
 
     def ask(self, asks):
@@ -800,6 +810,18 @@ def test_a_worn_part_ends_mended():
     assert CLEAN_DENOISE < MEND_DENOISE < 1
 
 
+def test_a_worn_part_gets_its_own_pixels_back_after_the_mend():
+    # The mend took the vines off a hat and the scratches off a helmet (real PC test).
+    tools = FakeTools([("worn on the body", "YES")], found={"Hat": 9000})
+
+    draw(tools, ["Hat"], count=2)
+
+    draft, *mends = tools.edits
+    assert draft.own is None
+    assert [mend.own for mend in mends] == [own_of("Hat")] * 2
+    assert tools.measured == [own_of("Hat")] * 2
+
+
 def test_a_mended_part_that_kept_its_cuts_is_mended_again_and_the_most_whole_one_stays():
     # One seed closed the notches in a hat's brim and the next cut them clean through (real PC
     # tests).
@@ -810,7 +832,7 @@ def test_a_mended_part_that_kept_its_cuts_is_mended_again_and_the_most_whole_one
 
     first, again = tools.edits[-2:]
     assert images == [Path("edit3_1.png")]
-    assert (again.image, again.prompt, again.denoise) == (first.image, first.prompt, first.denoise)
+    assert again == replace(first, count=again.count, seed=again.seed)
     assert again.seed != first.seed
 
 
@@ -835,6 +857,16 @@ def test_a_worn_cut_pair_keeps_one_before_it_is_mended():
     assert "Keep only the left Glove" in prompts(tools)[-2]
     assert prompts(tools)[-1] == mend_prompt("Gloves")
     assert tools.edits[-1].image == Path(f"edit{len(tools.edits) - 1}_0.png")
+    # The other glove is still among the pair's own pixels, so they are not put back.
+    assert tools.edits[-1].own is None
+
+
+def test_a_worn_cut_pair_drawn_as_one_gets_its_own_pixels_back():
+    tools = FakeTools([("worn on the body", "YES")], found={"Gloves": 900})
+
+    draw(tools, ["Gloves"])
+
+    assert tools.edits[-1].own == own_of("Gloves")
 
 
 def test_a_part_drawn_unlocked_is_not_drawn_again_lightly():

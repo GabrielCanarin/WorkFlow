@@ -10,6 +10,7 @@ from ..core.cutout import (
     find_spot,
     in_shadow,
     mostly_hidden,
+    own_pixels,
     pick_outline,
     redrawn,
     slits,
@@ -41,7 +42,7 @@ from .generation import (
     text_output,
 )
 from .jobs import Report
-from .part_agent import Ask, Cut, Cutout, Drawer, Edit, Found, part_key, run_tasks
+from .part_agent import Ask, Cut, Cutout, Drawer, Edit, Found, Own, part_key, run_tasks
 
 DRAFT_FOLDER = "drafts/"
 
@@ -99,11 +100,12 @@ class EngineTools:
                     region,
                     edit.lock is not None,
                     edit.denoise,
+                    edit.own is not None,
                 )
             )
-            images.append(
-                [image for image in (picture, edit.second, edit.lock) if image is not None]
-            )
+            own = (edit.own.picture, edit.own.mask) if edit.own is not None else ()
+            loads = (picture, edit.second, edit.lock, *own)
+            images.append([image for image in loads if image is not None])
         return self._images(edit_graph(specs), images, "drawing")
 
     def _close_up(self, edit: Edit) -> tuple[Path, Region | None]:
@@ -152,21 +154,29 @@ class EngineTools:
     ) -> tuple[Cutout | None, Path | None]:
         # The cut-out along the outline the masks vouch for, with the picture that locks it, and
         # the mask of its pieces in shadow, if any.
-        masks = [self._mask(outputs, mask) for _, mask, _ in saves]
+        masks = [self._mask(outputs, mask) for _, mask, _, _ in saves]
         choice = pick_outline(*masks)
         if choice is None:
             return None, None
-        picture, _, small = saves[choice]
+        picture, _, small, whole = saves[choice]
         part = masks[choice]
         shaded = in_shadow(part, self._brightness(outputs, small))
-        again = shaded.joined(crossed(part, self._brightness(outputs, close_up)))
+        around = self._brightness(outputs, close_up)
+        again = shaded.joined(crossed(part, around))
         image = self._saved(outputs, picture)
         locks = []
         for name, anywhere in (("lock", free), ("loose", True)):
             lock = image.with_name(f"{image.stem}_{name}.png")
             lock.write_bytes(mask_png(redrawn(part, anywhere, again)))
             locks.append(lock)
-        cutout = Cutout(image, *locks, mostly_hidden(part))
+        hidden = mostly_hidden(part)
+        own = None
+        if not hidden:
+            kept = own_pixels(part, around, shaded)
+            mask = image.with_name(f"{image.stem}_kept.png")
+            mask.write_bytes(mask_png(kept))
+            own = Own(self._saved(outputs, whole), mask, kept)
+        cutout = Cutout(image, *locks, hidden, own)
         if not shaded.area:
             return cutout, None
         # A pixel wider, so no dark edge of the piece is left beside the white.
@@ -201,8 +211,8 @@ class EngineTools:
     def _brightness(self, outputs: dict, node: str) -> tuple[bytes, ...]:
         return _parsed(self._saved(outputs, node), read_brightness)
 
-    def slits(self, image: Path) -> float:
-        return slits(_parsed(image, read_brightness))
+    def slits(self, image: Path, own: Own | None) -> float:
+        return slits(_parsed(image, read_brightness), own.kept if own is not None else None)
 
     def ask(self, asks: Sequence[Ask]) -> list[list[str]]:
         graph = ask_graph([(ask.questions, ask.framed) for ask in asks])
