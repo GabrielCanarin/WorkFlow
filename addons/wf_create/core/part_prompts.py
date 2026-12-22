@@ -3,6 +3,7 @@
 # the editor copies the part from the image itself, since written descriptions of it brought wrong
 # colors and shapes into the drawing (real PC tests).
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -168,6 +169,24 @@ def plain_name(name: str) -> str:
     # Colour words bias the drawing, but the last word names the part ("tail light" stays).
     *words, last = name.split() or [""]
     return " ".join([word for word in words if not _COLORS.fullmatch(word)] + [last])
+
+
+def distinct(names: Iterable[str]) -> list[str]:
+    # One name per thing. Read from the picture and from the card, one thing comes under two names
+    # ("top" and "crop top"), and was asked about and erased twice; the shorter one covers both.
+    # "Belt pouch" is not a belt, so only names that end in the same word are compared.
+    things = []
+    for name in dict.fromkeys(names):
+        words = [singular(word) for word in name.lower().split()]
+        things.append((name, words[-1], frozenset(words)))
+    return [
+        name
+        for index, (name, end, words) in enumerate(things)
+        if not any(
+            end == other_end and (other < words or (other == words and place < index))
+            for place, (_, other_end, other) in enumerate(things)
+        )
+    ]
 
 
 SUBJECT_QUESTION = (

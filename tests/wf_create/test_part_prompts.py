@@ -13,6 +13,7 @@ from wf_create.core.part_prompts import (
     clean_prompt,
     cleanup_prompt,
     complete_prompt,
+    distinct,
     fix_sentence,
     head_prompt,
     item_prompt,
@@ -66,6 +67,21 @@ def test_part_role_reads_the_name(name, role):
 )
 def test_plain_name_drops_colour_words(name, plain):
     assert plain_name(name) == plain
+
+
+@pytest.mark.parametrize(
+    ("names", "kept"),
+    [
+        (["crop top", "denim shorts", "top", "shorts"], ["top", "shorts"]),
+        (["necklace", "gold thin necklace"], ["necklace"]),
+        (["wing", "wings"], ["wing"]),
+        (["belt", "belt pouch"], ["belt", "belt pouch"]),
+        (["left glove", "right glove"], ["left glove", "right glove"]),
+        (["hat", "hat"], ["hat"]),
+    ],
+)
+def test_distinct_keeps_the_shorter_name_of_each_thing(names, kept):
+    assert distinct(names) == kept
 
 
 def test_suggest_prompt_asks_for_the_subject_first():

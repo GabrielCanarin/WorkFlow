@@ -240,7 +240,18 @@ Since 2026-12-21 a worn part reaches the 3D card without tears, slits or loose t
 
 The mend alone took too much: the vines and tears of the hat and the battle scratches of the helmet went with it, and the maintainer wants what the original picture shows. So the mended drawing now shows only where something crossed the part, 4 pixels of the 256 pixel masks around that, and over the pieces that lay in shadow. Everywhere else the part's own pixels from the close-up go back over it, with the soft edge of their outline and white around them, in the same graph. Threads that hang loose beside the part stay out, strands that lie across it are drawn over. Two kinds of part stay as the editor drew them: a mostly hidden one, which is drawn anywhere, and one of a pair the editor had to separate. The cuts are measured only where the editor drew, so the picture's own tears never ask for another mend: the hat had 0.09 to 0.18% there with its notches and none without, the dress 0.04 to 0.06%, and the limit is 0.07%. Checked by pasting the witch's hat and dress over drawings a real PC had already made; a whole run on a PC is still to do.
 
-The engine draws as soon as one prompt is read, so an edit graph went from the text encoder (7.9 GB) to the editor (19.5 GB) and back for every drawing, on a card that holds one of them. Each prompt now has a preview node, which the engine's scheduler runs first, so a batch of cut-outs reads every prompt and then draws: 1 change of model instead of 23 for 12 drawings, by the scheduling rules of the pinned engine. The time it saves is still to be measured.
+The engine draws as soon as one prompt is read, so an edit graph went from the text encoder (7.9 GB) to the editor (19.5 GB) and back for every drawing, on a card that holds one of them. Each prompt now has a preview node, which the engine's scheduler runs first, so a batch of cut-outs reads every prompt and then draws: 1 change of model instead of 23 for 12 drawings, by the scheduling rules of the pinned engine. Measured on the real PC: about 6 s per picture and 4 s per prompt, against 11 to 14 s per picture before.
+
+Since 2026-12-22 the checks no longer spend rounds on what cannot change. A run of nine parts with two variations took 17.7 minutes, 798 questions and 62 drawings, and most of the second half went to a bracelet and a necklace a few pixels wide. What changed:
+
+- A thing seen in an item drawn alone is taken as the item itself when erasing it wipes the item, or when it outlives its eraser and shows in two drawings (a bracelet is a gold ring). Bodies and heads keep every round.
+- Colors and missing pieces are not compared for a part under 5% of the picture, about one patch of what the vision model sees.
+- A worn part torn in the picture itself (ripped jeans) is not asked whether its drawing is broken.
+- A cut-out is asked only about the rows that touch it and the ones SAM missed; the editor never sees the others.
+- One thing under two names ("top" and "crop top") is asked about and erased once.
+- Every repair of a drawing is made before it is checked again. The last one is checked first, and the ones before it only when something is still wrong. Fingers wait for the skin cleanup.
+
+Replayed with the answers recorded in that run, the old loop gives the same 798 questions and 62 drawings, and the new one 336 and 44: about 10 minutes by the measured cost of each. The full run on the real PC is still to be done.
 
 Out of phase 5a: marking parts with points, the Variations card for the whole image (5b), the Views card (5c), a part type menu, an automatic judge that redoes weak parts, and putting parts back on the whole model.
 

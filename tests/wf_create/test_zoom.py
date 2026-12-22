@@ -1,6 +1,6 @@
 import pytest
 
-from wf_create.core.zoom import close_up, parse_box, reaches_below, square
+from wf_create.core.zoom import close_up, parse_box, reaches_below, shows_small, square
 
 
 @pytest.mark.parametrize(
@@ -43,6 +43,12 @@ def test_reaches_below_compares_the_heights_of_two_boxes():
     assert reaches_below("[300, 100, 700, 900]", "[420, 100, 580, 250]", 2.0)
     assert not reaches_below("[400, 90, 600, 300]", "[420, 100, 580, 250]", 2.0)
     assert not reaches_below("no box", "[420, 100, 580, 250]", 2.0)
+
+
+def test_shows_small_is_a_part_about_one_patch_wide():
+    assert shows_small("[508, 783, 525, 792]")
+    assert not shows_small("[508, 783, 525, 842]")
+    assert not shows_small("I cannot find it")
 
 
 def test_square_is_always_a_region_inside_the_frame():

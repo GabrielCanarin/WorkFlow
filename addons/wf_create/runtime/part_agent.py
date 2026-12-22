@@ -6,6 +6,7 @@
 # one batch of drawings or one batch of questions, so the editor and the vision model each load
 # once per step instead of once per part. The engine sits behind Tools, so the loop is tested
 # without one.
+from collections import Counter
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -47,6 +48,7 @@ from ..core.part_prompts import (
     color_question,
     complete_prompt,
     copies_question,
+    distinct,
     erase_prompt,
     figure_hair_prompt,
     fingers_question,
@@ -76,7 +78,7 @@ from ..core.part_prompts import (
     worn_question,
 )
 from ..core.parts_graph import CHECK_SIZE, ITEM_SIZE, PART_SIZE, Question
-from ..core.zoom import Region, close_up, reaches_below
+from ..core.zoom import Region, close_up, reaches_below, shows_small
 
 ROUNDS = 3
 MAX_ERASED = 10
@@ -89,6 +91,8 @@ _HEAD_MARGIN = 1.4
 # Hair this many times as tall as the head counts as long.
 _LONG_HAIR = 2.0
 _ASKED_ITEMS = 8
+# Another part this close to a cut-out, in pixels of the small masks, touches it.
+_TOUCHING = 2
 _GONE = 100
 # The judge's close-ups: a 3 x 3 grid of overlapping squares over the framed drawing.
 _TILE = 400
@@ -216,6 +220,10 @@ class Plan:
     worn: bool
     region: Region | None = None
     shape: str = ""
+    # Too small in the picture to compare a drawing with.
+    small: bool = False
+    # Torn or full of holes in the picture itself, like ripped jeans.
+    ripped: bool = False
 
 
 def yes(answer: str) -> bool:
@@ -251,12 +259,11 @@ def plan_item(
         )
     ]
     words = set(part.lower().split())
-    candidates: list[str] = []
-    for item in [*seen, *parse_items(near), *_item_rows(known)]:
-        if item.split()[-1] in ANATOMY or words & set(item.split()) or item in candidates:
-            continue
-        candidates.append(item)
-    candidates = candidates[:MAX_ERASED]
+    candidates = distinct(
+        item
+        for item in [*seen, *parse_items(near), *_item_rows(known)]
+        if item.split()[-1] not in ANATOMY and not words & set(item.split())
+    )[:MAX_ERASED]
     if candidates:
         (answers,) = yield [
             Ask(
@@ -269,35 +276,51 @@ def plan_item(
             item for item, answer in zip(candidates, answers, strict=True) if not yes(answer)
         ]
     region = close_up(box, PART_SIZE, _ITEM_MARGIN)
-    return Plan(tuple(candidates), _wearable(subject, part, worn), region)
+    worn_ = _can_be_worn(subject, part) and yes(worn)
+    return Plan(tuple(candidates), worn_, region, small=shows_small(box))
 
 
-def plan_cut(
-    reference: Path, subject: Subject, part: str, known: Sequence[str], hidden: bool
+def plan_cut(  # noqa: PLR0913 - the picture, the part, the rows beside it and where it is
+    reference: Path,
+    subject: Subject,
+    part: str,
+    rows: Sequence[str],
+    region: Region,
+    *,
+    hidden: bool,
 ) -> Generator[Request, object, Plan]:
-    # A cut-out is not drawn by erasing what is around it, so its plan is one question: whether
-    # it is worn, for its lining. A mostly hidden one is asked for its shape too. The card's
-    # other rows are still asked about afterwards, in case the editor drew one beside it.
-    questions = [Question(worn_question(part))]
+    # A cut-out is not drawn by erasing what is around it, so its plan only asks whether it is
+    # worn, for its lining, and whether it is torn already: ripped jeans were called broken in
+    # every drawing and drawn again for nothing (real PC test). A mostly hidden one is asked for
+    # its shape too. The rows beside it are asked about afterwards, in case the editor drew one.
+    questions = []
+    wearable = _can_be_worn(subject, part)
+    if wearable:
+        x, y, side = region
+        questions += [
+            Question(worn_question(part)),
+            Question(broken_question(part), (x, y, side, side)),
+        ]
     if hidden:
         questions.append(Question(shape_question(subject, part), tokens=_WORD_TOKENS))
-    ((worn, *shape),) = yield [Ask(reference, tuple(questions), False)]
+    answers: list[str] = []
+    if questions:
+        (answers,) = yield [Ask(reference, tuple(questions), False)]
+    worn, ripped = (yes(answer) for answer in answers[:2]) if wearable else (False, False)
     words = set(part.lower().split())
-    rows = dict.fromkeys(_item_rows(known))
-    erase = tuple(item for item in rows if not words & set(item.split()))
-    named = shape_word(shape[0]) if shape else ""
-    return Plan(erase[:MAX_ERASED], _wearable(subject, part, worn), shape=named)
+    erase = tuple(item for item in distinct(_item_rows(rows)) if not words & set(item.split()))
+    named = shape_word(answers[-1]) if hidden else ""
+    return Plan(erase[:MAX_ERASED], worn, shape=named, ripped=ripped)
 
 
 def _item_rows(known: Sequence[str]) -> list[str]:
     return [name.lower() for name in known if part_role(name) is Role.ITEM]
 
 
-def _wearable(subject: Subject, part: str, worn: str) -> bool:
+def _can_be_worn(subject: Subject, part: str) -> bool:
     # Wings and tails are grown, whatever the vision model says: drawn as worn, an angel's white
     # wings came back dark from the "dark inside lining" sentence (real PC test).
-    grown = part.lower().split()[-1] in ANATOMY
-    return subject.kind is not Kind.OBJECT and yes(worn) and not grown
+    return subject.kind is not Kind.OBJECT and part.lower().split()[-1] not in ANATOMY
 
 
 @dataclass(frozen=True)
@@ -333,19 +356,23 @@ def item_judge(plan: Plan, part: str, *, compared: bool) -> Judge | None:
     if plan.worn:
         questions.append(Question(fingers_question(part)))
         tags.append(FINGERS_PROBLEM)
-    if plan.worn and not compared:
+    if plan.worn and not compared and not plan.ripped:
         questions.append(Question(broken_question(part)))
         tags.append(BROKEN_PROBLEM)
     checks, checked = _item_checks(plan.erase[:_ASKED_ITEMS])
     questions += checks
     tags += checked
     if compared:
+        questions.append(Question(shown_question(part)))
+        tags.append(GONE_PROBLEM)
+    if compared and not plan.small:
+        # Beside the whole subject a bracelet was a few pixels wide: every drawing of it had the
+        # wrong colors, and all three rounds were spent on it (real PC test).
         questions += [
-            Question(shown_question(part)),
             Question(color_question(part), paired=True),
             Question(missing_question(part), paired=True),
         ]
-        tags += [GONE_PROBLEM, COLOR_PROBLEM, MISSING_PROBLEM]
+        tags += [COLOR_PROBLEM, MISSING_PROBLEM]
     if not questions:
         return None
     return Judge(tuple(questions), tuple(tags), frozenset({GONE_PROBLEM, COLOR_PROBLEM}))
@@ -370,26 +397,163 @@ class Attempt:
     part: str
     # A problem fixed by editing the drawing itself (skin, hair), with the edit that fixes it.
     repairs: dict[str, Repair] = field(default_factory=dict)
-    # How many times a failed drawing is drawn in all.
+    # How many times a failed drawing is drawn in all, and the only problems worth another
+    # drawing when it is not any of them.
     rounds: int = ROUNDS
+    redrawn: frozenset[str] | None = None
+    # The part is drawn alone from the picture, so what the judge sees in it may be the part.
+    alone: bool = False
+
+
+class _Lookalikes:
+    # An item alone can look like another row: a bracelet is a gold ring, no eraser can take that
+    # off, and it was drawn and erased three times over (real PC test). So a thing whose eraser
+    # wiped the item, or that outlived its eraser and shows in two drawings, is the item itself.
+    def __init__(self) -> None:
+        self._drawn: Counter[str] = Counter()
+        self._stuck: set[str] = set()
+        self._itself: set[str] = set()
+
+    def drawn(self, problems: Sequence[str]) -> None:
+        self._drawn.update(problems)
+
+    def erased(self, problem: str, left: Sequence[str]) -> None:
+        if GONE_PROBLEM in left:
+            self._itself.add(problem)
+        elif problem in left:
+            self._stuck.add(problem)
+
+    def real(self, problems: Sequence[str]) -> tuple[str, ...]:
+        return tuple(problem for problem in problems if not self._is_item(problem))
+
+    def _is_item(self, problem: str) -> bool:
+        if not problem.startswith(ITEM_PROBLEM):
+            return False
+        return problem in self._itself or (problem in self._stuck and self._drawn[problem] > 1)
+
+
+# A drawing and what the judge found wrong with it.
+Checked = tuple[Path, tuple[str, ...]]
+
+
+class _Checks:
+    # The checks and repairs of one part's drawings, with what they learned about the part.
+    def __init__(self, attempt: Attempt) -> None:
+        self.attempt = attempt
+        self.lookalikes = _Lookalikes()
+
+    def problems(self, checked: Checked) -> tuple[str, ...]:
+        return self.lookalikes.real(checked[1]) if self.attempt.alone else checked[1]
+
+    def score(self, checked: Checked) -> int:
+        return score(self.problems(checked))
+
+    def worth_drawing(self, checked: Checked) -> list[str]:
+        redrawn = self.attempt.redrawn
+        return [p for p in self.problems(checked) if redrawn is None or p in redrawn]
+
+    def run(self, images: list[Path]) -> Generator[Request, object, list[Checked]]:
+        # Checks fresh drawings and repairs what has a repair, each once per drawing.
+        judge = self.attempt.judge
+        if judge is None:
+            return [(image, ()) for image in images]
+        answers = yield [judge.ask(image) for image in images]
+        checked = [
+            (image, judge.problems(said)) for image, said in zip(images, answers, strict=True)
+        ]
+        for _, problems in checked:
+            self.lookalikes.drawn(problems)
+        tried: list[set[str]] = [set() for _ in images]
+        while steps := self._steps(checked, tried):
+            stages = yield from self._repaired(checked, steps)
+            judged = yield from _judged(judge, stages)
+            for index, trials in judged.items():
+                if GONE_PROBLEM in checked[index][1]:
+                    # The drawing never had the item, so its repairs say nothing about it.
+                    tried[index].update(steps[index])
+                else:
+                    self._learn(steps[index], trials, tried[index])
+                checked[index] = min((checked[index], *trials), key=self.score)
+        return checked
+
+    def _steps(self, checked: list[Checked], tried: list[set[str]]) -> dict[int, list[str]]:
+        # The repairs each drawing still needs. Fingers wait for the skin cleanup, which mostly
+        # takes them too: erased from a glove that has none left, they could take its own.
+        steps = {}
+        for index, drawing in enumerate(checked):
+            found = self.problems(drawing)
+            wanted = [p for p in self.attempt.repairs if p in found and p not in tried[index]]
+            if SKIN_PROBLEM in wanted and FINGERS_PROBLEM in wanted:
+                wanted.remove(FINGERS_PROBLEM)
+            if wanted:
+                steps[index] = wanted
+        return steps
+
+    def _repaired(
+        self, checked: list[Checked], steps: dict[int, list[str]]
+    ) -> Generator[Request, object, dict[int, list[Path]]]:
+        # Every repair of a drawing on top of the one before, with no check in between: each one
+        # swaps both models and asks everything again, as long as the repair itself (real PC test).
+        stages = {index: [checked[index][0]] for index in steps}
+        for step in range(max(len(wanted) for wanted in steps.values())):
+            batch = [index for index, wanted in steps.items() if step < len(wanted)]
+            drawn = yield [
+                self.attempt.repairs[steps[index][step]](stages[index][-1], index)
+                for index in batch
+            ]
+            for index, images in zip(batch, drawn, strict=True):
+                stages[index].append(images[0])
+        return {index: images[1:] for index, images in stages.items()}
+
+    def _learn(self, wanted: list[str], trials: list[Checked], tried: set[str]) -> None:
+        # With one trial for several repairs the last one came out clean: nothing is left to try.
+        for problem, (_, problems) in zip(wanted, trials, strict=False):
+            tried.add(problem)
+            self.lookalikes.erased(problem, problems)
+            if GONE_PROBLEM in problems:
+                # The repairs after it worked on an empty picture, so they are still to try.
+                return
+
+
+def _judged(
+    judge: Judge, stages: dict[int, list[Path]]
+) -> Generator[Request, object, dict[int, list[Checked]]]:
+    # The last repair of each drawing first: when nothing is wrong with it, the ones before it do
+    # not matter.
+    answers = yield [judge.ask(images[-1]) for images in stages.values()]
+    judged = {
+        index: [(images[-1], judge.problems(said))]
+        for (index, images), said in zip(stages.items(), answers, strict=True)
+    }
+    unclear = [index for index, [(_, problems)] in judged.items() if problems]
+    earlier = {index: stages[index][:-1] for index in unclear if len(stages[index]) > 1}
+    if earlier:
+        answers = yield [judge.ask(image) for images in earlier.values() for image in images]
+        said = iter(answers)
+        for index, images in earlier.items():
+            before = [(image, judge.problems(next(said))) for image in images]
+            judged[index] = before + judged[index]
+    return judged
 
 
 def best_of(attempt: Attempt, count: int) -> Generator[Request, object, list[Path]]:
     # Draws count images, then draws again only the ones the judge failed, with the fixes for what
     # it found, keeping whichever drawing of each slot has the fewest problems.
+    checks = _Checks(attempt)
     (drawn,) = yield [attempt.draw(count, 0, "")]
-    slots = yield from _checked(attempt, drawn)
+    slots = yield from checks.run(drawn)
     for round_ in range(1, attempt.rounds):
-        failed = [index for index, (_, problems) in enumerate(slots) if problems]
+        failed = [index for index, slot in enumerate(slots) if checks.worth_drawing(slot)]
         if not failed:
             break
-        found = {p for index in failed for p in slots[index][1] if p not in attempt.repairs}
-        fixes = "".join(sorted(fix_sentence(p, attempt.part) for p in found))
+        found = {p for index in failed for p in checks.worth_drawing(slots[index])}
+        fixes = "".join(
+            sorted(fix_sentence(p, attempt.part) for p in found if p not in attempt.repairs)
+        )
         (again_drawn,) = yield [attempt.draw(len(failed), round_, fixes)]
-        again = yield from _checked(attempt, again_drawn)
+        again = yield from checks.run(again_drawn)
         for index, trial in zip(failed, again, strict=False):
-            if score(trial[1]) < score(slots[index][1]):
-                slots[index] = trial
+            slots[index] = min((slots[index], trial), key=checks.score)
     return [image for image, _ in slots]
 
 
@@ -423,14 +587,6 @@ def one_each(part: str, images: list[Path], seed: int) -> Generator[Request, obj
     return result
 
 
-def _drawn_again(draw: Callable[[int, int, str], Edit]) -> Repair:
-    # Not an edit of the broken drawing: the same drawing again, with another seed.
-    def repair(_: Path, number: int) -> Edit:
-        return draw(1, 1 + number, "")
-
-    return repair
-
-
 def finished(
     part: str, images: list[Path], seed: int, prompt: str, denoise: float = 1.0
 ) -> Generator[Request, object, list[Path]]:
@@ -442,28 +598,6 @@ def finished(
         for index, image in enumerate(images)
     ]
     return [images[0] for images in drawn]
-
-
-def _checked(
-    attempt: Attempt, images: list[Path]
-) -> Generator[Request, object, list[tuple[Path, tuple[str, ...]]]]:
-    judge = attempt.judge
-    if judge is None:
-        return [(image, ()) for image in images]
-    answers = yield [judge.ask(image) for image in images]
-    checked = [(image, judge.problems(said)) for image, said in zip(images, answers, strict=True)]
-    for problem, repair in attempt.repairs.items():
-        broken = [index for index, (_, problems) in enumerate(checked) if problem in problems]
-        if not broken:
-            continue
-        fixed = yield [repair(checked[index][0], index) for index in broken]
-        fixed_images = [images[0] for images in fixed]
-        fixed_answers = yield [judge.ask(image) for image in fixed_images]
-        for index, image, said in zip(broken, fixed_images, fixed_answers, strict=True):
-            problems = judge.problems(said)
-            if score(problems) < score(checked[index][1]):
-                checked[index] = (image, problems)
-    return checked
 
 
 HEAD_TASK = "head with hair"
@@ -486,9 +620,9 @@ class Drawer:
         self.items = tuple(_item_rows(known))
         self.seed = seed
         self.living = self.subject.kind is not Kind.OBJECT
-        # White over every piece of an object that SAM marked, and the names of those pieces.
+        # Every part SAM marked in the picture, and white over every piece of an object it did.
+        self.marks: dict[str, Found] = {}
         self.shell: Path | None = None
-        self.marked: frozenset[str] = frozenset()
 
     def tasks(self, names: Sequence[str], count: int) -> dict[str, Task]:
         # One task per part, keyed by part_key, plus the shared head when a part starts from it.
@@ -543,7 +677,7 @@ class Drawer:
         marks = {row: mark for row, mark in zip(rows, found, strict=True) if mark is not None}
         if marks:
             self.shell = shell
-            self.marked = frozenset(marks)
+            self.marks = marks
         asked = {key: part for key, part in asked.items() if part in marks}
         if not asked:
             return {}
@@ -629,11 +763,27 @@ class Drawer:
         prompt = item_prompt(self.subject, part, plan.erase, plan.worn)
         draws = self._draws(self.reference, prompt, seed, part, size=ITEM_SIZE, region=plan.region)
         judge = item_judge(plan, part, compared=True)
-        images = yield from best_of(Attempt(draws, judge, part, repairs), count)
+        attempt = Attempt(draws, judge, part, repairs, alone=True)
+        images = yield from best_of(attempt, count)
         return (yield from one_each(part, images, seed + 70))
 
+    def _rows_beside(self, part: str) -> list[str]:
+        # The rows the drawing of a cut-out may show: the ones SAM missed, which may be in its
+        # pixels, and the ones that touch it, which the editor may draw into their gaps. It never
+        # sees the others, and none showed up in twelve drawings (real PC test).
+        near = self.marks[part].small_one.grown(_TOUCHING)
+        marks = [(name, self.marks.get(plain_name(name))) for name in self.known]
+        return [name for name, mark in marks if mark is None or near.overlap(mark.small_every)]
+
     def _cut_item(self, part: str, seed: int, count: int, cutout: Cutout) -> Task:
-        plan = yield from plan_cut(self.reference, self.subject, part, self.known, cutout.hidden)
+        plan = yield from plan_cut(
+            self.reference,
+            self.subject,
+            part,
+            self._rows_beside(part),
+            self.marks[part].spot.region,
+            hidden=cutout.hidden,
+        )
         # Free to draw anywhere, the editor gave a fingerless glove fingers and a boot its pair;
         # drawn only close to its pixels, a fox's tail ended in the straight edges of the room it
         # was given (real PC tests). So only what is worn is held close.
@@ -642,15 +792,14 @@ class Drawer:
         repairs = self._item_repairs(plan, part, seed, lock)
         prompt = complete_prompt(part, plan.worn, plan.shape)
         draws = self._draws(cutout.image, prompt, seed, part, size=ITEM_SIZE, lock=lock)
-        if plan.worn:
-            # What a worn part's gaps are filled with changes from one seed to the next: one
-            # drawing closed a knight's armor over its belt, the next left it open (real PC tests).
-            repairs[BROKEN_PROBLEM] = _drawn_again(draws)
         judge = item_judge(plan, part, compared=False)
         # A cut-out is drawn once: its own pixels are locked, so a second drawing could not
         # change what the judge saw in them, and an oni mask the judge took for skin was drawn
-        # ten times (real PC test).
-        images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
+        # ten times. What a worn part's gaps are filled with does change with the seed: one
+        # drawing closed a knight's armor over its belt, the next left it open (real PC tests).
+        broken = frozenset({BROKEN_PROBLEM})
+        attempt = Attempt(draws, judge, part, repairs, rounds=2, redrawn=broken)
+        images = yield from best_of(attempt, count)
         if not plan.worn:
             images = yield from finished(part, images, seed + 80, product_prompt(part))
         completed = set(images)
@@ -752,7 +901,7 @@ class Drawer:
         # is white under the lock already, so only the ones SAM missed are asked about: asked
         # about them all, the judge saw wheels in the empty wheel wells and the body was drawn
         # twelve times (real PC tests).
-        asked = [name.lower() for name in pieces if plain_name(name) not in self.marked]
+        asked = [name.lower() for name in pieces if plain_name(name) not in self.marks]
         asked = asked[:_ASKED_ITEMS]
         checks, checked = _item_checks(asked)
         judge = Judge(tuple(checks), tuple(checked)) if asked else None

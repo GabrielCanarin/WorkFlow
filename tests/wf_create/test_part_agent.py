@@ -76,6 +76,7 @@ class FakeTools:
         wiped: set[str] = frozenset(),
         split: set[str] = frozenset(),
         slits: dict[str, float] | None = None,
+        broken: set[str] = frozenset(),
     ):
         self.answers = list(answers)
         # Drawings on which the judge finds every problem it asks about, with the part still in
@@ -92,7 +93,8 @@ class FakeTools:
         # piece and a smaller one beside it.
         self.hidden = set(hidden)
         self.split = set(split)
-        # How much of a drawing its narrow cuts would fill.
+        # The drawings the judge finds broken, and how much of each its narrow cuts would fill.
+        self.broken = set(broken)
         self.cut_shares = slits or {}
         self.edits: list[Edit] = []
         self.asks: list[Ask] = []
@@ -163,6 +165,8 @@ class FakeTools:
         for words, answer in self.answers:
             if words in text:
                 return answer
+        if image.name in self.broken and "broken" in text:
+            return "YES"
         if image.name in self.bad:
             return "NO" if "same colors" in text else "YES"
         return "YES" if "same colors" in text else "NO"
@@ -270,12 +274,87 @@ def test_best_of_repairs_the_drawing_instead_of_redrawing():
     assert (tools.edits[1].image, tools.edits[1].prompt) == (Path("edit1_0.png"), "Clean it.")
 
 
+def two_repairs() -> dict[str, part_agent.Repair]:
+    def repair(prompt: str) -> part_agent.Repair:
+        return lambda image, number: Edit(image, prompt, 1, number, "Cleaning the hat")
+
+    return {ITEM_PROBLEM + "belt": repair("No belt."), ITEM_PROBLEM + "bag": repair("No bag.")}
+
+
+def two_checks() -> Judge:
+    questions = tuple(part_agent.Question(f"Is there a {name}?") for name in ("belt", "bag"))
+    return Judge(questions, (ITEM_PROBLEM + "belt", ITEM_PROBLEM + "bag"))
+
+
+def test_best_of_makes_every_repair_of_a_drawing_before_checking_it_again():
+    # A check in between takes as long as the repair itself (real PC test).
+    tools = FakeTools(bad={"edit1_0.png"})
+    drawing = replace(attempt(tools, two_repairs()), judge=two_checks())
+
+    result = run_one(tools, best_of(drawing, 1))
+
+    assert result == [Path("edit3_0.png")]
+    assert [(edit.image, edit.prompt) for edit in tools.edits[1:]] == [
+        (Path("edit1_0.png"), "No belt."),
+        (Path("edit2_0.png"), "No bag."),
+    ]
+    assert tools.batches == ["edit", "ask", "edit", "edit", "ask"]
+
+
+def test_best_of_keeps_the_earlier_repair_when_the_last_one_did_harm():
+    tools = FakeTools(bad={"edit1_0.png", "edit3_0.png"})
+    drawing = replace(attempt(tools, two_repairs()), judge=two_checks())
+
+    result = run_one(tools, best_of(drawing, 1))
+
+    assert result == [Path("edit2_0.png")]
+    assert len(tools.edits) == 3
+
+
+def test_a_thing_whose_eraser_wipes_the_item_is_the_item_itself():
+    # A bracelet is a gold ring: it was drawn and erased three times over (real PC test).
+    tools = FakeTools([("Is there a ring", "YES")], wiped={"edit2_0.png"})
+
+    drawn = draw(tools, ["Bracelet"], known=["Bracelet", "Ring"])
+
+    assert drawn == [[Path("edit1_0.png")]]
+    assert len(tools.edits) == 2
+
+
+def test_a_thing_that_outlives_its_eraser_and_shows_in_two_drawings_is_the_item_itself():
+    tools = FakeTools([("Is there a ring", "YES")])
+
+    drawn = draw(tools, ["Bracelet"], known=["Bracelet", "Ring"])
+
+    assert drawn == [[Path("edit1_0.png")]]
+    assert [prompt == erase_prompt("ring") for prompt in prompts(tools)] == [False, True, False]
+
+
+def test_two_drawings_of_one_item_that_look_like_another_row_are_not_drawn_again():
+    tools = FakeTools([("Is there a ring", "YES")])
+
+    draw(tools, ["Bracelet"], count=2, known=["Bracelet", "Ring"])
+
+    assert prompts(tools)[1:] == [erase_prompt("ring")] * 2
+
+
+def test_a_body_that_keeps_an_item_is_drawn_again_every_round():
+    # A body is never what it still wears, however often its eraser fails.
+    tools = FakeTools([("Is there a dress", "YES")])
+
+    draw(tools, ["Body"], known=["Body", "Dress"])
+
+    assert prompts(tools).count(erase_prompt("dress")) == part_agent.ROUNDS
+    assert len(tools.edits) == 2 * part_agent.ROUNDS
+
+
 def test_a_worn_item_is_checked_for_skin_close_up_and_cleaned():
     tools = FakeTools([("worn on the body", "YES"), ("wears", "hat")], bad={"edit1_0.png"})
 
-    assert draw(tools, ["Dress", "Hat"][:1], known=["Dress", "Hat"]) == [[Path("edit2_0.png")]]
+    assert draw(tools, ["Dress"], known=["Dress", "Hat"]) == [[Path("edit3_0.png")]]
     assert prompts(tools)[0].startswith("Erase the witch from image 1 and keep ONLY the Dress")
     assert prompts(tools)[1].startswith("Image 1 shows a Dress on an invisible witch")
+    assert prompts(tools)[2] == erase_prompt("hat")
     judged = [ask for ask in tools.asks if ask.framed][-1]
     assert sum(q.region is not None for q in judged.questions) == len(part_agent.TILES)
     assert any("Is there a hat" in q.text for q in judged.questions)
@@ -448,6 +527,18 @@ def test_an_item_drawn_from_the_picture_is_asked_if_it_is_there():
     assert shown_question("Ring") in asked
 
 
+@pytest.mark.parametrize(
+    ("box", "compared"), [("[508, 783, 525, 792]", False), ("[400, 400, 500, 480]", True)]
+)
+def test_an_item_a_few_pixels_wide_is_not_compared_with_the_picture(box, compared):
+    tools = FakeTools([("Locate the", box)])
+
+    draw(tools, ["Bracelet"])
+
+    asked = [question for ask in tools.asks if ask.framed for question in ask.questions]
+    assert any(question.paired for question in asked) == compared
+
+
 def test_a_cleanup_that_wipes_the_drawing_is_thrown_away():
     later = {f"edit{number}_0.png" for number in range(2, 20)}
     answers = [("worn on the body", "YES"), ("two or more copies", "NO")]
@@ -539,6 +630,32 @@ def test_a_cut_item_is_judged_only_on_what_the_editor_added():
     assert not any("same colors" in text or "two or more copies" in text for text in asked)
     assert shown_question("Dress") not in asked
     assert prompts(tools) == [complete_prompt("Dress", worn=True), mend_prompt("Dress")]
+
+
+def test_a_cut_item_is_not_asked_about_a_part_that_does_not_touch_it():
+    # The editor sees only the cut-out, so it cannot draw a part from somewhere else.
+    rows = {"Hat": 900, "Mask": 300, "Belt": 300, "Socks": 200, "Boots": 500}
+    tools = FakeTools(found=rows)
+
+    draw(tools, ["Hat"], known=[*rows, "Ring"])
+
+    asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
+    assert [text for text in asked if "boots" in text] == []
+    assert [text for text in asked if "Is there a mask" in text or "Is there a ring" in text]
+
+
+def test_a_part_torn_in_the_picture_is_not_asked_if_it_is_broken():
+    # Ripped jeans were called broken in every drawing and drawn again for nothing (real PC test).
+    tools = FakeTools(
+        [("worn on the body", "YES"), ("broken, with a hole, a gap", "YES")], found={"Shorts": 900}
+    )
+
+    draw(tools, ["Shorts"])
+
+    planned = [q for ask in tools.asks if not ask.framed for q in ask.questions]
+    assert [q.region for q in planned if "broken" in q.text] == [(*REGION, REGION[-1])]
+    assert not any("broken" in q.text for ask in tools.asks if ask.framed for q in ask.questions)
+    assert prompts(tools) == [complete_prompt("Shorts", worn=True), mend_prompt("Shorts")]
 
 
 def test_a_cut_item_with_nothing_to_ask_about_is_not_judged():
@@ -728,8 +845,7 @@ def test_a_worn_cut_item_the_judge_finds_broken_is_drawn_again_from_its_cut_out(
     # Where a belt crossed a knight's armor, one drawing closed the armor over it and the next
     # left it open with a dark band (real PC tests).
     tools = FakeTools(
-        [("worn on the body", "YES"), ("broken, with a hole, a gap", "YES")],
-        found={"Torso armor": 900},
+        [("worn on the body", "YES")], found={"Torso armor": 900}, broken={"edit1_0.png"}
     )
 
     draw(tools, ["Torso armor"])
@@ -738,6 +854,16 @@ def test_a_worn_cut_item_the_judge_finds_broken_is_drawn_again_from_its_cut_out(
     assert again.prompt == complete_prompt("Torso armor", worn=True)
     assert (again.image, again.lock) == (first.image, first.lock)
     assert again.seed != first.seed
+    assert prompts(tools)[2:] == [mend_prompt("Torso armor")]
+
+
+def test_fingers_are_erased_only_when_the_skin_cleanup_left_them():
+    # Erased from a glove that has none left, the fingers could be the glove's own.
+    tools = FakeTools([("worn on the body", "YES")], bad={"edit1_0.png"}, found={"Gloves": 900})
+
+    draw(tools, ["Gloves"])
+
+    assert erase_prompt("fingers") not in prompts(tools)
 
 
 def test_a_cut_item_that_is_not_worn_is_not_asked_if_it_is_broken():
@@ -746,7 +872,7 @@ def test_a_cut_item_that_is_not_worn_is_not_asked_if_it_is_broken():
 
     draw(tools, ["Sword"])
 
-    assert not any("broken" in q.text for ask in tools.asks for q in ask.questions)
+    assert not any("broken" in q.text for ask in tools.asks if ask.framed for q in ask.questions)
 
 
 def test_a_cut_part_named_as_a_pair_keeps_only_the_better_one():
@@ -898,15 +1024,23 @@ def test_a_part_sam_counts_among_another_parts_copies_loses_only_its_best_copy()
     assert tools.cuts[0].others == (Path("Bandana_one.png"),)
 
 
-def test_a_cut_item_is_planned_with_one_question():
-    # Nothing around a cut-out is erased by name, so only its lining needs an answer.
+def test_a_cut_item_is_planned_with_two_questions():
+    # Nothing around a cut-out is erased by name, so only its lining and its tears are asked about.
     tools = FakeTools([("wears", "cape, boots")], found={"Hat": 5000})
 
     draw(tools, ["Hat"], known=["Hat", "Boots"])
 
     planned = [ask for ask in tools.asks[1:] if not ask.framed]
-    assert [len(ask.questions) for ask in planned] == [1]
-    assert "worn on the body" in planned[0].questions[0].text
+    assert ["worn on the body" in q.text for ask in planned for q in ask.questions] == [True, False]
+    assert "broken" in planned[0].questions[1].text
+
+
+def test_a_cut_part_of_an_object_needs_no_plan():
+    tools = FakeTools(found={"Wheels": 4000})
+
+    draw(tools, ["Wheels"], subject=CAR)
+
+    assert not any("worn on the body" in q.text for ask in tools.asks for q in ask.questions)
 
 
 def test_a_mostly_hidden_cut_item_is_drawn_in_the_shape_the_vision_model_names():
