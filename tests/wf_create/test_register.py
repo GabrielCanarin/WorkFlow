@@ -4,12 +4,14 @@ import wf_create
 from wf_create import state
 
 
-def test_register_and_unregister_leave_no_window_manager_property():
+def test_register_and_unregister_leave_no_property_behind():
     wf_create.register()
     assert hasattr(bpy.types.WindowManager, "wf_create")
+    assert hasattr(bpy.types.Object, "wf_create_retopology")
     assert not hasattr(bpy.types.Scene, "wf_create")
     wf_create.unregister()
     assert not hasattr(bpy.types.WindowManager, "wf_create")
+    assert not hasattr(bpy.types.Object, "wf_create_retopology")
 
 
 def test_unregister_stops_the_engine_and_removes_the_exit_hook(monkeypatch):

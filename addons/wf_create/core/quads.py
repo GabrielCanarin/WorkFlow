@@ -22,6 +22,15 @@ class TriangleMesh:
 
 
 @dataclass(frozen=True)
+class Layout:
+    mesh: TriangleMesh
+    # One side of an edge the quads must follow: 1 when convex, the triangle, its corner.
+    sharp: tuple[tuple[int, int, int], ...]
+    # The way the quads run on each triangle.
+    directions: tuple[Vector3, ...]
+
+
+@dataclass(frozen=True)
 class QuadMesh:
     vertices: tuple[Vector3, ...]
     faces: tuple[tuple[int, ...], ...]
@@ -37,6 +46,16 @@ def surface_faces(target_quads: int) -> int:
     return min(max(target_quads * _TRIANGLES_PER_QUAD, _MIN_SURFACE), _MAX_SURFACE)
 
 
+def quad_size(area: float, target_quads: int) -> float:
+    _require_quads(target_quads)
+    return math.sqrt(area / target_quads)
+
+
+def input_triangles(target_quads: int) -> int:
+    # The engine rebuilds the surface anyway: denser input only makes it slower.
+    return surface_faces(target_quads) * 5 // 3
+
+
 def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
     _require_quads(target_quads)
     # The engine measures quads in average edges of the mesh it receives, along each triangle.
@@ -49,7 +68,7 @@ def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
         length += sum(sides)
     if area <= 0:
         raise ValueError(f"The mesh has no area, got {area}.")
-    return math.sqrt(area / target_quads) / (length / (3 * len(mesh.triangles)))
+    return quad_size(area, target_quads) / (length / (3 * len(mesh.triangles)))
 
 
 def setup_text(template: str, scale: float) -> str:

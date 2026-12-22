@@ -1,0 +1,142 @@
+import math
+
+import bpy
+import numpy
+import pytest
+from mathutils import Matrix, Vector
+
+from wf_create.core import contract
+from wf_create.services.retopology import place_quads, read_surface
+
+pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
+
+SQUARE = numpy.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], dtype=float)
+QUAD = numpy.array([(0, 1, 2, 3)])
+
+
+def add_mesh(name: str, matrix: Matrix | None = None) -> bpy.types.Object:
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([(2, 0, 0), (6, 0, 0), (6, 4, 0), (2, 4, 0)], [], [(0, 1, 2, 3)])
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    if matrix is not None:
+        obj.matrix_world = matrix
+    bpy.context.view_layer.update()
+    return obj
+
+
+def read(obj: bpy.types.Object):
+    return read_surface(obj, bpy.context.evaluated_depsgraph_get())
+
+
+def world_points(obj: bpy.types.Object) -> list[Vector]:
+    bpy.context.view_layer.update()
+    return [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+
+
+def test_read_surface_centres_and_sizes_the_mesh():
+    surface = read(add_mesh("Flag"))
+
+    assert surface.points.min(axis=0) == pytest.approx((-0.5, -0.5, 0))
+    assert surface.points.max(axis=0) == pytest.approx((0.5, 0.5, 0))
+    assert surface.triangles.shape == (2, 3)
+
+
+def test_read_surface_includes_the_modifiers():
+    obj = add_mesh("Flag")
+    obj.modifiers.new("array", "ARRAY").count = 3
+
+    assert len(read(obj).triangles) == 6
+
+
+def test_read_surface_keeps_the_proportions_a_scaled_object_has_in_the_scene():
+    surface = read(add_mesh("Flag", Matrix.Diagonal((3, 1, 1, 1))))
+
+    size = numpy.ptp(surface.points, axis=0)
+    assert size == pytest.approx((1, 1 / 3, 0))
+
+
+@pytest.mark.parametrize("scale", [(0, 1, 1), (0, 0, 0)])
+def test_read_surface_of_an_object_without_scale_raises(scale):
+    obj = add_mesh("Flag", Matrix.Diagonal((*scale, 1)))
+
+    with pytest.raises(ValueError, match="scale of zero"):
+        read(obj)
+
+
+def test_read_surface_without_faces_raises():
+    obj = add_mesh("Flag")
+    obj.data.clear_geometry()
+
+    with pytest.raises(ValueError, match="Flag has no faces"):
+        read(obj)
+
+
+def test_read_surface_with_every_point_in_one_place_raises():
+    obj = add_mesh("Flag")
+    obj.data.transform(Matrix.Scale(0, 4))
+
+    with pytest.raises(ValueError, match="Flag has no size"):
+        read(obj)
+
+
+def test_place_quads_puts_the_new_mesh_over_the_original():
+    turned = Matrix.LocRotScale(
+        Vector((5, -2, 1)), Matrix.Rotation(math.radians(30), 3, "X").to_quaternion(), (2, 1, -1)
+    )
+    source = add_mesh("Flag", turned)
+    surface = read(source)
+
+    result = place_quads(source, surface.points, QUAD, surface.to_local, bpy.context.scene)
+
+    assert [tuple(point) for point in world_points(result)] == [
+        pytest.approx(tuple(point), abs=1e-5) for point in world_points(source)
+    ]
+    assert result.name == "Flag Retopology"
+    assert result[contract.STAGE_KEY] == contract.RETOPOLOGY_STAGE
+    assert result.wf_create_retopology.source == source
+    assert [c.name for c in result.users_collection] == [contract.RETOPOLOGY_COLLECTION_NAME]
+    assert result.data.polygons[0].use_smooth
+    assert not result.data.uv_layers
+    assert not result.data.materials
+
+
+def test_place_quads_again_replaces_the_previous_mesh():
+    source = add_mesh("Flag")
+    old = place_quads(source, SQUARE, QUAD, Matrix(), bpy.context.scene)
+    old_mesh = old.data.name
+
+    new = place_quads(source, SQUARE * 2, QUAD, Matrix(), bpy.context.scene)
+
+    assert {obj.name for obj in bpy.data.objects} == {"Flag", "Flag Retopology"}
+    assert new.name == "Flag Retopology"
+    assert len(bpy.data.meshes) == 2
+    assert bpy.data.meshes[old_mesh] == new.data
+    assert source.wf_create_retopology.result == new
+
+
+def test_place_quads_keeps_a_copy_the_user_made_of_the_previous_mesh():
+    source = add_mesh("Flag")
+    old = place_quads(source, SQUARE, QUAD, Matrix(), bpy.context.scene)
+    kept = old.copy()
+    kept.data = old.data.copy()
+    kept.name = "Kept"
+    bpy.context.scene.collection.objects.link(kept)
+
+    place_quads(source, SQUARE, QUAD, Matrix(), bpy.context.scene)
+
+    assert {obj.name for obj in bpy.data.objects} == {"Flag", "Flag Retopology", "Kept"}
+
+
+def test_place_quads_for_a_copy_of_the_original_leaves_the_other_result():
+    source = add_mesh("Flag")
+    first = place_quads(source, SQUARE, QUAD, Matrix(), bpy.context.scene)
+    copy = source.copy()
+    copy.name = "Other"
+    bpy.context.scene.collection.objects.link(copy)
+
+    second = place_quads(copy, SQUARE, QUAD, Matrix(), bpy.context.scene)
+
+    assert first.name == "Flag Retopology"
+    assert second.name == "Other Retopology"
+    assert source.wf_create_retopology.result == first

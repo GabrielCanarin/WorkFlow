@@ -5,7 +5,9 @@ from .add_linked_card import WF_CREATE_OT_add_linked_card
 from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_stop_downloads
 from .cancel_generation import WF_CREATE_OT_cancel_generation
 from .cancel_install import WF_CREATE_OT_cancel_install
+from .cancel_retopology import WF_CREATE_OT_cancel_retopology
 from .generate import WF_CREATE_OT_generate
+from .generate_retopology import WF_CREATE_OT_generate_retopology
 from .generate_texture import WF_CREATE_OT_generate_texture
 from .install_engine import WF_CREATE_OT_install_engine
 from .link_drag import WF_CREATE_OT_link_drag
@@ -35,6 +37,8 @@ classes = (
     WF_CREATE_OT_generate,
     WF_CREATE_OT_generate_texture,
     WF_CREATE_OT_cancel_generation,
+    WF_CREATE_OT_generate_retopology,
+    WF_CREATE_OT_cancel_retopology,
     *edit_parts.classes,
     *suggest_parts.classes,
     *generate_parts.classes,

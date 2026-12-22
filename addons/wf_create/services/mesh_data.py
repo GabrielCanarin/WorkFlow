@@ -14,6 +14,13 @@ def vertex_positions(mesh: bpy.types.Mesh) -> numpy.ndarray:
     return positions.reshape(-1, 3)
 
 
+def triangle_corners(mesh: bpy.types.Mesh) -> numpy.ndarray:
+    mesh.calc_loop_triangles()
+    corners = numpy.empty(len(mesh.loop_triangles) * 3, dtype=numpy.int32)
+    mesh.loop_triangles.foreach_get("vertices", corners)
+    return corners.reshape(-1, 3)
+
+
 def tunnels(meshes: list[bpy.types.Mesh]) -> int:
     # Holes through the surface (the genus), from the Euler characteristic V - E + F of the
     # welded meshes: each separate closed piece adds 2 and each tunnel through it takes 2 away.
@@ -204,10 +211,7 @@ def _world_triangles(
     positions, triangles, offset = [], [], 0
     for index, obj in enumerate(objects):
         mesh = obj.data
-        mesh.calc_loop_triangles()
-        corners = numpy.empty(len(mesh.loop_triangles) * 3, dtype=numpy.int32)
-        mesh.loop_triangles.foreach_get("vertices", corners)
-        corners = corners.reshape(-1, 3).astype(numpy.int64)
+        corners = triangle_corners(mesh).astype(numpy.int64)
         if skipped is not None:
             owners = numpy.empty(len(mesh.loop_triangles), dtype=numpy.int32)
             mesh.loop_triangles.foreach_get("polygon_index", owners)

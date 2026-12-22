@@ -17,6 +17,7 @@ addons/wf_create/
 ├── properties.py               # machine and engine status, never saved (properties.md)
 ├── preferences.py              # settings kept per user (properties.md)
 ├── state.py                    # the engine session and the single job (ADR 0007)
+├── geometry_worker.py          # heavy geometry, run by a background Blender (ADR 0010)
 ├── quad_engine/                # settings of the retopology programs; bin/ is compiled (ADR 0009)
 ├── core/                       # pure rules, no bpy (core.md)
 ├── runtime/                    # downloads, processes, HTTP; no bpy (ADR 0007)

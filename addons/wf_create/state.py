@@ -5,15 +5,17 @@ import functools
 import os
 import sys
 import threading
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import bpy
+import numpy
 
 from .core.download_queue import core_ready, queued_files
 from .core.engine_cli import EnginePaths, comfy_arguments
-from .core.engine_location import default_engine_root
+from .core.engine_location import default_engine_root, temporary_folder
 from .core.graphs import MeshRequest, image_to_mesh
 from .core.install_plan import (
     EngineStatus,
@@ -50,9 +52,13 @@ from .runtime.generation import (
     run_texture,
 )
 from .runtime.install_state import read_state
-from .runtime.jobs import Job, Report
+from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
+from .runtime.retopology import Quads, Retopology, retopologize
 from .runtime.views import run_views
+
+RETOPOLOGY_ENGINE = Path(__file__).parent / "quad_engine"
+_RETOPOLOGY = "retopology"
 
 session: EngineSession | None = None
 job: Job | None = None
@@ -124,6 +130,12 @@ def generation_running(token: str) -> bool:
         return False
     snapshot = job.snapshot()
     return snapshot.running and snapshot.tag == token
+
+
+def retopology_job() -> JobState | None:
+    # The running or last job, only when it is a retopology.
+    snapshot = job.snapshot() if job is not None else None
+    return snapshot if snapshot is not None and snapshot.tag == _RETOPOLOGY else None
 
 
 def background_running() -> bool:
@@ -434,6 +446,31 @@ def _start_run[T](
     if not job.start(work, tag=token):
         raise RuntimeError(_BUSY)
     return run, note
+
+
+def _background_blender() -> tuple[str, ...]:
+    # Without the user's add-ons and startup file. The bpy module of the tests has no program.
+    if not bpy.app.binary_path:
+        return (sys.executable,)
+    options = ("--background", "--factory-startup", "--python-exit-code", "1", "--python")
+    return (bpy.app.binary_path, *options)
+
+
+def start_retopology(
+    points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int
+) -> Run[Quads]:
+    folder = temporary_folder(engine_root()) / f"retopology-{uuid.uuid4().hex}"
+    task = Retopology(
+        points, triangles, target_quads, _background_blender(), RETOPOLOGY_ENGINE, folder
+    )
+    run: Run[Quads] = Run()
+
+    def work(report: Report, cancelled: Cancelled) -> None:
+        run.result = retopologize(task, report, cancelled)
+
+    if not job.start(work, tag=_RETOPOLOGY):
+        raise RuntimeError(_BUSY)
+    return run
 
 
 def open_session() -> None:

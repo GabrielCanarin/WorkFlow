@@ -272,6 +272,89 @@ index d4e547c..c680790 100644
      static void UpdateDistancesFrom(VertexFieldGraph<MeshType> &VFGraph,
                                      std::vector<size_t> &Sources,
                                      ScalarType Drift,
+diff --git a/tracing/metamesh.h b/tracing/metamesh.h
+index 887da7d..b81cf14 100644
+--- a/tracing/metamesh.h
++++ b/tracing/metamesh.h
+@@ -85,6 +85,32 @@ private:
+     EdgeDirectionTable EDTableMetaMesh;
+     //std::map<std::pair<size_t,size_t>, std::vector<PosType> > MetaEdgeMeshPos;
+ 
++    // WorkFlow: the faces a merge changes, as they were before it. Undoing a refused merge puts
++    // only these back, where a copy of every face used to be made for each path.
++    bool Recording=false;
++    std::vector<std::pair<size_t,MetaFace> > Changed;
++
++    void Record(const size_t IndexF)
++    {
++        if (!Recording)return;
++        for (size_t i=0;i<Changed.size();i++)
++            if (Changed[i].first==IndexF)return;
++        Changed.push_back(std::make_pair(IndexF,MFaces[IndexF]));
++    }
++
++    void RecordAround(const size_t IndexF)
++    {
++        Record(IndexF);
++        for (size_t i=0;i<MFaces[IndexF].AdjF.size();i++)
++            if (MFaces[IndexF].AdjF[i].first!=-1)Record(MFaces[IndexF].AdjF[i].first);
++    }
++
++    void UndoChanges()
++    {
++        for (size_t i=0;i<Changed.size();i++)
++            MFaces[Changed[i].first]=Changed[i].second;
++    }
++
+     bool IsEmpty(const size_t indexMetaFace)
+     {
+         return (MFaces[indexMetaFace].V.size()==0);
+@@ -1357,6 +1383,8 @@ private:
+ 
+         assert(!IsEmpty(IndexF0));
+         assert(!IsEmpty(IndexF1));
++        RecordAround(IndexF0);
++        RecordAround(IndexF1);
+         CheckMetaFaceAdj(IndexF0);
+         CheckMetaFaceAdj(IndexF1);
+ 
+@@ -1640,14 +1668,16 @@ private:
+         }
+         //std::cout<<"3"<<std::endl;
+         //save old configuration
+-        std::vector<MetaFace> SwapMFaces=MFaces;
++        Changed.clear();
++        Recording=true;
+ 
+         //then perform the merge
+         MergeRes MRes=MergePathIndex(IndexPath);
++        Recording=false;
+ 
+         if (MRes!=MRRemoved)
+         {
+-            MFaces=SwapMFaces;
++            UndoChanges();
+             return false;
+         }
+         //std::cout<<"4"<<std::endl;
+@@ -1669,7 +1699,7 @@ private:
+               ||(PatchInfos1[i].NumCorners>(int)MAX_ADMITTIBLE))
+             {
+                 //restore
+-                MFaces=SwapMFaces;
++                UndoChanges();
+                 return false;
+             }
+         }
+@@ -1682,7 +1712,7 @@ private:
+ 
+         if (!CanRemove)
+         {
+-            MFaces=SwapMFaces;
++            UndoChanges();
+             return false;
+         }
+         //std::cout<<"6"<<std::endl;
 diff --git a/tracing/patch_tracer.h b/tracing/patch_tracer.h
 index 51b3e71..7dfb71b 100644
 --- a/tracing/patch_tracer.h

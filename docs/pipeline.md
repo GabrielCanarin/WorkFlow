@@ -21,6 +21,10 @@ Image ──► Parts ──► Part ──► Views ──► 3D ──► Text
 
 Every card runs from its own Generate button. Play, on the canvas header, runs all of them in order.
 
+## Retopology
+
+The **Retopology** panel, in the `WorkFlow` tab of the 3D view, makes a clean mesh of quads from the selected mesh, whether the plugin made it or not (ADR 0010). It does not need the AI engine. One mesh at a time: the original is only hidden, and generating again replaces the last result. Creases and corners become edges of the new mesh, loops close instead of winding into spirals, and tears about two quads wide or smaller are closed.
+
 ## Marks on the meshes
 
 Generated meshes go to the `High Poly` collection, standing on the ground, and carry these custom properties:
@@ -30,6 +34,15 @@ Generated meshes go to the `High Poly` collection, standing on the ground, and c
 | `wf_stage` | `"create"`: this mesh came from the plugin | `STAGE_KEY`, `STAGE` |
 | `wf_source_image` | The image the mesh was made from | `SOURCE_IMAGE_KEY` |
 | `wf_card` | The 3D card that made it | `CARD_KEY` |
+
+Meshes made by the Retopology panel go to the `Low Poly` collection, in the place of the original:
+
+| Mark | Value | In the code |
+|---|---|---|
+| `wf_stage` | `"retopology"` | `RETOPOLOGY_STAGE` in `core/contract.py` |
+| `wf_create_retopology.source` | The original mesh | `properties.py` |
+
+The original points back through `wf_create_retopology.result`.
 
 A script or another add-on can find the meshes by `wf_stage`. Names are the user's to change.
 

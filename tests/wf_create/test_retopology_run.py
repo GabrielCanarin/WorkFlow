@@ -1,0 +1,114 @@
+import os
+import sys
+
+import numpy
+import pytest
+from quad_doubles import (
+    ENGINE_FILES,
+    QUAD,
+    RESULT,
+    TRIANGLE,
+    needs_engine,
+    never,
+    silent,
+    steps,
+    torus,
+)
+from test_engine import pid_gone
+
+from wf_create.runtime.quad_engine import QuadEngineCancelled, QuadEngineError
+from wf_create.runtime.retopology import Retopology, retopologize
+
+
+def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) -> Retopology:
+    mesh = torus()
+    return Retopology(
+        numpy.array(mesh.vertices),
+        numpy.array(mesh.triangles),
+        target,
+        blender,
+        files,
+        tmp_path / "ação" / "run",
+    )
+
+
+@needs_engine
+def test_retopologize_lays_only_quads_on_the_surface(tmp_path):
+    job = task(tmp_path)
+
+    result = retopologize(job, silent, never)
+
+    x, y, z = result.points.T
+    assert result.faces.shape[1] == 4
+    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+    # The facets of the original torus sit a little inside the round one.
+    distance = numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4)
+    assert distance.max() < 0.002
+    assert not job.work.exists()
+
+
+def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, tmp_path):
+    files = scripted_engine(
+        steps(trace=f"{TRIANGLE} > layout_rem_p0.obj", place=f"{QUAD} > {RESULT}")
+    ).files
+    reports = []
+
+    retopologize(task(tmp_path, files), lambda *report: reports.append(report), never)
+
+    progress = [report[0] for report in reports]
+    assert progress == sorted(progress)
+    assert 0 <= progress[0] < progress[-1] <= 1
+    assert list(dict.fromkeys(message for _, message in reports)) == [
+        "Reading the mesh",
+        "Preparing the surface",
+        "Designing the flow",
+        "Tracing the flow",
+        "Placing the quads",
+        "Laying the quads on the surface",
+    ]
+
+
+def test_retopologize_result_with_a_triangle_raises(scripted_engine, tmp_path):
+    files = scripted_engine(
+        steps(trace=f"{TRIANGLE} > layout_rem_p0.obj", place=f"{TRIANGLE} > {RESULT}")
+    ).files
+
+    with pytest.raises(QuadEngineError, match="not quads"):
+        retopologize(task(tmp_path, files), silent, never)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in Blender is a shell script")
+def test_retopologize_cancelled_stops_blender_and_deletes_the_files(tmp_path):
+    blender = tmp_path / "blender"
+    pid = tmp_path / "pid"
+    blender.write_text(f"#!/bin/sh\necho $$ > {pid}.new; mv {pid}.new {pid}; sleep 30\n")
+    blender.chmod(0o700)
+    job = task(tmp_path, blender=(str(blender),))
+
+    with pytest.raises(QuadEngineCancelled):
+        retopologize(job, silent, pid.exists)
+
+    assert pid_gone(int(pid.read_text()))
+    assert not job.work.exists()
+
+
+def test_retopologize_cancelled_at_the_last_moment_gives_nothing(scripted_engine, tmp_path):
+    files = scripted_engine(
+        steps(trace=f"{TRIANGLE} > layout_rem_p0.obj", place=f"{QUAD} > {RESULT}")
+    ).files
+    job = task(tmp_path, files)
+
+    with pytest.raises(QuadEngineCancelled):
+        retopologize(job, silent, (job.work / "fitted.npz").exists)
+
+
+def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
+    job = task(tmp_path)
+    empty = Retopology(
+        numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 1_000, job.blender, ENGINE_FILES, job.work
+    )
+
+    with pytest.raises(QuadEngineError, match="no surface"):
+        retopologize(empty, silent, never)
+
+    assert not job.work.exists()

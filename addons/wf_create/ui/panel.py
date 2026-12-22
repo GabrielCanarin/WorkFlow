@@ -46,7 +46,8 @@ class WF_CREATE_PT_engine(bpy.types.Panel):
         if state.job is None:
             return
 
-        job = state.job.snapshot()
+        # A retopology has a panel of its own.
+        job = state.job.snapshot() if state.retopology_job() is None else JobState()
         stage = stage_of(
             settings.detected,
             EngineStatus(settings.engine_status),

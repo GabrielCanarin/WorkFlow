@@ -1,3 +1,4 @@
+import bpy
 import pytest
 
 from wf_create.core.install_plan import EngineStatus
@@ -18,6 +19,7 @@ from wf_create.ui.panel import (
     stage_of,
     stage_text,
 )
+from wf_create.ui.retopology_panel import faces_text
 
 GB = 1024**3
 
@@ -144,3 +146,20 @@ def test_level_icons_differ_for_each_level():
 )
 def test_create_button_is_enabled_only_when_the_engine_is_installed(status, expected):
     assert create_enabled(status) is expected
+
+
+@pytest.mark.blender
+def test_faces_text_shows_the_quads_only_of_the_mesh_that_made_them(clean_scene, registered):
+    source, result = (bpy.data.objects.new(name, square(name)) for name in ("Flag", "Quads"))
+    source.wf_create_retopology.result = result
+    result.wf_create_retopology.source = source
+    copy = source.copy()
+
+    assert faces_text(source) == "1 faces, now 1 quads"
+    assert faces_text(copy) == "1 faces"
+
+
+def square(name: str) -> bpy.types.Mesh:
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    return mesh

@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fake_comfy import FakeComfy
+from quad_doubles import script_engine
 
 import wf_create
 from wf_create import state
@@ -94,3 +96,8 @@ def fake_comfy(tmp_path) -> Iterator[FakeComfy]:
     fake.start()
     yield fake
     fake.stop()
+
+
+@pytest.fixture
+def scripted_engine(tmp_path):
+    return functools.partial(script_engine, tmp_path / "files")
