@@ -1,5 +1,7 @@
 # Lays the engine's quads on the original surface: every vertex goes to the nearest point of the
 # wall that faces its way, and the quads that folded, there or in the engine, are opened again.
+from collections.abc import Callable
+
 import numpy
 from mathutils.bvhtree import BVHTree
 
@@ -14,14 +16,32 @@ _UNFOLD_STEP = 0.6
 # An edge this many times longer than the median means a vertex the engine threw away.
 _STRAY_EDGE = 4.0
 _STRAY_ROUNDS = 6
+# The plane and the surface pull a vertex of the seam in turns until it lies on both.
+_SEAM_ROUNDS = 4
+
+# Puts the vertices that are not free where they belong.
+Hold = Callable[[numpy.ndarray], numpy.ndarray]
 
 
-def fit_quads(vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -> numpy.ndarray:
+def _free(points: numpy.ndarray) -> numpy.ndarray:
+    return points
+
+
+def fit_quads(
+    vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
+) -> numpy.ndarray:
     edges = _edges(quads)
     points = _without_strays(vertices, edges)
     reach = float(numpy.median(_lengths(points, edges)))
     everything = numpy.ones(len(points), dtype=bool)
-    points = _on_surface(points, everything, quads, surface, reach)
+    laid = _on_surface(points, everything, quads, surface, reach)
+    points = hold(laid)
+    for _ in range(_SEAM_ROUNDS):
+        pulled = (points != laid).any(axis=1)
+        if not pulled.any():
+            break
+        laid = _on_surface(points, pulled, quads, surface, reach)
+        points = hold(laid)
     for attempt in range(_SLIDE_ROUNDS + _RELEASE_ROUNDS):
         moving = grown(folded_vertices(points, quads), edges)
         if not moving.any():
@@ -31,6 +51,7 @@ def fit_quads(vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -
         points[moving] += _UNFOLD_STEP * shift
         if attempt < _SLIDE_ROUNDS:
             points = _on_surface(points, moving, quads, surface, reach)
+        points = hold(points)
     return points
 
 

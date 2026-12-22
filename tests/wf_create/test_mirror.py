@@ -1,0 +1,19 @@
+import pytest
+
+from wf_create.core.mirror import Plane, mirrors_itself, part_quads
+
+
+@pytest.mark.parametrize(("axes", "part"), [("", 12_000), ("X", 6_000), ("XZ", 3_000)])
+def test_part_quads_halves_for_every_plane(axes, part):
+    planes = [Plane("XYZ".index(axis), 0.0) for axis in axes]
+
+    assert part_quads(12_000, planes) == part
+
+
+def test_part_quads_leaves_at_least_one():
+    assert part_quads(1, [Plane(0, 0.0)] * 3) == 1
+
+
+@pytest.mark.parametrize(("share", "alone"), [(0.8, False), (0.93, True), (1.0, True)])
+def test_share_says_when_an_axis_turns_on(share, alone):
+    assert mirrors_itself(share) is alone

@@ -41,6 +41,15 @@ class _Kept:
         self.is_ring += [is_ring] * len(line.points)
         self.tree = point_tree(numpy.array(self.points))
 
+    def add_border(self, surface: Surface) -> None:
+        # An open border is a ring already: the loops beside it close with it.
+        ends = surface.points[surface.edges.border]
+        if len(ends):
+            self.points += ends.mean(axis=1).tolist()
+            self.along += unit(ends[:, 1] - ends[:, 0]).tolist()
+            self.is_ring += [True] * len(ends)
+            self.tree = point_tree(numpy.array(self.points))
+
     def leaves_room_for(self, line: Line, spacing: float, quad: float) -> bool:
         if self.tree is None:
             return True
@@ -64,6 +73,7 @@ def closed_rings(
 ) -> list[Line]:
     # Only the new rings, with room between them, the lines and the irregular vertices.
     kept = _Kept()
+    kept.add_border(surface)
     for line in lines:
         kept.add(resampled(line, quad / 2), is_ring=False)
     apart = point_tree(surface.points[irregular]) if len(irregular) else None

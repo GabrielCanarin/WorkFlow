@@ -3,17 +3,25 @@
 import bpy
 from bpy.props import (
     BoolProperty,
+    BoolVectorProperty,
     CollectionProperty,
     EnumProperty,
     FloatProperty,
+    FloatVectorProperty,
     IntProperty,
     PointerProperty,
     StringProperty,
 )
 
+from . import redraw
 from .core.install_plan import EngineStatus
+from .core.mirror import BELOW_AT_FIRST
 from .core.profiles import Profile
 from .core.requirements import Finding, Level
+
+
+def _redraw(_settings: bpy.types.PropertyGroup, _context: bpy.types.Context) -> None:
+    redraw.redraw_views()
 
 
 class WF_CREATE_PG_finding(bpy.types.PropertyGroup):
@@ -59,6 +67,12 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         description="Whether the GPU was checked in this session",
         default=False,
     )
+    show_mirror: BoolProperty(
+        name="Show Mirror",
+        description="Tint the part of the model that is kept and mirrored",
+        default=True,
+        update=_redraw,
+    )
 
 
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
@@ -70,6 +84,45 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         max=50_000,
         soft_min=500,
         step=100,
+    )
+    mirror: BoolVectorProperty(
+        name="Mirror",
+        description="Make only one side and reflect it to the other, so both are identical",
+        size=3,
+        subtype="XYZ",
+        update=_redraw,
+    )
+    mirror_below: BoolVectorProperty(
+        name="Keep",
+        description="Whether the side that is kept is the negative one",
+        default=BELOW_AT_FIRST,
+        size=3,
+        subtype="XYZ",
+        update=_redraw,
+    )
+    mirror_at: FloatVectorProperty(
+        name="Middle",
+        description="Where the mesh is divided on each axis, found by comparing its sides",
+        size=3,
+        subtype="TRANSLATION",
+    )
+    alike: FloatVectorProperty(
+        name="Alike",
+        description="How much of the mesh matches its own reflection on each axis",
+        size=3,
+        min=0,
+        max=1,
+    )
+    measured_faces: IntProperty(
+        name="Measured Faces",
+        description="The faces the mesh had when its sides were compared, 0 before that",
+        min=0,
+    )
+    measured_places: FloatVectorProperty(
+        name="Measured Places",
+        description="Where a few of its vertices were then: a new origin or an applied transform "
+        "moves them all",
+        size=9,
     )
     source: PointerProperty(
         type=bpy.types.Object,

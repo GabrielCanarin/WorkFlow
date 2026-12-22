@@ -1,12 +1,20 @@
 import math
 
+import bmesh
 import bpy
 import numpy
 import pytest
 from mathutils import Matrix, Vector
 
 from wf_create.core import contract
-from wf_create.services.retopology import place_quads, read_surface
+from wf_create.core.mirror import Plane
+from wf_create.services.retopology import (
+    measure_sides,
+    mirror_planes,
+    needs_measuring,
+    place_quads,
+    read_surface,
+)
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 
@@ -140,3 +148,144 @@ def test_place_quads_for_a_copy_of_the_original_leaves_the_other_result():
     assert first.name == "Flag Retopology"
     assert second.name == "Other Retopology"
     assert source.wf_create_retopology.result == first
+
+
+def add_box(size: tuple, matrix: Matrix | None = None) -> bpy.types.Object:
+    # From the origin of the object to `size`, so its middle is somewhere else.
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Translation((0.5, 0.5, 0.5)))
+    mesh = bpy.data.meshes.new("Box")
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.transform(Matrix.Diagonal((*size, 1)))
+    obj = bpy.data.objects.new("Box", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    if matrix is not None:
+        obj.matrix_world = matrix
+    bpy.context.view_layer.update()
+    return obj
+
+
+def test_measure_sides_turns_on_the_axes_that_match_and_finds_their_middle():
+    box = add_box((4, 2, 1), Matrix.Rotation(math.radians(30), 4, "Z"))
+    settings = box.wf_create_retopology
+
+    measure_sides(box, read(box))
+
+    assert list(settings.mirror) == [True, True, True]
+    assert list(settings.mirror_at) == pytest.approx([2, 1, 0.5], abs=1e-3)
+    assert list(settings.alike) == pytest.approx([1, 1, 1], abs=0.01)
+    assert not needs_measuring(box)
+
+
+def test_measure_sides_of_a_changed_mesh_keeps_what_the_user_chose():
+    box = add_box((4, 2, 1))
+    settings = box.wf_create_retopology
+    measure_sides(box, read(box))
+    settings.mirror = (False, True, False)
+    bm = bmesh.new()
+    bm.from_mesh(box.data)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.to_mesh(box.data)
+    bm.free()
+    box.data.transform(Matrix.Translation((1, 0, 0)))
+    bpy.context.view_layer.update()
+
+    assert needs_measuring(box)
+    measure_sides(box, read(box))
+
+    assert list(settings.mirror) == [False, True, False]
+    assert settings.mirror_at[0] == pytest.approx(3, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("scale", "below", "side"),
+    [((1, 1, 1), False, 1), ((1, 1, 1), True, -1), ((-1, 1, 1), False, -1)],
+)
+def test_mirror_planes_keep_the_side_of_the_object_the_user_chose(scale, below, side):
+    box = add_box((4, 2, 1), Matrix.Diagonal((*scale, 1)))
+    settings = box.wf_create_retopology
+    settings.mirror = (True, False, False)
+    settings.mirror_at = (2, 0, 0)
+    settings.mirror_below = (below, False, False)
+
+    (plane,) = mirror_planes(box, read(box))
+
+    assert plane == Plane(0, pytest.approx(0, abs=1e-6), side)
+
+
+@pytest.mark.parametrize("scale", [(1, 1, 1), (-2, 1, 3)])
+def test_measure_sides_follows_a_moved_origin_and_applied_transforms(scale):
+    # Both leave the mesh with the same faces, somewhere else around its origin.
+    box = add_box((4, 2, 1), Matrix.LocRotScale((1, 2, 3), None, scale))
+    settings = box.wf_create_retopology
+    measure_sides(box, read(box))
+    middle = box.matrix_world @ Vector(settings.mirror_at)
+
+    box.data.transform(box.matrix_world)
+    box.matrix_world = Matrix()
+    bpy.context.view_layer.update()
+
+    assert needs_measuring(box)
+    measure_sides(box, read(box))
+    assert not needs_measuring(box)
+    assert tuple(settings.mirror_at) == pytest.approx(tuple(middle), abs=1e-3)
+    assert list(settings.mirror) == [True, True, True]
+
+
+def add_wedge() -> bpy.types.Object:
+    # Symmetric across Y alone.
+    wedge = add_box((4, 2, 1))
+    for vertex in wedge.data.vertices:
+        if vertex.co.x > 2 and vertex.co.z > 0.5:
+            vertex.co.z = 0.1
+    bpy.context.view_layer.update()
+    return wedge
+
+
+def test_measure_sides_turns_the_mirror_with_a_rotation_that_was_applied():
+    wedge = add_wedge()
+    settings = wedge.wf_create_retopology
+    measure_sides(wedge, read(wedge))
+    assert list(settings.mirror) == [False, True, False]
+
+    wedge.data.transform(Matrix.Rotation(math.radians(90), 4, "Z"))
+    bpy.context.view_layer.update()
+    measure_sides(wedge, read(wedge))
+
+    assert list(settings.mirror) == [True, False, False]
+
+
+def test_measure_sides_after_moving_the_origin_keeps_what_the_user_chose():
+    wedge = add_wedge()
+    settings = wedge.wf_create_retopology
+    measure_sides(wedge, read(wedge))
+    settings.mirror = (True, False, False)
+    settings.mirror_below = (True, False, False)
+
+    wedge.data.transform(Matrix.Translation((-2, 5, 1)))
+    bpy.context.view_layer.update()
+    measure_sides(wedge, read(wedge))
+
+    assert list(settings.mirror) == [True, False, False]
+    assert list(settings.mirror_below) == [True, False, False]
+    assert settings.mirror_at[1] == pytest.approx(6, abs=1e-3)
+
+
+def test_the_front_of_a_model_is_the_side_kept_at_first():
+    # In Blender a model looks towards -Y.
+    box = add_box((4, 2, 1))
+    assert list(box.wf_create_retopology.mirror_below) == [False, True, False]
+
+    measure_sides(box, read(box))
+
+    assert list(box.wf_create_retopology.mirror_below) == [False, True, False]
+
+
+def test_needs_measuring_stays_quiet_when_only_the_object_moves():
+    box = add_box((4, 2, 1))
+    measure_sides(box, read(box))
+
+    box.matrix_world = Matrix.LocRotScale((1, 2, 3), None, (2, 2, 2))
+
+    assert not needs_measuring(box)

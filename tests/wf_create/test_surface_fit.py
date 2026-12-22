@@ -4,7 +4,9 @@ import numpy
 import pytest
 from mathutils.bvhtree import BVHTree
 
+from wf_create.core.mirror import Plane
 from wf_create.services.surface_fit import fit_quads, folded_vertices, without_crumbs
+from wf_create.services.surface_mirror import Seam
 
 pytestmark = pytest.mark.blender
 
@@ -35,6 +37,19 @@ def test_fit_quads_lays_every_vertex_on_the_surface():
 
     assert max(surface.find_nearest(point)[3] for point in fitted.tolist()) < 1e-5
     assert not folded_vertices(fitted, quads).any()
+
+
+def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
+    points, quads = grid(12)
+    points = points[:, :] * (0.5, 1, 1) + (0.5, 0, 0)
+    seam = Seam.of(points, quads, [Plane(0, 0.0)])
+
+    laid = fit_quads(points, quads, dome_surface(), seam.hold)
+
+    middle = laid[seam.on[:, 0]]
+    assert len(middle) == 13
+    assert (middle[:, 0] == 0).all()
+    assert middle[:, 2] == pytest.approx(dome(middle)[:, 2], abs=2e-3)
 
 
 def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():

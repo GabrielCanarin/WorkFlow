@@ -8,6 +8,7 @@ from . import (
     preferences,
     properties,
     redraw,
+    sides_check,
     state,
     ui,
 )
@@ -33,6 +34,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    sides_check.unregister()
     completion.unregister()
     state.close_session()
     for module in reversed(_modules):

@@ -6,6 +6,7 @@ from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_st
 from .cancel_generation import WF_CREATE_OT_cancel_generation
 from .cancel_install import WF_CREATE_OT_cancel_install
 from .cancel_retopology import WF_CREATE_OT_cancel_retopology
+from .flip_mirror import WF_CREATE_OT_flip_mirror
 from .generate import WF_CREATE_OT_generate
 from .generate_retopology import WF_CREATE_OT_generate_retopology
 from .generate_texture import WF_CREATE_OT_generate_texture
@@ -39,6 +40,7 @@ classes = (
     WF_CREATE_OT_cancel_generation,
     WF_CREATE_OT_generate_retopology,
     WF_CREATE_OT_cancel_retopology,
+    WF_CREATE_OT_flip_mirror,
     *edit_parts.classes,
     *suggest_parts.classes,
     *generate_parts.classes,

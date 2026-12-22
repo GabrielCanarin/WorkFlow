@@ -4,8 +4,9 @@ import bpy
 import pytest
 from quad_doubles import QUAD, RESULT, TRIANGLE, steps
 
-from wf_create import completion, state
+from wf_create import completion, sides_check, state
 from wf_create.runtime.jobs import Outcome
+from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = pytest.mark.blender
 
@@ -34,6 +35,14 @@ def add_mesh(name: str) -> bpy.types.Object:
     return obj
 
 
+def add_whole_mesh(name: str) -> bpy.types.Object:
+    # As if the user had turned every mirror off.
+    obj = add_mesh(name)
+    measure_sides(obj, read_surface(obj, bpy.context.evaluated_depsgraph_get()))
+    obj.wf_create_retopology.mirror = (False, False, False)
+    return obj
+
+
 def select(*objects: bpy.types.Object) -> None:
     for obj in bpy.context.view_layer.objects:
         obj.select_set(obj in objects)
@@ -57,7 +66,7 @@ def names() -> set[str]:
 
 def test_generate_retopology_adds_the_quads_and_hides_the_original(scene, script):
     script(WORKS)
-    flag = add_mesh("Flag")
+    flag = add_whole_mesh("Flag")
     select(flag)
 
     generate()
@@ -94,7 +103,7 @@ def test_generate_retopology_asks_for_the_quads_of_the_selected_mesh(scene, scri
             place=f"echo $WF_TARGET_QUADS > {asked}; {QUAD} > {RESULT}",
         )
     )
-    flag = add_mesh("Flag")
+    flag = add_whole_mesh("Flag")
     flag.wf_create_retopology.quads = 3_000
     select(flag)
 
@@ -213,3 +222,68 @@ def test_generate_retopology_is_off_outside_object_mode(scene):
     bpy.ops.object.mode_set(mode="EDIT")
 
     assert not bpy.ops.wf_create.generate_retopology.poll()
+
+
+def test_generate_retopology_compares_the_sides_of_a_mesh_nobody_looked_at(scene, script, tmp_path):
+    asked = tmp_path / "asked"
+    script(
+        steps(
+            trace=f"{TRIANGLE} > layout_rem_p0.obj",
+            place=f"echo $WF_TARGET_QUADS > {asked}; {QUAD} > {RESULT}",
+        )
+    )
+    flag = add_mesh("Flag")
+    select(flag)
+
+    generate()
+
+    assert list(flag.wf_create_retopology.mirror) == [True, True, False]
+    assert asked.read_text().strip() == "3000"
+
+
+def test_check_compares_the_sides_of_the_selected_mesh(scene):
+    flag = add_mesh("Flag")
+    select(flag)
+
+    sides_check.check()
+
+    assert flag.wf_create_retopology.measured_faces == 1
+    assert list(flag.wf_create_retopology.mirror_at) == pytest.approx([0.5, 0.5, 0], abs=1e-3)
+
+
+def test_check_without_a_mesh_changes_nothing(scene):
+    flag = add_mesh("Flag")
+
+    sides_check.check()
+
+    assert not flag.wf_create_retopology.measured_faces
+
+
+def test_pending_asks_for_a_measure_once_and_forgets_it_when_the_add_on_goes(scene):
+    flag = add_mesh("Flag")
+
+    assert sides_check.pending(flag)
+    assert bpy.app.timers.is_registered(sides_check.check)
+    sides_check.unregister()
+    assert not bpy.app.timers.is_registered(sides_check.check)
+
+    select(flag)
+    sides_check.check()
+    assert not sides_check.pending(flag)
+
+
+def test_generate_retopology_again_still_counts_the_modifiers_of_the_hidden_original(
+    scene, script, monkeypatch
+):
+    script(WORKS)
+    flag = add_whole_mesh("Flag")
+    flag.modifiers.new("array", "ARRAY").count = 3
+    select(flag)
+    generate()
+    given = []
+    start = state.start_retopology
+    monkeypatch.setattr(state, "start_retopology", lambda *task: given.append(task) or start(*task))
+
+    generate()
+
+    assert len(given[0][1]) == 6

@@ -1,16 +1,19 @@
 # Designs the flow the quads follow: creases and corners become edges, rings keep the loops closed
 # and the rest runs along the bends of the surface. It is drawn on a softened copy, because every
 # dent smaller than a quad would only add irregular vertices, and carried back at the end.
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
 from mathutils.bvhtree import BVHTree
 
+from ..core.mirror import Plane
 from ..core.quads import quad_size
 from .polylines import Line, smoothed
 from .surface_chains import lay_lines
 from .surface_field import irregular_vertices, quad_directions
-from .surface_lines import crease_lines, surface_curvature
+from .surface_lines import Curvature, crease_lines, surface_curvature
+from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
 from .surface_topology import Surface, neighbour_mean
 
@@ -29,21 +32,29 @@ class Flow:
     directions: numpy.ndarray
 
 
-def design_flow(points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int) -> Flow:
-    surface = Surface.of(points, triangles)
+def design_flow(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    target_quads: int,
+    planes: Sequence[Plane] = (),
+) -> Flow:
+    surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
-    soft = surface.moved(softened(surface))
+    soft = surface.moved(softened(surface, seam))
+    beside = numpy.flatnonzero(seam.on.any(axis=1))
+    creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
     lines = [
         smoothed(Line(carried(line.points, surface, soft.points), line.closed), _CARRIED_BLUR)
-        for line in crease_lines(surface, quad)
+        for line in creases
     ]
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
-    bends = surface_curvature(soft)
+    bends = _curvature(soft, seam)
     directions = quad_directions(soft, bends, lines, nothing, quad)
     irregular = irregular_vertices(soft, directions)
     lines += closed_rings(soft, directions, irregular, lines, quad)
 
     laid, hard = lay_lines(soft, lines)
+    laid = laid.moved(seam.hold(laid.points))
     directions = quad_directions(laid, bends, lines, hard, quad)
     return Flow(laid.points, _sharp_sides(laid, hard), directions)
 
@@ -51,24 +62,37 @@ def design_flow(points: numpy.ndarray, triangles: numpy.ndarray, target_quads: i
 def carried_back(
     vertices: numpy.ndarray,
     facing: numpy.ndarray,
-    points: numpy.ndarray,
-    triangles: numpy.ndarray,
+    surface: Surface,
     target_quads: int,
+    planes: Sequence[Plane] = (),
 ) -> numpy.ndarray:
     # From the softened surface to the same place of the one it came from.
-    surface = Surface.of(points, triangles)
-    soft = surface.moved(softened(surface))
+    seam = Seam.of(surface.points, surface.triangles, planes)
+    soft = surface.moved(softened(surface, seam))
     quad = quad_size(float(surface.areas.sum()), target_quads)
-    return carried(vertices, soft, points, facing, _WALL_REACH * quad)
+    return carried(vertices, soft, surface.points, facing, _WALL_REACH * quad)
 
 
-def softened(surface: Surface) -> numpy.ndarray:
+def softened(surface: Surface, seam: Seam | None = None) -> numpy.ndarray:
+    count, surface = len(surface.points), _whole(surface, seam)
     soft, border = surface.points, surface.edges.border
     for _ in range(_SOFTENING):
         eased = 0.5 * (soft + neighbour_mean(soft, surface.edges.pairs))
         eased[border] = surface.points[border]
         soft = eased
-    return soft
+    return soft[:count]
+
+
+def _whole(surface: Surface, seam: Seam | None) -> Surface:
+    # With its reflections, the surface goes on past the seam. Its own vertices come first.
+    if seam is None or not seam.planes:
+        return surface
+    return Surface.of(*joined(surface.points, surface.triangles, seam))
+
+
+def _curvature(surface: Surface, seam: Seam) -> Curvature:
+    count, whole = len(surface.points), surface_curvature(_whole(surface, seam))
+    return Curvature(whole.bends[:count], whole.directions[:count])
 
 
 def carried(

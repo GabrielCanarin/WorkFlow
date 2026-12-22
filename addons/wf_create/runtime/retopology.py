@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy
 
+from ..core.mirror import Plane, part_quads
 from ..core.quads import Layout, TriangleMesh
 from .files import Cancelled
 from .jobs import Report
@@ -45,6 +46,7 @@ class Retopology:
     engine_files: Path
     # A folder of this run alone, deleted at the end.
     work: Path
+    planes: tuple[Plane, ...] = ()
 
 
 class _Progress:
@@ -78,10 +80,13 @@ def retopologize(task: Retopology, report: Report, cancelled: Cancelled) -> Quad
 
 
 def _retopologize(task: Retopology, progress: _Progress) -> Quads:
-    work, target, engine = task.work, task.target_quads, QuadEngine(task.engine_files)
+    work, engine = task.work, QuadEngine(task.engine_files)
+    target = part_quads(task.target_quads, task.planes)
     progress.enter("Reading the mesh")
-    numpy.savez(work / "surface.npz", points=task.points, triangles=task.triangles)
-    _blender(task, ["prepare", "surface.npz", "prepared.npz"], progress)
+    planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
+    planes = planes.reshape(-1, 3)
+    numpy.savez(work / "surface.npz", points=task.points, triangles=task.triangles, planes=planes)
+    _blender(task, ["prepare", str(task.target_quads), "surface.npz", "prepared.npz"], progress)
 
     progress.enter("Preparing the surface")
     prepared = _triangle_mesh(work / "prepared.npz")
@@ -90,7 +95,7 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     numpy.savez(work / "rebuilt.npz", points=points, triangles=triangles)
 
     progress.enter("Designing the flow")
-    _blender(task, ["design", "rebuilt.npz", "flow.npz"], progress)
+    _blender(task, ["design", str(target), "surface.npz", "rebuilt.npz", "flow.npz"], progress)
     with numpy.load(work / "flow.npz") as flow:
         layout = Layout(
             TriangleMesh(_tuples(flow["points"]), surface.triangles),
@@ -108,7 +113,8 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     progress.enter("Laying the quads on the surface")
     points, quads = numpy.array(placed.vertices), numpy.array(placed.faces)
     numpy.savez(work / "quads.npz", points=points, quads=quads)
-    _blender(task, ["fit", "surface.npz", "rebuilt.npz", "quads.npz", "fitted.npz"], progress)
+    files = ("surface.npz", "rebuilt.npz", "quads.npz", "fitted.npz")
+    _blender(task, ["fit", str(target), *files], progress)
     # A cancel that arrives with the last file still means nothing is added.
     if progress.cancelled():
         raise QuadEngineCancelled("Retopology cancelled.")
@@ -122,12 +128,8 @@ def _triangle_mesh(path: Path) -> TriangleMesh:
 
 
 def _blender(task: Retopology, arguments: Sequence[str], progress: _Progress) -> None:
-    step, *files = arguments
-    run_step(
-        [*task.blender, str(_WORKER), "--", step, str(task.target_quads), *files],
-        task.work,
-        progress.cancelled,
-    )
+    command = [*task.blender, str(_WORKER), "--", *arguments]
+    run_step(command, task.work, progress.cancelled)
 
 
 def _tuples(rows: numpy.ndarray) -> tuple[tuple, ...]:

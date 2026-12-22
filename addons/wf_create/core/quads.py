@@ -21,11 +21,14 @@ class TriangleMesh:
             raise ValueError(f"The mesh has no triangles, only {len(self.vertices)} vertices.")
 
 
+# One side of an edge the engine must keep: 1 when convex, the triangle, its corner.
+Side = tuple[int, int, int]
+
+
 @dataclass(frozen=True)
 class Layout:
     mesh: TriangleMesh
-    # One side of an edge the quads must follow: 1 when convex, the triangle, its corner.
-    sharp: tuple[tuple[int, int, int], ...]
+    sharp: tuple[Side, ...]
     # The way the quads run on each triangle.
     directions: tuple[Vector3, ...]
 
@@ -54,6 +57,16 @@ def quad_size(area: float, target_quads: int) -> float:
 def input_triangles(target_quads: int) -> int:
     # The engine rebuilds the surface anyway: denser input only makes it slower.
     return surface_faces(target_quads) * 5 // 3
+
+
+def border_sides(mesh: TriangleMesh) -> tuple[Side, ...]:
+    # Unless it is told to keep them, the engine wears the open borders of a surface away.
+    sides = {}
+    for face, corners in enumerate(mesh.triangles):
+        for corner in range(3):
+            ends = frozenset((corners[corner], corners[(corner + 1) % 3]))
+            sides[ends] = None if ends in sides else (1, face, corner)
+    return tuple(side for side in sides.values() if side is not None)
 
 
 def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
