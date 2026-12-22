@@ -80,6 +80,16 @@ class Mask:
             found.append(piece)
         return sorted(found, key=lambda piece: piece.area, reverse=True)
 
+    def enlarged(self, times: int) -> "Mask":
+        # The same mask over a picture that many times as big.
+        dot = (1 << times) - 1
+        wide = (
+            sum(dot << x * times for x in range(row.bit_length()) if row >> x & 1)
+            for row in self.rows
+        )
+        rows = tuple(row for row in wide for _ in range(times))
+        return Mask(self.width * times, self.height * times, rows)
+
     def inverted(self) -> "Mask":
         whole = (1 << self.width) - 1
         return self._with(row ^ whole for row in self.rows)

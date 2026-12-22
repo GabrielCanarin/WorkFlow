@@ -16,7 +16,7 @@ from wf_create.core.part_prompts import (
 from wf_create.core.parts_graph import PartsRequest, suggest_graph
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import GenerationCancelled, GenerationError
-from wf_create.runtime.part_agent import MEND_DENOISE
+from wf_create.runtime.part_agent import MEND_DENOISE, Own
 from wf_create.runtime.parts import DRAFT_FOLDER, EngineTools, run_parts, run_suggest
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -101,8 +101,11 @@ class Engine:
     @staticmethod
     def _batch(nodes: dict[str, dict], save: dict) -> int:
         # SaveImage <- VAEDecode <- KSampler <- EmptySD3LatentImage, for a drawing, or
-        # <- [SetLatentNoiseMask <-] RepeatLatentBatch for a locked or a light one.
+        # <- [SetLatentNoiseMask <-] RepeatLatentBatch for a locked or a light one. The part's own
+        # pixels may be pasted over it.
         decoded = nodes[save["inputs"]["images"][0]]
+        if decoded["class_type"] == "ImageCompositeMasked":
+            decoded = nodes[decoded["inputs"]["destination"][0]]
         if decoded["class_type"] != "VAEDecode":
             return 1
         sampler = nodes[decoded["inputs"]["samples"][0]]
@@ -142,7 +145,7 @@ def loaded(graph: dict[str, dict]) -> list[str]:
         node["inputs"]["image"] for node in graph.values() if node["class_type"] == "LoadImage"
     ]
     return [
-        re.sub(r"_\d+(_lock|_loose|_cover)?\.png$", r"\1", name.rpartition("/")[2])
+        re.sub(r"_\d+(_lock|_loose|_cover|_kept)?\.png$", r"\1", name.rpartition("/")[2])
         for name in names
     ]
 
@@ -201,8 +204,8 @@ def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy
         if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
     )
     assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
-    # The drawing again, mended and without the lock.
-    assert loaded(finishing) == ["edit_1"]
+    # The drawing again, mended and without the lock, then the part's own pixels over it.
+    assert loaded(finishing) == ["edit_1", "cut_1_sharp_own", "cut_1_sharp_kept"]
     (sampler,) = (node for node in finishing.values() if node["class_type"] == "KSampler")
     assert sampler["inputs"]["denoise"] == MEND_DENOISE
     lock = next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))
@@ -306,7 +309,9 @@ def test_engine_tools_measures_the_narrow_cuts_of_a_drawing_from_its_file(fake_c
     hat = files.with_name("hat.png")
     hat.write_bytes(png_bytes(192, 192, (20, 20, 120, 120), hole=(60, 20, 61, 120)))
 
-    assert tools.slits(hat) == pytest.approx(100 / 9900)
+    assert tools.slits(hat, None) == pytest.approx(100 / 9900)
+    everything = Own(hat, hat, read_mask(mask_bytes(64, 64, (0, 0, 64, 64))))
+    assert tools.slits(hat, everything) == 0
 
 
 def test_engine_tools_names_a_drawing_it_cannot_read(fake_comfy, files):
@@ -316,7 +321,7 @@ def test_engine_tools_names_a_drawing_it_cannot_read(fake_comfy, files):
     files.write_bytes(b"not a picture")
 
     with pytest.raises(GenerationError, match=r"witch\.png"):
-        tools.slits(files)
+        tools.slits(files, None)
 
 
 def test_run_parts_draws_the_edge_of_a_part_again_where_another_one_crossed_it(fake_comfy, files):
@@ -340,6 +345,38 @@ def test_run_parts_draws_the_edge_of_a_part_again_where_another_one_crossed_it(f
     assert not lock.rows[8] >> 5 & 1
     # White over that edge would leave a white line where the editor's grid is coarser than it.
     assert not any(u["filename"].endswith("_cover.png") for u in fake_comfy.uploads)
+
+
+def test_run_parts_keeps_the_own_pixels_of_a_worn_part_away_from_what_crossed_it(fake_comfy, files):
+    hat, hair = (0, 0, 10, 16), (10, 0, 16, 16)
+    Engine(
+        fake_comfy,
+        {"worn on the body": "YES"},
+        found={"hat"},
+        cut=mask_bytes(16, 16, hat),
+        small=_shades((hat, 40)),
+        close_up=_shades((hat, 40), (hair, 200)),
+    )
+    request = PartsRequest(("Hat",), 1, 5, "run/", ("Hat",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    kept = read_mask(
+        next(u for u in fake_comfy.uploads if u["filename"].endswith("_kept.png"))["data"]
+    )
+    assert kept.rows[8] >> 3 & 1
+    assert not kept.rows[8] >> 13 & 1
+
+
+def test_run_parts_leaves_a_mostly_hidden_worn_part_as_the_editor_drew_it(fake_comfy, files):
+    # The editor draws it anywhere, so its own slivers may not meet the drawing.
+    slivers = mask_bytes(16, 16, (1, 4, 15, 12), hole=(3, 4, 13, 12))
+    Engine(fake_comfy, {"worn on the body": "YES"}, found={"hood"}, cut=slivers)
+    request = PartsRequest(("Hood",), 1, 5, "run/", ("Hood",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    assert not any(u["filename"].endswith("_kept.png") for u in fake_comfy.uploads)
 
 
 def test_run_parts_keeps_every_piece_of_a_part_that_is_lit_alike(fake_comfy, files):

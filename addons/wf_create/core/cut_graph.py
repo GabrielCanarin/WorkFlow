@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .graphs import GraphBuilder, close_up, scaled
+from .graphs import GraphBuilder, close_up, paste, scaled
 from .parts_graph import ITEM_SIZE, PART_SIZE, SHARP_SIZE, ImageGraph
 from .zoom import Region
 
@@ -24,12 +24,14 @@ _COPIES = 8
 # outline, in pixels of the close-up: a glove's outline came with crumbs of the sleeve beside it.
 _NEAR = 12
 _SPECK = 3
+# How far the soft edge of a part reaches past its outline, in pixels of the close-up.
+_SOFT_EDGE = 3
 # The rim redrawn around the parts taken off an object's body, in pixels of the frame.
 _SHELL_RIM = 8
 _WHITE = 0xFFFFFF
 _NOT_A_WORD = re.compile(r"[^a-z0-9]+")
 
-Saves = tuple[str, str, str]
+Saves = tuple[str, str, str, str]
 
 
 @dataclass(frozen=True)
@@ -62,8 +64,9 @@ class CutGraph:
     frame_node: str
     # Per cut: its own mask, then the other parts' masks.
     loads: tuple[tuple[str, ...], ...]
-    # Per cut, for the sharp outline and then the rough one: the cut-out, its small mask and the
-    # cut-out at that small size.
+    # Per cut, for the sharp outline and then the rough one: the cut-out, its small mask, the
+    # cut-out at that small size and the part with the soft edge of its outline, for the finished
+    # picture.
     saves: tuple[tuple[Saves, Saves], ...]
     # Per cut: the close-up it was cut from, at that small size too.
     close_ups: tuple[str, ...]
@@ -128,7 +131,7 @@ def cover_graph(prefixes: Sequence[str]) -> ImageGraph:
         cover = builder.add("LoadImage", {"image": ""})
         sized = scaled(builder, [cover, 0], "nearest-exact", ITEM_SIZE)
         mask = builder.add("ImageToMask", {"image": [sized, 0], "channel": "red"})
-        pasted = _pasted(builder, picture, paper, mask)
+        pasted = paste(builder, picture, paper, mask)
         loads.append((picture, cover))
         saves.append(
             builder.add(
@@ -161,13 +164,18 @@ def _cut(
             part = builder.add(
                 "GrowMask", {"mask": [part, 0], "expand": expand, "tapered_corners": False}
             )
-        pasted = _pasted(builder, paper, picture, part)
+        pasted = paste(builder, paper, picture, part)
+        edge = builder.add(
+            "GrowMask", {"mask": [part, 0], "expand": _SOFT_EDGE, "tapered_corners": False}
+        )
+        own = paste(builder, paper, picture, edge)
         stem = f"{cut.prefix}_{name}"
         saves.append(
             (
                 builder.add("SaveImage", {"images": [pasted, 0], "filename_prefix": stem}),
                 _save_mask(builder, part, f"{stem}_mask", SMALL),
                 _save_small(builder, pasted, f"{stem}_small"),
+                builder.add("SaveImage", {"images": [own, 0], "filename_prefix": f"{stem}_own"}),
             )
         )
     close = _save_small(builder, picture, f"{cut.prefix}_close_up")
@@ -225,20 +233,6 @@ def _union(builder: GraphBuilder, masks: Sequence[str]) -> str:
 def _paper(builder: GraphBuilder) -> str:
     return builder.add(
         "EmptyImage", {"width": ITEM_SIZE, "height": ITEM_SIZE, "batch_size": 1, "color": _WHITE}
-    )
-
-
-def _pasted(builder: GraphBuilder, destination: str, source: str, mask: str) -> str:
-    return builder.add(
-        "ImageCompositeMasked",
-        {
-            "destination": [destination, 0],
-            "source": [source, 0],
-            "x": 0,
-            "y": 0,
-            "resize_source": False,
-            "mask": [mask, 0],
-        },
     )
 
 

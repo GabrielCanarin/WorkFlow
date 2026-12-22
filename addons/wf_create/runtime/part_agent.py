@@ -7,7 +7,8 @@
 # once per step instead of once per part. The engine sits behind Tools, so the loop is tested
 # without one.
 from collections.abc import Callable, Generator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -102,10 +103,10 @@ CLEAN_DENOISE = 0.65
 # stayed; drawn from nothing, her dress lost the slit in its skirt in 1 of 3 tries (real PC
 # tests).
 MEND_DENOISE = 0.8
-# Over this share of narrow cuts a mended part is mended this many times more, with another seed:
-# the brim of the hat had 0.3 to 1.2% where its notches stayed and at most 0.03% where they went
-# (real PC tests).
-_TORN_SHARE = 0.0015
+# Over this share of narrow cuts where the editor drew, a mended part is mended this many times
+# more, with another seed: the brim of the hat had 0.09 to 0.18% where its notches stayed and none
+# where they went, and the frayed hem of a dress 0.04 to 0.06% (real PC tests).
+_TORN_SHARE = 0.0007
 _MORE_MENDS = 2
 
 
@@ -124,8 +125,17 @@ class Tools(Protocol):
     # One cut-out per request, or None when nothing of the part was left to cut.
     def cut(self, cuts: Sequence["Cut"]) -> list["Cutout | None"]: ...
 
-    # How much of the part in a drawing its narrow cuts would fill.
-    def slits(self, image: Path) -> float: ...
+    # How much of the part in a drawing its narrow cuts would fill, less those in its own pixels.
+    def slits(self, image: Path, own: "Own | None") -> float: ...
+
+
+@dataclass(frozen=True)
+class Own:
+    # The part as the picture has it, on white, and a picture that is white where the finished
+    # drawing shows it, which is also small enough to compare here.
+    picture: Path
+    mask: Path
+    kept: Mask
 
 
 @dataclass(frozen=True)
@@ -142,6 +152,8 @@ class Edit:
     lock: Path | None = None
     # Below 1, image 1 is drawn again from itself instead of from nothing.
     denoise: float = 1.0
+    # The part's own pixels, put back over the drawing.
+    own: Own | None = None
 
 
 @dataclass(frozen=True)
@@ -177,6 +189,8 @@ class Cutout:
     loose: Path
     # Most of the part is behind something else, so the editor has to be told its shape.
     hidden: bool = False
+    # None for a hidden part: drawn anywhere, it may not meet the little of it that shows.
+    own: Own | None = None
 
 
 @dataclass(frozen=True)
@@ -639,38 +653,52 @@ class Drawer:
         images = yield from best_of(Attempt(draws, judge, part, repairs, rounds=1), count)
         if not plan.worn:
             images = yield from finished(part, images, seed + 80, product_prompt(part))
+        completed = set(images)
         if singular(part) != part:
             # SAM's best copy of a pair can hold both, and a product photo of one ear drew the
             # pair again (real PC tests), so one is kept after it.
             images = yield from one_each(part, images, seed + 70)
         if plan.worn:
-            images = yield from self._mended(part, images, seed + 90)
+            # The part's own pixels still show the pair, so they stay off a drawing of just one.
+            owns = [cutout.own if image in completed else None for image in images]
+            images = yield from self._mended(part, images, seed + 90, owns)
         return images
 
     def _mended(
-        self, part: str, images: list[Path], seed: int
+        self, part: str, images: list[Path], seed: int, owns: Sequence[Own | None]
     ) -> Generator[Request, object, list[Path]]:
-        # Whether a mend closes the cuts in a part's outline changes from one seed to the next, so
-        # a drawing that kept them is mended again and the one with the fewest stays.
-        prompt = mend_prompt(part)
-        mended = yield from finished(part, images, seed, prompt, MEND_DENOISE)
-        torn = [i for i, image in enumerate(mended) if self.tools.slits(image) > _TORN_SHARE]
-        if not torn:
-            return mended
-        again = yield [
+        # A mend is for what the editor drew: the part's own pixels go back over it. Whether it
+        # closes the cuts there changes from one seed to the next, so a drawing that kept them is
+        # mended again and the one with the fewest stays.
+        mends = [
             Edit(
-                images[index],
-                prompt,
-                _MORE_MENDS,
-                seed + len(images) + index,
+                image,
+                mend_prompt(part),
+                1,
+                seed + index,
                 f"Finishing the {part}",
                 size=ITEM_SIZE,
                 denoise=MEND_DENOISE,
+                own=own,
             )
+            for index, (image, own) in enumerate(zip(images, owns, strict=True))
+        ]
+        drawn = yield mends
+        mended = [images[0] for images in drawn]
+        torn = [
+            index
+            for index, (image, own) in enumerate(zip(mended, owns, strict=True))
+            if self.tools.slits(image, own) > _TORN_SHARE
+        ]
+        if not torn:
+            return mended
+        again = yield [
+            replace(mends[index], count=_MORE_MENDS, seed=seed + len(images) + index)
             for index in torn
         ]
         for index, more in zip(torn, again, strict=True):
-            mended[index] = min((mended[index], *more), key=self.tools.slits)
+            cuts = partial(self.tools.slits, own=owns[index])
+            mended[index] = min((mended[index], *more), key=cuts)
         return mended
 
     def _asked_items(self) -> list[str]:

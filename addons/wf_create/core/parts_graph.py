@@ -6,7 +6,15 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .graphs import GraphBuilder, ask_text, background_remover, close_up, scaled, vision_model
+from .graphs import (
+    GraphBuilder,
+    ask_text,
+    background_remover,
+    close_up,
+    paste,
+    scaled,
+    vision_model,
+)
 from .part_prompts import SUGGEST_PROMPT, Subject
 
 MAX_VARIATIONS = 8
@@ -75,10 +83,13 @@ class EditSpec:
     size: int = PART_SIZE
     # (x, y, side) of image 1 to draw from, enlarged: a close-up of a small part.
     region: tuple[int, int, int] | None = None
-    # A last picture, black where image 1 must stay as it is and white where it is redrawn.
+    # One more picture, black where image 1 must stay as it is and white where it is redrawn.
     lock: bool = False
     # Below 1, image 1 is drawn again from itself, changed less the lower it is.
     denoise: float = 1.0
+    # Two last pictures: the part as the first picture has it, and white where it goes over the
+    # drawing.
+    own: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,6 +211,10 @@ def _edit(
     text = builder.add(
         "TextEncodeQwenImageEditPlus", {"clip": [encoder, 0], "prompt": edit.prompt} | images
     )
+    # The engine runs first what an output needs next, so with this every prompt of the graph is
+    # read before the first drawing: the text encoder and the editor do not fit in the card
+    # together, and were swapped for every drawing.
+    builder.add("PreviewAny", {"source": [text, 0]})
     referenced = builder.add(
         "ReferenceLatent", {"conditioning": [text, 0], "latent": [reference, 0]}
     )
@@ -236,6 +251,11 @@ def _edit(
         edit.label,
     )
     decoded = builder.add("VAEDecode", {"samples": [sampled, 0], "vae": [vae, 0]})
+    if edit.own:
+        own, kept = (builder.add("LoadImage", {"image": ""}) for _ in range(2))
+        mask = builder.add("ImageToMask", {"image": [kept, 0], "channel": "red"})
+        decoded = paste(builder, decoded, own, mask)
+        loads += [own, kept]
     save = builder.add("SaveImage", {"images": [decoded, 0], "filename_prefix": edit.prefix})
     return tuple(loads), save
 

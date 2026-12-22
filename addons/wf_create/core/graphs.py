@@ -153,6 +153,21 @@ def close_up(
     return scaled(builder, [crop, 0], method, size)
 
 
+def paste(builder: GraphBuilder, destination: str, source: str, mask: str) -> str:
+    # The source over the destination where the mask is white, once per image of the destination.
+    return builder.add(
+        "ImageCompositeMasked",
+        {
+            "destination": [destination, 0],
+            "source": [source, 0],
+            "x": 0,
+            "y": 0,
+            "resize_source": False,
+            "mask": [mask, 0],
+        },
+    )
+
+
 def scaled_to_megapixel(builder: GraphBuilder, image: Link) -> str:
     return builder.add(
         "ImageScaleToTotalPixels",

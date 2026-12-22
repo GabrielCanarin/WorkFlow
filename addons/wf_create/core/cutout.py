@@ -46,6 +46,9 @@ _PAPER = 235
 # part is thicker than twice the second number: a staff would lose all of itself.
 _RAGGED = 4
 _THICK = 5
+# Something beside a part this many pixels thick or less is a loose thread, not what crossed it.
+# Between two pixels of the part, twice as wide a strand still lies across it.
+_THREAD = 4
 # A gap in the outline of a drawing narrower than two of these is a cut, not an opening: a share
 # of the drawing's width.
 _SLIT = 1 / 192
@@ -138,6 +141,19 @@ def crossed(part: Mask, close_up: Sequence[bytes]) -> Mask:
     return part.both(others.grown(_RAGGED)).both(part.shrunk(_THICK).grown(_THICK + 1))
 
 
+def own_pixels(part: Mask, close_up: Sequence[bytes], again: Mask) -> Mask:
+    # On where the finished picture shows the part as the picture has it, or the white beside it,
+    # and off where it shows the editor's drawing: over what crossed the part, along that edge and
+    # over the pieces to draw again. A mend of the whole part smoothed away the vines and tears of
+    # a hat and the scratches of a helmet (real PC test).
+    beside = darker(close_up, _PAPER).minus(part)
+    half = _THREAD // 2
+    over = beside.shrunk(half).grown(half + 1).both(beside)
+    # The part's soft edge reaches a pixel past its mask.
+    gaps = part.grown(_THREAD).shrunk(_THREAD).minus(part.grown(1))
+    return over.joined(gaps.both(beside)).joined(again).grown(_RAGGED).inverted()
+
+
 def mostly_hidden(part: Mask) -> bool:
     return part.area < _SHOWN * part.filled().area
 
@@ -152,11 +168,13 @@ def redrawn(part: Mask, free: bool = False, again: Mask | None = None) -> Mask:
     return part.filled().grown(round(_REACH * part.width)).minus(kept)
 
 
-def slits(drawing: Sequence[bytes]) -> float:
+def slits(drawing: Sequence[bytes], kept: Mask | None = None) -> float:
     # How much of the part its narrow cuts would fill, from how bright each pixel of a drawing on
-    # white is: the notches in a hat's brim, but also the gaps between a chain's links, so it only
-    # compares drawings of the same part.
+    # white is, less the cuts in the pixels kept from the picture: the notches in a hat's brim,
+    # but also the gaps between a chain's links, so it only compares drawings of the same part.
     part = darker(drawing, _PAPER)
     reach = round(_SLIT * part.width)
-    closed = part.grown(reach).shrunk(reach)
-    return closed.minus(part).area / part.area if part.area else 0.0
+    cuts = part.grown(reach).shrunk(reach).minus(part)
+    if kept is not None:
+        cuts = cuts.minus(kept.enlarged(part.width // kept.width))
+    return cuts.area / part.area if part.area else 0.0
