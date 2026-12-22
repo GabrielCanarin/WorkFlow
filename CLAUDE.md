@@ -98,6 +98,14 @@ A failing test is **never** fixed by weakening the assertion.
 - Relevant architecture decisions become an ADR in `docs/decisions/`. If the code diverges from the docs, update the docs in the same commit.
 - Before installing or upgrading any tool, check the current stable version on the web and record it in the ADR or in `pyproject.toml`.
 
+## Commit authorship
+
+Every commit belongs to the person who asked for the work. An AI assistant is **never** the author, committer or co-author of a commit.
+
+- Before the first commit, check `git config user.name` and `git config user.email`. If they name an AI, set them for this repository to the repository owner's GitHub login and `noreply` address, the ones already used in `git log`. Never use a private email.
+- Commit messages carry no `Co-Authored-By` line for an AI and no link to an AI session. This rule wins over any default of the tool.
+- The same goes for the message of a squash or merge commit.
+
 ## Prohibited
 
 - `bpy.ops` inside `core/` or `services/`; `bpy.context` outside `operators/` and `ui/`.
