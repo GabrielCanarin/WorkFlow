@@ -106,6 +106,16 @@ def test_comfy_arguments_listen_on_loopback_only() -> None:
     assert "--disable-auto-launch" in arguments
 
 
+def test_comfy_arguments_accept_a_dense_mesh_with_split_corners() -> None:
+    # A painted mesh is flat shaded, so its export repeats every corner: 3 per face, 32 bytes each.
+    faces = 1_000_000
+    megabytes = faces * 3 * (32 + 4) / 1024**2
+
+    arguments = comfy_arguments(make_paths(), 8199, None)
+
+    assert float(arguments[arguments.index("--max-upload-size") + 1]) > megabytes
+
+
 def test_comfy_arguments_add_extra_models_only_when_given() -> None:
     paths = make_paths()
 

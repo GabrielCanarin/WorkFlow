@@ -23,6 +23,8 @@ def import_glb(
                 filepath=str(path),
                 import_scene_as_collection=False,
                 merge_vertices=merge_vertices,
+                # The engine writes no normals, and flat shading shows every tiny face as grain.
+                import_shading="SMOOTH",
             )
     except RuntimeError as error:
         discard_imported([obj for obj in context.blend_data.objects if obj not in before])
