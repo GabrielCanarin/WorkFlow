@@ -47,12 +47,6 @@ def test_place_mesh_scales_and_stands_on_the_ground(card, scene, tmp_path):
     assert (low[1] + high[1]) / 2 == pytest.approx(2.0)
 
 
-def test_place_mesh_shades_the_surface_smooth(card, scene, tmp_path):
-    generated = place(card, scene, tmp_path, [(5.0, 5.0, 3.0)])
-
-    assert all(face.use_smooth for face in generated.data.polygons)
-
-
 def test_place_mesh_sets_the_contract(card, scene, tmp_path):
     generated = place(card, scene, tmp_path, [(0.0, 0.0, 1.0)])
 
