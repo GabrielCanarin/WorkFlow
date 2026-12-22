@@ -1,0 +1,56 @@
+name: Retopology engine
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Linux image keeps the programs working on older systems.
+        include:
+          - { os: windows-latest, platform: windows-x64 }
+          - { os: ubuntu-22.04, platform: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      PROGRAMS: addons/wf_create/quad_engine/bin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: ${{ env.PROGRAMS }}
+          key: engine-${{ matrix.os }}-${{ hashFiles('retopology_engine/**', 'scripts/build_retopology_engine.py') }}
+      - name: Install Ninja and a C++20 compiler
+        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build g++-12
+          echo "CC=gcc-12" >> "$GITHUB_ENV"
+          echo "CXX=g++-12" >> "$GITHUB_ENV"
+      - name: Build
+        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        run: uv run python scripts/build_retopology_engine.py
+      - name: Build
+        if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          uv run python scripts/build_retopology_engine.py
+      - name: Test the programs
+        env:
+          WF_REQUIRE_QUAD_ENGINE: "1"
+        run: uv run pytest tests/wf_create/test_quad_engine.py --durations=5
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-${{ matrix.platform }}
+          path: ${{ env.PROGRAMS }}
+          if-no-files-found: error

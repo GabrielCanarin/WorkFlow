@@ -1,0 +1,101 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7e24cdb..f063f3b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -8,6 +8,7 @@ cmake_minimum_required(VERSION 3.11)
+ project(CoMISo)
+ 
+ add_library(CoMISo STATIC
++  wf_blas.c
+   Solver/EigenLDLTSolver.hh Solver/EigenLDLTSolver.cc
+   Solver/MISolver.hh Solver/MISolver.cc
+   Solver/ConstrainedSolver.hh Solver/ConstrainedSolver.cc
+@@ -33,18 +34,7 @@ set_target_properties(CoMISo PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ 
+ if(WIN32)
+   target_compile_definitions(CoMISo PRIVATE -D_USE_MATH_DEFINES -DNOMINMAX)
+-  target_compile_options(CoMISo PUBLIC /D_SCL_SECURE_NO_DEPRECATE)
+-  add_library(CoMISo_blas STATIC IMPORTED)
+-  set_target_properties(CoMISo_blas PROPERTIES
+-      IMPORTED_LINK_INTERFACE_LANGUAGES "CXX"
+-      IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/ext/OpenBLAS-v0.2.14-Win64-int64/lib/libopenblas.dll.a.lib")
+-  target_link_libraries(CoMISo PRIVATE CoMISo_blas)
++  target_compile_definitions(CoMISo PUBLIC _SCL_SECURE_NO_DEPRECATE)
+ endif()
+ 
+-if(APPLE)
+-  find_library(accelerate_library Accelerate)
+-  target_link_libraries(CoMISo PUBLIC ${accelerate_library})
+-elseif(UNIX)
+-  find_package(BLAS REQUIRED)
+-  target_link_libraries(CoMISo PUBLIC ${BLAS_LIBRARIES})
+-endif()
++add_library(CoMISo::CoMISo ALIAS CoMISo)
+diff --git a/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h b/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
+index aa1ecf3..b9db227 100644
+--- a/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
++++ b/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
+@@ -81,7 +81,7 @@ namespace gmm {
+     std::vector<size_type> ns(dim), na(dim), nu(dim);
+     for (size_type i = 0; i < nbpts; ++i) {
+       for (int k = 0; k < dim; ++k) {
+-	register double a = (pts[i][k] - pmin[k]) / msize;
++	double a = (pts[i][k] - pmin[k]) / msize;
+ 	ns[k] = size_type(a) - 1; na[k] = 0;
+ 	pts1[k] = int(a + overlap); pts2[k] = int(ceil(a-1.0-overlap));
+       }
+diff --git a/ext/gmm-4.2/include/gmm/gmm_std.h b/ext/gmm-4.2/include/gmm/gmm_std.h
+index cc1d7e0..4a7ef3c 100644
+--- a/ext/gmm-4.2/include/gmm/gmm_std.h
++++ b/ext/gmm-4.2/include/gmm/gmm_std.h
+@@ -122,6 +122,7 @@
+ #include <stdexcept>
+ #include <iterator>
+ #include <algorithm>
++#include <functional>
+ #include <vector>
+ #include <deque>
+ #include <string>
+diff --git a/wf_blas.c b/wf_blas.c
+new file mode 100644
+index 0000000..97fe9b5
+--- /dev/null
++++ b/wf_blas.c
+@@ -0,0 +1,37 @@
++/* WorkFlow: the three BLAS routines gmm calls here, so the programs need no BLAS library installed.
++   Same loops as the reference BLAS, unrolling included, to keep results bit for bit. */
++#include <math.h>
++
++double ddot_(const int *n, const double *x, const int *incx, const double *y, const int *incy)
++{
++    double sum = 0.0;
++    int i = 0;
++    if (*n <= 0) return 0.0;
++    if (*incx == 1 && *incy == 1) {
++        for (; i < *n % 5; ++i) sum += x[i] * y[i];
++        for (; i < *n; i += 5)
++            sum = sum + x[i] * y[i] + x[i + 1] * y[i + 1] + x[i + 2] * y[i + 2] + x[i + 3] * y[i + 3] + x[i + 4] * y[i + 4];
++        return sum;
++    }
++    x += *incx < 0 ? (1 - *n) * *incx : 0;
++    y += *incy < 0 ? (1 - *n) * *incy : 0;
++    for (; i < *n; ++i) sum += x[i * *incx] * y[i * *incy];
++    return sum;
++}
++
++void daxpy_(const int *n, const double *a, const double *x, const int *incx, double *y, const int *incy)
++{
++    int i;
++    if (*n <= 0 || *a == 0.0) return;
++    x += *incx < 0 ? (1 - *n) * *incx : 0;
++    y += *incy < 0 ? (1 - *n) * *incy : 0;
++    for (i = 0; i < *n; ++i) y[i * *incy] += *a * x[i * *incx];
++}
++
++double dnrm2_(const int *n, const double *x, const int *incx)
++{
++    double sum = 0.0;
++    int i;
++    for (i = 0; i < *n; ++i) sum += x[i * *incx] * x[i * *incx];
++    return sqrt(sum);
++}

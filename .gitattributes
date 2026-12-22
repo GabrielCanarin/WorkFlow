@@ -5,3 +5,6 @@
 *.jpg binary
 *.exr binary
 *.zip binary
+
+# Patches carry the line endings of the files they change.
+*.patch -text

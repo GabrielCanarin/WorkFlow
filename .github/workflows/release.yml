@@ -8,10 +8,19 @@ permissions:
   contents: write
 
 jobs:
+  engine:
+    uses: ./.github/workflows/engine.yml
+
   publish:
+    needs: engine
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: engine-*
+          path: addons/wf_create/quad_engine/bin
+          merge-multiple: true
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -19,7 +28,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
-      - run: uv run python scripts/build.py
+        env:
+          WF_REQUIRE_QUAD_ENGINE: "1"
+      - run: uv run python scripts/build.py --require-engine
       - name: The tag must match the manifest version
         run: test -f "dist/wf_create-${GITHUB_REF_NAME#v}.zip"
       - name: Publish the zip

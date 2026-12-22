@@ -1,0 +1,148 @@
+diff --git a/vcg/complex/algorithms/closest.h b/vcg/complex/algorithms/closest.h
+index 062404d..609b6f6 100644
+--- a/vcg/complex/algorithms/closest.h
++++ b/vcg/complex/algorithms/closest.h
+@@ -140,6 +140,39 @@ namespace vcg {
+             return (0);
+         }
+ 
++    // WorkFlow: marks kept outside the mesh, so threads can query the same grid with one marker each.
++    template <class MESH>
++    class LocalFaceMarks
++    {
++    public:
++      typedef typename MESH::FaceType FaceType;
++      void Start(MESH & mesh)
++      {
++        if (stamps.size()!=mesh.face.size()) { stamps.assign(mesh.face.size(),0); current=0; }
++        base=mesh.face.empty()? nullptr : &mesh.face[0];
++      }
++      void UnMarkAll() { ++current; }
++      bool IsMarked(const FaceType *f) const { return stamps[f-base]==current; }
++      void Mark(const FaceType *f) { stamps[f-base]=current; }
++    private:
++      std::vector<unsigned> stamps;
++      unsigned current=0;
++      const FaceType *base=nullptr;
++    };
++
++    template <class MESH, class GRID>
++    typename MESH::FaceType * GetClosestFaceShared(MESH & mesh,GRID & gr,LocalFaceMarks<MESH> & marks,
++                                                   const typename GRID::CoordType & _p,
++                                                   const typename GRID::ScalarType _maxDist,
++                                                   typename GRID::CoordType &_closestPt)
++    {
++      typedef typename GRID::ScalarType ScalarType;
++      vcg::face::PointDistanceBaseFunctor<ScalarType> PDistFunct;
++      ScalarType _minDist=_maxDist;
++      marks.Start(mesh);
++      return (gr.GetClosest(PDistFunct,marks,_p,_maxDist,_minDist,_closestPt));
++    }
++
+     template <class MESH, class GRID>
+     typename MESH::FaceType * GetClosestFaceBase( MESH & mesh,GRID & gr,const typename GRID::CoordType & _p,
+                                                   const typename GRID::ScalarType _maxDist,typename GRID::ScalarType & _minDist,
+diff --git a/vcg/complex/algorithms/isotropic_remeshing.h b/vcg/complex/algorithms/isotropic_remeshing.h
+index 64a1cd1..b6ba60c 100644
+--- a/vcg/complex/algorithms/isotropic_remeshing.h
++++ b/vcg/complex/algorithms/isotropic_remeshing.h
+@@ -573,12 +573,38 @@ private:
+         return (int)(std::ceil(angleSumRad / (M_PI/3.0f)));
+     }
+ 
++    static bool anyFaceWithin(StaticGrid & grid, const CoordType & p, const ScalarType maxD)
++    {
++        Box3i cells, all(Point3i(0,0,0), grid.siz - Point3i(1,1,1));
++        grid.BoxToIBox(Box3<ScalarType>(p, maxD), cells);
++        cells.Intersect(all);
++        typename StaticGrid::CellIterator first, last;
++        for (int x = cells.min[0]; x <= cells.max[0]; ++x)
++            for (int y = cells.min[1]; y <= cells.max[1]; ++y)
++                for (int z = cells.min[2]; z <= cells.max[2]; ++z)
++                {
++                    grid.Grid(x, y, z, first, last);
++                    for (auto l = first; l != last; ++l)
++                    {
++                        ScalarType d = maxD;
++                        CoordType q;
++                        if (!(**l).IsD() && face::PointDistanceBase(**l, p, d, q)) return true;
++                    }
++                }
++        return false;
++    }
++
+     static bool testHausdorff (MeshType & m, StaticGrid & grid, const std::vector<CoordType> & verts, const ScalarType maxD, const CoordType & checkOrientation = CoordType(0,0,0))
+     {
+         for (CoordType v : verts)
+         {
+             CoordType closest, normal, ip;
+             ScalarType dist = 0;
++            if (checkOrientation == CoordType(0,0,0))
++            {
++                if (!anyFaceWithin(grid, v, maxD)) return false;
++                continue;
++            }
+             const FaceType* fp = GetClosestFaceBase(m, grid, v, maxD, dist, closest);
+ 
+             //you can't use this kind of orientation check, since when you stand on edges it fails
+diff --git a/vcg/space/index/grid_closest.h b/vcg/space/index/grid_closest.h
+index 0ef5f86..15cba0e 100644
+--- a/vcg/space/index/grid_closest.h
++++ b/vcg/space/index/grid_closest.h
+@@ -60,7 +60,7 @@ namespace vcg{
+ 
+     ObjPtr winner=NULL;
+     _marker.UnMarkAll();
+-    ScalarType newradius = Si.voxel.Norm();
++    ScalarType newradius = std::min(ScalarType(Si.voxel.Norm()), ScalarType(_maxDist));
+     ScalarType radius;
+     Box3i iboxdone,iboxtodo;
+     CoordType t_res;
+diff --git a/vcg/wf_parallel.h b/vcg/wf_parallel.h
+new file mode 100644
+index 0000000..3d0f6c2
+--- /dev/null
++++ b/vcg/wf_parallel.h
+@@ -0,0 +1,42 @@
++// WorkFlow: runs independent loop bodies on every core. Each index writes only its own output,
++// so the result does not depend on the number of threads.
++#ifndef WF_PARALLEL_H
++#define WF_PARALLEL_H
++
++#include <algorithm>
++#include <atomic>
++#include <cstdlib>
++#include <thread>
++#include <vector>
++
++namespace wf {
++
++inline size_t threadCount(size_t jobs)
++{
++    const char* requested = std::getenv("WF_THREADS");
++    const int asked = requested ? std::atoi(requested) : 0;
++    const size_t cores = asked > 0 ? size_t(asked) : std::max(1u, std::thread::hardware_concurrency());
++    return std::max<size_t>(1, std::min(cores, jobs));
++}
++
++template <class State, class Body>
++void parallelFor(size_t count, size_t block, Body body)
++{
++    std::atomic<size_t> next(0);
++    auto work = [&]() {
++        State state;
++        for (size_t first = next.fetch_add(block); first < count; first = next.fetch_add(block))
++            for (size_t i = first; i < std::min(count, first + block); ++i)
++                body(state, i);
++    };
++    std::vector<std::thread> pool;
++    for (size_t t = 1; t < threadCount(count / block + 1); ++t)
++        pool.emplace_back(work);
++    work();
++    for (std::thread& thread : pool)
++        thread.join();
++}
++
++}  // namespace wf
++
++#endif

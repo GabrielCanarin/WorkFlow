@@ -22,5 +22,5 @@ paths:
 
 ## Prohibited
 
-- Installing packages, downloading files or changing the user's Blender configuration.
+- Installing packages, downloading files or changing the user's Blender configuration. The one exception is `build_retopology_engine.py`, which fetches the pinned sources it compiles (ADR 0009).
 - A script that only works on one operating system without saying so in its header.

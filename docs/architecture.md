@@ -66,4 +66,5 @@ Dependency rules:
 | `bpy` (PyPI) | Blender as a module for tests and builds | `pyproject.toml` (ADR 0003) |
 | `pytest` | Tests | `pyproject.toml` |
 | `ruff` | Lint and formatting | `pyproject.toml` |
+| QuadWild Bi-MDF | Retopology engine, two programs in the zip | `retopology_engine/sources.toml` (ADR 0009) |
 | GitHub Actions | CI on every PR | `.github/workflows/ci.yml` |

@@ -12,3 +12,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0006-superpowers-plugin.md` | Superpowers plugin for the development workflow | Accepted |
 | `0007-managed-comfyui-engine.md` | Managed ComfyUI engine | Accepted |
 | `0008-one-plugin.md` | One plugin instead of one extension per stage | Accepted |
+| `0009-bundled-retopology-engine.md` | Retopology engine compiled from pinned sources and shipped in the zip | Accepted |

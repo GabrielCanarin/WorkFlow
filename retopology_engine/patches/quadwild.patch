@@ -1,0 +1,276 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c4d50ab..c188a0d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -34,27 +34,10 @@ set(FETCHCONTENT_QUIET OFF)
+ set(FETCHCONTENT_UPDATES_DISCONNECTED TRUE)
+ 
+ find_package(Threads)
+-find_package(Gurobi QUIET)
+ 
+ add_library(Eigen3::Eigen INTERFACE IMPORTED)
+ target_include_directories(Eigen3::Eigen INTERFACE "libs/eigen")
+ 
+-find_package(GMM QUIET)
+-
+-if (NOT TARGET GMM::GMM)
+-    FetchContent_Declare(gmm
+-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+-        URL http://download-mirror.savannah.gnu.org/releases/getfem/stable/gmm-5.4.2.tar.gz
+-        URL_HASH SHA224=8f4951901a55a1d1987d8199ed0e0b36ff2da26c870a4c3d55694a14
+-        SOURCE_DIR "libs/gmm"
+-    )
+-    FetchContent_MakeAvailable(gmm)
+-
+-    message("Downloaded GMM to ${gmm_SOURCE_DIR}")
+-    set(GMM_INCLUDE_DIR "${gmm_SOURCE_DIR}/include")
+-    find_package(GMM REQUIRED)
+-endif()
+-
+ option(SATSUMA_ENABLE_BLOSSOM5 "Enable Blossom-V (non-free license)" OFF)
+ 
+ add_subdirectory("libs/lemon")
+@@ -66,6 +49,7 @@ add_subdirectory("libs/timekeeper/src")
+ add_subdirectory("libs/json")
+ set(OPENMESH_BUILD_SHARED OFF) # required on windows
+ add_subdirectory("libs/OpenMesh")
++include_directories("libs/OpenMesh/src")
+ if(WIN32)
+     add_library( OpenMesh::Core ALIAS OpenMeshCore)
+ else()
+diff --git a/components/field_computation/AutoRemesher.h b/components/field_computation/AutoRemesher.h
+index f05452f..58ef3b8 100644
+--- a/components/field_computation/AutoRemesher.h
++++ b/components/field_computation/AutoRemesher.h
+@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #ifndef AUTOREMESHER_H
+ #define AUTOREMESHER_H
+ 
++#include <cstdlib>
+ #include <vcg/complex/allocate.h>
+ #include <vcg/complex/algorithms/clean.h>
+ #include <vcg/complex/algorithms/crease_cut.h>
+@@ -314,6 +315,9 @@ public:
+                                     size_t TargetSph=2000,
+                                     size_t MinFaces=10000)
+     {
++        // WorkFlow: the working surface grows with the requested quad count, to keep fine detail.
++        const char* requested=std::getenv("WF_SURFACE_FACES");
++        if (requested && std::atoi(requested)>0) MinFaces=std::atoi(requested);
+         ScalarType Vol=m.Volume();
+         ScalarType A=m.Area();
+         ScalarType FaceA=A/TargetSph;
+diff --git a/components/quad_from_patches/main.cpp b/components/quad_from_patches/main.cpp
+index a7b7220..10bf1aa 100644
+--- a/components/quad_from_patches/main.cpp
++++ b/components/quad_from_patches/main.cpp
+@@ -1,3 +1,9 @@
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++#include <fstream>
++#include <limits>
++#include <optional>
+ /***************************************************************************/
+ /* Copyright(C) 2021
+ 
+@@ -202,8 +208,66 @@ int actual_main(int argc, char *argv[])
+     QuadRetopology::internal::updateAllMeshAttributes(trimesh);
+     double EdgeSize=avgEdge(trimesh)*scaleFactor;
+     std::cout<<"Edge Size "<<EdgeSize<<std::endl;
+-    const std::vector<double> edgeFactor(trimeshPartitions.size(), EdgeSize);
+-    auto qfp_result = qfp::quadrangulationFromPatches(trimesh, trimeshPartitions, trimeshCorners, edgeFactor, parameters, fixedChartClusters, quadmesh, quadmeshPartitions, quadmeshCorners, ilpResult);
++    // WorkFlow: optional per-triangle size multiplier (<mesh>.sizing), averaged per patch.
++    std::vector<double> patchSize(trimeshPartitions.size(), 1.0);
++    {
++        std::string sizingFilename = meshFilename;
++        sizingFilename.erase(sizingFilename.find_last_of("."));
++        sizingFilename.append(".sizing");
++        std::ifstream sizingFile(sizingFilename);
++        if (sizingFile.is_open()) {
++            std::vector<double> sizing;
++            sizing.reserve(trimesh.face.size());
++            double value;
++            while (sizingFile >> value) {
++                sizing.push_back(value);
++            }
++            if (sizing.size() != trimesh.face.size()) {
++                std::cerr << "ignoring sizing file: " << sizing.size() << " values for "
++                          << trimesh.face.size() << " faces" << std::endl;
++            } else {
++                for (size_t patch = 0; patch < trimeshPartitions.size(); ++patch) {
++                    if (trimeshPartitions[patch].empty()) {
++                        continue;
++                    }
++                    double logSum = 0.0;
++                    for (size_t faceId : trimeshPartitions[patch]) {
++                        logSum += std::log(std::max(sizing[faceId], 1e-3));
++                    }
++                    patchSize[patch] = std::exp(logSum / trimeshPartitions[patch].size());
++                }
++                std::cout << "Using per-patch sizing" << std::endl;
++            }
++        }
++    }
++    const char* targetText = std::getenv("WF_TARGET_QUADS");
++    const int targetQuads = targetText ? std::atoi(targetText) : 0;
++    const int maxAttempts = targetQuads > 0 ? 8 : 1;
++    const double goodEnough = 0.02;
++    double bestError = std::numeric_limits<double>::max(), bestSize = EdgeSize;
++    std::optional<qfp::QuadrangulationResult> result;
++    auto quadrangulate = [&]() {
++        std::vector<double> edgeFactor(patchSize);
++        for (double& size : edgeFactor) size *= EdgeSize;
++        quadmesh.Clear();
++        quadmeshPartitions.clear();
++        quadmeshCorners.clear();
++        ilpResult.clear();
++        result.emplace(qfp::quadrangulationFromPatches(trimesh, trimeshPartitions, trimeshCorners, edgeFactor, parameters, fixedChartClusters, quadmesh, quadmeshPartitions, quadmeshCorners, ilpResult));
++    };
++    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
++        quadrangulate();
++        if (targetQuads <= 0 || quadmesh.face.empty()) break;
++        const double ratio = double(quadmesh.face.size()) / targetQuads;
++        const double error = std::abs(ratio - 1.0);
++        std::cout << "attempt " << attempt << " quads " << quadmesh.face.size() << std::endl;
++        if (error < bestError) { bestError = error; bestSize = EdgeSize; }
++        if (error <= goodEnough) break;
++        EdgeSize *= std::sqrt(ratio);
++    }
++    // the smoothing below is the slow part, so only the attempt that is kept goes through it
++    if (EdgeSize != bestSize) { EdgeSize = bestSize; quadrangulate(); }
++    auto& qfp_result = *result;
+ 
+ 
+ 
+diff --git a/components/quad_from_patches/smooth_mesh.h b/components/quad_from_patches/smooth_mesh.h
+index bdf1f9d..9367126 100644
+--- a/components/quad_from_patches/smooth_mesh.h
++++ b/components/quad_from_patches/smooth_mesh.h
+@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #ifndef SMOOTH_MESH_H
+ #define SMOOTH_MESH_H
+ 
++#include <vcg/wf_parallel.h>
+ #include <vector>
+ #include <vcg/complex/algorithms/polygonal_algorithms.h>
+ #include <wrap/io_trimesh/export.h>
+@@ -713,24 +714,28 @@ void InitPolyTrisMesh(PolyMeshType &PolyM,TriMeshType &poly_tris)
+     }
+ }
+ 
++template <class TriMeshType>
++struct MovingPoint
++{
++    int SourceFace=-1;
++    typename TriMeshType::CoordType Move;
++    std::vector<typename TriMeshType::ScalarType> Weights;
++};
++
+ template <class PolyMeshType,class TriMeshType>
+ void GetMovingPointOnSurface(PolyMeshType &PolyM,TriMeshType &poly_tris,
+                              const typename TriMeshType::CoordType &TestPos,
+                              vcg::GridStaticPtr<typename TriMeshType::FaceType,typename TriMeshType::ScalarType> &Poly_tri_Grid,
+-                             std::vector<std::vector<typename TriMeshType::CoordType> > &VertMove,
+-                             std::vector<std::vector<typename TriMeshType::ScalarType> > &VertWeight)
++                             vcg::tri::LocalFaceMarks<TriMeshType> &Marks,
++                             MovingPoint<TriMeshType> &Out)
+ {
+     typedef typename PolyMeshType::ScalarType ScalarType;
+     typedef typename PolyMeshType::CoordType CoordType;
+     typedef typename TriMeshType::FaceType TriFaceType;
+ 
+-    assert(VertMove.size()==PolyM.vert.size());
+-    assert(VertWeight.size()==PolyM.vert.size());
+-
+     CoordType closestPt;
+     ScalarType MaxD=PolyM.bbox.Diag();
+-    ScalarType MinD;
+-    TriFaceType *f=vcg::tri::GetClosestFaceBase(poly_tris,Poly_tri_Grid,TestPos,MaxD,MinD,closestPt);
++    TriFaceType *f=vcg::tri::GetClosestFaceShared(poly_tris,Poly_tri_Grid,Marks,TestPos,MaxD,closestPt);
+     //assert(f!=NULL);
+ 
+     //retrieve the original face
+@@ -740,20 +745,11 @@ void GetMovingPointOnSurface(PolyMeshType &PolyM,TriMeshType &poly_tris,
+     assert(IndexPolyF>=0);
+     assert(IndexPolyF<PolyM.face.size());
+ 
+-    std::vector<typename TriMeshType::ScalarType> VertWeigths;
+-    //std::cout<<"A"<<std::endl;
+     GetQuadInterpW<PolyMeshType,TriMeshType>(poly_tris.face[IndexTriF],
+                                              PolyM.face[IndexPolyF],
+-                                             closestPt,VertWeigths);
+-    //std::cout<<"B"<<std::endl;
+-    CoordType MoveVect=TestPos-closestPt;
+-
+-    for (size_t j=0;j<4;j++)
+-    {
+-        int IndexV=vcg::tri::Index(PolyM,PolyM.face[IndexPolyF].V(j));
+-        VertMove[IndexV].push_back(MoveVect*VertWeigths[j]);
+-        VertWeight[IndexV].push_back(VertWeigths[j]);
+-    }
++                                             closestPt,Out.Weights);
++    Out.SourceFace=IndexPolyF;
++    Out.Move=TestPos-closestPt;
+ }
+ 
+ template <class PolyMeshType,class TriMeshType>
+@@ -786,12 +782,21 @@ void BackProjectStepPositions(PolyMeshType &PolyM,TriMeshType &TriM,
+     BB.Offset(BB.Diag()*0.1);
+     TriGrid.Set(poly_tris.face.begin(),poly_tris.face.end(),BB);
+     int t2=clock();
+-    for (size_t i=0;i<TriM.vert.size();i++)
++    std::vector<MovingPoint<TriMeshType> > Moving(TriM.vert.size());
++    wf::parallelFor<vcg::tri::LocalFaceMarks<TriMeshType>>(TriM.vert.size(),256,[&](vcg::tri::LocalFaceMarks<TriMeshType> &Marks,size_t i)
+     {
+-        if (TriProjBase.VertProjType[i]!=ProjSuface)continue;
+-
+-        CoordType TestPos=TriM.vert[i].P();
+-        GetMovingPointOnSurface(PolyM,poly_tris,TestPos,TriGrid,VertMove,VertWeight);
++        if (TriProjBase.VertProjType[i]!=ProjSuface)return;
++        GetMovingPointOnSurface(PolyM,poly_tris,TriM.vert[i].P(),TriGrid,Marks,Moving[i]);
++    });
++    for (const MovingPoint<TriMeshType> &Point:Moving)
++    {
++        if (Point.SourceFace<0)continue;
++        for (size_t j=0;j<4;j++)
++        {
++            int IndexV=vcg::tri::Index(PolyM,PolyM.face[Point.SourceFace].V(j));
++            VertMove[IndexV].push_back(Point.Move*Point.Weights[j]);
++            VertWeight[IndexV].push_back(Point.Weights[j]);
++        }
+     }
+     int t3=clock();
+     //normalize the weight and average the direction
+@@ -935,22 +940,16 @@ void SmoothInternal(PolyMeshType &PolyM,TriMeshType &TriM,
+         }
+     }
+ 
+-    //    int t3=clock();
+-    for (size_t i=0;i<PolyM.vert.size();i++)
++    wf::parallelFor<vcg::tri::LocalFaceMarks<TriMeshType>>(PolyM.vert.size(),256,[&](vcg::tri::LocalFaceMarks<TriMeshType> &Marks,size_t i)
+     {
+-        if (BlockedV[i])continue;
+-        if (PolyProjBase.VertProjType[i]==ProjSuface)
+-        {
+-            CoordType TestPos=PolyM.vert[i].P();
+-            CoordType closestPt;
+-            ScalarType MaxD=PolyM.bbox.Diag();
+-            ScalarType MinD;
+-            //std::cout<<"Index:"<<i<<std::endl;
+-            TriFaceType *f=vcg::tri::GetClosestFaceBase(TriM,TriGrid,TestPos,MaxD,MinD,closestPt);
+-            assert(f!=NULL);
+-            PolyM.vert[i].P()=closestPt;
+-        }
+-    }
++        if (BlockedV[i])return;
++        if (PolyProjBase.VertProjType[i]!=ProjSuface)return;
++        const CoordType TestPos=PolyM.vert[i].P();
++        CoordType closestPt;
++        TriFaceType *f=vcg::tri::GetClosestFaceShared(TriM,TriGrid,Marks,TestPos,PolyM.bbox.Diag(),closestPt);
++        assert(f!=NULL);
++        PolyM.vert[i].P()=closestPt;
++    });
+ 
+     //    int t4=clock();
+     //    std::cout<<"Internal T0: "<<t1-t0<<std::endl;

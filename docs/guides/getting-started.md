@@ -23,7 +23,7 @@ All green means the environment is ready. `uv sync` downloads `bpy` (a few hundr
 
 ## Trying it in real Blender
 
-1. Build the zip: `uv run python scripts/build.py`.
+1. Build the zip: `uv run python scripts/build.py`. To try retopology, compile its engine once before (`retopology_engine/README.md`).
 2. Drag `dist/wf_create-<version>.zip` into the Blender window.
 3. After changing the code, build the zip again and reinstall. To iterate faster, create a local extensions repository (Preferences → Get Extensions → Repositories → `+` → Add Local Repository) in a folder that holds a symbolic link to `addons/wf_create`, and restart Blender after each change.
 
