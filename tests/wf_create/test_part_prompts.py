@@ -10,6 +10,7 @@ from wf_create.core.part_prompts import (
     Role,
     Subject,
     body_prompt,
+    clean_prompt,
     cleanup_prompt,
     complete_prompt,
     fix_sentence,
@@ -20,11 +21,13 @@ from wf_create.core.part_prompts import (
     parse_suggestion,
     part_role,
     plain_name,
+    product_prompt,
     shape_question,
     shape_word,
     shown_question,
     singular,
     skin_color,
+    worn_question,
 )
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -259,8 +262,48 @@ def test_the_shape_question_names_the_part_and_the_subject():
 def test_a_worn_cut_out_prompt_asks_for_the_lining_and_no_skin():
     prompt = complete_prompt("Hood", worn=True)
 
-    assert "dark inside lining of the hood" in prompt
+    assert "openings, where the body went in, show the dark inside lining" in prompt
     assert "no skin anywhere" in prompt
+
+
+def test_a_worn_cut_out_continues_its_own_material_where_something_crossed_it():
+    # Told only of the lining, the editor painted it where a belt crossed an armor and where the
+    # legs crossed a dress (real PC tests).
+    prompt = complete_prompt("Torso armor", worn=True)
+
+    assert "Where something crossed in front of it, continue the torso armor in its own " in prompt
+    assert "crossed" not in complete_prompt("Torso armor", worn=False)
+
+
+def test_the_worn_question_counts_a_weapon_or_bag_strapped_on_as_not_worn():
+    # Asked whether it was worn rather than held or carried, the vision model said yes for a
+    # knife in a sheath on a ninja's leg (real PC test).
+    asked = worn_question("Combat knife")
+
+    assert asked.startswith(
+        "Is the Combat knife clothing, armor, shoes or jewelry worn on the body"
+    )
+    assert "tool, weapon, bag or other object that is held, carried or strapped on" in asked
+
+
+def test_the_product_prompt_shows_one_part_on_its_own_facing_the_camera():
+    prompt = product_prompt("Wheels")
+
+    assert prompt.startswith("Show the wheel from image 1 on its own as a product photo")
+    assert "whole, centered and facing the camera" in prompt
+    assert "Keep its colors, materials and details." in prompt
+    assert prompt.endswith("no text.")
+
+
+def test_the_clean_prompt_keeps_the_part_as_it_is_and_smooths_its_edges():
+    prompt = clean_prompt("Gloves")
+
+    assert prompt.startswith("Clean up image 1: keep the same glove with the same shape")
+    assert "colors, materials and details" in prompt
+    assert "with no specks, seams or jagged steps" in prompt
+    # Told to remove what is not part of it, the editor took a knight's crest off his tabard.
+    assert "not part of it" not in prompt
+    assert prompt.endswith("no text.")
 
 
 def test_cut_out_hair_is_completed_as_an_empty_wig():

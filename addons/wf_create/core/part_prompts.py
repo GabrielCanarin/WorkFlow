@@ -201,9 +201,12 @@ def piece_of_question(item: str, part: str) -> str:
 
 
 def worn_question(part: str) -> str:
+    # Asked only whether it was worn rather than held or carried, the vision model said yes for a
+    # knife in a sheath on a ninja's leg, so it was drawn like clothing (real PC test).
     return (
-        f"Is the {part} worn on the body, like clothing, armor, shoes or jewelry, rather than "
-        "held, carried or grown?" + YES_NO
+        f"Is the {part} clothing, armor, shoes or jewelry worn on the body, rather than a tool, "
+        "weapon, bag or other object that is held, carried or strapped on, or a part that grows "
+        "from the body?" + YES_NO
     )
 
 
@@ -286,11 +289,39 @@ def complete_prompt(part: str, worn: bool, shape: str = "") -> str:
         # behind a knight as a teardrop (real PC test).
         prompt += f" The whole {one} is {shape}."
     if worn:
+        # Told only of the lining, the editor painted it where a belt crossed an armor and where
+        # the legs crossed a dress (real PC tests).
         prompt += (
-            f" Where the body was inside it, show the dark inside lining of the {one}: every "
-            "opening is empty, no skin anywhere."
+            f" Where something crossed in front of it, continue the {one} in its own material and "
+            "pattern. Its openings, where the body went in, show the dark inside lining, with no "
+            "skin anywhere."
         )
     return prompt + _LOOK
+
+
+def product_prompt(part: str) -> str:
+    # The last drawing of a part completed from its cut-out: it still had the slant it had in the
+    # picture and the edges the cut gave it, a sword held aslant with a second guard where the
+    # hand was, a wheel with the flat side the car's body cut into it. Shown on its own as a
+    # product photo, each came out whole and facing the camera, its look unchanged (real PC
+    # tests).
+    one = singular(part).lower()
+    return (
+        f"Show the {one} from image 1 on its own as a product photo: whole, centered and facing "
+        "the camera. Keep its colors, materials and details." + _LOOK
+    )
+
+
+def clean_prompt(part: str) -> str:
+    # Drawn lightly over a part completed around its locked pixels, where the copied pixels and
+    # the drawn ones met in stair-steps, seams and specks. Asked to remove stray bits that were
+    # not part of it, the editor took the crest off a knight's tabard in 1 of 13 tries; asked to
+    # keep its prints, it printed letters on a plain belt (real PC tests).
+    one = singular(part).lower()
+    return (
+        f"Clean up image 1: keep the same {one} with the same shape, pose, colors, materials and "
+        "details. Make every edge smooth and clean, with no specks, seams or jagged steps." + _LOOK
+    )
 
 
 def _completed(one: str) -> str:
@@ -371,6 +402,15 @@ def skin_question(part: str) -> str:
     return (
         f"This is a close-up of part of {_a(part)}. Is there a hand, fingers, a face, eyes or bare "
         "skin of any color in it?" + YES_NO
+    )
+
+
+def broken_question(part: str) -> str:
+    # Asked of a worn part completed where something crossed it: it found 6 of 7 armors drawn open
+    # or with a hole, and none of 12 good parts (real PC test). "Is it whole?" was always NO.
+    return (
+        f"Is the {singular(part).lower()} in this picture broken, with a hole, a gap or a missing "
+        "piece?" + YES_NO
     )
 
 
@@ -484,6 +524,7 @@ MISSING_PROBLEM = "missing"
 DRESSED_PROBLEM = "dressed"
 COVERED_PROBLEM = "covered"
 GONE_PROBLEM = "gone"
+BROKEN_PROBLEM = "broken"
 ITEM_PROBLEM = "item:"
 
 

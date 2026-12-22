@@ -186,3 +186,21 @@ _TORN_FACTOR = 3
 def tore(before: int, after: int) -> bool:
     # Whether refining punched holes through the mesh, from its tunnel counts before and after.
     return after > max(before * _TORN_FACTOR, before + _TORN_MARGIN)
+
+
+# Hi3D closes every opening it leaves with a flat fan and refines the fan in its next pass: a
+# dress came back with a plate across its open front and another under its hem, and a hat closed
+# under its brim, on every seed and whichever image brightness (real PC tests). Farther than 3% of
+# their object's size from the unrefined mesh lay 4% to 10% of those dresses and that hat, against
+# at most 0.01% of a refined body, head, hair, boots and staff. Keeping the unrefined dress
+# instead left it looking melted; taking the plates off keeps the refined folds and lacing. On
+# one seed the plates also hid where Hi3D had torn the skirt, so the unrefined surface fills
+# what the refined mesh lost.
+COVER_DISTANCE = 0.03
+_COVER_SHARE = 0.01
+
+
+def capped(share: float) -> bool:
+    # Whether refining laid new surface over the mesh's openings, from the share of the refined
+    # surface farther than COVER_DISTANCE of the object's size from the unrefined one.
+    return share > _COVER_SHARE

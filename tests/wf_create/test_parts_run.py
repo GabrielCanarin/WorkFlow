@@ -6,10 +6,17 @@ from fake_comfy import PROMPT_ID, event
 from png_files import centered, mask_bytes, packed, png_bytes
 
 from wf_create.core.masks import read_mask
-from wf_create.core.part_prompts import Kind, Subject, complete_prompt
+from wf_create.core.part_prompts import (
+    Kind,
+    Subject,
+    clean_prompt,
+    complete_prompt,
+    product_prompt,
+)
 from wf_create.core.parts_graph import PartsRequest, suggest_graph
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import GenerationCancelled, GenerationError
+from wf_create.runtime.part_agent import CLEAN_DENOISE
 from wf_create.runtime.parts import DRAFT_FOLDER, run_parts, run_suggest
 
 WITCH = Subject("witch", Kind.PERSON)
@@ -88,14 +95,16 @@ class Engine:
     @staticmethod
     def _batch(nodes: dict[str, dict], save: dict) -> int:
         # SaveImage <- VAEDecode <- KSampler <- EmptySD3LatentImage, for a drawing, or
-        # <- SetLatentNoiseMask <- RepeatLatentBatch for a locked one.
+        # <- [SetLatentNoiseMask <-] RepeatLatentBatch for a locked or a light one.
         decoded = nodes[save["inputs"]["images"][0]]
         if decoded["class_type"] != "VAEDecode":
             return 1
         sampler = nodes[decoded["inputs"]["samples"][0]]
         latent = nodes[sampler["inputs"]["latent_image"][0]]
         if latent["class_type"] == "SetLatentNoiseMask":
-            return nodes[latent["inputs"]["samples"][0]]["inputs"]["amount"]
+            latent = nodes[latent["inputs"]["samples"][0]]
+        if latent["class_type"] == "RepeatLatentBatch":
+            return latent["inputs"]["amount"]
         return latent["inputs"]["batch_size"]
 
 
@@ -126,7 +135,10 @@ def loaded(graph: dict[str, dict]) -> list[str]:
     names = [
         node["inputs"]["image"] for node in graph.values() if node["class_type"] == "LoadImage"
     ]
-    return [re.sub(r"_\d+(_lock|_cover)?\.png$", r"\1", name.rpartition("/")[2]) for name in names]
+    return [
+        re.sub(r"_\d+(_lock|_loose|_cover)?\.png$", r"\1", name.rpartition("/")[2])
+        for name in names
+    ]
 
 
 def queued(fake_comfy, class_type: str) -> list[dict]:
@@ -166,22 +178,27 @@ def test_run_parts_draws_checks_and_frames_every_variation(fake_comfy, files):
 
 
 def test_run_parts_completes_a_part_sam_finds_from_its_locked_cut_out(fake_comfy, files):
-    Engine(fake_comfy, found={"hat"})
+    Engine(fake_comfy, {"worn on the body": "YES"}, found={"hat"})
     request = PartsRequest(("Hat",), 1, 5, "run/", ("Hat", "Boots"), WITCH)
     reports: list[tuple[float, str]] = []
 
     run(fake_comfy, request, files, reports)
 
-    (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
-    assert edit["inputs"]["prompt"] == complete_prompt("Hat", worn=False)
+    edit, cleaned = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
+    assert edit["inputs"]["prompt"] == complete_prompt("Hat", worn=True)
+    assert cleaned["inputs"]["prompt"] == clean_prompt("Hat")
     searched = [node["inputs"]["text"] for node in queued(fake_comfy, "CLIPTextEncode")]
     assert searched == ["hat", "hat:8", "boots", "boots:8", "hat", "skin"]
-    drawing = next(
+    drawing, finishing = (
         body["prompt"]
         for body in fake_comfy.prompts
         if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
     )
     assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
+    # The drawing again, lightly and without the lock.
+    assert loaded(finishing) == ["edit_1"]
+    (sampler,) = (node for node in finishing.values() if node["class_type"] == "KSampler")
+    assert sampler["inputs"]["denoise"] == CLEAN_DENOISE
     lock = next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))
     # Black over the cut-out's own pixels, white from its ragged edge outwards.
     redraw = read_mask(lock["data"])
@@ -198,8 +215,33 @@ def test_run_parts_tells_the_shape_of_a_part_that_is_mostly_hidden(fake_comfy, f
 
     run(fake_comfy, request, files)
 
-    (edit,) = queued(fake_comfy, "TextEncodeQwenImageEditPlus")
+    edit = queued(fake_comfy, "TextEncodeQwenImageEditPlus")[0]
     assert edit["inputs"]["prompt"] == complete_prompt("Shield", worn=False, shape="round")
+
+
+def test_run_parts_lets_a_part_that_is_not_worn_take_its_whole_shape(fake_comfy, files):
+    Engine(fake_comfy, found={"sword"})
+    request = PartsRequest(("Sword",), 1, 5, "run/", ("Sword",), WITCH)
+
+    run(fake_comfy, request, files)
+
+    drawings = [
+        body["prompt"]
+        for body in fake_comfy.prompts
+        if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
+    ]
+    assert [loaded(drawing) for drawing in drawings] == [
+        ["cut_1_sharp", "cut_1_sharp_loose"],
+        ["edit_1"],
+    ]
+    loose = read_mask(
+        next(u for u in fake_comfy.uploads if u["filename"].endswith("_loose.png"))["data"]
+    )
+    # Black over the cut-out's own pixels, white everywhere else.
+    assert not loose.rows[8] >> 8 & 1
+    assert loose.rows[0] & 1
+    last = queued(fake_comfy, "TextEncodeQwenImageEditPlus")[-1]
+    assert last["inputs"]["prompt"] == product_prompt("Sword")
 
 
 _TAIL = (2, 2, 10, 14)
@@ -243,9 +285,9 @@ def test_run_parts_draws_a_piece_of_the_part_in_shadow_again(fake_comfy, files):
         for body in fake_comfy.prompts
         if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
     )
-    assert loaded(drawing) == ["cut_1_covered", "cut_1_sharp_lock"]
+    assert loaded(drawing) == ["cut_1_covered", "cut_1_sharp_loose"]
     lock = read_mask(
-        next(u for u in fake_comfy.uploads if u["filename"].endswith("_lock.png"))["data"]
+        next(u for u in fake_comfy.uploads if u["filename"].endswith("_loose.png"))["data"]
     )
     assert lock.rows[8] >> 13 & 1
     assert not lock.rows[8] >> 5 & 1
@@ -263,7 +305,7 @@ def test_run_parts_keeps_every_piece_of_a_part_that_is_lit_alike(fake_comfy, fil
         for body in fake_comfy.prompts
         if any(node["class_type"] == "KSampler" for node in body["prompt"].values())
     )
-    assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_lock"]
+    assert loaded(drawing) == ["cut_1_sharp", "cut_1_sharp_loose"]
     assert not any(u["filename"].endswith("_cover.png") for u in fake_comfy.uploads)
 
 

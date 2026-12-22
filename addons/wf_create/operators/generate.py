@@ -22,12 +22,12 @@ from ..canvas.tree import find_card, mark_stage
 from ..core.flow import Stage
 from ..core.graphs import SEED_LIMIT, MeshRequest
 from ..core.profiles import Profile
-from ..core.refine import REFINER_KEY, Refiner, tore
+from ..core.refine import COVER_DISTANCE, REFINER_KEY, Refiner, capped, tore
 from ..core.sides import View, ordered
 from ..runtime.generation import MeshResult, Shaped
 from ..runtime.jobs import JobState, Outcome
 from ..services.importer import MeshPlacement, discard_imported, place_mesh
-from ..services.mesh_data import tunnels
+from ..services.mesh_data import away_share, patch, tunnels
 from ..services.transparency import has_transparency
 from .gltf import import_glb
 
@@ -106,6 +106,7 @@ def _import_mesh(
             discard_imported(objects)
             objects, warning, refiner = unrefined, TORN_WARNING.format(refiner.label), None
         else:
+            _uncap(_meshes(objects), _meshes(unrefined))
             discard_imported(unrefined)
     generated = place_mesh(objects, card, scene, pending.placement)
     if refiner is not None:
@@ -125,8 +126,19 @@ def _import_unrefined(
         return None
 
 
+def _uncap(refined: list[bpy.types.Object], unrefined: list[bpy.types.Object]) -> None:
+    # Takes off the plates the refiner laid over the mesh's openings, if it laid any, and fills
+    # the holes they hid with the unrefined surface.
+    if capped(away_share(refined, unrefined, COVER_DISTANCE)):
+        patch(refined, unrefined, COVER_DISTANCE)
+
+
+def _meshes(objects: list[bpy.types.Object]) -> list[bpy.types.Object]:
+    return [obj for obj in objects if obj.type == "MESH"]
+
+
 def _tunnels(objects: list[bpy.types.Object]) -> int:
-    return tunnels([obj.data for obj in objects if obj.type == "MESH"])
+    return tunnels([obj.data for obj in _meshes(objects)])
 
 
 def finish_generation(pending: _Pending, finished: JobState) -> None:
