@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy
 from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled, smoothed
+from .polylines import Line, point_tree, resampled, smoothed, tangents
 from .surface_paths import Roads, cheapest_path
 from .surface_topology import (
     Surface,
@@ -37,6 +37,8 @@ _BRIDGE_BEND = 0.15
 _LONGEST_BRIDGE = 1.6
 # Lines closer than this would leave no room for a whole quad between them.
 _APART = 2.5
+# A line pointing at the seam by more than this (the cosine) crosses it instead of running beside.
+_ALONG_SEAM = 0.7
 _MIN_RING, _MIN_OPEN = 6.0, 10.0
 _RING_BEND, _OPEN_BEND = 0.3, 0.33
 # A ring that keeps at least this share of its way clear of other lines stays closed.
@@ -95,10 +97,13 @@ def _triangle_bends(surface: Surface, at_vertex: numpy.ndarray) -> numpy.ndarray
     return numpy.einsum("fai,fij,fbj->fab", frame, flat, frame).reshape(-1, 9)
 
 
-def crease_lines(surface: Surface, quad: float) -> list[Line]:
-    # The most important first. No two run side by side with less than two quads between them.
+def crease_lines(
+    surface: Surface, curvature: Curvature, quad: float, seam: numpy.ndarray | None = None
+) -> list[Line]:
+    # The most important first. No two run side by side with less than two quads between them, nor
+    # beside the seam of a mirror, whose vertices are given: it is a line of its own.
     points = surface.points
-    curvature = surface_curvature(surface)
+    beside = point_tree(points[seam]) if seam is not None and len(seam) else None
     grid = _Grid(points, neighbour_lists(len(points), surface.edges.pairs), point_tree(points))
     found = []
     for side in (1, -1):
@@ -107,7 +112,22 @@ def crease_lines(surface: Surface, quad: float) -> list[Line]:
         pieces = _crests(surface, bend, direction, quad)
         found += _joined(grid, pieces, bend, quad)
     strongest = numpy.maximum(curvature.bends[:, 2], -curvature.bends[:, 0]) * quad
+    found = [part for line in found for part in _off_the_seam(line, beside, quad)]
     return _spaced_out(found, grid.nearest, strongest, quad)
+
+
+def _off_the_seam(line: Line, seam: KDTree | None, quad: float) -> list[Line]:
+    if seam is None:
+        return [line]
+    even = resampled(line, quad / 3)
+    near = [seam.find(place) for place in even.points.tolist()]
+    close = numpy.array([distance for *_, distance in near]) < _APART * quad
+    across = unit(numpy.array([place[:] for place, *_ in near]) - even.points)
+    running = numpy.abs((across * tangents(even)).sum(axis=1)) < _ALONG_SEAM
+    free = ~(close & running)
+    if free.all():
+        return [line]
+    return [Line(even.points[run]) for run in _runs(free) if run.stop - run.start > 1]
 
 
 def _crests(
@@ -280,11 +300,10 @@ def _with_room(line: Line, others: list[Line], quad: float) -> tuple[Line, slice
         free = numpy.array(gaps) > _APART * quad
     if line.closed and free.mean() >= _WHOLE_RING:
         return line, slice(None)
-    stretch = slice(*_longest_run(free))
+    stretch = max(_runs(free), key=lambda run: run.stop - run.start, default=slice(0, 0))
     return Line(line.points[stretch]), stretch
 
 
-def _longest_run(chosen: numpy.ndarray) -> tuple[int, int]:
+def _runs(chosen: numpy.ndarray) -> list[slice]:
     changes = numpy.flatnonzero(numpy.diff(numpy.concatenate(([0], chosen.astype(int), [0]))))
-    runs = list(zip(changes[::2].tolist(), changes[1::2].tolist(), strict=True))
-    return max(runs, key=lambda run: run[1] - run[0], default=(0, 0))
+    return [slice(*run) for run in changes.reshape(-1, 2).tolist()]

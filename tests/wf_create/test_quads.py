@@ -2,6 +2,7 @@ import pytest
 
 from wf_create.core.quads import (
     TriangleMesh,
+    border_sides,
     edge_scale,
     input_triangles,
     quad_size,
@@ -23,6 +24,10 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
 def test_surface_faces_target_without_quads_raises(target):
     with pytest.raises(ValueError, match=str(target)):
         surface_faces(target)
+
+
+def test_border_sides_are_the_ones_of_a_single_triangle():
+    assert border_sides(SQUARE) == ((1, 0, 0), (1, 0, 1), (1, 1, 1), (1, 1, 2))
 
 
 def test_quad_size_is_the_side_of_one_of_the_quads_that_cover_the_area():

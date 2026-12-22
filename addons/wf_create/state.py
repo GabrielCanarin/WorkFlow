@@ -25,6 +25,7 @@ from .core.install_plan import (
     reused_paths,
 )
 from .core.manifest import CORE_TIERS, EngineManifest, ManifestError, load_manifest
+from .core.mirror import Plane
 from .core.model_match import extra_model_paths_yaml
 from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
@@ -457,11 +458,14 @@ def _background_blender() -> tuple[str, ...]:
 
 
 def start_retopology(
-    points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    target_quads: int,
+    planes: tuple[Plane, ...] = (),
 ) -> Run[Quads]:
     folder = temporary_folder(engine_root()) / f"retopology-{uuid.uuid4().hex}"
     task = Retopology(
-        points, triangles, target_quads, _background_blender(), RETOPOLOGY_ENGINE, folder
+        points, triangles, target_quads, _background_blender(), RETOPOLOGY_ENGINE, folder, planes
     )
     run: Run[Quads] = Run()
 

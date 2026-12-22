@@ -25,6 +25,13 @@ def redraw_all() -> None:
                     region.tag_redraw()
 
 
+def redraw_views() -> None:
+    for window in _windows():
+        for area in window.screen.areas if window.screen else ():
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+
 def tick() -> float:
     if state.job_running() or state.background_alive():
         redraw_all()

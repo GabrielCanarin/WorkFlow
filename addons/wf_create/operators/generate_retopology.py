@@ -10,7 +10,13 @@ from .. import completion, state
 from ..properties import retopology_source
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Quads
-from ..services.retopology import place_quads, read_surface
+from ..services.retopology import (
+    measure_sides,
+    mirror_planes,
+    needs_measuring,
+    place_quads,
+    read_surface,
+)
 
 
 @dataclass(frozen=True)
@@ -80,8 +86,10 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
             if state.job_running():
                 raise RuntimeError("Another task is already running.")
             surface = read_surface(source, context.evaluated_depsgraph_get())
-            quads = source.wf_create_retopology.quads
-            run = state.start_retopology(surface.points, surface.triangles, quads)
+            if needs_measuring(source):
+                measure_sides(source, surface)
+            quads, planes = source.wf_create_retopology.quads, mirror_planes(source, surface)
+            run = state.start_retopology(surface.points, surface.triangles, quads, planes)
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

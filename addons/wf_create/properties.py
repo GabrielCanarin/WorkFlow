@@ -3,14 +3,17 @@
 import bpy
 from bpy.props import (
     BoolProperty,
+    BoolVectorProperty,
     CollectionProperty,
     EnumProperty,
     FloatProperty,
+    FloatVectorProperty,
     IntProperty,
     PointerProperty,
     StringProperty,
 )
 
+from . import redraw
 from .core.install_plan import EngineStatus
 from .core.profiles import Profile
 from .core.requirements import Finding, Level
@@ -61,6 +64,10 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
 
 
+def _redraw(_settings: bpy.types.PropertyGroup, _context: bpy.types.Context) -> None:
+    redraw.redraw_views()
+
+
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
     quads: IntProperty(
         name="Quads",
@@ -70,6 +77,37 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         max=50_000,
         soft_min=500,
         step=100,
+    )
+    mirror: BoolVectorProperty(
+        name="Mirror",
+        description="Make only one side and reflect it to the other, so both are identical",
+        size=3,
+        subtype="XYZ",
+        update=_redraw,
+    )
+    mirror_below: BoolVectorProperty(
+        name="Keep the Other Side",
+        description="The side of the original that both sides of the new mesh are made from",
+        size=3,
+        subtype="XYZ",
+    )
+    mirror_at: FloatVectorProperty(
+        name="Middle",
+        description="Where the mesh is divided on each axis, found by comparing its sides",
+        size=3,
+        subtype="TRANSLATION",
+    )
+    alike: FloatVectorProperty(
+        name="Alike",
+        description="How much of the mesh matches its own reflection on each axis",
+        size=3,
+        min=0,
+        max=1,
+    )
+    measured_faces: IntProperty(
+        name="Measured Faces",
+        description="The faces the mesh had when its sides were compared, 0 before that",
+        min=0,
     )
     source: PointerProperty(
         type=bpy.types.Object,

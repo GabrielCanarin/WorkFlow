@@ -9,7 +9,16 @@ import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from ..core.quads import Layout, QuadMesh, TriangleMesh, edge_scale, setup_text, surface_faces
+from ..core.quads import (
+    Layout,
+    QuadMesh,
+    Side,
+    TriangleMesh,
+    border_sides,
+    edge_scale,
+    setup_text,
+    surface_faces,
+)
 from .files import Cancelled
 from .processes import clean_environment, kill_tree, process_options
 
@@ -47,7 +56,7 @@ class QuadEngine:
         quadwild, _ = self._programs()
         work.mkdir(parents=True, exist_ok=True)
         _write_obj(work / "mesh.obj", mesh)
-        (work / "mesh.sharp").write_text("0\n", encoding="ascii")
+        _write_sharp(work / "mesh.sharp", border_sides(mesh))
         (work / "rebuild.txt").write_text(_REBUILD, encoding="ascii")
         rebuilt = work / "mesh_rem.obj"
         with _expecting(rebuilt, "The engine could not prepare the surface"):
@@ -162,11 +171,15 @@ def _write_obj(path: Path, mesh: TriangleMesh) -> None:
         stream.writelines(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in mesh.triangles)
 
 
+def _write_sharp(path: Path, sides: Sequence[Side]) -> None:
+    with path.open("w", encoding="ascii", newline="\n") as stream:
+        stream.write(f"{len(sides)}\n")
+        stream.writelines(f"{kind},{face},{corner}\n" for kind, face, corner in sides)
+
+
 def _write_layout(work: Path, layout: Layout) -> None:
     _write_obj(work / "layout.obj", layout.mesh)
-    with (work / "layout.sharp").open("w", encoding="ascii", newline="\n") as stream:
-        stream.write(f"{len(layout.sharp)}\n")
-        stream.writelines(f"{kind},{face},{corner}\n" for kind, face, corner in layout.sharp)
+    _write_sharp(work / "layout.sharp", layout.sharp)
     with (work / "layout.rosy").open("w", encoding="ascii", newline="\n") as stream:
         stream.write(f"{len(layout.directions)}\n4\n")
         stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)

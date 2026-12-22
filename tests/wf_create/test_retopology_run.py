@@ -1,5 +1,6 @@
 import os
 import sys
+from dataclasses import replace
 
 import numpy
 import pytest
@@ -16,6 +17,7 @@ from quad_doubles import (
 )
 from test_engine import pid_gone
 
+from wf_create.core.mirror import Plane
 from wf_create.runtime.quad_engine import QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import Retopology, retopologize
 
@@ -32,6 +34,11 @@ def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) 
     )
 
 
+def edges(faces: numpy.ndarray) -> numpy.ndarray:
+    pairs = numpy.stack((faces, numpy.roll(faces, -1, axis=1)), axis=2).reshape(-1, 2)
+    return numpy.sort(pairs, axis=1)
+
+
 @needs_engine
 def test_retopologize_lays_only_quads_on_the_surface(tmp_path):
     job = task(tmp_path)
@@ -45,6 +52,21 @@ def test_retopologize_lays_only_quads_on_the_surface(tmp_path):
     distance = numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4)
     assert distance.max() < 0.002
     assert not job.work.exists()
+
+
+@needs_engine
+def test_retopologize_mirrored_makes_two_sides_that_match(tmp_path):
+    job = replace(task(tmp_path), planes=(Plane(0, 0.0), Plane(2, 0.0, -1)))
+
+    result = retopologize(job, silent, never)
+
+    x, y, z = result.points.T
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    places = {tuple(point) for point in (result.points + 0.0).tolist()}
+    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+    assert (uses == 2).all()
+    assert {(-x, y, -z) for x, y, z in places} == places
+    assert numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4).max() < 0.003
 
 
 def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, tmp_path):

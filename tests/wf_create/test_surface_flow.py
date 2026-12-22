@@ -5,11 +5,13 @@ import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
 
+from wf_create.core.mirror import Plane
 from wf_create.services.polylines import Line
 from wf_create.services.surface_chains import lay_lines
 from wf_create.services.surface_field import irregular_vertices, quad_directions
 from wf_create.services.surface_flow import carried_back, design_flow, softened
 from wf_create.services.surface_lines import crease_lines, surface_curvature
+from wf_create.services.surface_mirror import Seam, cut
 from wf_create.services.surface_rings import closed_rings
 from wf_create.services.surface_topology import Surface
 
@@ -22,6 +24,10 @@ def circle(radius: float, height: float) -> Line:
     angle = numpy.linspace(0, math.tau, 121)
     x, y = radius * numpy.cos(angle), radius * numpy.sin(angle)
     return Line(numpy.stack((x, y, numpy.full_like(x, height)), axis=1), closed=True)
+
+
+def creases(surface: Surface, quad: float) -> list[Line]:
+    return crease_lines(surface, surface_curvature(surface), quad)
 
 
 def quarter_turns(directions: numpy.ndarray, expected: numpy.ndarray) -> numpy.ndarray:
@@ -41,7 +47,7 @@ def test_surface_curvature_of_a_cylinder_bends_only_around_it():
 
 
 def test_crease_lines_of_a_cube_run_along_its_edges():
-    lines = crease_lines(cube(40), 0.1)
+    lines = creases(cube(40), 0.1)
 
     assert sum(line.length for line in lines) == pytest.approx(24, rel=0.25)
     for line in lines:
@@ -53,7 +59,7 @@ def test_crease_lines_find_the_valley_of_a_fold():
     points, triangles = flat(40, 40)
     points[:, 2] = numpy.abs(points[:, 0] - 20)
 
-    (valley,) = crease_lines(Surface.of(points, triangles), 3.0)
+    (valley,) = creases(Surface.of(points, triangles), 3.0)
 
     away_from_the_border = numpy.abs(valley.points[:, 1] - 20) < 14
     assert valley.points[away_from_the_border, 0] == pytest.approx(20, abs=0.1)
@@ -61,7 +67,7 @@ def test_crease_lines_find_the_valley_of_a_fold():
 
 
 def test_crease_lines_of_a_smooth_surface_are_none():
-    assert crease_lines(ring(), 0.05) == []
+    assert creases(ring(), 0.05) == []
 
 
 def test_quad_directions_follow_the_hard_edges():
@@ -117,14 +123,21 @@ def test_closed_rings_go_around_a_cylinder_and_close():
         assert line.length == pytest.approx(math.tau, rel=0.05)
 
 
-def test_closed_rings_keep_away_from_a_crease_beside_them():
-    pipe = cylinder(height=1.0, along=10)
+def test_closed_rings_keep_away_from_borders_and_creases():
+    # The open ends are rings themselves, so the only place left is far from both of them.
+    pipe = cylinder(height=6.0)
     around = numpy.cross((0.0, 0.0, 1.0), pipe.normals)
     around /= numpy.linalg.norm(around, axis=1)[:, None]
+    low, high = pipe.points[:, 2].min(), pipe.points[:, 2].max()
     nothing = numpy.zeros(0, dtype=numpy.int64)
-    assert closed_rings(pipe, around, nothing, [], 0.3)
 
-    assert not closed_rings(pipe, around, nothing, [circle(1.0, 0.5)], 0.3)
+    (ring,) = closed_rings(pipe, around, nothing, [], 0.3)
+    beside = [circle(1.0, ring.points[0, 2] + 0.1)]
+    others = closed_rings(pipe, around, nothing, beside, 0.3)
+
+    assert low + 2 < ring.points[:, 2].min()
+    assert ring.points[:, 2].max() < high - 2
+    assert all(abs(other.points[0, 2] - ring.points[0, 2]) > 0.6 for other in others)
 
 
 def test_lay_lines_turns_a_ring_into_edges_without_folding():
@@ -188,6 +201,39 @@ def test_carried_back_returns_a_softened_surface_to_its_own_place():
     corner = int(numpy.argmax(box.points.sum(axis=1)))
     assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.05
 
-    back = carried_back(soft, soft, box.points, box.triangles, 1_000)
+    back = carried_back(soft, soft, box, 1_000)
 
     assert back == pytest.approx(box.points, abs=1e-5)
+
+
+def test_softened_part_goes_on_past_the_seam():
+    # A border stays where it is; the corners of the cube along the seam are eased like the rest.
+    box = cube(20)
+    planes = [Plane(0, 0.0)]
+    part = Surface.of(*cut(box.points, box.triangles, planes))
+    seam = Seam.of(part.points, part.triangles, planes)
+
+    soft = softened(part, seam)
+
+    middle = soft[seam.on[:, 0]]
+    assert middle[:, 0] == pytest.approx(0, abs=1e-12)
+    assert numpy.abs(middle[:, 1:]).min(axis=1).max() < 1 - 0.03
+
+
+def test_design_flow_of_a_part_has_no_line_beside_the_seam():
+    # The plane runs along the middle of a sharp ridge, which the seam already follows.
+    points, triangles = flat(40, 40)
+    points = points - (20, 20, 0)
+    points[:, 2] = -numpy.abs(points[:, 0])
+    planes = [Plane(0, 0.0)]
+    part = cut(points, triangles, planes)
+
+    flow = design_flow(*part, 200, planes)
+
+    seam = numpy.abs(part[0][:, 0]) < 1e-9
+    _, faces, corners = flow.sharp.T
+    ends = part[1][faces, corners], part[1][faces, (corners + 1) % 3]
+    near = (part[0][ends[0], 0] < 5) & (part[0][ends[1], 0] < 5)
+    along = numpy.abs(flow.points[ends[0]] - flow.points[ends[1]])[:, 0] < 0.5
+    assert (seam[ends[0]] & seam[ends[1]])[near & along].all()
+    assert (flow.points[seam, 0] == 0).all()

@@ -1,6 +1,6 @@
 import bpy
 
-from . import add_menu, flow_bar
+from . import add_menu, flow_bar, mirror_line
 from .panel import WF_CREATE_PT_engine
 from .retopology_panel import WF_CREATE_PT_retopology
 
@@ -12,9 +12,11 @@ def register() -> None:
     _register_classes()
     add_menu.register()
     flow_bar.register()
+    mirror_line.register()
 
 
 def unregister() -> None:
+    mirror_line.unregister()
     flow_bar.unregister()
     add_menu.unregister()
     _unregister_classes()
