@@ -27,7 +27,7 @@ class Stage(StrEnum):
 
 
 class WF_CREATE_PT_engine(bpy.types.Panel):
-    bl_label = "Create 3D Engine"
+    bl_label = "AI Engine"
     bl_idname = "WF_CREATE_PT_engine"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"

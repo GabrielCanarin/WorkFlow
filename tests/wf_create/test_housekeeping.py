@@ -55,6 +55,19 @@ def test_old_engine_runs_are_deleted(registered):
     assert not run.exists()
 
 
+@pytest.mark.parametrize("folder", ["wf_create", "3d"])
+def test_old_copies_sent_to_the_engine_are_deleted(registered, folder):
+    copy = state.engine_paths().input / folder / "sent.glb"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"mesh")
+    stamp = time.time() - 8 * DAY_SECONDS
+    os.utime(copy, (stamp, stamp))
+
+    housekeeping.clean_up()
+
+    assert not copy.exists()
+
+
 def test_saving_a_copy_leaves_the_open_project_as_it_was(registered, tmp_path):
     bpy.ops.wm.read_homefile(use_empty=True)
     tree = ensure_canvas(bpy.data)

@@ -1,6 +1,6 @@
 <div align="center">
 
-# WorkFlow Create 3D
+# WorkFlow.
 
 **Transforme uma imagem em modelos 3D com textura, dentro do Blender, no seu próprio PC.**
 
@@ -17,7 +17,7 @@ Sem conta. Sem créditos. Sem enviar nada para a nuvem. Gratuito e de código ab
 
 </div>
 
-O WorkFlow Create 3D é uma extensão do Blender. Você entrega uma imagem e recebe na cena uma malha com UVs e texturas PBR. Os modelos de IA rodam na sua placa de vídeo, então as suas imagens nunca saem do computador e você gera quantas vezes quiser.
+O **WorkFlow.** é uma extensão do Blender. Você entrega uma imagem e recebe na cena uma malha com UVs e texturas PBR. Os modelos de IA rodam na sua placa de vídeo, então as suas imagens nunca saem do computador e você gera quantas vezes quiser.
 
 Se é este tipo de ferramenta que você quer ver existir, **deixe uma estrela**. É assim que outros artistas de Blender encontram o projeto.
 
@@ -64,9 +64,9 @@ O painel confere tudo isso sozinho antes de baixar qualquer coisa.
 
 | O quê | Tamanho |
 |---|---|
-| Modelos de IA | 77 GB (73 GB em placas de 8 GB) |
+| Modelos de IA | 76 GB (72 GB em placas de 8 GB) |
 | Engine: Python, PyTorch e ComfyUI | 5 GB |
-| **Total depois de instalar** | **cerca de 82 GB** |
+| **Total depois de instalar** | **cerca de 81 GB** |
 
 É um download só, uma vez. Ele continua de onde parou se você fechar o Blender ou perder a conexão, e pula os modelos do ComfyUI que você já tem. Conte com umas duas horas em uma internet de 100 Mbps. Um botão nas preferências remove tudo.
 
