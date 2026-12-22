@@ -18,6 +18,12 @@ def test_surface_faces_target_without_quads_raises(target):
         surface_faces(target)
 
 
+@pytest.mark.parametrize("target", [0, -5])
+def test_edge_scale_target_without_quads_raises(target):
+    with pytest.raises(ValueError, match=str(target)):
+        edge_scale(SQUARE, target)
+
+
 def test_triangle_mesh_without_triangles_raises():
     with pytest.raises(ValueError, match="no triangles"):
         TriangleMesh(((0, 0, 0),), ())

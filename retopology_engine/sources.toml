@@ -1,9 +1,11 @@
 # Pinned sources of the retopology engine (ADR 0009). The first one is the root of the build tree;
 # the others go inside it. `scripts/build_retopology_engine.py` reads this file.
+# `licenses` are the files that travel with the compiled programs.
 
 [[source]]
 name = "quadwild-bimdf"
 path = "."
+licenses = ["LICENSE", "libs/lpsolve/lp_solve_5.5/README.txt"]
 git = "https://github.com/cgg-bern/quadwild-bimdf.git"
 commit = "36f5a94f7d96c215570a8f30b7c681405b57c2bd"
 patch = "quadwild.patch"
@@ -11,6 +13,7 @@ patch = "quadwild.patch"
 [[source]]
 name = "vcglib"
 path = "libs/vcglib"
+licenses = ["LICENSE.txt"]
 git = "https://github.com/cnr-isti-vclab/vcglib.git"
 commit = "5cae2abc2f9056785b0537dcbe156c40da2aea20"
 patch = "vcglib.patch"
@@ -18,6 +21,7 @@ patch = "vcglib.patch"
 [[source]]
 name = "xfield_tracer"
 path = "libs/xfield_tracer"
+licenses = ["LICENSE"]
 git = "https://github.com/cgg-bern/xfield_tracer_fork.git"
 commit = "2913b67607a2515bdc8019c582939fb32affbaa0"
 patch = "xfield_tracer.patch"
@@ -25,6 +29,7 @@ patch = "xfield_tracer.patch"
 [[source]]
 name = "CoMISo"
 path = "libs/CoMISo"
+licenses = ["LICENSE", "ext/gmm-4.2/COPYING"]
 git = "https://github.com/libigl/CoMISo.git"
 commit = "562efe333edc8e649dc101469614f43378b1eb55"
 patch = "comiso.patch"
@@ -32,42 +37,49 @@ patch = "comiso.patch"
 [[source]]
 name = "libsatsuma"
 path = "libs/satsuma"
+licenses = ["LICENSE"]
 git = "https://github.com/cgg-bern/libsatsuma.git"
 commit = "4e96979ecb11bbfe8d9c05e8f8be1ecb992ca5fd"
 
 [[source]]
 name = "lemon"
 path = "libs/lemon"
+licenses = ["LICENSE"]
 git = "https://github.com/cgg-bern/lemon.git"
 commit = "3c6aa54c62a9b524bb9502872fa172776c1f8244"
 
 [[source]]
 name = "libTimekeeper"
 path = "libs/timekeeper"
+licenses = ["LICENSE"]
 git = "https://github.com/cgg-bern/libTimekeeper.git"
 commit = "f4f486648faac7c740535678b45b387078e26918"
 
 [[source]]
 name = "json"
 path = "libs/json"
+licenses = ["LICENSE.MIT"]
 git = "https://github.com/nlohmann/json.git"
 commit = "55f93686c01528224f448c19128836e7df245f72"
 
 [[source]]
 name = "eigen"
 path = "libs/eigen"
+licenses = ["COPYING.MPL2", "COPYING.BSD", "COPYING.MINPACK", "COPYING.APACHE"]
 git = "https://gitlab.com/libeigen/eigen.git"
 commit = "bc3b39870ecb690a623a3f49149a358b95c5781d"
 
 [[source]]
 name = "libigl"
 path = "libs/libigl"
+licenses = ["LICENSE.MPL2", "LICENSE.GPL"]
 git = "https://github.com/libigl/libigl.git"
 commit = "f68e055b7dfb281489aa4b921fba65686ff4d456"
 
 [[source]]
 name = "OpenMesh"
 path = "libs/OpenMesh"
+licenses = ["LICENSE"]
 archives = [
   "https://archive.ubuntu.com/ubuntu/pool/universe/o/openmesh/openmesh_9.0.orig.tar.gz",
   "https://old-releases.ubuntu.com/ubuntu/pool/universe/o/openmesh/openmesh_9.0.orig.tar.gz",

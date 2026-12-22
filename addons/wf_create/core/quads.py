@@ -27,13 +27,18 @@ class QuadMesh:
     faces: tuple[tuple[int, ...], ...]
 
 
-def surface_faces(target_quads: int) -> int:
+def _require_quads(target_quads: int) -> None:
     if target_quads <= 0:
         raise ValueError(f"The number of quads must be positive, got {target_quads}.")
+
+
+def surface_faces(target_quads: int) -> int:
+    _require_quads(target_quads)
     return min(max(target_quads * _TRIANGLES_PER_QUAD, _MIN_SURFACE), _MAX_SURFACE)
 
 
 def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
+    _require_quads(target_quads)
     # The engine measures quads in average edges of the mesh it receives, along each triangle.
     area = length = 0.0
     for triangle in mesh.triangles:

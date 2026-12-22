@@ -47,7 +47,7 @@ Tests that run the compiled programs carry `needs_engine` (`tests/wf_create/test
 
 ## Prohibited
 
-- Weakening an assertion, `skip` or `xfail` to get green (the engine above is the only exception).
+- Weakening an assertion, `skip` or `xfail` to get green (the exceptions are the engine above and a test of something only one operating system has).
 - Tests that depend on the order of other tests.
 - Reading files outside `tmp_path` or depending on the machine's Blender configuration.
 

@@ -16,7 +16,7 @@ It is a set of C++ programs with no official builds that fit: the project needs 
 - Retopology does not depend on the AI engine of ADR 0007. It works on any mesh right after the plugin is installed.
 - `runtime/quad_engine.py` runs the programs as separate processes that exchange files in a work folder. A crash or a cancel never takes Blender down.
 - A speed change to the engine is accepted when the output files stay identical, byte for byte, to those of the same build without it. The exception is the number of attempts to reach the quad count, which changes the count itself.
-- Blossom V and Gurobi, optional parts with licenses that are not free, stay out of the build.
+- Blossom V and Gurobi, optional parts with licenses that are not free, stay out of the build. The licenses of the sources that go in travel in the zip, next to the programs.
 
 The changes in the patches:
 
@@ -49,7 +49,7 @@ The plugin keeps handing over dense triangle meshes that cannot be animated.
 
 ## Consequences
 
-- **Positive:** one download that works offline; every binary can be rebuilt from this repository; the slow steps use the whole processor.
+- **Positive:** one download that works offline; every binary can be rebuilt from this repository; the search for the layout and the smoothing use the whole processor.
 - **Negative:** the project maintains patches on third-party C++; updating a source may mean redoing a patch; the first build after a change takes minutes on CI; there is no build for macOS or ARM.
 
 ## How to revert

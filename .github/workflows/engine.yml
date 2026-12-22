@@ -17,7 +17,7 @@ jobs:
           - { os: ubuntu-22.04, platform: linux-x64 }
     runs-on: ${{ matrix.os }}
     env:
-      PROGRAMS: addons/wf_create/quad_engine/bin/${{ matrix.platform }}
+      PROGRAMS: addons/wf_create/quad_engine/bin
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
