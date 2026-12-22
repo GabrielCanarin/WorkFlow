@@ -16,7 +16,7 @@ Every stage follows `ui → operators → services → core`, with `properties.p
 - `operators/`: one operator per file, thin.
 - `ui/`: drawing only.
 
-Detailed rules in `.claude/rules/` and the living example in `addons/wf_reference/`.
+Detailed rules in `.claude/rules/` and the living example in `addons/wf_create/`.
 
 ## Alternatives considered
 

@@ -1,8 +1,12 @@
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from wf_create.core.profiles import Gpu
+import wf_create
+from wf_create.core.install_plan import required_bytes
+from wf_create.core.manifest import CORE_TIERS, files_for, load_manifest
+from wf_create.core.profiles import Gpu, Profile
 from wf_create.core.requirements import Finding, Level, Machine, check, install_allowed
 
 GIB = 1024
@@ -41,8 +45,8 @@ def test_check_returns_the_items_in_order():
         ({"ram_mib": 12 * GIB}, "RAM", Level.BELOW_MINIMUM),
         ({"ram_mib": int(15.8 * GIB)}, "RAM", Level.BELOW_RECOMMENDED),
         ({"ram_mib": int(31.8 * GIB)}, "RAM", Level.OK),
-        ({"free_disk_mib": 39 * GIB}, "Disk", Level.BELOW_MINIMUM),
-        ({"free_disk_mib": 40 * GIB}, "Disk", Level.BELOW_RECOMMENDED),
+        ({"free_disk_mib": 89 * GIB}, "Disk", Level.BELOW_MINIMUM),
+        ({"free_disk_mib": 90 * GIB}, "Disk", Level.BELOW_RECOMMENDED),
         ({"free_disk_mib": 100 * GIB}, "Disk", Level.OK),
         ({"system": "Darwin", "release": "25.0"}, "System", Level.BELOW_MINIMUM),
         ({"release": "10"}, "System", Level.BELOW_RECOMMENDED),
@@ -85,3 +89,12 @@ def test_install_allowed_only_when_all_minimums_met_or_warning_accepted():
     assert install_allowed(weak, False)
     assert not install_allowed(low, False)
     assert install_allowed(low, True)
+
+
+@pytest.mark.parametrize("profile", list(Profile))
+def test_check_disk_smaller_than_the_install_is_below_minimum(profile):
+    manifest = load_manifest((Path(wf_create.__file__).parent / "engine.toml").read_text())
+    needed = required_bytes(files_for(manifest, profile, "windows-x86_64", CORE_TIERS), {})
+    machine = replace(good_machine(), free_disk_mib=needed // 1024**2 - 1)
+
+    assert level_of(machine, "Disk") is Level.BELOW_MINIMUM

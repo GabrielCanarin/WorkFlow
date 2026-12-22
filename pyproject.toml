@@ -1,7 +1,7 @@
 [project]
-name = "workflow-blender-addons"
-version = "0.1.0"
-description = "Blender add-ons that take an image to an engine-ready asset, one add-on per stage"
+name = "workflow-blender-addon"
+version = "1.0.0"
+description = "Blender add-on that turns one image into textured 3D models with local AI"
 license = "GPL-3.0-or-later"
 requires-python = "==3.13.*"
 
@@ -43,7 +43,7 @@ ignore = [
 "tests/**" = ["ANN", "PLR2004"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["wf_reference", "wf_create"]
+known-first-party = ["wf_create"]
 
 [tool.ruff.format]
 quote-style = "double"

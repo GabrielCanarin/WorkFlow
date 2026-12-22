@@ -4,7 +4,7 @@ Instructions for AI assistants in this repository live in `CLAUDE.md`. Read it f
 
 Summary for tools that do not load `CLAUDE.md` automatically:
 
-- One Blender add-on per stage in `addons/wf_<stage>/`; stages never import each other.
+- One Blender add-on, `addons/wf_create/`; each card on its canvas works on its own.
 - Layers: `ui → operators → services → core`; `core/` has no `bpy`.
 - Test-first: `uv run pytest`; lint: `uv run ruff check . && uv run ruff format --check .`.
 - Code and documentation in English (only `README.pt-BR.md` is in Portuguese); no comments that repeat the code.

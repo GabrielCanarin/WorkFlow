@@ -14,7 +14,7 @@ _TEXTURE_OFFSET = (340.0, 0.0)
 class WF_CreateTree(bpy.types.NodeTree):
     bl_idname = TREE_ID
     bl_label = "Create 3D"
-    bl_description = "Canvas of the Create 3D stage: from an image to a 3D model"
+    bl_description = "Canvas that turns one image into textured 3D models"
     bl_icon = "MESH_MONKEY"
 
     last_stage: IntProperty(

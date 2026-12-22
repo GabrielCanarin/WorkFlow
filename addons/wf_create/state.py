@@ -1,4 +1,4 @@
-# The two live objects of the stage: the engine process and the single background job (ADR 0007).
+# The two live objects of the add-on: the engine process and the single background job (ADR 0007).
 import atexit
 import contextlib
 import functools

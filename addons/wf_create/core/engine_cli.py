@@ -125,6 +125,11 @@ def node_requirements_command(paths: EnginePaths, node_dir: Path) -> list[str]:
     ]
 
 
+# ComfyUI refuses uploads over 100 MB by default. A 1,000,000 face mesh passes that once it is
+# painted, and only this machine can reach the engine.
+_MAX_UPLOAD_MB = 2048
+
+
 def comfy_arguments(paths: EnginePaths, port: int, extra_models: Path | None) -> list[str]:
     arguments = [
         "--listen",
@@ -139,6 +144,8 @@ def comfy_arguments(paths: EnginePaths, port: int, extra_models: Path | None) ->
         str(paths.output),
         "--user-directory",
         str(paths.user),
+        "--max-upload-size",
+        str(_MAX_UPLOAD_MB),
         "--disable-auto-launch",
     ]
     if extra_models is not None:

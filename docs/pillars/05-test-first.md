@@ -13,18 +13,18 @@ No production code without a test that failed first. Tests come in two layers:
 | Core | `core/` | pytest, no scene | milliseconds |
 | Integration | `services/` + `operators/` | pytest with `bpy` from PyPI, empty factory scene | tenths of a second |
 
-Collection-wide policies (`tests/test_manifests.py`, `tests/test_contract.py`) run alongside and automatically apply to every new stage.
+The AI engine is never needed: `tests/wf_create/fake_comfy.py` answers in its place, so the whole flow runs in CI without a GPU.
 
 ## How to apply
 
 - Cycle: red test → minimal implementation → green → refactor (`/tdd`).
-- Operators are tested through the front door (`bpy.ops.wf_<stage>.<action>`), including error paths.
-- Inputs are generated inside the test (`make_image` in `tests/wf_reference/conftest.py`).
+- Operators are tested through the front door (`bpy.ops.wf_create.<action>`), including error paths.
+- Inputs are generated inside the test (`tests/wf_create/png_files.py`).
 - CI runs lint and the full suite on every PR (`.github/workflows/ci.yml`).
 
 ## Example in the repository
 
-`tests/wf_reference/test_framing.py` covers the core; `tests/wf_reference/test_import_image.py` covers the operator, including a missing file and an unsupported extension.
+`tests/wf_create/test_scale.py` covers the core; `tests/wf_create/test_generate.py` covers the operator from the button to the mesh, including a missing image, a cancel and an engine failure.
 
 ## Common mistakes
 

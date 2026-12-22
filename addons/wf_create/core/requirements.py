@@ -4,12 +4,15 @@ from enum import StrEnum
 
 from .profiles import MIB_PER_GB, TOLERANCE, Gpu
 
+DISK = "Disk"
+
 _GPU_MIN_MIB = 8 * MIB_PER_GB * TOLERANCE
 _GPU_RECOMMENDED_MIB = 12 * MIB_PER_GB * TOLERANCE
 _DRIVER_MIN = 580
 _RAM_MIN_MIB = 16 * MIB_PER_GB * TOLERANCE
 _RAM_RECOMMENDED_MIB = 32 * MIB_PER_GB * TOLERANCE
-_DISK_MIN_MIB = 40 * MIB_PER_GB
+# The largest profile takes 72 GB of models, and the installer keeps 15 GB for the engine.
+_DISK_MIN_MIB = 90 * MIB_PER_GB
 _DISK_RECOMMENDED_MIB = 100 * MIB_PER_GB
 
 
@@ -100,7 +103,7 @@ def _check_ram(machine: Machine) -> Finding:
 def _check_disk(machine: Machine) -> Finding:
     level = _level(machine.free_disk_mib, _DISK_MIN_MIB, _DISK_RECOMMENDED_MIB)
     found = f"{_gigabytes(machine.free_disk_mib)} GB free"
-    return Finding("Disk", found, "40 GB free", "100 GB free", level)
+    return Finding(DISK, found, "90 GB free", "100 GB free", level)
 
 
 def _check_system(machine: Machine) -> Finding:

@@ -188,6 +188,22 @@ def test_install_engine_preflight_passes_on_a_machine_meeting_the_minimums(regis
     install_engine._preflight(bpy.context)
 
 
+def test_install_engine_preflight_measures_the_disk_a_resumed_install_still_needs(
+    registered, monkeypatch
+):
+    monkeypatch.setattr(state, "online", lambda: True)
+    monkeypatch.setattr(
+        machine, "describe_machine", lambda folder: machine_with(free_disk_mib=30 * GIB)
+    )
+    measured = []
+    monkeypatch.setattr(install_engine, "_check_disk", lambda *arguments: measured.append(True))
+    bpy.context.window_manager.wf_create.accept_below_minimum = False
+
+    install_engine._preflight(bpy.context)
+
+    assert measured == [True]
+
+
 class RunningBackground:
     def snapshot(self):
         return QueueState(running=True)
