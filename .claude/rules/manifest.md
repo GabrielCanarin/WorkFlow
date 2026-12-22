@@ -14,7 +14,7 @@ schema_version = "1.0.0"
 
 id = "wf_create"
 version = "1.0.0"
-name = "WorkFlow Create 3D"
+name = "WorkFlow."
 tagline = "Turn one image into textured 3D models with local AI"
 maintainer = "Gabriel Canarin Salazar"
 type = "add-on"
