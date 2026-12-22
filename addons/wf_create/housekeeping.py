@@ -12,6 +12,7 @@ from .canvas.tree import canvases
 from .core.engine_location import pasted_folder, temporary_folder
 from .core.keep import held_entries
 from .runtime.cleanup import delete_expired, keep_fresh, move_to_temporary
+from .runtime.comfy import MODEL_SUBFOLDER, UPLOAD_SUBFOLDER
 from .services.keep_files import (
     Change,
     held_paths,
@@ -29,8 +30,14 @@ _rewritten: dict[str, list[Change]] = {}
 
 
 def temporary_roots() -> list[Path]:
-    root = state.engine_root()
-    return [state.runs_folder(), pasted_folder(root), temporary_folder(root)]
+    root, sent = state.engine_root(), state.engine_paths().input
+    return [
+        state.runs_folder(),
+        sent / UPLOAD_SUBFOLDER,
+        sent / MODEL_SUBFOLDER,
+        pasted_folder(root),
+        temporary_folder(root),
+    ]
 
 
 def _saved_path(args: tuple) -> Path | None:

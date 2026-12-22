@@ -1,6 +1,6 @@
 <div align="center">
 
-# WorkFlow Create 3D
+# WorkFlow.
 
 **Turn one image into textured 3D models, inside Blender, on your own PC.**
 
@@ -17,7 +17,7 @@ No account. No credits. No upload. Free and open source.
 
 </div>
 
-WorkFlow Create 3D is a Blender extension. You give it a picture, it gives you a mesh with UVs and PBR textures in your scene. The AI models run on your graphics card, so your images never leave your computer and you can generate as many times as you like.
+**WorkFlow.** is a Blender extension. You give it a picture, it gives you a mesh with UVs and PBR textures in your scene. The AI models run on your graphics card, so your images never leave your computer and you can generate as many times as you like.
 
 If this is the kind of tool you want to exist, **leave a star**. It is how other Blender artists find it.
 
@@ -64,9 +64,9 @@ The panel checks all of this for you before it downloads anything.
 
 | What | Size |
 |---|---|
-| AI models | 77 GB (73 GB on 8 GB cards) |
+| AI models | 76 GB (72 GB on 8 GB cards) |
 | Engine: Python, PyTorch and ComfyUI | 5 GB |
-| **Total after the install** | **about 82 GB** |
+| **Total after the install** | **about 81 GB** |
 
 That is one download, once. It resumes if you close Blender or lose the connection, and it skips the ComfyUI models you already have. Expect around two hours on a 100 Mbps line. One button in the preferences removes everything.
 
