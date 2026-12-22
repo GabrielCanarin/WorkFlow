@@ -1,0 +1,51 @@
+# The numbers the retopology engine asks for, and the meshes that go in and come out of it.
+import math
+from dataclasses import dataclass
+
+Vector3 = tuple[float, float, float]
+
+# The engine works on its own copy of the surface. Six triangles per quad keep the detail a quad
+# can show; the limits keep small targets faithful and large ones affordable.
+_TRIANGLES_PER_QUAD = 6
+_MIN_SURFACE = 20_000
+_MAX_SURFACE = 160_000
+
+
+@dataclass(frozen=True)
+class TriangleMesh:
+    vertices: tuple[Vector3, ...]
+    triangles: tuple[tuple[int, int, int], ...]
+
+    def __post_init__(self) -> None:
+        if not self.triangles:
+            raise ValueError(f"The mesh has no triangles, only {len(self.vertices)} vertices.")
+
+
+@dataclass(frozen=True)
+class QuadMesh:
+    vertices: tuple[Vector3, ...]
+    faces: tuple[tuple[int, ...], ...]
+
+
+def surface_faces(target_quads: int) -> int:
+    if target_quads <= 0:
+        raise ValueError(f"The number of quads must be positive, got {target_quads}.")
+    return min(max(target_quads * _TRIANGLES_PER_QUAD, _MIN_SURFACE), _MAX_SURFACE)
+
+
+def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
+    # The engine measures quads in average edges of the mesh it receives, along each triangle.
+    area = length = 0.0
+    for triangle in mesh.triangles:
+        a, b, c = (mesh.vertices[index] for index in triangle)
+        sides = (math.dist(a, b), math.dist(b, c), math.dist(c, a))
+        half = sum(sides) / 2
+        area += math.sqrt(max(half * math.prod(half - side for side in sides), 0.0))
+        length += sum(sides)
+    if area <= 0:
+        raise ValueError(f"The mesh has no area, got {area}.")
+    return math.sqrt(area / target_quads) / (length / (3 * len(mesh.triangles)))
+
+
+def setup_text(template: str, scale: float) -> str:
+    return template.replace("{scale}", f"{scale:.6f}")

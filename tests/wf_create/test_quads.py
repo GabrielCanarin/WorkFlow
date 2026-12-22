@@ -1,0 +1,40 @@
+import pytest
+
+from wf_create.core.quads import TriangleMesh, edge_scale, setup_text, surface_faces
+
+SQUARE = TriangleMesh(((0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)), ((0, 1, 2), (0, 2, 3)))
+
+
+@pytest.mark.parametrize(
+    ("target", "faces"), [(1_000, 20_000), (12_000, 72_000), (1_000_000, 160_000)]
+)
+def test_surface_faces_follow_the_target_between_the_limits(target, faces):
+    assert surface_faces(target) == faces
+
+
+@pytest.mark.parametrize("target", [0, -5])
+def test_surface_faces_target_without_quads_raises(target):
+    with pytest.raises(ValueError, match=str(target)):
+        surface_faces(target)
+
+
+def test_triangle_mesh_without_triangles_raises():
+    with pytest.raises(ValueError, match="no triangles"):
+        TriangleMesh(((0, 0, 0),), ())
+
+
+def test_edge_scale_is_the_quad_side_over_the_mean_edge():
+    mean_edge = (2 + 2 + 8**0.5) / 3
+
+    assert edge_scale(SQUARE, 4) == pytest.approx(1 / mean_edge)
+
+
+def test_edge_scale_flat_mesh_without_area_raises():
+    line = TriangleMesh(((0, 0, 0), (1, 0, 0), (2, 0, 0)), ((0, 1, 2),))
+
+    with pytest.raises(ValueError, match="area"):
+        edge_scale(line, 4)
+
+
+def test_setup_text_fills_the_scale():
+    assert setup_text("alpha 1\nscaleFact {scale}\n", 0.5) == "alpha 1\nscaleFact 0.500000\n"

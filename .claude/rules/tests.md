@@ -41,9 +41,13 @@ def test_check_uses_the_gpu_with_the_most_memory():
 - Every public function in `core/`: happy path and each error.
 - Every operator: result in the `.blend`, card settings applied, marks on the output, idempotency when run twice, and every `CANCELLED` path without leftovers.
 
+## The retopology engine
+
+Tests that run the compiled programs carry `needs_engine` (`tests/wf_create/test_quad_engine.py`). They are skipped on a machine that never built the engine and always run on CI, which sets `WF_REQUIRE_QUAD_ENGINE`.
+
 ## Prohibited
 
-- Weakening an assertion, `skip` or `xfail` to get green.
+- Weakening an assertion, `skip` or `xfail` to get green (the engine above is the only exception).
 - Tests that depend on the order of other tests.
 - Reading files outside `tmp_path` or depending on the machine's Blender configuration.
 

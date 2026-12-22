@@ -21,3 +21,7 @@ dist/
 Thumbs.db
 .idea/
 .vscode/
+
+# Compiled by scripts/build_retopology_engine.py (ADR 0009)
+/build/
+/addons/wf_create/quad_engine/bin/

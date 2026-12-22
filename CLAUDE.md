@@ -23,6 +23,7 @@ A Blender add-on (extension, Blender 5.2 LTS+) that turns **one image into textu
 | `tests/wf_create/` | Its tests (outside the add-on so they are not shipped in the zip) |
 | `tests/test_manifest.py`, `tests/test_readme.py` | Checks on the manifest and the READMEs |
 | `scripts/build.py` | Validates and packs the extension into `dist/` |
+| `retopology_engine/`, `scripts/build_retopology_engine.py` | Pinned sources and patches of the retopology engine, and the script that compiles it into the add-on (ADR 0009) |
 | `docs/` | Architecture, the cards, pillars, design patterns, guides, ADRs and the README pictures (`docs/images/`) |
 | `.claude/rules/` | Writing standard per file type (loaded by glob) |
 | `.claude/commands/` | Workflows: `/tdd`, `/run-tests`, `/package`, `/review`, `/commit` |
@@ -85,6 +86,7 @@ uv run pytest                            # full suite (core + integration with b
 uv run pytest -m "not blender"           # only tests that do not open a scene
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/build.py           # installable zip in dist/
+uv run python scripts/build_retopology_engine.py  # compiles the retopology engine, once
 ```
 
 A failing test is **never** fixed by weakening the assertion.

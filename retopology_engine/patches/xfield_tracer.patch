@@ -1,0 +1,324 @@
+diff --git a/tracing/candidate_path.h b/tracing/candidate_path.h
+index 023e8a1..4441db1 100644
+--- a/tracing/candidate_path.h
++++ b/tracing/candidate_path.h
+@@ -218,4 +218,36 @@ bool UpdateCandidate(VertexFieldGraph<MeshType> &VFGraph,
+ 
+ 
+ 
++template <class MeshType>
++void UpdateCandidateLocal(const VertexFieldGraph<MeshType> &VFGraph,
++                          typename VertexFieldQuery<MeshType>::SearchState &St,
++                          CandidateTrace &ToUpdate,
++                          const typename MeshType::ScalarType &Drift,
++                          const typename MeshType::ScalarType &MaxDijstraDist,
++                          const int MaxTwin)
++{
++    typedef VertexFieldQuery<MeshType> Query;
++    ToUpdate.Updated=true;
++    const bool Loop=(ToUpdate.TracingMethod==TraceLoop);
++    std::vector<size_t> PathN;
++    bool Traced=false;
++    if (Loop)
++        Traced=Query::FindLoopLocal(VFGraph,St,ToUpdate.InitNode,PathN,Drift);
++    else
++    {
++        typename Query::ShortParam SParam;
++        SParam.StartNode.push_back(ToUpdate.InitNode);
++        SParam.MaxTwin=MaxTwin;
++        SParam.MaxWeight=MaxDijstraDist;
++        SParam.OnlyDirect=false;
++        SParam.DriftPenalty=Drift;
++        SParam.IgnoreSel=(int)ToUpdate.InitNode;
++        Traced=Query::ShortestPathLocal(VFGraph,St,SParam,PathN);
++    }
++    if (!Traced)return;
++    if (Query::SelfIntersect(VFGraph,PathN,Loop))return;
++    ToUpdate.PathNodes=PathN;
++    ToUpdate.IsLoop=Loop;
++}
++
+ #endif
+diff --git a/tracing/graph_query.h b/tracing/graph_query.h
+index d4e547c..c680790 100644
+--- a/tracing/graph_query.h
++++ b/tracing/graph_query.h
+@@ -804,8 +804,10 @@ public:
+         int TargetNode;
+         bool LoopMode;
+         bool AvoidBorder;
++        int IgnoreSel;
+         ShortParam()
+         {
++            IgnoreSel=-1;
+             MaxAngle=45;
+             DriftPenalty=10;
+             MaxJump=-1;
+@@ -859,7 +861,8 @@ public:
+         {
+             std::pop_heap(Heap.begin(),Heap.end());
+             size_t CurrN=(Heap.back()).NodeI;
+-            ScalarType CurrWeight=VFGraph.Distance(CurrN);//(Heap.back()).Weight;
++            ScalarType CurrWeight=VFGraph.Distance(CurrN);
++            bool Stale=(Heap.back()).Weight>CurrWeight;
+ 
+             //            if ((SParam.OnlyDirect)&&(CurrWeight>0))
+             //            {
+@@ -874,6 +877,7 @@ public:
+             //            }
+ 
+             Heap.pop_back();
++            if (Stale)continue;
+ 
+             //if (!SParam.LoopMode)
+             assert(VFGraph.IsMarked(CurrN));
+@@ -963,6 +967,170 @@ public:
+         return false;
+     }
+ 
++    struct SearchState
++    {
++        struct Entry {ScalarType Dist;int Father;int Jump;int Twin;unsigned Stamp;};
++        std::vector<Entry> E;
++        unsigned Cur=0;
++        void Begin(size_t N){if (E.size()!=N){E.assign(N,Entry{0,0,0,0,0});Cur=0;} Cur++;}
++        ScalarType &Distance(size_t i){return E[i].Dist;}
++        int &Father(size_t i){return E[i].Father;}
++        int &Jumps(size_t i){return E[i].Jump;}
++        int &TwinJumps(size_t i){return E[i].Twin;}
++        bool IsMarked(size_t i)const{return E[i].Stamp==Cur;}
++        void Mark(size_t i){E[i].Stamp=Cur;}
++    };
++
++    static void RetrievePathLocal(SearchState &St,size_t IndexN,std::vector<size_t> &PathN)
++    {
++        PathN.clear();
++        size_t CurrN=IndexN;
++        do {
++            PathN.push_back(CurrN);
++            CurrN=St.Father(CurrN);
++        }while ((int)CurrN!=St.Father(CurrN));
++        PathN.push_back(CurrN);
++        std::reverse(PathN.begin(),PathN.end());
++    }
++
++    static bool ShortestPathLocal(const VertexFieldGraph<MeshType> &VFGraph,
++                             SearchState &St,
++                             const ShortParam& SParam,
++                             std::vector<size_t> &PathN)
++    {
++        std::vector<HeapEntry> Heap;
++        St.Begin(VFGraph.NumNodes());
++
++        if (SParam.LoopMode)
++        {
++            assert(SParam.StartNode.size()==1);
++            //assert(SParam.StartNode[0]==SParam.TargetNode);
++        }
++
++        for (size_t i=0;i<SParam.StartNode.size();i++)
++        {
++            size_t IndexN0=SParam.StartNode[i];
++            assert(VFGraph.IsActive(IndexN0));
++            St.Mark(IndexN0);
++            St.Distance(IndexN0)=0;
++            St.Jumps(IndexN0)=0;
++            St.Father(IndexN0)=IndexN0;
++            St.TwinJumps(IndexN0)=0;
++            Heap.push_back(HeapEntry(IndexN0,0));
++        }
++
++        //set initial
++        std::make_heap(Heap.begin(),Heap.end());
++        do
++        {
++            std::pop_heap(Heap.begin(),Heap.end());
++            size_t CurrN=(Heap.back()).NodeI;
++            ScalarType CurrWeight=St.Distance(CurrN);
++            bool Stale=(Heap.back()).Weight>CurrWeight;
++
++            //            if ((SParam.OnlyDirect)&&(CurrWeight>0))
++            //            {
++            //                std::cout<<"**TEST PATH**"<<std::endl;
++            //                for (size_t i=0;i<Heap.size();i++)
++            //                    std::cout<<Heap[i].NodeI<<" "<<Heap[i].Weight<<std::endl;
++            //            }
++
++            //            if ((SParam.OnlyDirect)&&(CurrWeight>0))
++            //            {
++            //                std::cout<<"Chosen "<<CurrN<< "CurrWeight "<<CurrWeight<<std::endl;
++            //            }
++
++            Heap.pop_back();
++            if (Stale)continue;
++
++            //if (!SParam.LoopMode)
++            assert(St.IsMarked(CurrN));
++
++
++            //then had found the final step
++            bool HasTerminated=(SParam.StopAtSel)&&(((int)CurrN!=SParam.IgnoreSel)&&VFGraph.IsSelected(CurrN));
++            HasTerminated|=(SParam.TargetNode==(int)CurrN);
++
++
++            //check minimal number of jumps (useful for loops)
++            int CurrJump=St.Jumps(CurrN);
++
++            if (HasTerminated)
++            {
++                //std::cout<<"Retrieving"<<std::endl;
++                RetrievePathLocal(St,CurrN,PathN);
++                //std::cout<<"Done"<<std::endl;
++                return true;
++            }
++
++            size_t CurrTwin=St.TwinJumps(CurrN);
++
++            if ((SParam.MaxTwin>0)&&((int)CurrTwin>SParam.MaxTwin))continue;
++
++            //std::cout<<"test at "<<CurrJump<<std::endl;
++            if ((SParam.MaxJump>0)&&(CurrJump==SParam.MaxJump))continue;//(pow(PropagationSteps,2)+1))continue;//maximum number of jumps reached
++
++            if ((SParam.MaxWeight>0)&&(CurrWeight>SParam.MaxWeight))continue;
++
++            for (size_t i=0;i<VFGraph.NumNeigh(CurrN);i++)
++            {
++                if ((SParam.OnlyDirect) && (!VFGraph.DirectNeigh(CurrN,i)))continue;
++                if (!VFGraph.ActiveNeigh(CurrN,i))continue;
++
++                size_t NextN=VFGraph.NodeNeigh(CurrN,i);
++
++                bool IsTwin=VFGraph.TwinNeigh(CurrN,i);
++                assert(CurrN!=NextN);
++
++                bool IsTerminalNext=(SParam.StopAtSel)&&(((int)NextN!=SParam.IgnoreSel)&&VFGraph.IsSelected(NextN));
++                IsTerminalNext|=(SParam.TargetNode==(int)NextN);
++                IsTerminalNext|=(SParam.LoopMode)&&(NextN==SParam.StartNode[0]);
++
++                if ((!IsTwin)&&(SParam.AvoidBorder && VFGraph.IsBorder(NextN))
++                        &&(!IsTerminalNext))continue;
++
++
++                if (!VFGraph.IsActive(NextN))continue;
++
++                ScalarType AngleNeigh=VFGraph.AngleNeigh(CurrN,i);
++                if ((SParam.MaxAngle>0)&&(AngleNeigh>SParam.MaxAngle))continue;
++
++                ScalarType LenNeigh=VFGraph.DistNeigh(CurrN,i);
++
++                ScalarType NextWeight=CurrWeight+Weight(LenNeigh,AngleNeigh,SParam.DriftPenalty,SParam.MaxAngle);
++
++                bool IsMarked=(St.IsMarked(NextN));
++
++                //check if has been explored or not
++                ScalarType OldWeight=std::numeric_limits<ScalarType>::max();
++                if (IsMarked)
++                    OldWeight=St.Distance(NextN);
++
++                if ((SParam.LoopMode)&&(NextN==SParam.StartNode[0]))
++                {
++                    RetrievePathLocal(St,CurrN,PathN);
++                    return true;
++                }
++
++                if (NextWeight<OldWeight)
++                {
++                    St.Mark(NextN);
++                    St.Distance(NextN)=NextWeight;
++                    St.Father(NextN)=CurrN;
++                    St.Jumps(NextN)=CurrJump+1;
++                    St.TwinJumps(NextN)=CurrTwin;
++
++                    if (IsTwin)
++                        St.TwinJumps(NextN)++;
++
++                    Heap.push_back(HeapEntry(NextN,NextWeight));
++                    push_heap(Heap.begin(),Heap.end());
++                }
++            }
++        }while (!Heap.empty());
++        return false;
++    }
++
+     static bool FindLoop(VertexFieldGraph<MeshType> &VFGraph,
+                          //ScalarType MaxAngle,ScalarType DriftPenalty,
+                          const size_t &StartN,
+@@ -985,6 +1153,28 @@ public:
+         return Terminated;
+     }
+ 
++    static bool FindLoopLocal(const VertexFieldGraph<MeshType> &VFGraph,SearchState &St,
++                         //ScalarType MaxAngle,ScalarType DriftPenalty,
++                         const size_t &StartN,
++                         std::vector<size_t> &Loop,
++                         ScalarType Drift)
++    {
++        ShortParam SParam;
++        SParam.StartNode.push_back(StartN);
++        //        SParam.MaxAngle=MaxAngle;
++        //        SParam.DriftPenalty=DriftPenalty;
++        SParam.MaxJump=-1;
++        SParam.MaxTwin=-1;
++        SParam.MaxWeight=-1;
++        SParam.OnlyDirect=false;
++        SParam.StopAtSel=false;
++        SParam.TargetNode=-1;
++        SParam.LoopMode=true;
++        SParam.DriftPenalty=Drift;
++        bool Terminated=ShortestPathLocal(VFGraph,St,SParam,Loop);
++        return Terminated;
++    }
++
+     static void UpdateDistancesFrom(VertexFieldGraph<MeshType> &VFGraph,
+                                     std::vector<size_t> &Sources,
+                                     ScalarType Drift,
+diff --git a/tracing/patch_tracer.h b/tracing/patch_tracer.h
+index 51b3e71..7dfb71b 100644
+--- a/tracing/patch_tracer.h
++++ b/tracing/patch_tracer.h
+@@ -1,5 +1,6 @@
+ #ifndef PATCH_TRACER
+ #define PATCH_TRACER
++#include <vcg/wf_parallel.h>
+ 
+ size_t Time_FirstTrace=0;
+ 
+@@ -1322,15 +1323,20 @@ private:
+         if (DebugMsg)
+             std::cout<<"Num Receivers "<<selectedV<<std::endl;
+ 
++        std::vector<size_t> Pending;
+         for (size_t i=0;i<Candidates.size();i++)
+         {
+             if (Candidates[i].Updated)continue;
+-
+-            //            if (DebugMsg)
+-            //                std::cout<<"Updating Candidate "<<std::endl;
+-
+-            UpdateCandidate(VFGraph,Candidates[i],Drift,MaxNarrowWeight);//,DebugMsg);
++            if (Candidates[i].TracingMethod==TraceDirect)
++                UpdateCandidate(VFGraph,Candidates[i],Drift,MaxNarrowWeight);
++            else
++                Pending.push_back(i);
+         }
++        typedef typename VertexFieldQuery<MeshType>::SearchState SearchState;
++        wf::parallelFor<SearchState>(Pending.size(),1,[&](SearchState &St,size_t k)
++        {
++            UpdateCandidateLocal(VFGraph,St,Candidates[Pending[k]],Drift,MaxNarrowWeight,(int)MAX_TWIN_DIKSTRA);
++        });
+         //finally erase the non traced ones
+         CleanNonTracedCandidates();
+         if (DebugMsg)
+diff --git a/tracing/vert_field_graph.h b/tracing/vert_field_graph.h
+index c93f0c6..0338454 100644
+--- a/tracing/vert_field_graph.h
++++ b/tracing/vert_field_graph.h
+@@ -1003,7 +1003,7 @@ public:
+     }
+ 
+     bool DirectNeigh(const size_t &IndexN,
+-                     const size_t &IndexNeigh)
++                     const size_t &IndexNeigh)const
+     {
+         assert(IndexNeigh<Nodes[IndexN].Neigh.size());
+         return (Nodes[IndexN].Neigh[IndexNeigh].Direct);
