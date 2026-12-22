@@ -6,7 +6,7 @@ name = "WorkFlow."
 tagline = "Turn one image into textured 3D models with local AI"
 maintainer = "Gabriel Canarin Salazar"
 type = "add-on"
-website = "https://github.com/GabrielCanarin/WorkFlow."
+website = "https://github.com/GabrielCanarin/WorkFlow"
 
 tags = ["3D View", "Import-Export", "Modeling", "Material"]
 
