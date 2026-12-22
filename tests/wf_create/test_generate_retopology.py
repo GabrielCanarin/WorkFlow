@@ -6,6 +6,7 @@ from quad_doubles import QUAD, RESULT, TRIANGLE, steps
 
 from wf_create import completion, sides_check, state
 from wf_create.runtime.jobs import Outcome
+from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = pytest.mark.blender
 
@@ -37,7 +38,8 @@ def add_mesh(name: str) -> bpy.types.Object:
 def add_whole_mesh(name: str) -> bpy.types.Object:
     # As if the user had turned every mirror off.
     obj = add_mesh(name)
-    obj.wf_create_retopology.measured_faces = len(obj.data.polygons)
+    measure_sides(obj, read_surface(obj, bpy.context.evaluated_depsgraph_get()))
+    obj.wf_create_retopology.mirror = (False, False, False)
     return obj
 
 

@@ -109,6 +109,12 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         description="The faces the mesh had when its sides were compared, 0 before that",
         min=0,
     )
+    measured_places: FloatVectorProperty(
+        name="Measured Places",
+        description="Where a few of its vertices were then: a new origin or an applied transform "
+        "moves them all",
+        size=9,
+    )
     source: PointerProperty(
         type=bpy.types.Object,
         name="Source",

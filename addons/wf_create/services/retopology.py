@@ -50,22 +50,33 @@ def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Sourc
 
 
 def needs_measuring(obj: bpy.types.Object) -> bool:
-    return obj.wf_create_retopology.measured_faces != len(obj.data.polygons)
+    settings = obj.wf_create_retopology
+    if settings.measured_faces != len(obj.data.polygons):
+        return True
+    return bool(settings.measured_faces) and tuple(settings.measured_places) != _few_places(obj)
+
+
+def _few_places(obj: bpy.types.Object) -> tuple[float, ...]:
+    vertices = obj.data.vertices
+    return tuple(value for share in range(3) for value in vertices[share * len(vertices) // 3].co)
 
 
 def measure_sides(obj: bpy.types.Object, surface: SourceSurface) -> None:
-    # The first time, the axes on which the mesh mirrors itself turn on. After that they are the
-    # user's, and a mesh that changed only has its middle found again.
+    # The axes on which the mesh mirrors itself turn on. After that they are the user's, until the
+    # mesh changes so much that an axis no longer mirrors, or starts to.
     settings = obj.wf_create_retopology
     found = matches(surface.points, surface.triangles, surface.in_engine((0, 0, 0)))
     for axis, match in enumerate(found):
         place = Vector((0, 0, 0))
         place[axis] = match.place
         settings.mirror_at[axis] = (surface.to_local @ place)[axis]
+        alone = mirrors_itself(match.share)
+        if not settings.measured_faces or alone != mirrors_itself(settings.alike[axis]):
+            settings.mirror[axis] = alone
+            settings.mirror_below[axis] = False
         settings.alike[axis] = match.share
-        if not settings.measured_faces:
-            settings.mirror[axis] = mirrors_itself(match.share)
     settings.measured_faces = len(obj.data.polygons)
+    settings.measured_places = _few_places(obj)
 
 
 def mirror_planes(obj: bpy.types.Object, surface: SourceSurface) -> tuple[Plane, ...]:

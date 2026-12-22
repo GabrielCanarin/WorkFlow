@@ -4,9 +4,11 @@ import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
 
+from .. import sides_check
 from ..core.mirror import AXES, Plane
 from ..operators.generate_retopology import selected_source
 from ..services.mesh_data import triangle_corners, vertex_positions
+from ..services.retopology import needs_measuring
 from ..services.surface_mirror import section
 
 _WIDTH = 3.0
@@ -23,7 +25,8 @@ class _Sections:
 
     def of(self, obj: bpy.types.Object) -> list[numpy.ndarray]:
         middle = tuple(obj.wf_create_retopology.mirror_at)
-        key = (obj.session_uid, len(obj.data.polygons), middle)
+        settings = obj.wf_create_retopology
+        key = (obj.session_uid, settings.measured_faces, tuple(settings.measured_places), middle)
         if key != self._key:
             points = vertex_positions(obj.data).astype(numpy.float64)
             triangles = triangle_corners(obj.data)
@@ -47,7 +50,10 @@ def draw() -> None:
     except ValueError:
         return
     settings = source.wf_create_retopology
-    if context.mode != "OBJECT" or not settings.measured_faces or not any(settings.mirror):
+    if context.mode != "OBJECT" or not any(settings.mirror):
+        return
+    if needs_measuring(source):
+        sides_check.ask()
         return
 
     theme = context.preferences.themes[0].user_interface

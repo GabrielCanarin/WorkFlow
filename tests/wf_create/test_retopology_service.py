@@ -212,3 +212,70 @@ def test_mirror_planes_keep_the_side_of_the_object_the_user_chose(scale, below, 
     (plane,) = mirror_planes(box, read(box))
 
     assert plane == Plane(0, pytest.approx(0, abs=1e-6), side)
+
+
+@pytest.mark.parametrize("scale", [(1, 1, 1), (-2, 1, 3)])
+def test_measure_sides_follows_a_moved_origin_and_applied_transforms(scale):
+    # Both leave the mesh with the same faces, somewhere else around its origin.
+    box = add_box((4, 2, 1), Matrix.LocRotScale((1, 2, 3), None, scale))
+    settings = box.wf_create_retopology
+    measure_sides(box, read(box))
+    middle = box.matrix_world @ Vector(settings.mirror_at)
+
+    box.data.transform(box.matrix_world)
+    box.matrix_world = Matrix()
+    bpy.context.view_layer.update()
+
+    assert needs_measuring(box)
+    measure_sides(box, read(box))
+    assert not needs_measuring(box)
+    assert tuple(settings.mirror_at) == pytest.approx(tuple(middle), abs=1e-3)
+    assert list(settings.mirror) == [True, True, True]
+
+
+def add_wedge() -> bpy.types.Object:
+    # Symmetric across Y alone.
+    wedge = add_box((4, 2, 1))
+    for vertex in wedge.data.vertices:
+        if vertex.co.x > 2 and vertex.co.z > 0.5:
+            vertex.co.z = 0.1
+    bpy.context.view_layer.update()
+    return wedge
+
+
+def test_measure_sides_turns_the_mirror_with_a_rotation_that_was_applied():
+    wedge = add_wedge()
+    settings = wedge.wf_create_retopology
+    measure_sides(wedge, read(wedge))
+    assert list(settings.mirror) == [False, True, False]
+
+    wedge.data.transform(Matrix.Rotation(math.radians(90), 4, "Z"))
+    bpy.context.view_layer.update()
+    measure_sides(wedge, read(wedge))
+
+    assert list(settings.mirror) == [True, False, False]
+
+
+def test_measure_sides_after_moving_the_origin_keeps_what_the_user_chose():
+    wedge = add_wedge()
+    settings = wedge.wf_create_retopology
+    measure_sides(wedge, read(wedge))
+    settings.mirror = (True, False, False)
+    settings.mirror_below = (True, False, False)
+
+    wedge.data.transform(Matrix.Translation((-2, 5, 1)))
+    bpy.context.view_layer.update()
+    measure_sides(wedge, read(wedge))
+
+    assert list(settings.mirror) == [True, False, False]
+    assert list(settings.mirror_below) == [True, False, False]
+    assert settings.mirror_at[1] == pytest.approx(6, abs=1e-3)
+
+
+def test_needs_measuring_stays_quiet_when_only_the_object_moves():
+    box = add_box((4, 2, 1))
+    measure_sides(box, read(box))
+
+    box.matrix_world = Matrix.LocRotScale((1, 2, 3), None, (2, 2, 2))
+
+    assert not needs_measuring(box)
