@@ -5,8 +5,9 @@ from ..core.mirror import AXES
 from ..core.text import wrap_lines
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
 from ..operators.flip_mirror import WF_CREATE_OT_flip_mirror
-from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology, selected_source
+from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology
 from ..runtime.jobs import JobState
+from ..selection import selected_source
 
 # What Blender gives to the name of a property, so that the rows line up.
 _LABEL_SHARE = 0.4
@@ -43,6 +44,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         size.label(text=faces_text(source))
         sides_check.pending(source)
         self._draw_mirror(settings, context.window_manager.wf_create)
+        self._draw_heat(settings, context.window_manager.wf_create)
         layout.prop(settings, "quads")
         self._draw_error(context, job)
         row = layout.row()
@@ -75,6 +77,21 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         row.separator()
         row.label(text="", icon="BLANK1")
 
+    def _draw_heat(self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup) -> None:
+        layout = self.layout
+        layout.separator(type="LINE")
+        row = layout.row()
+        row.use_property_split = False
+        tabs = row.row()
+        tabs.scale_y = 1.2
+        tabs.prop(view, "retopology_tab", expand=True)
+        eye = "HIDE_OFF" if view.show_heat else "HIDE_ON"
+        row.prop(view, "show_heat", text="", icon=eye, emboss=False)
+        column = layout.column(align=True)
+        column.prop(settings, "detail", slider=True)
+        column.prop(settings, "relief", slider=True)
+        layout.separator(type="LINE")
+
     def _draw_error(self, context: bpy.types.Context, job: JobState | None) -> None:
         if job is None or job.error is None:
             return
@@ -82,6 +99,14 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column = self.layout.column(align=True)
         for index, line in enumerate(wrap_lines(job.error, width)):
             column.label(text=line, icon="BLANK1" if index else "ERROR")
+
+
+def panel_is_open(area: bpy.types.Area) -> bool:
+    return area.spaces.active.show_region_ui and any(
+        region.active_panel_category == WF_CREATE_PT_retopology.bl_category
+        for region in area.regions
+        if region.type == "UI"
+    )
 
 
 def faces_text(source: bpy.types.Object) -> str:

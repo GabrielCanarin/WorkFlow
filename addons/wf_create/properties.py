@@ -73,6 +73,26 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         default=True,
         update=_redraw,
     )
+    retopology_tab: EnumProperty(
+        name="Settings",
+        description="The settings on screen",
+        items=(
+            (
+                "HEAT",
+                "Heat Map",
+                "Small quads where the model is red, large ones where it is blue",
+                "SHADING_RENDERED",
+                0,
+            ),
+        ),
+        update=_redraw,
+    )
+    show_heat: BoolProperty(
+        name="Show Heat Map",
+        description="Paint the model: red where the quads are small, blue where they are large",
+        default=True,
+        update=_redraw,
+    )
 
 
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
@@ -84,6 +104,28 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         max=50_000,
         soft_min=500,
         step=100,
+    )
+    detail: FloatProperty(
+        name="Detail",
+        description="How much smaller the quads are where the model is red than where it is blue. "
+        "At 0% they are all alike, at 100% less than half the side",
+        default=75,
+        min=0,
+        max=100,
+        precision=0,
+        subtype="PERCENTAGE",
+        update=_redraw,
+    )
+    relief: FloatProperty(
+        name="Relief",
+        description="How high a detail stands before it gets small quads. Raise it to leave "
+        "scratches and grain to the normal map",
+        default=50,
+        min=0,
+        max=100,
+        precision=0,
+        subtype="PERCENTAGE",
+        update=_redraw,
     )
     mirror: BoolVectorProperty(
         name="Mirror",

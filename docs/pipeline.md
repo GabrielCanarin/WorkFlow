@@ -23,7 +23,7 @@ Every card runs from its own Generate button. Play, on the canvas header, runs a
 
 ## Retopology
 
-The **Retopology** panel, in the `WorkFlow` tab of the 3D view, makes a clean mesh of quads from the selected mesh, whether the plugin made it or not (ADR 0010). It does not need the AI engine. One mesh at a time: the original is only hidden, and generating again replaces the last result. Creases and corners become edges of the new mesh, loops close instead of winding into spirals, and tears about two quads wide or smaller are closed. **Mirror** makes one side and reflects it across X, Y or Z, so both are identical; an axis turns on by itself when the mesh matches its own reflection (ADR 0011).
+The **Retopology** panel, in the `WorkFlow` tab of the 3D view, makes a clean mesh of quads from the selected mesh, whether the plugin made it or not (ADR 0010). It does not need the AI engine. One mesh at a time: the original is only hidden, and generating again replaces the last result. Creases and corners become edges of the new mesh, loops close instead of winding into spirals, and tears about two quads wide or smaller are closed. **Mirror** makes one side and reflects it across X, Y or Z, so both are identical; an axis turns on by itself when the mesh matches its own reflection (ADR 0011). **Heat Map** shows on the mesh where the quads will be small (red) and large (blue): **Detail** sets how far apart the sizes are and **Relief** how high a detail must stand to deserve quads instead of a normal map (ADR 0012).
 
 ## Marks on the meshes
 

@@ -31,6 +31,8 @@ class Layout:
     sharp: tuple[Side, ...]
     # The way the quads run on each triangle.
     directions: tuple[Vector3, ...]
+    # The side of the quads at each vertex, where the mean one is 1. Empty when all are alike.
+    sizes: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)

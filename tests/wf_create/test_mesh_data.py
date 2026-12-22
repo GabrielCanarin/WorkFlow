@@ -1,12 +1,13 @@
 import math
 
 import bpy
+import numpy
 import pytest
 from blend_builders import box_geometry
 from mathutils import Matrix
 
 from wf_create.core.refine import capped, tore
-from wf_create.services.mesh_data import away_share, patch, tunnels
+from wf_create.services.mesh_data import away_share, patch, tunnels, vertex_normals
 
 pytestmark = pytest.mark.blender
 
@@ -218,3 +219,9 @@ def test_patch_puts_the_filling_where_the_object_is_placed():
 @pytest.mark.parametrize(("share", "covered"), [(0.0, False), (0.01, False), (0.03, True)])
 def test_capped_needs_more_than_a_sliver_of_new_surface(share, covered):
     assert capped(share) is covered
+
+
+def test_vertex_normals_point_out_of_each_vertex():
+    mesh = mesh_of([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+
+    assert vertex_normals(mesh) == pytest.approx(numpy.array([(0, 0, 1)] * 3))

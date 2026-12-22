@@ -1,7 +1,7 @@
 import bpy
 
 from ..core.mirror import AXES
-from .generate_retopology import selected_source
+from ..selection import selected_source
 
 
 class WF_CREATE_OT_flip_mirror(bpy.types.Operator):

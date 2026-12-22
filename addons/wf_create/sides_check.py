@@ -5,7 +5,7 @@ import contextlib
 import bpy
 
 from . import redraw
-from .operators.generate_retopology import selected_source
+from .selection import selected_source
 from .services.retopology import measure_sides, needs_measuring, read_surface
 
 

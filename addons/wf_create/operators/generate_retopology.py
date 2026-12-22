@@ -6,10 +6,10 @@ from dataclasses import dataclass
 import bpy
 from mathutils import Matrix
 
-from .. import completion, state
-from ..properties import retopology_source
+from .. import completion, heat_reader, state
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Quads
+from ..selection import selected_source
 from ..services.retopology import (
     measure_sides,
     mirror_planes,
@@ -25,15 +25,6 @@ class _Pending:
     source: int
     to_local: Matrix
     run: state.Run[Quads]
-
-
-def selected_source(context: bpy.types.Context) -> bpy.types.Object:
-    meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
-    if not meshes:
-        raise ValueError("Select a mesh first.")
-    if len(meshes) > 1:
-        raise ValueError(f"{len(meshes)} meshes are selected. Select only one.")
-    return retopology_source(meshes[0])
 
 
 def _finish(pending: _Pending, finished: JobState) -> None:
@@ -85,11 +76,20 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
             source = selected_source(context)
             if state.job_running():
                 raise RuntimeError("Another task is already running.")
-            surface = read_surface(source, context.evaluated_depsgraph_get())
+            depsgraph = context.evaluated_depsgraph_get()
+            surface = read_surface(source, depsgraph)
             if needs_measuring(source):
                 measure_sides(source, surface)
-            quads, planes = source.wf_create_retopology.quads, mirror_planes(source, surface)
-            run = state.start_retopology(surface.points, surface.triangles, quads, planes)
+            settings = source.wf_create_retopology
+            run = state.start_retopology(
+                surface.points,
+                surface.triangles,
+                settings.quads,
+                mirror_planes(source, surface),
+                detail=settings.detail / 100,
+                relief=settings.relief / 100,
+                heat=heat_reader.known_heat(source, depsgraph),
+            )
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

@@ -16,12 +16,14 @@ addons/wf_create/
 ├── __init__.py                 # register/unregister only (registration.md)
 ├── properties.py               # machine and engine status, never saved (properties.md)
 ├── preferences.py              # settings kept per user (properties.md)
-├── state.py                    # the engine session and the single job (ADR 0007)
+├── state.py                    # the engine session and the background jobs (ADR 0007, ADR 0012)
 ├── geometry_worker.py          # heavy geometry, run by a background Blender (ADR 0010)
 ├── sides_check.py              # timer that compares the sides of the mesh in the panel (ADR 0011)
+├── heat_reader.py              # timer that reads the heat map of the mesh on screen (ADR 0012)
+├── selection.py                # which mesh the retopology panel works on
 ├── quad_engine/                # settings of the retopology programs; bin/ is compiled (ADR 0009)
 ├── core/                       # pure rules, no bpy (core.md)
-├── runtime/                    # downloads, processes, HTTP; no bpy (ADR 0007)
+├── runtime/                    # downloads, processes, HTTP; no bpy, mathutils is fine (ADR 0007)
 ├── services/                   # Blender data API (services.md)
 ├── canvas/                     # the node tree, its sockets and its cards
 ├── operators/                  # user actions (operators.md)

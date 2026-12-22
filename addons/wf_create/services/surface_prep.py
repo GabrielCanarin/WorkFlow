@@ -18,16 +18,22 @@ _TEAR, _TEAR_SEARCH = 8.0, 0.5
 def prepare_surface(
     points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int, scene: bpy.types.Scene
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    points, triangles = _welded(points, triangles)
-    if not len(triangles):
-        raise ValueError("The mesh has no surface, only loose points or lines.")
-    limit = input_triangles(target_quads)
-    if len(triangles) > limit:
-        points, triangles = _decimated(points, triangles, limit / len(triangles), scene)
+    points, triangles = reduced(points, triangles, input_triangles(target_quads), scene)
     _, areas = face_normals(points, triangles)
     quad = quad_size(float(areas.sum()), target_quads)
     points, triangles = repaired(points, triangles, _TEAR * quad)
     return close_tears(points, triangles, _TEAR * quad, _TEAR_SEARCH * quad)
+
+
+def reduced(
+    points: numpy.ndarray, triangles: numpy.ndarray, limit: int, scene: bpy.types.Scene
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    points, triangles = _welded(points, triangles)
+    if not len(triangles):
+        raise ValueError("The mesh has no surface, only loose points or lines.")
+    if len(triangles) > limit:
+        points, triangles = _decimated(points, triangles, limit / len(triangles), scene)
+    return points, triangles
 
 
 def _welded(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:

@@ -94,6 +94,41 @@ def test_irregular_vertices_of_a_cube_are_its_eight_corners():
     assert numpy.abs(box.points[irregular]).min() > 0.7
 
 
+def test_quad_directions_end_rows_only_where_the_quads_grow():
+    sheet = Surface.of(*flat(60, 60))
+    bends, along = surface_curvature(sheet), sheet.points[:, 0] / 60
+    even = numpy.ones(len(along))
+    growing = numpy.exp(1.5 * numpy.clip(3 * along - 1, 0, 1) ** 2)
+
+    without, plain, spread = (
+        irregular_vertices(sheet, quad_directions(sheet, bends, [], NOTHING, 3.0, sizes=sizes))
+        for sizes in (None, even, growing)
+    )
+
+    assert not len(without)
+    assert not len(plain)
+    assert len(spread)
+
+
+def test_design_flow_asks_for_the_sizes_it_is_given_without_jumps():
+    box = cube(40)
+    sizes = numpy.where(box.points[:, 2] > 0, 2.0, 0.5)
+
+    flow = design_flow(box.points, box.triangles, 2_400, sizes=sizes)
+
+    first, second = box.edges.pairs.T
+    jump = numpy.abs(numpy.log(flow.sizes[first] / flow.sizes[second]))
+    assert flow.sizes[box.points[:, 2] > 0.95].max() > 2
+    assert flow.sizes[box.points[:, 2] < -0.9].max() < 0.5
+    assert jump.max() < 0.3
+
+
+def test_design_flow_with_even_quads_asks_for_no_sizes():
+    box = block_with_hole(6)
+
+    assert not len(design_flow(box.points, box.triangles, 500).sizes)
+
+
 def test_quad_directions_of_a_ball_without_a_main_bend_stay_calm():
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=6, radius=1)

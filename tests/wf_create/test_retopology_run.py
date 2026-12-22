@@ -18,6 +18,7 @@ from quad_doubles import (
 from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
+from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import Retopology, retopologize
 
@@ -67,6 +68,28 @@ def test_retopologize_mirrored_makes_two_sides_that_match(tmp_path):
     assert (uses == 2).all()
     assert {(-x, y, -z) for x, y, z in places} == places
     assert numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4).max() < 0.003
+
+
+@needs_engine
+def test_retopologize_with_detail_makes_small_quads_where_the_map_is_hot(tmp_path):
+    job = task(tmp_path)
+    hot = numpy.clip(0.5 + 2 * job.points[:, :1], 0, 1)
+    heat = Heat(job.points, job.triangles, numpy.repeat(hot, 5, axis=1))
+
+    result = retopologize(replace(job, detail=1.0, heat=heat), silent, never)
+
+    corners = result.points[result.faces]
+    sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2).mean(axis=1)
+    place = corners.mean(axis=1)[:, 0]
+    assert numpy.median(sides[place < -0.5]) > 1.8 * numpy.median(sides[place > 0.5])
+    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+
+
+@needs_engine
+def test_retopologize_with_detail_reads_the_map_it_does_not_have(tmp_path):
+    result = retopologize(replace(task(tmp_path), detail=0.5), silent, never)
+
+    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
 
 
 def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, tmp_path):

@@ -13,10 +13,10 @@ import numpy
 from ..core.mirror import Plane, part_quads
 from ..core.quads import Layout, TriangleMesh
 from .files import Cancelled
+from .heat import Heat, run_worker, save_heat
 from .jobs import Report
-from .quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError, run_step
+from .quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 
-_WORKER = Path(__file__).resolve().parents[1] / "geometry_worker.py"
 # The part of the bar each step takes.
 _STEPS = {
     "Reading the mesh": (0.0, 0.12),
@@ -47,6 +47,11 @@ class Retopology:
     # A folder of this run alone, deleted at the end.
     work: Path
     planes: tuple[Plane, ...] = ()
+    # From 0 to 1: how much the quads change size, and how high a detail stands to count.
+    detail: float = 0.0
+    relief: float = 0.0
+    # Read from the mesh when the quads change size and it is not there yet.
+    heat: Heat | None = None
 
 
 class _Progress:
@@ -95,12 +100,14 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     numpy.savez(work / "rebuilt.npz", points=points, triangles=triangles)
 
     progress.enter("Designing the flow")
-    _blender(task, ["design", str(target), "surface.npz", "rebuilt.npz", "flow.npz"], progress)
+    files = ("surface.npz", "rebuilt.npz", "flow.npz")
+    _blender(task, ["design", str(target), *files, *_heat(task, progress)], progress)
     with numpy.load(work / "flow.npz") as flow:
         layout = Layout(
             TriangleMesh(_tuples(flow["points"]), surface.triangles),
             _tuples(flow["sharp"]),
             _tuples(flow["directions"]),
+            tuple(flow["sizes"].tolist()),
         )
 
     progress.enter("Tracing the flow")
@@ -122,14 +129,23 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
         return Quads(fitted["points"], fitted["quads"])
 
 
+def _heat(task: Retopology, progress: _Progress) -> list[str]:
+    if not task.detail:
+        return []
+    if task.heat is None:
+        _blender(task, ["heat", "0", "surface.npz", "heat.npz"], progress)
+    else:
+        save_heat(task.work / "heat.npz", task.heat)
+    return ["heat.npz", str(task.detail), str(task.relief)]
+
+
 def _triangle_mesh(path: Path) -> TriangleMesh:
     with numpy.load(path) as mesh:
         return TriangleMesh(_tuples(mesh["points"]), _tuples(mesh["triangles"]))
 
 
 def _blender(task: Retopology, arguments: Sequence[str], progress: _Progress) -> None:
-    command = [*task.blender, str(_WORKER), "--", *arguments]
-    run_step(command, task.work, progress.cancelled)
+    run_worker(task.blender, arguments, task.work, progress.cancelled)
 
 
 def _tuples(rows: numpy.ndarray) -> tuple[tuple, ...]:

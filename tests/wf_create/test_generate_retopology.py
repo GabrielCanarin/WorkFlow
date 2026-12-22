@@ -4,7 +4,7 @@ import bpy
 import pytest
 from quad_doubles import QUAD, RESULT, TRIANGLE, steps
 
-from wf_create import completion, sides_check, state
+from wf_create import completion, heat_reader, sides_check, state
 from wf_create.runtime.jobs import Outcome
 from wf_create.services.retopology import measure_sides, read_surface
 
@@ -282,8 +282,28 @@ def test_generate_retopology_again_still_counts_the_modifiers_of_the_hidden_orig
     generate()
     given = []
     start = state.start_retopology
-    monkeypatch.setattr(state, "start_retopology", lambda *task: given.append(task) or start(*task))
+    monkeypatch.setattr(
+        state, "start_retopology", lambda *task, **how: given.append(task) or start(*task, **how)
+    )
 
     generate()
 
     assert len(given[0][1]) == 6
+
+
+def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, script, monkeypatch):
+    script(WORKS)
+    flag = add_whole_mesh("Flag")
+    flag.wf_create_retopology.detail = 80
+    flag.wf_create_retopology.relief = 25
+    select(flag)
+    heat = object()
+    given = {}
+    monkeypatch.setattr(heat_reader, "known_heat", lambda *_: heat)
+    monkeypatch.setattr(
+        state, "start_retopology", lambda *_, **how: given.update(how) or state.Run()
+    )
+
+    bpy.ops.wf_create.generate_retopology()
+
+    assert given == {"detail": pytest.approx(0.8), "relief": 0.25, "heat": heat}
