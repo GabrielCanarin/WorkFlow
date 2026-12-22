@@ -4,8 +4,24 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from ..core.cut_graph import CutSpec, Saves, cover_graph, cut_graph, locate_graph, sharp_region
-from ..core.cutout import find_spot, in_shadow, mostly_hidden, pick_outline, redrawn
+from ..core.cut_graph import (
+    CutSpec,
+    OutlineSaves,
+    cover_graph,
+    cut_graph,
+    locate_graph,
+    sharp_region,
+)
+from ..core.cutout import (
+    crossed,
+    find_spot,
+    in_shadow,
+    mostly_hidden,
+    own_pixels,
+    pick_outline,
+    redrawn,
+    slits,
+)
 from ..core.masks import Mask, mask_png, read_brightness, read_mask
 from ..core.part_prompts import Suggestion, parse_suggestion
 from ..core.parts_graph import (
@@ -33,7 +49,8 @@ from .generation import (
     text_output,
 )
 from .jobs import Report
-from .part_agent import Ask, Cut, Cutout, Drawer, Edit, Found, part_key, run_tasks
+from .part_agent import Drawer
+from .part_work import Ask, Cut, Cutout, Edit, Found, Own, part_key, run_tasks
 
 DRAFT_FOLDER = "drafts/"
 
@@ -86,16 +103,17 @@ class EngineTools:
                     edit.seed,
                     prefix,
                     edit.label,
-                    edit.second is not None,
-                    edit.size,
-                    region,
-                    edit.lock is not None,
-                    edit.denoise,
+                    second=edit.second is not None,
+                    size=edit.size,
+                    region=region,
+                    lock=edit.lock is not None,
+                    denoise=edit.denoise,
+                    own=edit.own is not None,
                 )
             )
-            images.append(
-                [image for image in (picture, edit.second, edit.lock) if image is not None]
-            )
+            own = (edit.own.picture, edit.own.mask) if edit.own is not None else ()
+            loads = (picture, edit.second, edit.lock, *own)
+            images.append([image for image in loads if image is not None])
         return self._images(edit_graph(specs), images, "drawing")
 
     def _close_up(self, edit: Edit) -> tuple[Path, Region | None]:
@@ -134,35 +152,39 @@ class EngineTools:
                 nodes = _with_image(nodes, node, self._upload(mask))
         outputs = self._run(nodes, graph.weights)
         cutouts = [
-            self._cutout(outputs, saves, cut.free)
-            for saves, cut in zip(graph.saves, cuts, strict=True)
+            self._cutout(outputs, saves, close_up, cut.free)
+            for saves, close_up, cut in zip(graph.saves, graph.close_ups, cuts, strict=True)
         ]
         return self._covered(cutouts, [spec.prefix for spec in specs])
 
     def _cutout(
-        self, outputs: dict, saves: tuple[Saves, Saves], free: bool
+        self, outputs: dict, saves: tuple[OutlineSaves, OutlineSaves], close_up: str, free: bool
     ) -> tuple[Cutout | None, Path | None]:
-        # The cut-out along the outline the masks vouch for, with the picture that locks it, and
+        # The cut-out along the outline the masks vouch for, with the pictures that lock it, and
         # the mask of its pieces in shadow, if any.
-        masks = [self._mask(outputs, mask) for _, mask, _ in saves]
+        masks = [self._mask(outputs, outline.mask) for outline in saves]
         choice = pick_outline(*masks)
         if choice is None:
             return None, None
-        picture, _, small = saves[choice]
-        part = masks[choice]
-        shaded = in_shadow(part, self._brightness(outputs, small))
-        image = self._saved(outputs, picture)
-        locks = []
-        for name, anywhere in (("lock", free), ("loose", True)):
-            lock = image.with_name(f"{image.stem}_{name}.png")
-            lock.write_bytes(mask_png(redrawn(part, anywhere, shaded)))
-            locks.append(lock)
-        cutout = Cutout(image, *locks, mostly_hidden(part))
-        if not shaded.area:
-            return cutout, None
+        part, outline = masks[choice], saves[choice]
+        image = self._saved(outputs, outline.picture)
+        around = self._brightness(outputs, close_up)
+        shaded = in_shadow(part, self._brightness(outputs, outline.small))
+        again = shaded.joined(crossed(part, around))
+        hidden = mostly_hidden(part)
+        own = None
+        if not hidden:
+            kept = own_pixels(part, around, shaded)
+            own = Own(self._saved(outputs, outline.own), _written(image, "kept", kept), kept)
+        cutout = Cutout(
+            image,
+            _written(image, "lock", redrawn(part, free, again)),
+            _written(image, "loose", redrawn(part, True, again)),
+            hidden,
+            own,
+        )
         # A pixel wider, so no dark edge of the piece is left beside the white.
-        cover = image.with_name(f"{image.stem}_cover.png")
-        cover.write_bytes(mask_png(shaded.grown(1)))
+        cover = _written(image, "cover", shaded.grown(1)) if shaded.area else None
         return cutout, cover
 
     def _covered(
@@ -187,17 +209,13 @@ class EngineTools:
         return output_file(outputs, node, ("images",), "part mask", self.output_root)
 
     def _mask(self, outputs: dict, node: str) -> Mask:
-        return self._read(outputs, node, read_mask)
+        return _parsed(self._saved(outputs, node), read_mask)
 
     def _brightness(self, outputs: dict, node: str) -> tuple[bytes, ...]:
-        return self._read(outputs, node, read_brightness)
+        return _parsed(self._saved(outputs, node), read_brightness)
 
-    def _read[T](self, outputs: dict, node: str, reader: Callable[[bytes], T]) -> T:
-        path = self._saved(outputs, node)
-        try:
-            return reader(path.read_bytes())
-        except (OSError, ValueError) as error:
-            raise GenerationError(f"Could not read the part mask {path.name}: {error}") from error
+    def slits(self, image: Path, own: Own | None) -> float:
+        return slits(_parsed(image, read_brightness), own.kept if own is not None else None)
 
     def ask(self, asks: Sequence[Ask]) -> list[list[str]]:
         graph = ask_graph([(ask.questions, ask.framed) for ask in asks])
@@ -313,6 +331,20 @@ def run_suggest(  # noqa: PLR0913 - one run's context plus two keyword-only knob
         client, nodes, graph.weights, report, cancelled, timeout=timeout, poll_seconds=poll_seconds
     )
     return parse_suggestion(text_output(outputs, graph.text_node))
+
+
+def _parsed[T](path: Path, reader: Callable[[bytes], T]) -> T:
+    try:
+        return reader(path.read_bytes())
+    except (OSError, ValueError) as error:
+        raise GenerationError(f"Could not read the picture {path.name}: {error}") from error
+
+
+def _written(image: Path, name: str, mask: Mask) -> Path:
+    # A mask saved beside the picture it belongs to.
+    path = image.with_name(f"{image.stem}_{name}.png")
+    path.write_bytes(mask_png(mask))
+    return path
 
 
 def _with_image(nodes: dict[str, dict], node_id: str, name: str) -> dict[str, dict]:

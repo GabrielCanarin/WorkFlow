@@ -80,6 +80,33 @@ def test_edit_graph_draws_image_1_again_lightly_from_itself():
     assert nodes_of(graph.nodes, "EmptySD3LatentImage") == []
 
 
+def test_edit_graph_puts_the_parts_own_pixels_back_over_every_drawing():
+    job = EditSpec("Mend the hat.", 2, 5, "p", "Finishing", size=768, denoise=0.8, own=True)
+
+    graph = edit_graph([job])
+
+    assert check_graph(graph.nodes, OBJECT_INFO) == []
+    ((_, own, kept),) = graph.loads
+    (save,) = graph.saves
+    pasted = source(graph.nodes, graph.nodes[save], "images")
+    assert pasted["class_type"] == "ImageCompositeMasked"
+    # The engine repeats the source to the destination's count, never the other way around.
+    assert source(graph.nodes, pasted, "destination")["class_type"] == "VAEDecode"
+    assert pasted["inputs"]["source"] == [own, 0]
+    assert source(graph.nodes, pasted, "mask")["inputs"]["image"] == [kept, 0]
+
+
+def test_edit_graph_reads_every_prompt_before_it_draws():
+    # The engine runs what a previewed node needs first. Without the previews it read one prompt,
+    # drew, and read the next, moving two big models in and out of the card for every drawing.
+    jobs = [EditSpec(f"Mend {n}.", 1, n, f"p{n}", "Finishing", denoise=0.8) for n in range(3)]
+
+    graph = edit_graph(jobs)
+
+    previewed = [source(graph.nodes, p, "source") for p in nodes_of(graph.nodes, "PreviewAny")]
+    assert previewed == nodes_of(graph.nodes, "TextEncodeQwenImageEditPlus")
+
+
 def test_edit_graph_draws_a_close_up_from_the_region_enlarged_to_the_drawing_size():
     job = EditSpec(
         "Keep only the necklace.", 1, 3, "p", "Drawing", size=768, region=(400, 380, 210)

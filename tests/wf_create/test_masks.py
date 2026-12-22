@@ -165,6 +165,14 @@ def test_filled_closes_a_gap_between_a_piece_above_and_one_below():
     assert _drawn(".##.", "....", ".#..").filled() == _drawn(".##.", ".#..", ".#..")
 
 
+def test_enlarged_draws_each_pixel_as_a_square():
+    mask = Mask(2, 2, (0b01, 0b10))
+
+    enlarged = mask.enlarged(2)
+
+    assert enlarged == Mask(4, 4, (0b0011, 0b0011, 0b1100, 0b1100))
+
+
 def test_minus_takes_the_other_mask_off():
     assert _drawn("###.", "###.").minus(_drawn(".###", "....")) == _drawn("#...", "###.")
 
