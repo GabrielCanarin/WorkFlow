@@ -99,7 +99,7 @@ def test_retopologize_cancelled_at_the_last_moment_gives_nothing(scripted_engine
     job = task(tmp_path, files)
 
     with pytest.raises(QuadEngineCancelled):
-        retopologize(job, silent, (job.work / "fitted.npy").exists)
+        retopologize(job, silent, (job.work / "fitted.npz").exists)
 
 
 def test_retopologize_mesh_without_a_surface_says_why(tmp_path):

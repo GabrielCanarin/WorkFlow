@@ -44,7 +44,9 @@ def fit(target_quads: int, surface: Path, rebuilt: Path, quads: Path, output: Pa
             placed["points"], facing, base["points"], base["triangles"], target_quads
         )
         tree = service.surface_tree(original["points"], original["triangles"])
-        numpy.save(output, service.fit_quads(points, placed["quads"], tree))
+        points = service.fit_quads(points, placed["quads"], tree)
+        points, faces = service.without_crumbs(points, placed["quads"])
+    numpy.savez(output, points=points, quads=faces)
 
 
 STEPS = {"prepare": prepare, "design": design, "fit": fit}

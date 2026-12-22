@@ -4,7 +4,7 @@ import numpy
 import pytest
 from mathutils.bvhtree import BVHTree
 
-from wf_create.services.surface_fit import fit_quads, folded_vertices
+from wf_create.services.surface_fit import fit_quads, folded_vertices, without_crumbs
 
 pytestmark = pytest.mark.blender
 
@@ -69,3 +69,26 @@ def test_folded_vertices_marks_only_the_corners_of_the_folded_quad():
     points[4] = (0.5, 0.9, 0)
 
     assert folded_vertices(points, quads).tolist() == [False, True, True, False, True, True]
+
+
+def test_without_crumbs_drops_only_parts_smaller_than_a_quad():
+    points, quads = grid(4)
+    count = len(points)
+    crumb, small_part = points * 0.05 + (3, 0, 0), points + numpy.array((6, 0, 0))
+
+    kept, faces = without_crumbs(
+        numpy.concatenate((crumb, points, small_part)),
+        numpy.concatenate((quads, quads + count, quads + 2 * count)),
+    )
+
+    assert kept == pytest.approx(numpy.concatenate((points, small_part)))
+    assert (faces == numpy.concatenate((quads, quads + count))).all()
+
+
+def test_without_crumbs_keeps_a_mesh_in_one_part():
+    points, quads = grid(4)
+
+    kept, faces = without_crumbs(points, quads)
+
+    assert (kept == points).all()
+    assert (faces == quads).all()

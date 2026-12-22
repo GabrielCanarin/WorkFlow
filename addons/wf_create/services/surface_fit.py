@@ -4,7 +4,7 @@ import numpy
 from mathutils.bvhtree import BVHTree
 
 from .surface_flow import nearest_facing
-from .surface_topology import cross, grown, neighbour_mean, unit, vertex_sum
+from .surface_topology import connected_labels, cross, grown, neighbour_mean, unit, vertex_sum
 
 # Rounds spent opening folds along the surface, then letting go of it: in a tight crease the
 # nearest point keeps pulling both sides of a quad onto the same wall.
@@ -36,6 +36,21 @@ def fit_quads(vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -
         if attempt < _SLIDE_ROUNDS:
             points = _on_surface(points, moving, quads, surface, reach)
     return points
+
+
+def without_crumbs(
+    points: numpy.ndarray, quads: numpy.ndarray
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Where a wire is thinner than a quad the engine can leave loose bits of it behind.
+    edges = _edges(quads)
+    part = connected_labels(len(points), edges[:, 0], edges[:, 1])
+    low, high = numpy.full_like(points, numpy.inf), numpy.full_like(points, -numpy.inf)
+    numpy.minimum.at(low, part, points)
+    numpy.maximum.at(high, part, points)
+    quad = numpy.median(_lengths(points, edges))
+    kept = numpy.linalg.norm(high[part] - low[part], axis=1) > quad
+    renamed = numpy.cumsum(kept) - 1
+    return points[kept], renamed[quads[kept[quads[:, 0]]]]
 
 
 def quad_vertex_normals(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:

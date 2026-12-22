@@ -106,13 +106,14 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
         raise QuadEngineError("The engine left faces that are not quads.")
 
     progress.enter("Laying the quads on the surface")
-    faces = numpy.array(placed.faces)
-    numpy.savez(work / "quads.npz", points=numpy.array(placed.vertices), quads=faces)
-    _blender(task, ["fit", "surface.npz", "rebuilt.npz", "quads.npz", "fitted.npy"], progress)
+    points, quads = numpy.array(placed.vertices), numpy.array(placed.faces)
+    numpy.savez(work / "quads.npz", points=points, quads=quads)
+    _blender(task, ["fit", "surface.npz", "rebuilt.npz", "quads.npz", "fitted.npz"], progress)
     # A cancel that arrives with the last file still means nothing is added.
     if progress.cancelled():
         raise QuadEngineCancelled("Retopology cancelled.")
-    return Quads(numpy.load(work / "fitted.npy"), faces)
+    with numpy.load(work / "fitted.npz") as fitted:
+        return Quads(fitted["points"], fitted["quads"])
 
 
 def _triangle_mesh(path: Path) -> TriangleMesh:
