@@ -19,6 +19,10 @@ from .core.profiles import Profile
 from .core.requirements import Finding, Level
 
 
+def _redraw(_settings: bpy.types.PropertyGroup, _context: bpy.types.Context) -> None:
+    redraw.redraw_views()
+
+
 class WF_CREATE_PG_finding(bpy.types.PropertyGroup):
     item: StringProperty(name="Item")
     found: StringProperty(name="Found")
@@ -62,10 +66,12 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         description="Whether the GPU was checked in this session",
         default=False,
     )
-
-
-def _redraw(_settings: bpy.types.PropertyGroup, _context: bpy.types.Context) -> None:
-    redraw.redraw_views()
+    show_mirror: BoolProperty(
+        name="Show Mirror Line",
+        description="Show over the model where the mirror divides it",
+        default=True,
+        update=_redraw,
+    )
 
 
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):

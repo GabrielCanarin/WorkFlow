@@ -38,18 +38,24 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column.label(text=faces_text(source), icon="BLANK1")
         if needs_measuring(source):
             sides_check.ask()
-        self._draw_mirror(settings)
+        self._draw_mirror(settings, context.window_manager.wf_create)
         layout.prop(settings, "quads")
         self._draw_error(context, job)
         row = layout.row()
         row.scale_y = 1.6
         row.operator(WF_CREATE_OT_generate_retopology.bl_idname, icon="MOD_REMESH")
 
-    def _draw_mirror(self, settings: bpy.types.PropertyGroup) -> None:
+    def _draw_mirror(
+        self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup
+    ) -> None:
         column = self.layout.column(align=True)
         row = column.row(align=True, heading="Mirror")
         for axis, name in enumerate(AXES):
             row.prop(settings, "mirror", index=axis, text=name, toggle=True)
+        if any(settings.mirror):
+            eye = "HIDE_OFF" if view.show_mirror else "HIDE_ON"
+            row.separator()
+            row.prop(view, "show_mirror", text="", icon=eye, emboss=False)
         uneven = [
             axis
             for axis in range(len(AXES))

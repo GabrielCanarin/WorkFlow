@@ -25,11 +25,14 @@ def redraw_all() -> None:
                     region.tag_redraw()
 
 
+def views() -> list[bpy.types.Area]:
+    screens = [window.screen for window in _windows() if window.screen]
+    return [area for screen in screens for area in screen.areas if area.type == "VIEW_3D"]
+
+
 def redraw_views() -> None:
-    for window in _windows():
-        for area in window.screen.areas if window.screen else ():
-            if area.type == "VIEW_3D":
-                area.tag_redraw()
+    for area in views():
+        area.tag_redraw()
 
 
 def tick() -> float:

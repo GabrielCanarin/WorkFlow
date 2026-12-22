@@ -4,16 +4,18 @@ import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
 
-from .. import sides_check
+from .. import redraw, sides_check
 from ..core.mirror import AXES, Plane
 from ..operators.generate_retopology import selected_source
 from ..services.mesh_data import triangle_corners, vertex_positions
 from ..services.retopology import needs_measuring
 from ..services.surface_mirror import section
+from .retopology_panel import WF_CREATE_PT_retopology
 
 _WIDTH = 3.0
 # What the mesh itself hides is still there, only faint.
 _HIDDEN_ALPHA = 0.25
+_FOLLOW_SECONDS = 0.2
 _handle: object | None = None
 
 
@@ -38,12 +40,43 @@ class _Sections:
         return self._lines
 
 
+def panel_is_open(area: bpy.types.Area) -> bool:
+    return area.spaces.active.show_region_ui and any(
+        region.active_panel_category == WF_CREATE_PT_retopology.bl_category
+        for region in area.regions
+        if region.type == "UI"
+    )
+
+
+class Views:
+    # Blender redraws only the sidebar when its tab changes, which would leave the line behind.
+    def __init__(self) -> None:
+        self._open: dict[int, bool] = {}
+
+    def drawn(self, area: bpy.types.Area) -> None:
+        self._open[area.as_pointer()] = panel_is_open(area)
+
+    def refresh(self, areas: list[bpy.types.Area]) -> None:
+        for area in areas:
+            if self._open.get(area.as_pointer()) != panel_is_open(area):
+                area.tag_redraw()
+
+
 _sections = _Sections()
+_views = Views()
+
+
+def follow_the_tab() -> float:
+    _views.refresh(redraw.views())
+    return _FOLLOW_SECONDS
 
 
 def draw() -> None:
     context = bpy.context
-    if not context.space_data.overlay.show_overlays:
+    _views.drawn(context.area)
+    if not (context.space_data.overlay.show_overlays and panel_is_open(context.area)):
+        return
+    if not context.window_manager.wf_create.show_mirror:
         return
     try:
         source = selected_source(context)
@@ -79,10 +112,13 @@ def draw() -> None:
 def register() -> None:
     global _handle  # noqa: PLW0603 - one draw handler for the whole add-on
     _handle = bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_VIEW")
+    bpy.app.timers.register(follow_the_tab, persistent=True)
 
 
 def unregister() -> None:
     global _handle  # noqa: PLW0603 - one draw handler for the whole add-on
+    if bpy.app.timers.is_registered(follow_the_tab):
+        bpy.app.timers.unregister(follow_the_tab)
     if _handle is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_handle, "WINDOW")
         _handle = None
