@@ -144,7 +144,7 @@ index a7b7220..10bf1aa 100644
  
  
 diff --git a/components/quad_from_patches/smooth_mesh.h b/components/quad_from_patches/smooth_mesh.h
-index bdf1f9d..e88976e 100644
+index bdf1f9d..9367126 100644
 --- a/components/quad_from_patches/smooth_mesh.h
 +++ b/components/quad_from_patches/smooth_mesh.h
 @@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
@@ -162,7 +162,7 @@ index bdf1f9d..e88976e 100644
 +template <class TriMeshType>
 +struct MovingPoint
 +{
-+    int Face=-1;
++    int SourceFace=-1;
 +    typename TriMeshType::CoordType Move;
 +    std::vector<typename TriMeshType::ScalarType> Weights;
 +};
@@ -210,7 +210,7 @@ index bdf1f9d..e88976e 100644
 -        VertWeight[IndexV].push_back(VertWeigths[j]);
 -    }
 +                                             closestPt,Out.Weights);
-+    Out.Face=IndexPolyF;
++    Out.SourceFace=IndexPolyF;
 +    Out.Move=TestPos-closestPt;
  }
  
@@ -232,10 +232,10 @@ index bdf1f9d..e88976e 100644
 +    });
 +    for (const MovingPoint<TriMeshType> &Point:Moving)
 +    {
-+        if (Point.Face<0)continue;
++        if (Point.SourceFace<0)continue;
 +        for (size_t j=0;j<4;j++)
 +        {
-+            int IndexV=vcg::tri::Index(PolyM,PolyM.face[Point.Face].V(j));
++            int IndexV=vcg::tri::Index(PolyM,PolyM.face[Point.SourceFace].V(j));
 +            VertMove[IndexV].push_back(Point.Move*Point.Weights[j]);
 +            VertWeight[IndexV].push_back(Point.Weights[j]);
 +        }
