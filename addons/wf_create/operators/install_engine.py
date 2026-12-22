@@ -13,7 +13,7 @@ from ..core.install_plan import (
 )
 from ..core.manifest import CORE_TIERS, EngineManifest, files_for
 from ..core.profiles import Profile
-from ..core.requirements import Level, install_allowed
+from ..core.requirements import DISK, Level, install_allowed
 from ..runtime import discover, installer, machine
 from ..runtime.fetch import Cancelled
 from ..runtime.install_state import read_state
@@ -22,7 +22,8 @@ from ..runtime.jobs import JobState, Outcome, Report
 
 def _check_requirements(context: bpy.types.Context) -> None:
     settings = context.window_manager.wf_create
-    findings = properties.stored_findings(settings)
+    # The disk is left to _check_disk, which counts what is already there.
+    findings = [each for each in properties.stored_findings(settings) if each.item != DISK]
     if install_allowed(findings, settings.accept_below_minimum):
         return
     below = ", ".join(f.item for f in findings if f.level is Level.BELOW_MINIMUM)

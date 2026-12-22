@@ -120,7 +120,7 @@ One canvas, in the style of a design board: the whole flow as cards linked by wi
 - Engine: ComfyUI installed by the extension in the extension's user data folder, started on a free port the first time it is needed and stopped with Blender. Custom nodes are pinned to fixed commits in a manifest.
 - Models: a manifest lists public URL, size, SHA-256 and license of every file. Downloads resume and are verified. An existing ComfyUI model folder can be read, never changed.
 - Graphs: built in code and sent through the ComfyUI API; results come back through the engine output folder.
-- Disk: about 85 GB for Standard or Strong, about 40 GB for Light, shown before downloading.
+- Disk: about 82 GB for Standard or Strong, about 78 GB for Light. The panel shows the download size before the install.
 - Contract: output in the `High Poly` collection (the high-poly source for later stages, which find it through `wf_stage`) with `wf_stage = "create"` and `wf_source_image`.
 - Tests: pytest and ruff in CI for `core/` and `runtime/`. On the GPU, a fixed set (shark, car, lantern, witch, dress) runs on the maintainer's PC on every model or graph change and produces a comparison board.
 
@@ -145,7 +145,7 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 1.
 | GPU | NVIDIA with 8 GB | NVIDIA with 12 GB or more |
 | NVIDIA driver | 580 or newer (CUDA 13) | latest |
 | RAM | 16 GB | 32 GB |
-| Free disk where the engine is installed | 40 GB | 100 GB |
+| Free disk where the engine is installed | 90 GB | 100 GB |
 | System | Windows 10 or 11, 64-bit | Windows 11 |
 
 Only the RTX 5070 12 GB with 32 GB RAM was measured; the minimum values are estimates until a test on an 8 GB card.

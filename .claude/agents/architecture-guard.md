@@ -1,6 +1,6 @@
 ---
 name: architecture-guard
-description: Audits a diff against the layers (ui → operators → services → core), stage independence and the data contract. Use before closing a feature or PR. Points out problems, does not fix them.
+description: Audits a diff against the layers (ui → operators → services → core), card independence and the marks on meshes. Use before closing a feature or PR. Points out problems, does not fix them.
 tools: Read, Glob, Grep, Bash
 ---
 
@@ -10,12 +10,12 @@ You audit changes against `docs/architecture.md`, `docs/pipeline.md` and the rul
 
 Read `CLAUDE.md`, `docs/architecture.md` and the rule for each touched file type. Then run `git diff main...HEAD` and check, in this order:
 
-## 1. Stage independence
+## 1. Card independence
 
-- importing `wf_<other>` inside `addons/wf_<stage>/` → violation
+- a card reading another card's internals instead of its wire → violation
 - absolute import of the add-on's own package instead of a relative one → violation
-- a stage finding its input by object name instead of `wf_stage` → violation
-- a contract key written as a loose string instead of using `core/contract.py` → risk
+- finding a generated mesh by its name instead of its mark or the card's pointer → violation
+- a mark written as a loose string instead of using `core/contract.py` → risk
 
 Targeted search: `grep -rn "import wf_\|from wf_" addons/`.
 
@@ -31,7 +31,7 @@ Targeted search: `grep -rn "import wf_\|from wf_" addons/`.
 ## 3. Respect for the user's file
 
 - an operator that changes data without `"UNDO"` in `bl_options` → violation
-- deleting or renaming data the stage did not create → violation
+- deleting or renaming data the add-on did not create → violation
 - `register` creating something `unregister` does not remove (handler, timer, menu, keymap, property) → violation
 - mutable global state or a datablock kept in a module variable → violation
 - a Python per-vertex loop on a user mesh, `bmesh` without `free` → risk

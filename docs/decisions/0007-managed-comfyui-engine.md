@@ -1,6 +1,6 @@
 # ADR 0007: Managed ComfyUI engine for the Create 3D stage
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 
 ## Context
@@ -43,7 +43,7 @@ The stage cannot run without an engine.
 ## Consequences
 
 - **Positive:** one-click install, reproducible versions, no change to the user's other ComfyUI, testable on Linux CI.
-- **Negative:** about 40 to 85 GB on disk; installs take a long time on slow connections; the extension carries the responsibility for a second Python environment; Python packages resolved by `uv` are not hashed in the manifest.
+- **Negative:** about 78 to 82 GB on disk; installs take a long time on slow connections; the extension carries the responsibility for a second Python environment; Python packages resolved by `uv` are not hashed in the manifest.
 - **Neutral:** a new `runtime/` layer exists only in stages that drive external programs.
 
 ## How to revert

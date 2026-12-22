@@ -38,4 +38,4 @@ def vertex_positions(mesh: bpy.types.Mesh) -> numpy.ndarray:
 
 - [ ] No per-vertex/per-face Python loop on paths that receive user meshes
 - [ ] `bmesh` and `to_mesh` released
-- [ ] Test with a large generated mesh (e.g. a 500×500 grid) when the stage processes geometry
+- [ ] Test with a large generated mesh (e.g. a 500×500 grid) when the code processes geometry

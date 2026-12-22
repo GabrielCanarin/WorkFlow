@@ -1,6 +1,0 @@
-# Data contract shared by every WorkFlow stage: how a stage marks what it produced.
-STAGE_KEY = "wf_stage"
-SOURCE_IMAGE_KEY = "wf_source_image"
-
-STAGE = "reference"
-COLLECTION_NAME = "WF Reference"

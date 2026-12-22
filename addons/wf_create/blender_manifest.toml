@@ -1,14 +1,14 @@
 schema_version = "1.0.0"
 
 id = "wf_create"
-version = "0.1.0"
+version = "1.0.0"
 name = "WorkFlow Create 3D"
-tagline = "Stage 2: turn an image into a textured 3D model"
+tagline = "Turn one image into textured 3D models with local AI"
 maintainer = "Gabriel Canarin Salazar"
 type = "add-on"
 website = "https://github.com/GabrielCanarin/WorkFlow."
 
-tags = ["3D View", "Import-Export"]
+tags = ["3D View", "Import-Export", "Modeling", "Material"]
 
 blender_version_min = "5.2.0"
 

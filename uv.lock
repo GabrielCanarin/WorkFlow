@@ -267,8 +267,8 @@ wheels = [
 ]
 
 [[package]]
-name = "workflow-blender-addons"
-version = "0.1.0"
+name = "workflow-blender-addon"
+version = "1.0.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]

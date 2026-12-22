@@ -1,22 +1,29 @@
 # Packaging and publishing
 
-## Building the zips
+## Building the zip
 
 ```bash
-uv run python scripts/build.py                  # every stage
-uv run python scripts/build.py wf_reference     # just one
+uv run python scripts/build.py
 ```
 
-The script validates the manifest and builds `dist/wf_<stage>-<version>.zip` with the extension tool bundled inside `bpy`. It is the same format `blender --command extension build` produces.
+The script validates the manifest and builds `dist/wf_create-<version>.zip` with the extension tool bundled inside `bpy`. It is the same format `blender --command extension build` produces.
 
 ## Versioning
 
-Before building a zip to distribute, bump the manifest `version` according to SemVer (`.claude/rules/manifest.md`) and note the change in the PR description.
+Before publishing, bump `version` in `addons/wf_create/blender_manifest.toml` according to SemVer (`.claude/rules/manifest.md`) and note the change in the PR description.
+
+## Publishing a release
+
+A pushed tag publishes the release. The tag must match the manifest version, and the workflow stops when it does not.
+
+```bash
+git checkout main && git pull
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+`.github/workflows/release.yml` runs the checks, builds the zip and creates the GitHub release with it. The README's download button points to the latest release.
 
 ## Installing
 
-Blender → Edit → Preferences → Get Extensions → ▾ menu → Install from Disk → pick the zip.
-
-## Publishing
-
-Publishing (GitHub Releases or Blender's official extensions platform) is not defined yet. When it is, it becomes an ADR and this page is updated.
+Drag the zip into the Blender window, or use Edit → Preferences → Get Extensions → ▾ menu → Install from Disk.
