@@ -1,12 +1,16 @@
 import bpy
 
 from .. import sides_check, state
-from ..core.mirror import AXES, KEPT_SIDE
+from ..core.mirror import AXES
 from ..core.text import wrap_lines
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
+from ..operators.flip_mirror import WF_CREATE_OT_flip_mirror
 from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology, selected_source
 from ..runtime.jobs import JobState
 from ..services.retopology import needs_measuring
+
+# What Blender gives to the name of a property, so that the rows line up.
+_LABEL_SHARE = 0.4
 
 
 class WF_CREATE_PT_retopology(bpy.types.Panel):
@@ -33,9 +37,11 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
             return
 
         settings = source.wf_create_retopology
-        column = layout.column(align=True)
-        column.label(text=source.name, icon="MESH_DATA")
-        column.label(text=faces_text(source), icon="BLANK1")
+        row = layout.row()
+        row.label(text=source.name, icon="MESH_DATA")
+        size = row.row()
+        size.alignment = "RIGHT"
+        size.label(text=faces_text(source))
         if needs_measuring(source):
             sides_check.ask()
         self._draw_mirror(settings, context.window_manager.wf_create)
@@ -56,9 +62,21 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
             eye = "HIDE_OFF" if view.show_mirror else "HIDE_ON"
             row.separator()
             row.prop(view, "show_mirror", text="", icon=eye, emboss=False)
-        for axis, side in enumerate(KEPT_SIDE):
+        if not any(settings.mirror):
+            return
+        split = column.split(factor=_LABEL_SHARE)
+        name = split.row()
+        name.alignment = "RIGHT"
+        name.label(text="Keep")
+        row = split.row(align=True)
+        for axis, name in enumerate(AXES):
             if settings.mirror[axis]:
-                column.row(align=True).prop(settings, side, expand=True)
+                sign = "-" if settings.mirror_below[axis] else "+"
+                row.operator(WF_CREATE_OT_flip_mirror.bl_idname, text=sign + name).axis = axis
+            else:
+                row.label(text="")
+        row.separator()
+        row.label(text="", icon="BLANK1")
 
     def _draw_error(self, context: bpy.types.Context, job: JobState | None) -> None:
         if job is None or job.error is None:
@@ -70,8 +88,8 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
 
 
 def faces_text(source: bpy.types.Object) -> str:
-    faces = f"{len(source.data.polygons):,} faces"
+    faces = f"{len(source.data.polygons):,}"
     result = source.wf_create_retopology.result
     if result is None or result.wf_create_retopology.source != source:
-        return faces
-    return f"{faces}, now {len(result.data.polygons):,} quads"
+        return f"{faces} faces"
+    return f"{faces} → {len(result.data.polygons):,} quads"

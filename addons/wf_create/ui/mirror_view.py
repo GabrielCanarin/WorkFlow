@@ -1,0 +1,190 @@
+# Over the selected mesh, a light tint on the part that is kept and mirrored, in the mixed colours
+# of the axes, with a fine line where each mirror divides it.
+from collections.abc import Sequence
+
+import bpy
+import gpu
+import numpy
+from mathutils import Color
+
+from .. import redraw, sides_check
+from ..core.mirror import AXES
+from ..operators.generate_retopology import selected_source
+from ..services.mesh_data import triangle_corners, vertex_positions
+from ..services.retopology import needs_measuring
+from .retopology_panel import WF_CREATE_PT_retopology
+
+Shade = tuple[float, float, float]
+
+_TINT_ALPHA = 0.28
+_LINE_PIXELS = 1.5
+_FOLLOW_SECONDS = 0.2
+_handle: object | None = None
+
+_VERTEX = """
+void main() {
+    at = position;
+    gl_Position = to_screen * vec4(position, 1.0);
+    // Just in front of the same triangle drawn by Blender.
+    gl_Position.z -= 2e-5 * gl_Position.w;
+}
+"""
+_FRAGMENT = """
+void main() {
+    vec3 across = dFdx(at), down = dFdy(at);
+    vec3 pixels = (at - middle.xyz) * side / max(sqrt(across * across + down * down), vec3(1e-12));
+    vec3 kept = mix(vec3(1.0), smoothstep(-0.5, 0.5, pixels), abs(side));
+    float inside = kept.x * kept.y * kept.z;
+    if (inside <= 0.0) {
+        discard;
+    }
+    vec3 lines = (1.0 - smoothstep(middle.w - 0.5, middle.w + 0.5, pixels)) * abs(side);
+    float edge = max(lines.x, max(lines.y, lines.z));
+    FragColor = vec4(tint.rgb, mix(tint.a, 1.0, edge) * inside);
+}
+"""
+
+
+def _tint_shader() -> gpu.types.GPUShader:
+    passed = gpu.types.GPUStageInterfaceInfo("wf_create_mirror")
+    passed.smooth("VEC3", "at")
+    info = gpu.types.GPUShaderCreateInfo()
+    info.push_constant("MAT4", "to_screen")
+    info.push_constant("VEC4", "tint")
+    # Its last value is the width of the line. More values would not fit on every graphics card.
+    info.push_constant("VEC4", "middle")
+    info.push_constant("VEC3", "side")
+    info.vertex_in(0, "VEC3", "position")
+    info.vertex_out(passed)
+    info.fragment_out(0, "VEC4", "FragColor")
+    info.vertex_source(_VERTEX)
+    info.fragment_source(_FRAGMENT)
+    return gpu.shader.create_from_info(info)
+
+
+class _Surface:
+    # The last mesh drawn, kept on the graphics card. Sending it again on every frame would be slow.
+    def __init__(self) -> None:
+        self._shader: gpu.types.GPUShader | None = None
+        self._key: tuple | None = None
+        self._batch: gpu.types.GPUBatch | None = None
+
+    def shader(self) -> gpu.types.GPUShader:
+        if self._shader is None:
+            self._shader = _tint_shader()
+        return self._shader
+
+    def batch(self, obj: bpy.types.Object) -> gpu.types.GPUBatch:
+        settings = obj.wf_create_retopology
+        key = (obj.session_uid, settings.measured_faces, tuple(settings.measured_places))
+        if self._batch is None or key != self._key:
+            points = vertex_positions(obj.data).astype(numpy.float32)
+            layout = gpu.types.GPUVertFormat()
+            layout.attr_add(id="position", comp_type="F32", len=3, fetch_mode="FLOAT")
+            corners = gpu.types.GPUVertBuf(layout, len(points))
+            corners.attr_fill("position", points)
+            triangles = triangle_corners(obj.data).astype(numpy.int32)
+            order = gpu.types.GPUIndexBuf(type="TRIS", seq=triangles)
+            self._batch = gpu.types.GPUBatch(type="TRIS", buf=corners, elem=order)
+            self._key = key
+        return self._batch
+
+    def clear(self) -> None:
+        self._shader = self._key = self._batch = None
+
+
+def panel_is_open(area: bpy.types.Area) -> bool:
+    return area.spaces.active.show_region_ui and any(
+        region.active_panel_category == WF_CREATE_PT_retopology.bl_category
+        for region in area.regions
+        if region.type == "UI"
+    )
+
+
+class Views:
+    # Blender redraws only the sidebar when its tab changes, which would leave the tint behind.
+    def __init__(self) -> None:
+        self._open: dict[int, bool] = {}
+
+    def drawn(self, area: bpy.types.Area) -> None:
+        self._open[area.as_pointer()] = panel_is_open(area)
+
+    def refresh(self, areas: list[bpy.types.Area]) -> None:
+        for area in areas:
+            if self._open.get(area.as_pointer()) != panel_is_open(area):
+                area.tag_redraw()
+
+
+_surface = _Surface()
+_views = Views()
+
+
+def mixed(colors: Sequence[Shade]) -> Shade:
+    # A plain average would turn red and green into a dull brown.
+    total = [sum(channel) for channel in zip(*colors, strict=True)]
+    brightest = max(value for color in colors for value in color)
+    share = brightest / max(total)
+    return (total[0] * share, total[1] * share, total[2] * share)
+
+
+def follow_the_tab() -> float:
+    _views.refresh(redraw.views())
+    return _FOLLOW_SECONDS
+
+
+def draw() -> None:
+    context = bpy.context
+    _views.drawn(context.area)
+    if not (context.space_data.overlay.show_overlays and panel_is_open(context.area)):
+        return
+    if not context.window_manager.wf_create.show_mirror:
+        return
+    try:
+        source = selected_source(context)
+    except ValueError:
+        return
+    settings = source.wf_create_retopology
+    if context.mode != "OBJECT" or not any(settings.mirror):
+        return
+    if needs_measuring(source):
+        sides_check.ask()
+        return
+
+    theme = context.preferences.themes[0].user_interface
+    colors = []
+    side = [0.0, 0.0, 0.0]
+    for axis, name in enumerate(AXES):
+        if settings.mirror[axis]:
+            colors.append(tuple(getattr(theme, f"axis_{name.lower()}"))[:3])
+            side[axis] = -1.0 if settings.mirror_below[axis] else 1.0
+
+    shader = _surface.shader()
+    batch = _surface.batch(source)
+    shader.bind()
+    shader.uniform_float("to_screen", context.region_data.perspective_matrix @ source.matrix_world)
+    width = _LINE_PIXELS * context.preferences.system.ui_scale
+    shader.uniform_float("middle", (*settings.mirror_at, width))
+    shader.uniform_float("side", side)
+    tint = Color(mixed(colors)).from_srgb_to_scene_linear()
+    shader.uniform_float("tint", (*tint, _TINT_ALPHA))
+    gpu.state.blend_set("ALPHA")
+    gpu.state.depth_test_set("LESS_EQUAL")
+    batch.draw(shader)
+    gpu.state.depth_test_set("NONE")
+    gpu.state.blend_set("NONE")
+
+
+def register() -> None:
+    global _handle  # noqa: PLW0603 - one draw handler for the whole add-on
+    _handle = bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_VIEW")
+    bpy.app.timers.register(follow_the_tab, persistent=True)
+
+
+def unregister() -> None:
+    global _handle  # noqa: PLW0603 - one draw handler for the whole add-on
+    if bpy.app.timers.is_registered(follow_the_tab):
+        bpy.app.timers.unregister(follow_the_tab)
+    if _handle is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_handle, "WINDOW")
+        _handle = None
+    _surface.clear()

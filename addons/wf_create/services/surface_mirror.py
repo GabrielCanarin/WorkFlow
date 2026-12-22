@@ -103,16 +103,3 @@ def joined(
         quads = numpy.concatenate((quads, twin[quads][:, ::-1]))
         on = numpy.concatenate((on, on[apart]))
     return points, quads
-
-
-def section(points: numpy.ndarray, triangles: numpy.ndarray, plane: Plane) -> numpy.ndarray:
-    # The line where the plane crosses the surface, as pairs of points.
-    above = _above(points, plane)[triangles]
-    corners, following = points[triangles], numpy.roll(points[triangles], -1, axis=1)
-    after = numpy.roll(above, -1, axis=1)
-    crossed = above * after < 0
-    share = numpy.divide(above, above - after, out=numpy.zeros_like(above), where=crossed)
-    places = corners + share[:, :, None] * (following - corners)
-    met = crossed | (above == 0)
-    pairs = met.sum(axis=1) == 2
-    return places[pairs][met[pairs]].reshape(-1, 2, 3)

@@ -15,7 +15,7 @@ from bpy.props import (
 
 from . import redraw
 from .core.install_plan import EngineStatus
-from .core.mirror import ABOVE, BELOW
+from .core.mirror import BELOW_AT_FIRST
 from .core.profiles import Profile
 from .core.requirements import Finding, Level
 
@@ -68,23 +68,9 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         default=False,
     )
     show_mirror: BoolProperty(
-        name="Show Mirror Line",
-        description="Show over the model where the mirror divides it",
+        name="Show Mirror",
+        description="Tint the part of the model that is kept and mirrored",
         default=True,
-        update=_redraw,
-    )
-
-
-def _kept_side(axis: str) -> EnumProperty:
-    return EnumProperty(
-        name=f"{axis} Side",
-        description="The side of the model that is kept. The other becomes its reflection, "
-        "as the arrow over the model shows",
-        items=(
-            (BELOW, f"-{axis}", f"Keep the -{axis} side and copy it to +{axis}"),
-            (ABOVE, f"+{axis}", f"Keep the +{axis} side and copy it to -{axis}"),
-        ),
-        default=ABOVE,
         update=_redraw,
     )
 
@@ -106,9 +92,14 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         subtype="XYZ",
         update=_redraw,
     )
-    keep_x: _kept_side("X")
-    keep_y: _kept_side("Y")
-    keep_z: _kept_side("Z")
+    mirror_below: BoolVectorProperty(
+        name="Keep",
+        description="Whether the side that is kept is the negative one",
+        default=BELOW_AT_FIRST,
+        size=3,
+        subtype="XYZ",
+        update=_redraw,
+    )
     mirror_at: FloatVectorProperty(
         name="Middle",
         description="Where the mesh is divided on each axis, found by comparing its sides",

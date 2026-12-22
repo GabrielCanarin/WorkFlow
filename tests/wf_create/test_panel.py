@@ -155,7 +155,7 @@ def test_faces_text_shows_the_quads_only_of_the_mesh_that_made_them(clean_scene,
     result.wf_create_retopology.source = source
     copy = source.copy()
 
-    assert faces_text(source) == "1 faces, now 1 quads"
+    assert faces_text(source) == "1 → 1 quads"
     assert faces_text(copy) == "1 faces"
 
 

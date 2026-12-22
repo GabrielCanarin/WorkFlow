@@ -207,7 +207,7 @@ def test_mirror_planes_keep_the_side_of_the_object_the_user_chose(scale, below, 
     settings = box.wf_create_retopology
     settings.mirror = (True, False, False)
     settings.mirror_at = (2, 0, 0)
-    settings.keep_x = "BELOW" if below else "ABOVE"
+    settings.mirror_below = (below, False, False)
 
     (plane,) = mirror_planes(box, read(box))
 
@@ -261,15 +261,25 @@ def test_measure_sides_after_moving_the_origin_keeps_what_the_user_chose():
     settings = wedge.wf_create_retopology
     measure_sides(wedge, read(wedge))
     settings.mirror = (True, False, False)
-    settings.keep_x = "BELOW"
+    settings.mirror_below = (True, False, False)
 
     wedge.data.transform(Matrix.Translation((-2, 5, 1)))
     bpy.context.view_layer.update()
     measure_sides(wedge, read(wedge))
 
     assert list(settings.mirror) == [True, False, False]
-    assert settings.keep_x == "BELOW"
+    assert list(settings.mirror_below) == [True, False, False]
     assert settings.mirror_at[1] == pytest.approx(6, abs=1e-3)
+
+
+def test_the_front_of_a_model_is_the_side_kept_at_first():
+    # In Blender a model looks towards -Y.
+    box = add_box((4, 2, 1))
+    assert list(box.wf_create_retopology.mirror_below) == [False, True, False]
+
+    measure_sides(box, read(box))
+
+    assert list(box.wf_create_retopology.mirror_below) == [False, True, False]
 
 
 def test_needs_measuring_stays_quiet_when_only_the_object_moves():

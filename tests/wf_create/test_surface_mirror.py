@@ -3,7 +3,7 @@ import pytest
 from surface_shapes import cube, ring
 
 from wf_create.core.mirror import Plane
-from wf_create.services.surface_mirror import Seam, cut, joined, section
+from wf_create.services.surface_mirror import Seam, cut, joined
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -100,21 +100,3 @@ def test_seam_leaves_out_a_border_away_from_the_plane():
     seam = Seam.of(STRIP, QUADS, [Plane(0, 0.0)])
 
     assert seam.on[:, 0].tolist() == [True, True] + 6 * [False]
-
-
-@pytest.mark.parametrize("place", [0.0, 0.013])
-def test_section_is_the_closed_line_on_the_plane(place):
-    whole = ring()
-
-    line = section(whole.points, whole.triangles, Plane(2, place))
-
-    assert numpy.abs(line[:, :, 2] - place).max() < 1e-12
-    ends, uses = numpy.unique(line.reshape(-1, 3).round(9), axis=0, return_counts=True)
-    assert len(ends)
-    assert (uses % 2 == 0).all()
-
-
-def test_section_away_from_the_mesh_is_empty():
-    whole = ring()
-
-    assert not len(section(whole.points, whole.triangles, Plane(2, 9.0)))
