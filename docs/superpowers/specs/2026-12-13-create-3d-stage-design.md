@@ -246,7 +246,7 @@ Since 2026-12-22 the checks no longer spend rounds on what cannot change. A run 
 
 - A thing seen in an item drawn alone is taken as the item itself when erasing it wipes the item, or when it outlives its eraser and shows in two drawings (a bracelet is a gold ring). Bodies and heads keep every round.
 - Colors and missing pieces are not compared for a part under 5% of the picture, about one patch of what the vision model sees.
-- A worn part torn in the picture itself (ripped jeans) is not asked whether its drawing is broken.
+- A worn part torn in the picture itself (ripped jeans) is not asked whether its drawing is broken, unless most of it is hidden there.
 - A cut-out is asked only about the rows that touch it and the ones SAM missed; the editor never sees the others.
 - One thing under two names ("top" and "crop top") is asked about and erased once.
 - Every repair of a drawing is made before it is checked again. The last one is checked first, and the ones before it only when something is still wrong. Fingers wait for the skin cleanup.

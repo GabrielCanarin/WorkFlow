@@ -4,7 +4,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from ..core.cut_graph import CutSpec, Saves, cover_graph, cut_graph, locate_graph, sharp_region
+from ..core.cut_graph import (
+    CutSpec,
+    OutlineSaves,
+    cover_graph,
+    cut_graph,
+    locate_graph,
+    sharp_region,
+)
 from ..core.cutout import (
     crossed,
     find_spot,
@@ -42,7 +49,8 @@ from .generation import (
     text_output,
 )
 from .jobs import Report
-from .part_agent import Ask, Cut, Cutout, Drawer, Edit, Found, Own, part_key, run_tasks
+from .part_agent import Drawer
+from .part_work import Ask, Cut, Cutout, Edit, Found, Own, part_key, run_tasks
 
 DRAFT_FOLDER = "drafts/"
 
@@ -95,12 +103,12 @@ class EngineTools:
                     edit.seed,
                     prefix,
                     edit.label,
-                    edit.second is not None,
-                    edit.size,
-                    region,
-                    edit.lock is not None,
-                    edit.denoise,
-                    edit.own is not None,
+                    second=edit.second is not None,
+                    size=edit.size,
+                    region=region,
+                    lock=edit.lock is not None,
+                    denoise=edit.denoise,
+                    own=edit.own is not None,
                 )
             )
             own = (edit.own.picture, edit.own.mask) if edit.own is not None else ()
@@ -150,38 +158,33 @@ class EngineTools:
         return self._covered(cutouts, [spec.prefix for spec in specs])
 
     def _cutout(
-        self, outputs: dict, saves: tuple[Saves, Saves], close_up: str, free: bool
+        self, outputs: dict, saves: tuple[OutlineSaves, OutlineSaves], close_up: str, free: bool
     ) -> tuple[Cutout | None, Path | None]:
-        # The cut-out along the outline the masks vouch for, with the picture that locks it, and
+        # The cut-out along the outline the masks vouch for, with the pictures that lock it, and
         # the mask of its pieces in shadow, if any.
-        masks = [self._mask(outputs, mask) for _, mask, _, _ in saves]
+        masks = [self._mask(outputs, outline.mask) for outline in saves]
         choice = pick_outline(*masks)
         if choice is None:
             return None, None
-        picture, _, small, whole = saves[choice]
-        part = masks[choice]
-        shaded = in_shadow(part, self._brightness(outputs, small))
+        part, outline = masks[choice], saves[choice]
+        image = self._saved(outputs, outline.picture)
         around = self._brightness(outputs, close_up)
+        shaded = in_shadow(part, self._brightness(outputs, outline.small))
         again = shaded.joined(crossed(part, around))
-        image = self._saved(outputs, picture)
-        locks = []
-        for name, anywhere in (("lock", free), ("loose", True)):
-            lock = image.with_name(f"{image.stem}_{name}.png")
-            lock.write_bytes(mask_png(redrawn(part, anywhere, again)))
-            locks.append(lock)
         hidden = mostly_hidden(part)
         own = None
         if not hidden:
             kept = own_pixels(part, around, shaded)
-            mask = image.with_name(f"{image.stem}_kept.png")
-            mask.write_bytes(mask_png(kept))
-            own = Own(self._saved(outputs, whole), mask, kept)
-        cutout = Cutout(image, *locks, hidden, own)
-        if not shaded.area:
-            return cutout, None
+            own = Own(self._saved(outputs, outline.own), _written(image, "kept", kept), kept)
+        cutout = Cutout(
+            image,
+            _written(image, "lock", redrawn(part, free, again)),
+            _written(image, "loose", redrawn(part, True, again)),
+            hidden,
+            own,
+        )
         # A pixel wider, so no dark edge of the piece is left beside the white.
-        cover = image.with_name(f"{image.stem}_cover.png")
-        cover.write_bytes(mask_png(shaded.grown(1)))
+        cover = _written(image, "cover", shaded.grown(1)) if shaded.area else None
         return cutout, cover
 
     def _covered(
@@ -335,6 +338,13 @@ def _parsed[T](path: Path, reader: Callable[[bytes], T]) -> T:
         return reader(path.read_bytes())
     except (OSError, ValueError) as error:
         raise GenerationError(f"Could not read the picture {path.name}: {error}") from error
+
+
+def _written(image: Path, name: str, mask: Mask) -> Path:
+    # A mask saved beside the picture it belongs to.
+    path = image.with_name(f"{image.stem}_{name}.png")
+    path.write_bytes(mask_png(mask))
+    return path
 
 
 def _with_image(nodes: dict[str, dict], node_id: str, name: str) -> dict[str, dict]:

@@ -16,7 +16,8 @@ from wf_create.core.part_prompts import (
 from wf_create.core.parts_graph import PartsRequest, suggest_graph
 from wf_create.runtime.comfy import ComfyClient
 from wf_create.runtime.generation import GenerationCancelled, GenerationError
-from wf_create.runtime.part_agent import MEND_DENOISE, Own
+from wf_create.runtime.part_agent import MEND_DENOISE
+from wf_create.runtime.part_work import Own
 from wf_create.runtime.parts import DRAFT_FOLDER, EngineTools, run_parts, run_suggest
 
 WITCH = Subject("witch", Kind.PERSON)

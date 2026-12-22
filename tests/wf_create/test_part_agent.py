@@ -3,18 +3,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fake_parts import REFERENCE, REGION, SHELL, FakeTools, own_of, prompts, run_one
 
-from wf_create.core.cutout import Spot, find_spot
-from wf_create.core.masks import Mask
+from wf_create.core.cutout import find_spot
 from wf_create.core.part_prompts import (
     BALD_PROMPT,
-    COLOR_PROBLEM,
-    FINGERS_PROBLEM,
-    GONE_PROBLEM,
     HAIR_PROMPT,
-    ITEM_PROBLEM,
-    MISSING_PROBLEM,
-    SKIN_PROBLEM,
     WIG_PROMPT,
     Kind,
     Subject,
@@ -34,156 +28,22 @@ from wf_create.runtime import part_agent
 from wf_create.runtime.part_agent import (
     CLEAN_DENOISE,
     MEND_DENOISE,
-    Ask,
-    Attempt,
-    Cut,
-    Cutout,
     Drawer,
-    Edit,
-    Found,
-    Judge,
-    Own,
-    best_of,
-    part_key,
     plan_item,
     read_subject,
-    run_tasks,
 )
+from wf_create.runtime.part_checks import ROUNDS
+from wf_create.runtime.part_work import Cut, part_key, run_tasks
 
 WITCH = Subject("witch", Kind.PERSON)
 CAR = Subject("car", Kind.OBJECT)
 AXE = Subject("axe", Kind.OBJECT)
-REFERENCE = Path("source.png")
-SHELL = Path("shell.png")
-REGION = (100, 200, 300)
-
-
-def own_of(name: str) -> Own:
-    return Own(Path(f"{name}_own.png"), Path(f"{name}_kept.png"), Mask(8, 1, (0x0F,)))
-
-
-class FakeTools:
-    # Draws numbered files and answers each question with the first rule whose words it contains.
-    def __init__(  # noqa: PLR0913 - what the fake engine answers, finds and cuts
-        self,
-        answers: Sequence[tuple[str, str]] = (),
-        bad: set[str] = frozenset(),
-        *,
-        found: dict[str, int] | None = None,
-        uncut: set[str] = frozenset(),
-        copies: dict[str, tuple[str, ...]] | None = None,
-        hidden: set[str] = frozenset(),
-        wiped: set[str] = frozenset(),
-        split: set[str] = frozenset(),
-        slits: dict[str, float] | None = None,
-        broken: set[str] = frozenset(),
-    ):
-        self.answers = list(answers)
-        # Drawings on which the judge finds every problem it asks about, with the part still in
-        # them, and drawings that came back with nothing in them.
-        self.bad = set(bad)
-        self.wiped = set(wiped)
-        # The parts SAM marks in the picture, with the area of each, and the ones whose cut-out
-        # comes back empty.
-        self.found = found or {}
-        self.uncut = set(uncut)
-        # The other parts SAM counts among the copies of a part.
-        self.copies = copies or {}
-        # The parts that show little of the area they span, and the ones SAM finds as a big
-        # piece and a smaller one beside it.
-        self.hidden = set(hidden)
-        self.split = set(split)
-        # The drawings the judge finds broken, and how much of each its narrow cuts would fill.
-        self.broken = set(broken)
-        self.cut_shares = slits or {}
-        self.edits: list[Edit] = []
-        self.asks: list[Ask] = []
-        self.located: list[list[str]] = []
-        self.cuts: list[Cut] = []
-        # The pixels each measured drawing keeps from the picture.
-        self.measured: list[Own | None] = []
-        # The kind of each batch, to count how often the engine would swap models.
-        self.batches: list[str] = []
-
-    def reference(self) -> Path:
-        return REFERENCE
-
-    def locate(self, names):
-        self.located.append(list(names))
-        return [self._mark(name) if name in self.found else None for name in names], SHELL
-
-    def _mark(self, name: str) -> Found:
-        # Each part on a line of its own in a small mask, so no two overlap unless copies says so.
-        one = self._lines([name])
-        pieces = [name] if name in self.split else []
-        every = self._lines([name, *pieces, *self.copies.get(name, ())])
-        spot = Spot(self.found[name], REGION)
-        return Found(spot, Path(f"{name}_one.png"), Path(f"{name}_all.png"), one, every)
-
-    def _lines(self, names: Sequence[str]) -> Mask:
-        # The last line holds the smaller pieces of the split parts, beside their own line.
-        lines = [0xFF * (name in names) for name in self.found]
-        pieces = 0x0F * any(name in self.split for name in names[1:] or ())
-        return Mask(8, len(self.found) + 1, (*lines, pieces))
-
-    def cut(self, cuts):
-        self.cuts += cuts
-        return [
-            None
-            if cut.name in self.uncut
-            else Cutout(
-                Path(f"{cut.name}_cut.png"),
-                Path(f"{cut.name}_lock.png"),
-                Path(f"{cut.name}_loose.png"),
-                cut.name in self.hidden,
-                own_of(cut.name),
-            )
-            for cut in cuts
-        ]
-
-    def edit(self, edits):
-        self.batches.append("edit")
-        drawn = []
-        for edit in edits:
-            self.edits.append(edit)
-            number = len(self.edits)
-            drawn.append([Path(f"edit{number}_{n}.png") for n in range(edit.count)])
-        return drawn
-
-    def slits(self, image, own):
-        self.measured.append(own)
-        return self.cut_shares.get(image.name, 0.0)
-
-    def ask(self, asks):
-        self.batches.append("ask")
-        self.asks += asks
-        return [[self._answer(ask.image, q.text) for q in ask.questions] for ask in asks]
-
-    def _answer(self, image: Path, text: str) -> str:
-        if text.startswith("Does this picture show a"):
-            return "NO" if image.name in self.wiped else "YES"
-        for words, answer in self.answers:
-            if words in text:
-                return answer
-        if image.name in self.broken and "broken" in text:
-            return "YES"
-        if image.name in self.bad:
-            return "NO" if "same colors" in text else "YES"
-        return "YES" if "same colors" in text else "NO"
-
-
-def prompts(tools: FakeTools) -> list[str]:
-    return [edit.prompt for edit in tools.edits]
 
 
 def draw(tools: FakeTools, names: Sequence[str], count: int = 1, subject=WITCH, known=None):
     drawer = Drawer(tools, subject, known or names, 1)
     done = run_tasks(tools, drawer.tasks(names, count), lambda finished, message: None)
     return [done[part_key(name, index)] for index, name in enumerate(names)]
-
-
-def run_one(tools: FakeTools, task):
-    return run_tasks(tools, {"x#0": task}, lambda finished, message: None)["x#0"]
 
 
 @pytest.mark.parametrize(
@@ -234,83 +94,6 @@ def test_plan_item_of_an_object_is_never_worn():
     assert not run_one(tools, plan_item(REFERENCE, CAR, "wheel", [], [])).worn
 
 
-def attempt(tools: FakeTools, repairs=None) -> Attempt:
-    def drawing(count: int, round_: int, fixes: str) -> Edit:
-        return Edit(REFERENCE, "Keep the hat." + fixes, count, round_, "Drawing the hat")
-
-    judge = Judge(
-        (part_agent.Question("same colors?"),), (COLOR_PROBLEM,), frozenset({COLOR_PROBLEM})
-    )
-    return Attempt(drawing, judge, "hat", repairs or {})
-
-
-def test_best_of_redraws_only_the_failed_slot_with_its_fix():
-    tools = FakeTools(bad={"edit1_1.png"})
-
-    result = run_one(tools, best_of(attempt(tools), 2))
-
-    assert result == [Path("edit1_0.png"), Path("edit2_0.png")]
-    again = tools.edits[1]
-    assert again.prompt == "Keep the hat. The hat keeps exactly the same colors as in image 1."
-    assert (again.count, again.seed) == (1, 1)
-
-
-def test_best_of_keeps_the_first_drawing_when_every_round_fails():
-    tools = FakeTools(bad={"edit1_0.png", "edit2_0.png", "edit3_0.png"})
-
-    assert run_one(tools, best_of(attempt(tools), 1)) == [Path("edit1_0.png")]
-    assert len(tools.edits) == part_agent.ROUNDS
-
-
-def test_best_of_repairs_the_drawing_instead_of_redrawing():
-    tools = FakeTools(bad={"edit1_0.png"})
-
-    def repair(image: Path, number: int) -> Edit:
-        return Edit(image, "Clean it.", 1, number, "Cleaning the hat")
-
-    result = run_one(tools, best_of(attempt(tools, {COLOR_PROBLEM: repair}), 1))
-
-    assert result == [Path("edit2_0.png")]
-    assert (tools.edits[1].image, tools.edits[1].prompt) == (Path("edit1_0.png"), "Clean it.")
-
-
-def two_repairs() -> dict[str, part_agent.Repair]:
-    def repair(prompt: str) -> part_agent.Repair:
-        return lambda image, number: Edit(image, prompt, 1, number, "Cleaning the hat")
-
-    return {ITEM_PROBLEM + "belt": repair("No belt."), ITEM_PROBLEM + "bag": repair("No bag.")}
-
-
-def two_checks() -> Judge:
-    questions = tuple(part_agent.Question(f"Is there a {name}?") for name in ("belt", "bag"))
-    return Judge(questions, (ITEM_PROBLEM + "belt", ITEM_PROBLEM + "bag"))
-
-
-def test_best_of_makes_every_repair_of_a_drawing_before_checking_it_again():
-    # A check in between takes as long as the repair itself (real PC test).
-    tools = FakeTools(bad={"edit1_0.png"})
-    drawing = replace(attempt(tools, two_repairs()), judge=two_checks())
-
-    result = run_one(tools, best_of(drawing, 1))
-
-    assert result == [Path("edit3_0.png")]
-    assert [(edit.image, edit.prompt) for edit in tools.edits[1:]] == [
-        (Path("edit1_0.png"), "No belt."),
-        (Path("edit2_0.png"), "No bag."),
-    ]
-    assert tools.batches == ["edit", "ask", "edit", "edit", "ask"]
-
-
-def test_best_of_keeps_the_earlier_repair_when_the_last_one_did_harm():
-    tools = FakeTools(bad={"edit1_0.png", "edit3_0.png"})
-    drawing = replace(attempt(tools, two_repairs()), judge=two_checks())
-
-    result = run_one(tools, best_of(drawing, 1))
-
-    assert result == [Path("edit2_0.png")]
-    assert len(tools.edits) == 3
-
-
 def test_a_thing_whose_eraser_wipes_the_item_is_the_item_itself():
     # A bracelet is a gold ring: it was drawn and erased three times over (real PC test).
     tools = FakeTools([("Is there a ring", "YES")], wiped={"edit2_0.png"})
@@ -344,8 +127,8 @@ def test_a_body_that_keeps_an_item_is_drawn_again_every_round():
 
     draw(tools, ["Body"], known=["Body", "Dress"])
 
-    assert prompts(tools).count(erase_prompt("dress")) == part_agent.ROUNDS
-    assert len(tools.edits) == 2 * part_agent.ROUNDS
+    assert prompts(tools).count(erase_prompt("dress")) == ROUNDS
+    assert len(tools.edits) == 2 * ROUNDS
 
 
 def test_a_worn_item_is_checked_for_skin_close_up_and_cleaned():
@@ -505,19 +288,6 @@ def test_two_rows_with_one_name_get_their_own_drawings():
     assert first != second
 
 
-def test_skin_and_items_weigh_more_than_colour():
-    assert part_agent.score((SKIN_PROBLEM,)) > part_agent.score((ITEM_PROBLEM + "x",))
-    assert part_agent.score((ITEM_PROBLEM + "x",)) > part_agent.score((COLOR_PROBLEM,))
-    assert part_agent.score(()) == 0
-
-
-def test_a_drawing_without_the_part_is_worse_than_every_other_problem_together():
-    left_over = tuple(ITEM_PROBLEM + str(number) for number in range(part_agent.MAX_ERASED))
-    others = (SKIN_PROBLEM, FINGERS_PROBLEM, COLOR_PROBLEM, MISSING_PROBLEM, *left_over)
-
-    assert part_agent.score((GONE_PROBLEM,)) > part_agent.score(others)
-
-
 def test_an_item_drawn_from_the_picture_is_asked_if_it_is_there():
     tools = FakeTools()
 
@@ -656,6 +426,20 @@ def test_a_part_torn_in_the_picture_is_not_asked_if_it_is_broken():
     assert [q.region for q in planned if "broken" in q.text] == [(*REGION, REGION[-1])]
     assert not any("broken" in q.text for ask in tools.asks if ask.framed for q in ask.questions)
     assert prompts(tools) == [complete_prompt("Shorts", worn=True), mend_prompt("Shorts")]
+
+
+def test_a_mostly_hidden_part_is_still_asked_if_its_drawing_is_broken():
+    # In the picture most of it is missing, which says nothing about how it is drawn.
+    tools = FakeTools(
+        [("worn on the body", "YES"), ("broken, with a hole, a gap", "YES")],
+        found={"Pauldron": 900},
+        hidden={"Pauldron"},
+    )
+
+    draw(tools, ["Pauldron"])
+
+    asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
+    assert any("broken" in text for text in asked)
 
 
 def test_a_cut_item_with_nothing_to_ask_about_is_not_judged():
@@ -830,6 +614,17 @@ def test_an_object_part_sam_finds_in_pieces_is_cut_whole():
     assert (cut.own, cut.every) == (Path("Blade_all.png"), True)
     whole = tools.locate(["Blade"])[0][0].small_every
     assert cut.region == find_spot(whole, PART_SIZE).region
+
+
+def test_a_part_in_pieces_is_asked_about_what_touches_any_of_them():
+    # The rivet touches only the smaller piece of the blade.
+    rows = {"Blade": 9000, "Handle": 4000, "Cord": 100, "Rivet": 50}
+    tools = FakeTools(found=rows, split={"Blade"})
+
+    draw(tools, ["Blade"], subject=AXE, known=[*rows])
+
+    asked = [question.text for ask in tools.asks if ask.framed for question in ask.questions]
+    assert any("Is there a rivet" in text for text in asked)
 
 
 @pytest.mark.parametrize(("name", "subject"), [("Staff", WITCH), ("Wheels", CAR)])
