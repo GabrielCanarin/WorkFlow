@@ -1,4 +1,4 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 import pytest
@@ -14,7 +14,9 @@ from wf_create.core.manifest import (
 )
 from wf_create.core.profiles import Profile
 
-SHIPPED_MANIFEST = Path(__file__).parents[2] / "addons" / "wf_create" / "engine.toml"
+ADDON = Path(__file__).parents[2] / "addons" / "wf_create"
+SHIPPED_MANIFEST = ADDON / "engine.toml"
+CORE = ADDON / "core"
 ALLOWED_HOSTS = {"files.pythonhosted.org", "codeload.github.com", "huggingface.co"}
 HASH_A = "a" * 64
 HASH_B = "b" * 64
@@ -83,6 +85,13 @@ def model(**overrides: str | int) -> str:
     }
     fields["target"] = str(fields["target"]).replace("\\", "\\\\")
     return MODEL.format(**fields)
+
+
+def _named_in(source: str, model: RemoteFile) -> bool:
+    # A generic file name is told apart by the folder the graph asks for.
+    path = PurePosixPath(model.target)
+    folders = path.parts[path.parts.index("models") + 2 : -1]
+    return any(f'"{name}"' in source for name in (path.name, *folders))
 
 
 def test_load_manifest_reads_every_section():
@@ -235,6 +244,15 @@ def test_shipped_engine_manifest_is_valid_and_has_standard_models():
     assert [node.id for node in manifest.nodes] == ["ComfyUI-Hi3D"]
     assert all(model.tier is Tier.CORE for model in manifest.models)
     assert {urlparse(f.url).hostname for f in manifest.uv.values()} == {"files.pythonhosted.org"}
+
+
+def test_shipped_engine_manifest_downloads_only_models_a_graph_loads():
+    manifest = load_manifest(SHIPPED_MANIFEST.read_text(encoding="utf-8"))
+    graphs = "".join(path.read_text(encoding="utf-8") for path in CORE.glob("*.py"))
+
+    unused = [model.id for model in manifest.models if not _named_in(graphs, model)]
+
+    assert unused == []
 
 
 def test_load_manifest_rejects_torch_packages_that_are_not_a_list():

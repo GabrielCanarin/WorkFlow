@@ -67,16 +67,6 @@ profiles = ["LIGHT", "STANDARD", "STRONG"]
 tier = "CORE"
 
 [[models]]
-id = "trellis2_texture_vae"
-url = "https://huggingface.co/Comfy-Org/Pixal3D/resolve/18e1dedea2294d98e81a74897e6e760fb268ac07/vae/trellis_2_texture_vae_bf16.safetensors"
-size = 948461364
-sha256 = "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e"
-license = "MIT"
-target = "ComfyUI/models/vae/trellis_2_texture_vae_bf16.safetensors"
-profiles = ["LIGHT", "STANDARD", "STRONG"]
-tier = "CORE"
-
-[[models]]
 id = "dino_v3"
 url = "https://huggingface.co/Comfy-Org/Pixal3D/resolve/18e1dedea2294d98e81a74897e6e760fb268ac07/clip_vision/dino_v3_L_naf_fp32.safetensors"
 size = 1215214176

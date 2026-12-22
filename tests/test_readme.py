@@ -27,6 +27,11 @@ def test_portuguese_readme_links_back_to_english():
 
 
 @pytest.mark.parametrize("name", READMES)
+def test_readme_is_titled_with_the_plugin_name(name):
+    assert "\n# WorkFlow.\n" in _read(name)
+
+
+@pytest.mark.parametrize("name", READMES)
 def test_readme_shows_pictures_that_exist_and_load_fast(name):
     images = _images(name)
 

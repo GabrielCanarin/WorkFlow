@@ -31,5 +31,5 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "$zip" \
-              --title "WorkFlow Create 3D ${GITHUB_REF_NAME#v}" --generate-notes
+              --title "WorkFlow. ${GITHUB_REF_NAME#v}" --generate-notes
           fi
