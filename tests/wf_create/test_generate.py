@@ -13,7 +13,7 @@ from wf_create import completion, state
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.graphs import MeshRequest, image_to_mesh
 from wf_create.core.profiles import Profile
-from wf_create.core.refine import Refiner, refine_graph
+from wf_create.core.refine import COVER_DISTANCE, Refiner, refine_graph
 from wf_create.operators import generate as generate_operator
 from wf_create.operators.generate import WF_CREATE_OT_generate
 from wf_create.runtime.generation import OUT_OF_MEMORY, MeshResult
@@ -428,7 +428,7 @@ def serve_refined(fake_comfy, profile: Profile, verdict: str) -> None:
     export_glb(folder / "mesh_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "coarse_00001_.glb", [(0.0, 0.0, 1.0)])
     export_glb(folder / "fallback_00001_.glb", [(0.0, 0.0, 1.0)])
-    export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 2.0)])
+    export_glb(folder / "refined_00001_.glb", [(0.0, 0.0, 1.0)])
     save_image(folder / "crop_00001_.png", 4, 4)
 
     def saved(name: str) -> dict:
@@ -535,6 +535,33 @@ def test_generate_keeps_the_unrefined_mesh_when_refining_tore_it(
     assert "wf_refiner" not in generated
     assert mesh.last_mesh == generated
     assert mesh.error == generate_operator.TORN_WARNING.format("Hi3D")
+    assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
+
+
+def test_generate_patches_what_refining_laid_over_the_openings(
+    canvas, engine, fake_comfy, monkeypatch
+):
+    _, mesh = canvas
+    mesh.refine = True
+    bpy.context.window_manager.wf_create.profile = Profile.LIGHT.value
+    serve_refined(fake_comfy, Profile.LIGHT, "ORGANIC")
+    measured, patched = [], []
+    monkeypatch.setattr(generate_operator, "capped", lambda share: measured.append(share) or True)
+    monkeypatch.setattr(
+        generate_operator,
+        "patch",
+        lambda objects, base, distance: patched.append((len(objects), len(base), distance)),
+    )
+
+    bpy.ops.wf_create.generate(node_name=mesh.name)
+    finish_job()
+
+    [generated] = created_meshes()
+    assert measured == [0.0]
+    assert patched == [(1, 1, COVER_DISTANCE)]
+    assert generated["wf_refiner"] == "hi3d"
+    assert mesh.last_mesh == generated
+    assert mesh.error == ""
     assert not [obj for obj in bpy.data.objects if obj.name.startswith("box")]
 
 
