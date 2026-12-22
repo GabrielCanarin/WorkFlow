@@ -11,7 +11,7 @@ from ..core.mirror import AXES, Plane
 # Vertices this close to a plane are on it, on a mesh one unit large: a cut beside them would only
 # leave slivers.
 _ON_PLANE = 1e-4
-# How far from the plane, in quads, the engine may leave the border of the part.
+# How far from the plane, in edges, the engine may leave the border of the part.
 _SEAM_REACH = 0.3
 
 
@@ -69,8 +69,8 @@ class Seam:
     on: numpy.ndarray
 
     @classmethod
-    def of(cls, points: numpy.ndarray, quads: numpy.ndarray, planes: Sequence[Plane]) -> Self:
-        ends = numpy.stack((quads, numpy.roll(quads, -1, axis=1)), axis=2).reshape(-1, 2)
+    def of(cls, points: numpy.ndarray, faces: numpy.ndarray, planes: Sequence[Plane]) -> Self:
+        ends = numpy.stack((faces, numpy.roll(faces, -1, axis=1)), axis=2).reshape(-1, 2)
         pairs, uses = numpy.unique(numpy.sort(ends, axis=1), axis=0, return_counts=True)
         length = numpy.linalg.norm(points[pairs[:, 0]] - points[pairs[:, 1]], axis=1)
         reach = _SEAM_REACH * float(numpy.median(length))
@@ -90,7 +90,7 @@ class Seam:
 
 
 def joined(
-    points: numpy.ndarray, quads: numpy.ndarray, seam: Seam
+    points: numpy.ndarray, faces: numpy.ndarray, seam: Seam
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     on = seam.on
     for column, plane in enumerate(seam.planes):
@@ -100,6 +100,6 @@ def joined(
         twin = numpy.arange(len(points))
         twin[apart] = len(points) + numpy.arange(len(reflected))
         points = numpy.concatenate((points, reflected))
-        quads = numpy.concatenate((quads, twin[quads][:, ::-1]))
+        faces = numpy.concatenate((faces, twin[faces][:, ::-1]))
         on = numpy.concatenate((on, on[apart]))
-    return points, quads
+    return points, faces

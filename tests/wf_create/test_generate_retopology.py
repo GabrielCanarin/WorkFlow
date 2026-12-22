@@ -259,12 +259,17 @@ def test_check_without_a_mesh_changes_nothing(scene):
     assert not flag.wf_create_retopology.measured_faces
 
 
-def test_ask_is_forgotten_when_the_add_on_goes(scene):
-    sides_check.ask()
+def test_pending_asks_for_a_measure_once_and_forgets_it_when_the_add_on_goes(scene):
+    flag = add_mesh("Flag")
 
+    assert sides_check.pending(flag)
+    assert bpy.app.timers.is_registered(sides_check.check)
     sides_check.unregister()
-
     assert not bpy.app.timers.is_registered(sides_check.check)
+
+    select(flag)
+    sides_check.check()
+    assert not sides_check.pending(flag)
 
 
 def test_generate_retopology_again_still_counts_the_modifiers_of_the_hidden_original(

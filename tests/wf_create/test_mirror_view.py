@@ -6,6 +6,8 @@ import pytest
 import wf_create
 from wf_create.ui import mirror_view
 
+pytestmark = pytest.mark.blender
+
 
 def viewport(tab: str = "WorkFlow", sidebar: bool = True) -> SimpleNamespace:
     redraws = []

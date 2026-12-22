@@ -9,7 +9,14 @@ from .operators.generate_retopology import selected_source
 from .services.retopology import measure_sides, needs_measuring, read_surface
 
 
-def ask() -> None:
+def pending(source: bpy.types.Object) -> bool:
+    if not needs_measuring(source):
+        return False
+    _ask()
+    return True
+
+
+def _ask() -> None:
     if not bpy.app.timers.is_registered(check):
         bpy.app.timers.register(check, first_interval=0)
 

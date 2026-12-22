@@ -26,6 +26,8 @@ class SourceSurface:
 
 
 def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> SourceSurface:
+    if not obj.matrix_world.determinant():
+        raise ValueError(f"{obj.name} has a scale of zero.")
     evaluated = obj.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh()
     try:
@@ -34,8 +36,6 @@ def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Sourc
         points, triangles = vertex_positions(mesh), triangle_corners(mesh)
     finally:
         evaluated.to_mesh_clear()
-    if not obj.matrix_world.determinant():
-        raise ValueError(f"{obj.name} has a scale of zero.")
     # Turned back to the object's own axes, where its mirrors are.
     turn = obj.matrix_world.to_quaternion().to_matrix().to_4x4()
     upright = turn.inverted() @ obj.matrix_world
@@ -53,11 +53,12 @@ def needs_measuring(obj: bpy.types.Object) -> bool:
     settings = obj.wf_create_retopology
     if settings.measured_faces != len(obj.data.polygons):
         return True
-    return bool(settings.measured_faces) and tuple(settings.measured_places) != _few_places(obj)
+    return bool(settings.measured_faces) and tuple(settings.measured_places) != few_places(obj.data)
 
 
-def _few_places(obj: bpy.types.Object) -> tuple[float, ...]:
-    vertices = obj.data.vertices
+def few_places(mesh: bpy.types.Mesh) -> tuple[float, ...]:
+    # Enough to notice that a mesh changed, and quick enough for every redraw.
+    vertices = mesh.vertices
     return tuple(value for share in range(3) for value in vertices[share * len(vertices) // 3].co)
 
 
@@ -76,7 +77,7 @@ def measure_sides(obj: bpy.types.Object, surface: SourceSurface) -> None:
             settings.mirror_below[axis] = BELOW_AT_FIRST[axis]
         settings.alike[axis] = match.share
     settings.measured_faces = len(obj.data.polygons)
-    settings.measured_places = _few_places(obj)
+    settings.measured_places = few_places(obj.data)
 
 
 def mirror_planes(obj: bpy.types.Object, surface: SourceSurface) -> tuple[Plane, ...]:

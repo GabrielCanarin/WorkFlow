@@ -11,7 +11,7 @@ from .. import redraw, sides_check
 from ..core.mirror import AXES
 from ..operators.generate_retopology import selected_source
 from ..services.mesh_data import triangle_corners, vertex_positions
-from ..services.retopology import needs_measuring
+from ..services.retopology import few_places
 from .retopology_panel import WF_CREATE_PT_retopology
 
 Shade = tuple[float, float, float]
@@ -62,6 +62,16 @@ def _tint_shader() -> gpu.types.GPUShader:
     return gpu.shader.create_from_info(info)
 
 
+def _surface_batch(mesh: bpy.types.Mesh) -> gpu.types.GPUBatch:
+    layout = gpu.types.GPUVertFormat()
+    layout.attr_add(id="position", comp_type="F32", len=3, fetch_mode="FLOAT")
+    corners = gpu.types.GPUVertBuf(layout, len(mesh.vertices))
+    corners.attr_fill("position", vertex_positions(mesh).astype(numpy.float32))
+    triangles = triangle_corners(mesh).astype(numpy.int32)
+    order = gpu.types.GPUIndexBuf(type="TRIS", seq=triangles)
+    return gpu.types.GPUBatch(type="TRIS", buf=corners, elem=order)
+
+
 class _Surface:
     # The last mesh drawn, kept on the graphics card. Sending it again on every frame would be slow.
     def __init__(self) -> None:
@@ -74,23 +84,18 @@ class _Surface:
             self._shader = _tint_shader()
         return self._shader
 
-    def batch(self, obj: bpy.types.Object) -> gpu.types.GPUBatch:
-        settings = obj.wf_create_retopology
-        key = (obj.session_uid, settings.measured_faces, tuple(settings.measured_places))
+    def batch(self, obj: bpy.types.Object, mesh: bpy.types.Mesh) -> gpu.types.GPUBatch:
+        key = (obj.session_uid, len(mesh.polygons), few_places(mesh))
         if self._batch is None or key != self._key:
-            points = vertex_positions(obj.data).astype(numpy.float32)
-            layout = gpu.types.GPUVertFormat()
-            layout.attr_add(id="position", comp_type="F32", len=3, fetch_mode="FLOAT")
-            corners = gpu.types.GPUVertBuf(layout, len(points))
-            corners.attr_fill("position", points)
-            triangles = triangle_corners(obj.data).astype(numpy.int32)
-            order = gpu.types.GPUIndexBuf(type="TRIS", seq=triangles)
-            self._batch = gpu.types.GPUBatch(type="TRIS", buf=corners, elem=order)
-            self._key = key
+            self._batch, self._key = _surface_batch(mesh), key
         return self._batch
 
+    def forget_mesh(self) -> None:
+        self._key = self._batch = None
+
     def clear(self) -> None:
-        self._shader = self._key = self._batch = None
+        self._shader = None
+        self.forget_mesh()
 
 
 def panel_is_open(area: bpy.types.Area) -> bool:
@@ -114,6 +119,9 @@ class Views:
             if self._open.get(area.as_pointer()) != panel_is_open(area):
                 area.tag_redraw()
 
+    def clear(self) -> None:
+        self._open.clear()
+
 
 _surface = _Surface()
 _views = Views()
@@ -135,21 +143,29 @@ def follow_the_tab() -> float:
 def draw() -> None:
     context = bpy.context
     _views.drawn(context.area)
-    if not (context.space_data.overlay.show_overlays and panel_is_open(context.area)):
+    if context.mode != "OBJECT":
+        # The mesh may be about to change.
+        _surface.forget_mesh()
         return
-    if not context.window_manager.wf_create.show_mirror:
+    wanted = context.window_manager.wf_create.show_mirror and panel_is_open(context.area)
+    if not (wanted and context.space_data.overlay.show_overlays):
         return
     try:
         source = selected_source(context)
     except ValueError:
         return
-    settings = source.wf_create_retopology
-    if context.mode != "OBJECT" or not any(settings.mirror):
-        return
-    if needs_measuring(source):
-        sides_check.ask()
-        return
+    if any(source.wf_create_retopology.mirror) and not sides_check.pending(source):
+        # The one on screen: the quads, once they are made, or the original.
+        shown = next(obj for obj in context.selected_objects if obj.type == "MESH")
+        _draw_tint(context, shown, source.wf_create_retopology)
 
+
+def _draw_tint(
+    context: bpy.types.Context, shown: bpy.types.Object, settings: bpy.types.PropertyGroup
+) -> None:
+    mesh = shown.evaluated_get(context.evaluated_depsgraph_get()).data
+    if not mesh.polygons:
+        return
     theme = context.preferences.themes[0].user_interface
     colors = []
     side = [0.0, 0.0, 0.0]
@@ -157,15 +173,14 @@ def draw() -> None:
         if settings.mirror[axis]:
             colors.append(tuple(getattr(theme, f"axis_{name.lower()}"))[:3])
             side[axis] = -1.0 if settings.mirror_below[axis] else 1.0
-
-    shader = _surface.shader()
-    batch = _surface.batch(source)
-    shader.bind()
-    shader.uniform_float("to_screen", context.region_data.perspective_matrix @ source.matrix_world)
+    tint = Color(mixed(colors)).from_srgb_to_scene_linear()
     width = _LINE_PIXELS * context.preferences.system.ui_scale
+
+    shader, batch = _surface.shader(), _surface.batch(shown, mesh)
+    shader.bind()
+    shader.uniform_float("to_screen", context.region_data.perspective_matrix @ shown.matrix_world)
     shader.uniform_float("middle", (*settings.mirror_at, width))
     shader.uniform_float("side", side)
-    tint = Color(mixed(colors)).from_srgb_to_scene_linear()
     shader.uniform_float("tint", (*tint, _TINT_ALPHA))
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
@@ -188,3 +203,4 @@ def unregister() -> None:
         bpy.types.SpaceView3D.draw_handler_remove(_handle, "WINDOW")
         _handle = None
     _surface.clear()
+    _views.clear()

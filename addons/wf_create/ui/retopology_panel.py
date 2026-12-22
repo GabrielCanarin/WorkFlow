@@ -7,7 +7,6 @@ from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
 from ..operators.flip_mirror import WF_CREATE_OT_flip_mirror
 from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology, selected_source
 from ..runtime.jobs import JobState
-from ..services.retopology import needs_measuring
 
 # What Blender gives to the name of a property, so that the rows line up.
 _LABEL_SHARE = 0.4
@@ -42,8 +41,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         size = row.row()
         size.alignment = "RIGHT"
         size.label(text=faces_text(source))
-        if needs_measuring(source):
-            sides_check.ask()
+        sides_check.pending(source)
         self._draw_mirror(settings, context.window_manager.wf_create)
         layout.prop(settings, "quads")
         self._draw_error(context, job)
@@ -58,16 +56,15 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         row = column.row(align=True, heading="Mirror")
         for axis, name in enumerate(AXES):
             row.prop(settings, "mirror", index=axis, text=name, toggle=True)
-        if any(settings.mirror):
-            eye = "HIDE_OFF" if view.show_mirror else "HIDE_ON"
-            row.separator()
-            row.prop(view, "show_mirror", text="", icon=eye, emboss=False)
         if not any(settings.mirror):
             return
+        eye = "HIDE_OFF" if view.show_mirror else "HIDE_ON"
+        row.separator()
+        row.prop(view, "show_mirror", text="", icon=eye, emboss=False)
         split = column.split(factor=_LABEL_SHARE)
-        name = split.row()
-        name.alignment = "RIGHT"
-        name.label(text="Keep")
+        heading = split.row()
+        heading.alignment = "RIGHT"
+        heading.label(text="Keep")
         row = split.row(align=True)
         for axis, name in enumerate(AXES):
             if settings.mirror[axis]:
