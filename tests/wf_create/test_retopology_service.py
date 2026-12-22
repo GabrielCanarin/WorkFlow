@@ -207,7 +207,7 @@ def test_mirror_planes_keep_the_side_of_the_object_the_user_chose(scale, below, 
     settings = box.wf_create_retopology
     settings.mirror = (True, False, False)
     settings.mirror_at = (2, 0, 0)
-    settings.mirror_below = (below, False, False)
+    settings.keep_x = "BELOW" if below else "ABOVE"
 
     (plane,) = mirror_planes(box, read(box))
 
@@ -261,14 +261,14 @@ def test_measure_sides_after_moving_the_origin_keeps_what_the_user_chose():
     settings = wedge.wf_create_retopology
     measure_sides(wedge, read(wedge))
     settings.mirror = (True, False, False)
-    settings.mirror_below = (True, False, False)
+    settings.keep_x = "BELOW"
 
     wedge.data.transform(Matrix.Translation((-2, 5, 1)))
     bpy.context.view_layer.update()
     measure_sides(wedge, read(wedge))
 
     assert list(settings.mirror) == [True, False, False]
-    assert list(settings.mirror_below) == [True, False, False]
+    assert settings.keep_x == "BELOW"
     assert settings.mirror_at[1] == pytest.approx(6, abs=1e-3)
 
 

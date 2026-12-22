@@ -1,11 +1,12 @@
-# The line over the selected mesh that shows where its mirrors divide it, in the colour of the axis.
+# Over the selected mesh, in the colour of each axis: the line where a mirror divides it, and an
+# arrow from the side that is kept to the one made from it.
 import bpy
 import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
 
 from .. import redraw, sides_check
-from ..core.mirror import AXES, Plane
+from ..core.mirror import ABOVE, AXES, KEPT_SIDE, Plane, Point, arrow
 from ..operators.generate_retopology import selected_source
 from ..services.mesh_data import triangle_corners, vertex_positions
 from ..services.retopology import needs_measuring
@@ -66,6 +67,13 @@ _sections = _Sections()
 _views = Views()
 
 
+def _arrow_over(obj: bpy.types.Object, axis: int) -> list[Point]:
+    settings = obj.wf_create_retopology
+    side = 1 if getattr(settings, KEPT_SIDE[axis]) == ABOVE else -1
+    corners = [tuple(corner) for corner in obj.bound_box]
+    return arrow(Plane(axis, settings.mirror_at[axis], side), min(corners), max(corners))
+
+
 def follow_the_tab() -> float:
     _views.refresh(redraw.views())
     return _FOLLOW_SECONDS
@@ -100,6 +108,10 @@ def draw() -> None:
             if not settings.mirror[axis] or not len(line):
                 continue
             color = getattr(theme, f"axis_{AXES[axis].lower()}")
+            strokes = _arrow_over(source, axis)
+            gpu.state.depth_test_set("NONE")
+            shader.uniform_float("color", (*color, 1.0))
+            batch_for_shader(shader, "LINES", {"pos": strokes}).draw(shader)
             batch = batch_for_shader(shader, "LINES", {"pos": line})
             for depth, alpha in (("NONE", _HIDDEN_ALPHA), ("LESS_EQUAL", 1.0)):
                 gpu.state.depth_test_set(depth)

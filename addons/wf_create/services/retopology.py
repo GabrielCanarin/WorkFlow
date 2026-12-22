@@ -8,7 +8,7 @@ import numpy
 from mathutils import Matrix, Vector
 
 from ..core import contract
-from ..core.mirror import AXES, Plane, mirrors_itself
+from ..core.mirror import ABOVE, AXES, KEPT_SIDE, Plane, mirrors_itself
 from .importer import ensure_collection
 from .mesh_data import triangle_corners, vertex_positions
 from .symmetry import matches
@@ -73,7 +73,7 @@ def measure_sides(obj: bpy.types.Object, surface: SourceSurface) -> None:
         alone = mirrors_itself(match.share)
         if not settings.measured_faces or alone != mirrors_itself(settings.alike[axis]):
             settings.mirror[axis] = alone
-            settings.mirror_below[axis] = False
+            setattr(settings, KEPT_SIDE[axis], ABOVE)
         settings.alike[axis] = match.share
     settings.measured_faces = len(obj.data.polygons)
     settings.measured_places = _few_places(obj)
@@ -86,7 +86,8 @@ def mirror_planes(obj: bpy.types.Object, surface: SourceSurface) -> tuple[Plane,
     for axis in range(len(AXES)):
         if settings.mirror[axis]:
             # A negative scale turns the axis around.
-            above = (surface.to_local[axis][axis] > 0) != settings.mirror_below[axis]
+            kept_above = getattr(settings, KEPT_SIDE[axis]) == ABOVE
+            above = (surface.to_local[axis][axis] > 0) == kept_above
             planes.append(Plane(axis, middle[axis], 1 if above else -1))
     return tuple(planes)
 

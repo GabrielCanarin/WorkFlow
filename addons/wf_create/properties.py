@@ -15,6 +15,7 @@ from bpy.props import (
 
 from . import redraw
 from .core.install_plan import EngineStatus
+from .core.mirror import ABOVE, BELOW
 from .core.profiles import Profile
 from .core.requirements import Finding, Level
 
@@ -74,6 +75,20 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
 
 
+def _kept_side(axis: str) -> EnumProperty:
+    return EnumProperty(
+        name=f"{axis} Side",
+        description="The side of the model that is kept. The other becomes its reflection, "
+        "as the arrow over the model shows",
+        items=(
+            (BELOW, f"-{axis}", f"Keep the -{axis} side and copy it to +{axis}"),
+            (ABOVE, f"+{axis}", f"Keep the +{axis} side and copy it to -{axis}"),
+        ),
+        default=ABOVE,
+        update=_redraw,
+    )
+
+
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
     quads: IntProperty(
         name="Quads",
@@ -91,12 +106,9 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         subtype="XYZ",
         update=_redraw,
     )
-    mirror_below: BoolVectorProperty(
-        name="Keep the Other Side",
-        description="The side of the original that both sides of the new mesh are made from",
-        size=3,
-        subtype="XYZ",
-    )
+    keep_x: _kept_side("X")
+    keep_y: _kept_side("Y")
+    keep_z: _kept_side("Z")
     mirror_at: FloatVectorProperty(
         name="Middle",
         description="Where the mesh is divided on each axis, found by comparing its sides",

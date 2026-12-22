@@ -1,7 +1,7 @@
 import bpy
 
 from .. import sides_check, state
-from ..core.mirror import AXES, sides_differ
+from ..core.mirror import AXES, KEPT_SIDE
 from ..core.text import wrap_lines
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
 from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology, selected_source
@@ -56,19 +56,9 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
             eye = "HIDE_OFF" if view.show_mirror else "HIDE_ON"
             row.separator()
             row.prop(view, "show_mirror", text="", icon=eye, emboss=False)
-        uneven = [
-            axis
-            for axis in range(len(AXES))
-            if settings.mirror[axis] and sides_differ(settings.alike[axis])
-        ]
-        if not uneven:
-            return
-        row = column.row(align=True, heading="Keep")
-        for axis in uneven:
-            text = side_text(axis, settings.mirror_below[axis])
-            row.prop(settings, "mirror_below", index=axis, text=text, toggle=True)
-        for axis in uneven:
-            column.label(text=f"{settings.alike[axis]:.0%} alike across {AXES[axis]}")
+        for axis, side in enumerate(KEPT_SIDE):
+            if settings.mirror[axis]:
+                column.row(align=True).prop(settings, side, expand=True)
 
     def _draw_error(self, context: bpy.types.Context, job: JobState | None) -> None:
         if job is None or job.error is None:
@@ -77,10 +67,6 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column = self.layout.column(align=True)
         for index, line in enumerate(wrap_lines(job.error, width)):
             column.label(text=line, icon="BLANK1" if index else "ERROR")
-
-
-def side_text(axis: int, below: bool) -> str:
-    return f"{'-' if below else '+'}{AXES[axis]}"
 
 
 def faces_text(source: bpy.types.Object) -> str:
