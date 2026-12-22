@@ -24,6 +24,8 @@ git push origin v1.0.0
 
 `.github/workflows/release.yml` runs the checks, builds the zip and creates the GitHub release with it. The README's download button points to the latest release.
 
+Publishing from the Releases page on GitHub works too: create the tag there, on `main`, and the workflow adds the zip to that release a few minutes later.
+
 ## Installing
 
 Drag the zip into the Blender window, or use Edit → Preferences → Get Extensions → ▾ menu → Install from Disk.
