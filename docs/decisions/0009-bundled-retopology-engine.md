@@ -25,7 +25,7 @@ The changes in the patches:
 | `quadwild.patch` | Quad size per patch from a `.sizing` file, surface density from `WF_SURFACE_FACES`, quad count from `WF_TARGET_QUADS` with one smoothing at the end, smoothing on every core |
 | `xfield_tracer.patch` | Searches the paths of the layout on every core and skips stale entries of the search |
 | `vcglib.patch` | Limits distance queries to the distance that matters, and lets threads share a search grid |
-| `comiso.patch` | Builds without an installed BLAS library |
+| `comiso.patch` | Builds without an installed BLAS library, and with C++20 on Windows |
 
 Versions checked on 2026-12-22: QuadWild Bi-MDF at `36f5a94` (2026-12-16, latest), and its dependencies at the commits it pins. CoMISo comes from the libigl mirror and OpenMesh 9.0 from the Ubuntu archive, because their own server does not answer from every network.
 

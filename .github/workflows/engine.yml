@@ -9,6 +9,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         # The oldest Linux image keeps the programs working on older systems.
         include:

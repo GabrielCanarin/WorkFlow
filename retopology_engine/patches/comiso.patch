@@ -31,6 +31,31 @@ index 7e24cdb..f063f3b 100644
 -  target_link_libraries(CoMISo PUBLIC ${BLAS_LIBRARIES})
 -endif()
 +add_library(CoMISo::CoMISo ALIAS CoMISo)
+diff --git a/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h b/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
+index aa1ecf3..b9db227 100644
+--- a/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
++++ b/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
+@@ -81,7 +81,7 @@ namespace gmm {
+     std::vector<size_type> ns(dim), na(dim), nu(dim);
+     for (size_type i = 0; i < nbpts; ++i) {
+       for (int k = 0; k < dim; ++k) {
+-	register double a = (pts[i][k] - pmin[k]) / msize;
++	double a = (pts[i][k] - pmin[k]) / msize;
+ 	ns[k] = size_type(a) - 1; na[k] = 0;
+ 	pts1[k] = int(a + overlap); pts2[k] = int(ceil(a-1.0-overlap));
+       }
+diff --git a/ext/gmm-4.2/include/gmm/gmm_std.h b/ext/gmm-4.2/include/gmm/gmm_std.h
+index cc1d7e0..4a7ef3c 100644
+--- a/ext/gmm-4.2/include/gmm/gmm_std.h
++++ b/ext/gmm-4.2/include/gmm/gmm_std.h
+@@ -122,6 +122,7 @@
+ #include <stdexcept>
+ #include <iterator>
+ #include <algorithm>
++#include <functional>
+ #include <vector>
+ #include <deque>
+ #include <string>
 diff --git a/wf_blas.c b/wf_blas.c
 new file mode 100644
 index 0000000..97fe9b5
