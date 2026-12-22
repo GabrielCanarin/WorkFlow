@@ -8,3 +8,4 @@ Summary for tools that do not load `CLAUDE.md` automatically:
 - Layers: `ui → operators → services → core`; `core/` has no `bpy`.
 - Test-first: `uv run pytest`; lint: `uv run ruff check . && uv run ruff format --check .`.
 - Code and documentation in English (only `README.pt-BR.md` is in Portuguese); no comments that repeat the code.
+- An AI assistant is never the author or co-author of a commit (see "Commit authorship" in `CLAUDE.md`).
