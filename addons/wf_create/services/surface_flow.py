@@ -9,6 +9,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
+from ..core.tuning import Tuning, crease_bar, ring_room
 from .polylines import Line, smoothed
 from .surface_chains import lay_lines
 from .surface_drawn import drawn_on_part, guides
@@ -47,27 +48,42 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     sizes: numpy.ndarray | None = None,
     *,
     drawn: Sequence[Line] = (),
+    tuning: Tuning | None = None,
 ) -> Flow:
     # `drawn` are lines of the user, anywhere beside the whole mesh.
+    tuning = tuning or Tuning()
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
     if sizes is not None:
         sizes = _gradual(sizes, surface, quad)
     soft = surface.moved(softened(surface, seam))
-    beside = numpy.flatnonzero(seam.on.any(axis=1))
-    creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
+    creases = part_creases(surface, seam, quad, [tuning.creases])[0]
     lines = _on_soft(guides(_laid(drawn, surface, planes), creases, planes, quad), surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
     directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
     irregular = irregular_vertices(soft, directions)
-    lines += closed_rings(soft, directions, irregular, lines, quad)
+    room = ring_room(tuning.loops)
+    if room is not None:
+        lines += closed_rings(soft, directions, irregular, lines, quad, room=room)
 
     laid, hard = lay_lines(soft, lines)
     laid = laid.moved(seam.hold(laid.points))
     directions = quad_directions(laid, bends, lines, hard, quad, sizes=sizes)
     asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
     return Flow(laid.points, _sharp_sides(laid, hard), directions, asked)
+
+
+def part_creases(
+    surface: Surface, seam: Seam, quad: float, shares: Sequence[float]
+) -> list[list[Line]]:
+    # The creases the quads follow at each of the settings.
+    curvature, beside = _curvature(surface, seam), numpy.flatnonzero(seam.on.any(axis=1))
+    bars = [crease_bar(share) for share in shares]
+    return [
+        [] if bar is None else crease_lines(surface, curvature, quad, beside, bar=bar)
+        for bar in bars
+    ]
 
 
 def _laid(drawn: Sequence[Line], surface: Surface, planes: Sequence[Plane]) -> list[Line]:

@@ -6,6 +6,7 @@ import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
 
 from wf_create.core.mirror import Plane
+from wf_create.core.tuning import Tuning
 from wf_create.services.polylines import Line
 from wf_create.services.surface_chains import lay_lines
 from wf_create.services.surface_field import irregular_vertices, quad_directions
@@ -26,8 +27,8 @@ def circle(radius: float, height: float) -> Line:
     return Line(numpy.stack((x, y, numpy.full_like(x, height)), axis=1), closed=True)
 
 
-def creases(surface: Surface, quad: float) -> list[Line]:
-    return crease_lines(surface, surface_curvature(surface), quad)
+def creases(surface: Surface, quad: float, bar: float = 1.0) -> list[Line]:
+    return crease_lines(surface, surface_curvature(surface), quad, bar=bar)
 
 
 def quarter_turns(directions: numpy.ndarray, expected: numpy.ndarray) -> numpy.ndarray:
@@ -68,6 +69,15 @@ def test_crease_lines_find_the_valley_of_a_fold():
 
 def test_crease_lines_of_a_smooth_surface_are_none():
     assert creases(ring(), 0.05) == []
+
+
+def test_crease_lines_with_a_higher_bar_leave_the_soft_folds():
+    points, triangles = flat(40, 40)
+    points[:, 2] = 0.3 * numpy.abs(points[:, 0] - 20)
+    fold = Surface.of(points, triangles)
+
+    assert creases(fold, 3.0)
+    assert creases(fold, 3.0, bar=3.0) == []
 
 
 def test_quad_directions_follow_the_hard_edges():
@@ -158,6 +168,17 @@ def test_closed_rings_go_around_a_cylinder_and_close():
         assert line.length == pytest.approx(math.tau, rel=0.05)
 
 
+def test_closed_rings_with_less_room_are_more():
+    pipe = cylinder(height=8.0)
+    around = numpy.cross((0.0, 0.0, 1.0), pipe.normals)
+    around /= numpy.linalg.norm(around, axis=1)[:, None]
+    nothing = numpy.zeros(0, dtype=numpy.int64)
+
+    counts = [len(closed_rings(pipe, around, nothing, [], 0.15, room=room)) for room in (2, 0.5)]
+
+    assert counts[0] < counts[1]
+
+
 def test_closed_rings_keep_away_from_borders_and_creases():
     # The open ends are rings themselves, so the only place left is far from both of them.
     pipe = cylinder(height=6.0)
@@ -219,6 +240,14 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     # The rings that cross the flat faces are neither convex nor concave.
     assert kinds.mean() > 0.5
     assert len(flow.directions) == len(box.triangles)
+
+
+def test_design_flow_without_creases_or_loops_holds_no_edge():
+    box = cube(40)
+
+    flow = design_flow(box.points, box.triangles, 2_400, tuning=Tuning(creases=0, loops=0))
+
+    assert len(flow.sharp) == 0
 
 
 def test_design_flow_lays_edges_along_a_drawn_line():

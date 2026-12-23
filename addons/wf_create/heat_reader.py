@@ -15,7 +15,7 @@ from .runtime.heat import Heat, Painting
 from .runtime.jobs import Outcome
 from .selection import selected_source, shown_mesh
 from .services.heat_paint import Ground, read_paint, unpainted
-from .services.retopology import few_places, in_the_engine, read_surface
+from .services.retopology import few_places, in_the_engine, mirror_planes, read_surface
 
 _POLL_SECONDS = 0.1
 # Enough to go back and forth between an original and its quads without reading again.
@@ -25,8 +25,8 @@ _SCALE_DIGITS = 5
 # Which mesh it is and what tells that it changed: how often it was edited, its vertices or how it
 # is stretched.
 Key = tuple[int, int, int, tuple[float, ...], tuple[float, ...]]
-# The number of quads and the mirror planes a surface was rebuilt for.
-Purpose = tuple[int, tuple[Plane, ...]]
+# What a surface was rebuilt for: the number of quads, the mirror planes and the holes to close.
+Purpose = tuple[int, tuple[Plane, ...], float]
 
 
 @dataclass(frozen=True)
@@ -120,6 +120,11 @@ def paint_of(key: Key, mesh: bpy.types.Mesh) -> numpy.ndarray:
 
 def known_heat(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Heat | None:
     return _reader.maps.get(mesh_key(source, source.evaluated_get(depsgraph).data))
+
+
+def purpose_of(source: bpy.types.Object, to_local: Matrix) -> Purpose:
+    settings = source.wf_create_retopology
+    return settings.quads, mirror_planes(source, to_local), settings.holes / 100
 
 
 def known_surface(key: Key, purpose: Purpose) -> TriangleMesh | None:

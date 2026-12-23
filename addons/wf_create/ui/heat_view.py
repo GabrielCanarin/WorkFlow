@@ -1,7 +1,6 @@
 # Over the selected mesh, where the quads will be small (red) and where they will be large (blue),
 # and at the bottom of the view the largest quad beside the smallest one. The levels of the map stay
 # on the graphics card: moving a slider only sends it a few numbers, so the colours follow at once.
-import blf
 import bpy
 import gpu
 import numpy
@@ -13,12 +12,12 @@ from ..core.heat import Brush, example_sides, level_shares
 from ..on_screen import brush_in_hand, heat_is_wanted
 from ..selection import selected_source, shown_mesh
 from ..services.mesh_data import triangle_corners, vertex_normals, vertex_positions
+from .strokes import middle_of_the_view, write
 
 _LIGHT = (-0.3, 1.0, 0.6)
 # In pixels: the quad of mean size, the bar between both, the gap beside it and the height above
 # the bottom of the view.
 _QUAD, _BAR, _GAP, _ABOVE = 26.0, 150.0, 12.0, 60.0
-_TEXT_SIZE = 12.0
 # How fast the colours part with the detail: the default uses all of them.
 _CONTRAST = 4 / 3
 # How much of the colour to come covers the area of the brush, and how much of the edge is seen
@@ -341,14 +340,14 @@ def draw_example() -> None:
     if painted is None:
         return
     scale = context.preferences.system.ui_scale
-    middle = _middle_of_the_view(context), _ABOVE * scale
+    middle = middle_of_the_view(context), _ABOVE * scale
     shown, source = painted
     if heat_reader.reading():
-        _draw_text("Reading the shape", middle, scale)
+        write("Reading the shape", middle, scale)
         return
     mesh = shown.evaluated_get(context.evaluated_depsgraph_get()).data
     if heat_reader.has_failed(heat_reader.mesh_key(shown, mesh)):
-        _draw_text("This shape could not be read", middle, scale)
+        write("This shape could not be read", middle, scale)
         return
     largest, smallest = example_sides(source.wf_create_retopology.detail / 100)
     reach, tall = (_BAR + 6 * _QUAD) * scale, 2 * _QUAD * scale
@@ -363,26 +362,6 @@ def draw_example() -> None:
     gpu.state.blend_set("ALPHA")
     batch_for_shader(shader, "TRI_STRIP", {"position": corners}).draw(shader)
     gpu.state.blend_set("NONE")
-
-
-def _middle_of_the_view(context: bpy.types.Context) -> float:
-    # The toolbar and the sidebar lie over the view when they are see-through.
-    left, right = context.region.x, context.region.x + context.region.width
-    for region in context.area.regions:
-        if region.type == "UI":
-            right = min(right, region.x)
-        elif region.type == "TOOLS":
-            left = max(left, region.x + region.width)
-    return (left + right) / 2 - context.region.x
-
-
-def _draw_text(text: str, middle: tuple[float, float], scale: float) -> None:
-    font = 0
-    blf.size(font, _TEXT_SIZE * scale)
-    blf.color(font, 1, 1, 1, 0.8)
-    width, _ = blf.dimensions(font, text)
-    blf.position(font, middle[0] - width / 2, middle[1], 0)
-    blf.draw(font, text)
 
 
 def register() -> None:

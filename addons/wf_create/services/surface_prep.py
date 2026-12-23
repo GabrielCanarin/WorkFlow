@@ -11,18 +11,26 @@ from .surface_topology import face_normals
 
 # Vertices closer than this share of the mesh's size are the same one, split along a seam.
 _WELD = 1e-7
-# The loop around the largest tear to close and the distance between searches, in quads.
-_TEAR, _TEAR_SEARCH = 8.0, 0.5
+# In quads: the outline of a triangle nobody will miss and the distance between searches for holes.
+_EXPENDABLE, _HOLE_SEARCH = 8.0, 0.5
 
 
 def prepare_surface(
-    points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int, scene: bpy.types.Scene
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    target_quads: int,
+    scene: bpy.types.Scene,
+    *,
+    largest_hole: float,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The way around the largest hole to close is in quads.
     points, triangles = reduced(points, triangles, input_triangles(target_quads), scene)
     _, areas = face_normals(points, triangles)
     quad = quad_size(float(areas.sum()), target_quads)
-    points, triangles = repaired(points, triangles, _TEAR * quad)
-    return close_tears(points, triangles, _TEAR * quad, _TEAR_SEARCH * quad)
+    points, triangles = repaired(points, triangles, _EXPENDABLE * quad)
+    if not largest_hole:
+        return points, triangles
+    return close_tears(points, triangles, largest_hole * quad, _HOLE_SEARCH * quad)
 
 
 def reduced(

@@ -289,7 +289,7 @@ def test_pen_is_put_aside_where_there_is_nothing_to_draw_on(view, away):
 def test_pen_is_put_aside_while_the_quads_are_made(view, monkeypatch):
     # Also while the finished ones wait to take the place of the last ones.
     monkeypatch.setattr(state, "retopology_job", lambda: SimpleNamespace(running=False))
-    monkeypatch.setattr(completion, "is_waiting", lambda: True)
+    monkeypatch.setattr(completion, "_follow_up", lambda _snapshot: None)
 
     assert not pen_in_hand(looking_at())
 

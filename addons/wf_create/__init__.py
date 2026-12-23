@@ -1,6 +1,7 @@
 from . import (
     canvas,
     completion,
+    crease_reader,
     detection,
     heat_reader,
     housekeeping,
@@ -36,6 +37,7 @@ def register() -> None:
 
 def unregister() -> None:
     sides_check.unregister()
+    crease_reader.unregister()
     heat_reader.unregister()
     completion.unregister()
     state.close_session()

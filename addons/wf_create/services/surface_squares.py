@@ -23,7 +23,7 @@ def squared_up(
     # `lay` puts the moved vertices back on the surface.
     count = len(points)
     shared = numpy.maximum(numpy.bincount(quads.ravel(), minlength=count), 1)[:, None]
-    held, sliding, beside = _edge_vertices(points, quads)
+    held, sliding, beside = edge_vertices(points, quads)
     for _ in range(_ROUNDS):
         rectangles = _rectangles(points[quads]).reshape(-1, 3)
         shift = _STEP * (vertex_sum(count, quads.ravel(), rectangles) / shared - points)
@@ -33,7 +33,7 @@ def squared_up(
     return points
 
 
-def _edge_vertices(
+def edge_vertices(
     points: numpy.ndarray, quads: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
     # The vertices where edges meet, end or turn, which stay, and those along one, with the two

@@ -1,9 +1,6 @@
 # The heavy geometry of a retopology, run by a second Blender in the background so the user's own
-# never freezes: `prepare` thins the mesh for the engine, `design` draws the flow the quads follow
-# and `fit` lays the quads on the original. `heat` reads where the mesh asks for small quads and
-# `show` reads that map on the vertices of the mesh on screen. With mirror planes only the part
-# beside them is made and `fit` adds its reflections. Arguments: the step, the number of quads and
-# the files.
+# never freezes. With mirror planes only the part beside them is made, and `fit` adds its
+# reflections. Arguments: the step, the number of quads and the files.
 import importlib
 import sys
 from collections.abc import Mapping
@@ -32,13 +29,20 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
     return [plane(int(axis), place, int(side)) for axis, place, side in surface["planes"].tolist()]
 
 
+def _tuning(surface: Mapping[str, numpy.ndarray]) -> object:
+    return _module("core.tuning").Tuning(*surface["tuning"].tolist())
+
+
 def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
     # The lighter copy the heat map was read from is as good a source, when there is one.
-    with numpy.load(source or surface) as given:
+    with numpy.load(surface) as original, numpy.load(source or surface) as given:
         points, triangles = _service("surface_prep").prepare_surface(
-            given["points"], given["triangles"], target_quads, bpy.data.scenes[0]
+            given["points"],
+            given["triangles"],
+            target_quads,
+            bpy.data.scenes[0],
+            largest_hole=_module("core.tuning").largest_hole(_tuning(original).holes),
         )
-    with numpy.load(surface) as original:
         points, triangles = _service("surface_mirror").cut(points, triangles, _planes(original))
     numpy.savez(output, points=points, triangles=triangles)
 
@@ -47,9 +51,9 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
-        drawn = _drawn(original)
+        drawn, tuning = _drawn(original), _tuning(original)
     flow = _service("surface_flow").design_flow(
-        points, triangles, target_quads, planes, sizes, drawn=drawn
+        points, triangles, target_quads, planes, sizes, drawn=drawn, tuning=tuning
     )
     numpy.savez(
         output,
@@ -57,6 +61,26 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
         sharp=flow.sharp,
         directions=flow.directions,
         sizes=flow.sizes,
+    )
+
+
+def creases(target_quads: int, surface: str, rebuilt: str, output: str) -> None:
+    steps = _module("core.tuning").CREASE_STEPS
+    with numpy.load(surface) as original, numpy.load(rebuilt) as base:
+        points, triangles, planes = base["points"], base["triangles"], _planes(original)
+    part = _service("surface_topology").Surface.of(points, triangles)
+    found = _service("surface_flow").part_creases(
+        part,
+        _service("surface_mirror").Seam.of(points, triangles, planes),
+        _module("core.quads").quad_size(float(part.areas.sum()), target_quads),
+        [step / steps for step in range(steps + 1)],
+    )
+    lines = [line for step in found for line in step]
+    numpy.savez(
+        output,
+        points=numpy.concatenate([numpy.zeros((0, 3)), *(line.points for line in lines)]),
+        ends=numpy.cumsum([len(line.points) for line in lines], dtype=int),
+        in_step=numpy.array([len(step) for step in found]),
     )
 
 
@@ -131,14 +155,24 @@ def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) ->
         points = service.fit_quads(
             points, placed["quads"], topology.triangle_tree(*part), seam.hold
         )
-        points, faces = service.without_crumbs(*mirror.joined(points, placed["quads"], seam))
+        points, faces = mirror.joined(points, placed["quads"], seam)
+        rounds = _module("core.tuning").smoothing_rounds(_tuning(original).smooth)
+        points = _service("surface_smooth").smoothed_quads(points, faces, rounds)
+        points, faces = service.without_crumbs(points, faces)
         # What was painted stays on the new mesh, to be seen and changed there too.
         paint = _paint(original, points, service.quad_vertex_normals(points, faces))
     painted = {} if paint is None else {"paint": paint}
     numpy.savez(output, points=points, quads=faces, **painted)
 
 
-STEPS = {"prepare": prepare, "design": design, "fit": fit, "heat": heat, "show": show}
+STEPS = {
+    "prepare": prepare,
+    "creases": creases,
+    "design": design,
+    "fit": fit,
+    "heat": heat,
+    "show": show,
+}
 
 
 def main(arguments: list[str]) -> None:

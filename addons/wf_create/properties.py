@@ -1,5 +1,7 @@
 # Machine detection lives on the WindowManager so it is never saved into the .blend file. The
 # retopology settings live on the mesh they are for, so each piece keeps its own.
+import math
+
 import bpy
 from bpy.props import (
     BoolProperty,
@@ -83,17 +85,24 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
                 "HEAT",
                 "Heat Map",
                 "Small quads where the model is red, large ones where it is blue",
-                "SHADING_RENDERED",
-                0,
             ),
             (
                 "FLOW",
                 "Flow",
                 "Draw lines over the model for the edges to follow, like the creases it has",
-                "MOD_CURVE",
-                1,
+            ),
+            (
+                "SETTINGS",
+                "Settings",
+                "Fine-tune the new mesh before it is made",
             ),
         ),
+        update=_redraw,
+    )
+    show_creases: BoolProperty(
+        name="Show Creases",
+        description="Show the creases of the model that the quads will follow",
+        default=True,
         update=_redraw,
     )
     show_lines: BoolProperty(
@@ -152,6 +161,19 @@ class WF_CREATE_PG_line(bpy.types.PropertyGroup):
     closed: BoolProperty(name="Closed", description="Whether its last place is its first one")
 
 
+def _share(name: str, description: str, default: float) -> object:
+    return FloatProperty(
+        name=name,
+        description=description,
+        default=default,
+        min=0,
+        max=100,
+        precision=0,
+        subtype="PERCENTAGE",
+        update=_redraw,
+    )
+
+
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
     quads: IntProperty(
         name="Quads",
@@ -162,27 +184,59 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         soft_min=500,
         step=100,
     )
-    detail: FloatProperty(
-        name="Detail",
-        description="How much smaller the quads are where the model is red than where it is blue. "
+    detail: _share(
+        "Detail",
+        "How much smaller the quads are where the model is red than where it is blue. "
         "At 0% they are all alike, at 100% less than half the side",
-        default=75,
-        min=0,
-        max=100,
-        precision=0,
-        subtype="PERCENTAGE",
-        update=_redraw,
+        75,
     )
-    relief: FloatProperty(
-        name="Relief",
-        description="How high a detail stands before it gets small quads. Raise it to leave "
+    relief: _share(
+        "Relief",
+        "How high a detail stands before it gets small quads. Raise it to leave "
         "scratches and grain to the normal map",
-        default=50,
-        min=0,
-        max=100,
-        precision=0,
-        subtype="PERCENTAGE",
-        update=_redraw,
+        50,
+    )
+    creases: _share(
+        "Creases",
+        "How soft a fold can be and still guide the quads. The orange lines show the ones they "
+        "will follow",
+        50,
+    )
+    loops: _share(
+        "Loops",
+        "How many loops close around the model, as on an arm or a leg. With few of them the rows "
+        "may turn into a spiral",
+        50,
+    )
+    holes: _share(
+        "Close Holes",
+        "How large a hole or a tear can be and still be closed. At 0% they all stay open",
+        50,
+    )
+    smooth: _share(
+        "Smooth",
+        "Take the bumps out of the new mesh. Raise it for a dented surface, at the cost of the "
+        "small details",
+        0,
+    )
+    mark_sharp: BoolProperty(
+        name="Sharp",
+        description="The new mesh comes with its hard edges marked sharp, for the shading",
+        default=False,
+    )
+    mark_crease: BoolProperty(
+        name="Crease",
+        description="The new mesh comes with its hard edges creased, so that the Subdivision "
+        "modifier keeps them",
+        default=False,
+    )
+    hard_angle: FloatProperty(
+        name="Angle",
+        description="How much an edge turns to be a hard one",
+        default=math.radians(40),
+        min=math.radians(1),
+        max=math.radians(179),
+        subtype="ANGLE",
     )
     paint_mark: IntProperty(
         name="Paint Mark",

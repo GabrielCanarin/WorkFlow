@@ -1,11 +1,13 @@
 # One retopology from start to finish on the worker thread: a background Blender thins the mesh,
 # the engine rebuilds it, a background Blender designs the flow the quads follow, the engine fills
 # it with quads and a background Blender lays them on the original.
+import contextlib
 import math
 import shutil
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import astuple, dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Self
 
@@ -13,6 +15,7 @@ import numpy
 
 from ..core.mirror import Plane, part_quads
 from ..core.quads import Layout, TriangleMesh, input_triangles
+from ..core.tuning import Tuning
 from .files import Cancelled
 from .heat import Heat, Strokes, run_worker, save_heat
 from .jobs import Report
@@ -41,6 +44,14 @@ class Quads:
     rebuilt: TriangleMesh
     # What was painted on the original, on each point of the quads.
     paint: numpy.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class Creases:
+    # The lines the quads would follow at each step of the slider, on the part that is made.
+    steps: tuple[tuple[numpy.ndarray, ...], ...]
+    # The surface they were found on: the next run can start from it.
+    rebuilt: TriangleMesh
 
 
 @dataclass(frozen=True)
@@ -81,6 +92,7 @@ class Retopology:
     rebuilt: TriangleMesh | None = None
     strokes: Strokes | None = None
     drawing: Drawing | None = None
+    tuning: Tuning = field(default_factory=Tuning)
 
 
 class _Progress:
@@ -105,21 +117,42 @@ class _Progress:
 
 
 def retopologize(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
-    progress = _Progress(report, cancelled)
+    with _working(task):
+        return _retopologize(task, _Progress(report, cancelled))
+
+
+def find_creases(task: Retopology, report: Report, cancelled: Cancelled) -> Creases:
+    with _working(task):
+        return _find_creases(task, _Progress(report, cancelled))
+
+
+@contextlib.contextmanager
+def _working(task: Retopology) -> Iterator[None]:
     task.work.mkdir(parents=True)
     try:
-        return _retopologize(task, progress)
+        yield
     finally:
         shutil.rmtree(task.work, ignore_errors=True)
 
 
-def _retopologize(task: Retopology, progress: _Progress) -> Quads:
-    work, engine = task.work, QuadEngine(task.engine_files)
-    target = part_quads(task.target_quads, task.planes)
+def _find_creases(task: Retopology, progress: _Progress) -> Creases:
+    surface, target = _surface(task, progress)
+    files = ("surface.npz", "rebuilt.npz", "creases.npz")
+    _blender(task, ["creases", str(target), *files], progress)
+    with numpy.load(task.work / "creases.npz") as found:
+        lines = iter(numpy.split(found["points"], found["ends"]))
+        steps = tuple(tuple(islice(lines, count)) for count in found["in_step"].tolist())
+    return Creases(steps, surface)
+
+
+def _surface(task: Retopology, progress: _Progress) -> tuple[TriangleMesh, int]:
+    # The mesh as the engine rebuilds it and how many quads the part that is made gets.
+    work, target = task.work, part_quads(task.target_quads, task.planes)
     progress.enter("Reading the mesh")
     planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
     planes = planes.reshape(-1, 3)
     given = {"points": task.points, "triangles": task.triangles, "planes": planes}
+    given["tuning"] = numpy.array(astuple(task.tuning))
     if task.strokes is not None:
         given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
     if task.drawing is not None:
@@ -131,10 +164,15 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     numpy.savez(work / "surface.npz", **given)
     if task.heat is not None:
         save_heat(work / "heat.npz", task.heat)
-    surface = task.rebuilt or _rebuilt(task, engine, target, progress)
+    surface = task.rebuilt or _rebuilt(task, target, progress)
     points, triangles = numpy.array(surface.vertices), numpy.array(surface.triangles)
     numpy.savez(work / "rebuilt.npz", points=points, triangles=triangles)
+    return surface, target
 
+
+def _retopologize(task: Retopology, progress: _Progress) -> Quads:
+    work, engine = task.work, QuadEngine(task.engine_files)
+    surface, target = _surface(task, progress)
     progress.enter("Designing the flow")
     files = ("surface.npz", "rebuilt.npz", "flow.npz")
     _blender(task, ["design", str(target), *files, *_heat(task, progress)], progress)
@@ -165,9 +203,7 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
         return Quads(fitted["points"], fitted["quads"], surface, fitted.get("paint"))
 
 
-def _rebuilt(
-    task: Retopology, engine: QuadEngine, target: int, progress: _Progress
-) -> TriangleMesh:
+def _rebuilt(task: Retopology, target: int, progress: _Progress) -> TriangleMesh:
     files = ["surface.npz", "prepared.npz"]
     # Thinning a million triangles is slow, and the map was read from a copy already thinned.
     needed = _ENOUGH * min(input_triangles(task.target_quads), len(task.triangles))
@@ -176,6 +212,7 @@ def _rebuilt(
     _blender(task, ["prepare", str(task.target_quads), *files], progress)
     progress.enter("Preparing the surface")
     prepared = _triangle_mesh(task.work / "prepared.npz")
+    engine = QuadEngine(task.engine_files)
     return engine.rebuild(prepared, target, task.work / "engine", progress.cancelled)
 
 

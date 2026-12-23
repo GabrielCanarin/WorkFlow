@@ -63,7 +63,7 @@ def test_brush_in_hand_is_put_aside_while_the_quads_are_made(view, monkeypatch):
     view.heat_brush = "PAINT"
     # Also while the finished ones wait to take the place of the last ones.
     monkeypatch.setattr(state, "retopology_job", lambda: SimpleNamespace(running=False))
-    monkeypatch.setattr(completion, "is_waiting", lambda: True)
+    monkeypatch.setattr(completion, "_follow_up", lambda _snapshot: None)
 
     assert brush_in_hand(looking_at()) is Brush.NONE
 

@@ -16,12 +16,15 @@ from quad_doubles import (
     steps,
     torus,
 )
+from surface_shapes import cube
 from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
+from wf_create.core.tuning import CREASE_STEPS, Tuning
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
-from wf_create.runtime.retopology import Drawing, Retopology, retopologize
+from wf_create.runtime.retopology import Drawing, Quads, Retopology, find_creases, retopologize
+from wf_create.services.surface_topology import neighbour_mean
 
 
 def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) -> Retopology:
@@ -159,6 +162,49 @@ def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, 
         "Placing the quads",
         "Laying the quads on the surface",
     ]
+
+
+@needs_engine
+def test_find_creases_gives_the_lines_of_every_step_and_the_surface(tmp_path):
+    # Half a cube. The four whole edges it keeps, 8 long, are creases; the cut ones are too short.
+    box = cube(20)
+    job = replace(
+        task(tmp_path), points=box.points, triangles=box.triangles, planes=(Plane(0, 0.0),)
+    )
+
+    found = find_creases(job, silent, never)
+
+    lengths = [
+        sum(numpy.linalg.norm(numpy.diff(line, axis=0), axis=1).sum() for line in step)
+        for step in found.steps
+    ]
+    assert len(found.steps) == CREASE_STEPS + 1
+    assert lengths[0] == 0
+    assert lengths[5] == pytest.approx(8, rel=0.3)
+    assert min(line[:, 0].min() for line in found.steps[5]) > -0.05
+    assert numpy.array(found.rebuilt.vertices)[:, 0].min() == pytest.approx(0, abs=0.01)
+    assert not job.work.exists()
+
+
+@needs_engine
+def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
+    job = task(tmp_path)
+    noise = numpy.random.default_rng(0).normal(0, 0.004, job.points.shape)
+    job = replace(job, points=job.points + noise)
+
+    rough = retopologize(job, silent, never)
+    smooth = retopologize(
+        replace(job, rebuilt=rough.rebuilt, tuning=Tuning(smooth=1)), silent, never
+    )
+
+    def bumps(quads: Quads) -> float:
+        # How far each vertex stands from the ones around it, over the round shape.
+        x, y, z = quads.points.T
+        height = numpy.hypot(numpy.hypot(x, y) - 1, z)[:, None]
+        around = neighbour_mean(height, numpy.unique(edges(quads.faces), axis=0))
+        return float((height - around).std())
+
+    assert bumps(smooth) < 0.6 * bumps(rough)
 
 
 def test_retopologize_result_with_a_triangle_raises(scripted_engine, tmp_path):

@@ -64,14 +64,17 @@ class _Kept:
         return True
 
 
-def closed_rings(
+def closed_rings(  # noqa: PLR0913 - the surface, what is on it and the room to leave
     surface: Surface,
     directions: numpy.ndarray,
     irregular: numpy.ndarray,
     lines: list[Line],
     quad: float,
+    *,
+    room: float = 1.0,
 ) -> list[Line]:
-    # Only the new rings, with room between them, the lines and the irregular vertices.
+    # Only the new rings, with room between them, the lines and the irregular vertices. With a
+    # `room` of 2 they are twice as far apart.
     kept = _Kept()
     kept.add_border(surface)
     for line in lines:
@@ -86,7 +89,8 @@ def closed_rings(
             apart.find(place)[2] < _FROM_IRREGULAR * quad for place in ring.points.tolist()
         ):
             continue
-        spacing = max(_MIN_SPACING * quad, min(_SPACING * quad, _SPACING_SHARE * ring.length))
+        spacing = min(_SPACING * quad, _SPACING_SHARE * ring.length)
+        spacing = room * max(_MIN_SPACING * quad, spacing)
         if not kept.leaves_room_for(ring, spacing, quad) or _meets_itself(ring, quad):
             continue
         rings.append(ring)

@@ -16,6 +16,8 @@ from ..selection import selected_source
 
 # What Blender gives to the name of a property, so that the rows line up.
 _LABEL_SHARE = 0.4
+# What the eye beside the tabs shows and hides.
+SHOWN = {"HEAT": "show_heat", "FLOW": "show_lines", "SETTINGS": "show_creases"}
 
 
 class WF_CREATE_PT_retopology(bpy.types.Panel):
@@ -86,7 +88,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         tabs = row.row()
         tabs.scale_y = 1.2
         tabs.prop(view, "retopology_tab", expand=True)
-        shown = {"HEAT": "show_heat", "FLOW": "show_lines"}[view.retopology_tab]
+        shown = SHOWN[view.retopology_tab]
         eye = "HIDE_OFF" if getattr(view, shown) else "HIDE_ON"
         row.prop(view, shown, text="", icon=eye, emboss=False)
         if view.retopology_tab == "HEAT":
@@ -94,9 +96,22 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
             column.prop(settings, "detail", slider=True)
             column.prop(settings, "relief", slider=True)
             self._draw_brushes(view)
-        else:
+        elif view.retopology_tab == "FLOW":
             self._draw_pen(view)
+        else:
+            self._draw_settings(settings)
         layout.separator(type="LINE")
+
+    def _draw_settings(self, settings: bpy.types.PropertyGroup) -> None:
+        column = self.layout.column(align=True)
+        for name in ("creases", "loops", "holes", "smooth"):
+            column.prop(settings, name, slider=True)
+        column = self.layout.column(align=True)
+        row = column.row(align=True, heading="Hard Edges")
+        row.prop(settings, "mark_sharp", toggle=True)
+        row.prop(settings, "mark_crease", toggle=True)
+        if settings.mark_sharp or settings.mark_crease:
+            column.prop(settings, "hard_angle")
 
     def _draw_pen(self, view: bpy.types.PropertyGroup) -> None:
         column = self.layout.column()

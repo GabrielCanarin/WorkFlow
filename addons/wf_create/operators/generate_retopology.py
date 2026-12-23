@@ -12,12 +12,13 @@ from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Drawing, Quads
 from ..selection import selected_source
 from ..services.flow_lines import lines_in_engine
+from ..services.hard_edges import HardEdges, mark_hard_edges
 from ..services.retopology import (
     measure_sides,
-    mirror_planes,
     needs_measuring,
     place_quads,
     read_surface,
+    tuning_of,
 )
 
 
@@ -30,6 +31,8 @@ class _Pending:
     # What tells the mesh and its settings from another, to start the next run from this one.
     mesh: heat_reader.Key
     purpose: heat_reader.Purpose
+    # The settings may change while it runs.
+    hard_edges: HardEdges
 
 
 def _finish(pending: _Pending, finished: JobState) -> None:
@@ -53,6 +56,7 @@ def _finish(pending: _Pending, finished: JobState) -> None:
         source.users_scene[0],
         paint=quads.paint,
     )
+    mark_hard_edges(result.data, pending.hard_edges)
     _show(context.view_layer, source, result)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Generate Retopology")
@@ -95,11 +99,14 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
                 measure_sides(source, surface)
             settings = source.wf_create_retopology
             mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
-            purpose = settings.quads, mirror_planes(source, surface.to_local)
+            purpose = heat_reader.purpose_of(source, surface.to_local)
+            quads, planes, _ = purpose
             run = state.start_retopology(
                 surface.points,
                 surface.triangles,
-                *purpose,
+                quads,
+                planes,
+                tuning=tuning_of(source),
                 detail=settings.detail / 100,
                 relief=settings.relief / 100,
                 heat=heat_reader.known_heat(source, depsgraph),
@@ -116,7 +123,8 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        pending = _Pending(source.session_uid, surface.to_local, run, mesh, purpose)
+        hard_edges = HardEdges(settings.hard_angle, settings.mark_sharp, settings.mark_crease)
+        pending = _Pending(source.session_uid, surface.to_local, run, mesh, purpose, hard_edges)
         completion.watch(functools.partial(_finish, pending))
         self.report({"INFO"}, f"Generating the retopology of {source.name}")
         return {"FINISHED"}

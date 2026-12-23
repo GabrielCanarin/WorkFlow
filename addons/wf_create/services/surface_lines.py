@@ -98,20 +98,26 @@ def _triangle_bends(surface: Surface, at_vertex: numpy.ndarray) -> numpy.ndarray
 
 
 def crease_lines(
-    surface: Surface, curvature: Curvature, quad: float, seam: numpy.ndarray | None = None
+    surface: Surface,
+    curvature: Curvature,
+    quad: float,
+    seam: numpy.ndarray | None = None,
+    *,
+    bar: float = 1.0,
 ) -> list[Line]:
     # The most important first. No two run side by side with less than two quads between them, nor
-    # beside the seam of a mirror, whose vertices are given: it is a line of its own.
+    # beside the seam of a mirror, whose vertices are given: it is a line of its own. With a `bar`
+    # of 2 the surface has to bend twice as much.
     points = surface.points
     beside = point_tree(points[seam]) if seam is not None and len(seam) else None
     grid = _Grid(points, neighbour_lists(len(points), surface.edges.pairs), point_tree(points))
     found = []
     for side in (1, -1):
-        bend = side * curvature.bends[:, 2 if side > 0 else 0] * quad
+        bend = side * curvature.bends[:, 2 if side > 0 else 0] * quad / bar
         direction = curvature.directions[:, :, 2 if side > 0 else 0]
         pieces = _crests(surface, bend, direction, quad)
         found += _joined(grid, pieces, bend, quad)
-    strongest = numpy.maximum(curvature.bends[:, 2], -curvature.bends[:, 0]) * quad
+    strongest = numpy.maximum(curvature.bends[:, 2], -curvature.bends[:, 0]) * quad / bar
     found = [part for line in found for part in _off_the_seam(line, beside, quad)]
     return _spaced_out(found, grid.nearest, strongest, quad)
 
@@ -145,10 +151,10 @@ def _crests(
     slope += _TIE_BREAKER * numpy.abs(slope).max()
     growth = (slope * direction).sum(axis=1)
 
-    pairs, edge_of = numpy.unique(
-        numpy.sort(half_edges(triangles), axis=1), axis=0, return_inverse=True
-    )
-    first, second = pairs.T
+    # One number for both ends sorts many times faster than the pair.
+    ends = numpy.sort(half_edges(triangles), axis=1).astype(numpy.int64)
+    pairs, edge_of = numpy.unique(ends[:, 0] * len(points) + ends[:, 1], return_inverse=True)
+    first, second = numpy.divmod(pairs, len(points))
     same_way = numpy.where((direction[first] * direction[second]).sum(axis=1) < 0, -1, 1)
     here, there = growth[first], growth[second] * same_way
     step = points[second] - points[first]

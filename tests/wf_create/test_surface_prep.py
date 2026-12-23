@@ -1,6 +1,7 @@
 import bpy
 import numpy
 import pytest
+from surface_shapes import block_with_hole, tunnels
 from test_surface_fit import dome, grid
 
 from wf_create.core.quads import input_triangles
@@ -17,7 +18,7 @@ def loose_triangles(side: int) -> tuple[numpy.ndarray, numpy.ndarray]:
 
 
 def test_prepare_surface_welds_split_vertices(clean_scene):
-    points, triangles = prepare_surface(*loose_triangles(10), 1_000, clean_scene)
+    points, triangles = prepare_surface(*loose_triangles(10), 1_000, clean_scene, largest_hole=8)
 
     assert len(points) == 11 * 11
     assert len(triangles) == 200
@@ -27,13 +28,13 @@ def test_prepare_surface_drops_triangles_with_repeated_corners(clean_scene):
     points, quads = grid(1)
     triangles = numpy.array([quads[0, :3], quads[0, [0, 2, 3]], (0, 0, 1)])
 
-    _, kept = prepare_surface(points, triangles, 1_000, clean_scene)
+    _, kept = prepare_surface(points, triangles, 1_000, clean_scene, largest_hole=8)
 
     assert len(kept) == 2
 
 
 def test_prepare_surface_reduces_a_large_mesh_and_leaves_nothing_behind(clean_scene):
-    points, triangles = prepare_surface(*loose_triangles(300), 1_000, clean_scene)
+    points, triangles = prepare_surface(*loose_triangles(300), 1_000, clean_scene, largest_hole=8)
 
     assert len(triangles) == pytest.approx(input_triangles(1_000), rel=0.02)
     assert points.min(axis=0) == pytest.approx((-1, -1, 0), abs=1e-3)
@@ -44,4 +45,18 @@ def test_prepare_surface_reduces_a_large_mesh_and_leaves_nothing_behind(clean_sc
 
 def test_prepare_surface_without_a_surface_raises(clean_scene):
     with pytest.raises(ValueError, match="no surface"):
-        prepare_surface(numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 1_000, clean_scene)
+        prepare_surface(
+            numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 1_000, clean_scene, largest_hole=8
+        )
+
+
+@pytest.mark.parametrize(("largest", "left"), [(0.0, 1), (12.0, 0)])
+def test_prepare_surface_closes_only_the_holes_asked_for(clean_scene, largest, left):
+    # 24 quads around a hole of 6.
+    block = block_with_hole(2)
+
+    points, triangles = prepare_surface(
+        block.points, block.triangles, 400, clean_scene, largest_hole=largest
+    )
+
+    assert tunnels(points, triangles) == left
