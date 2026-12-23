@@ -76,9 +76,11 @@ class Seam:
         reach = _SEAM_REACH * float(numpy.median(length))
         border = pairs[uses == 1]
         on = numpy.zeros((len(points), len(planes)), dtype=bool)
-        for column, plane in enumerate(planes):
-            near = numpy.abs(_above(points, plane)) < reach
-            on[border[near[border].all(axis=1)], column] = True
+        away = [numpy.abs(_above(points, plane))[border].max(axis=1) for plane in planes]
+        for column, distance in enumerate(away):
+            # Where two planes meet, a short edge is close to both and lies on one.
+            closest = distance <= numpy.min(away, axis=0)
+            on[border[(distance < reach) & closest], column] = True
         return cls(planes, on)
 
     def hold(self, points: numpy.ndarray) -> numpy.ndarray:
@@ -94,12 +96,15 @@ def joined(
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     on = seam.on
     for column, plane in enumerate(seam.planes):
+        # A face with no corner off the plane would only be there twice.
+        faces = faces[~on[faces, column].all(axis=1)]
         apart = ~on[:, column]
         reflected = points[apart]
         reflected[:, plane.axis] = 2 * plane.place - reflected[:, plane.axis]
         twin = numpy.arange(len(points))
         twin[apart] = len(points) + numpy.arange(len(reflected))
         points = numpy.concatenate((points, reflected))
-        faces = numpy.concatenate((faces, twin[faces][:, ::-1]))
+        # Turned over from the same first corner, so a quad is split along the same diagonal.
+        faces = numpy.concatenate((faces, numpy.roll(twin[faces][:, ::-1], 1, axis=1)))
         on = numpy.concatenate((on, on[apart]))
     return points, faces

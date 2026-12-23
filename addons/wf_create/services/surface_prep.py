@@ -1,13 +1,11 @@
 # Gets a mesh ready for the retopology engine: split vertices welded, triangles without area gone,
-# only as many triangles as the engine makes use of, the surface repaired and the tears closed.
+# only as many triangles as asked for, the surface repaired and the tears closed.
 import bpy
 import numpy
 
-from ..core.quads import input_triangles, quad_size
 from .mesh_data import triangle_corners, vertex_positions
 from .surface_repair import repaired
 from .surface_tears import close_tears
-from .surface_topology import face_normals
 
 # Vertices closer than this share of the mesh's size are the same one, split along a seam.
 _WELD = 1e-7
@@ -16,11 +14,15 @@ _TEAR, _TEAR_SEARCH = 8.0, 0.5
 
 
 def prepare_surface(
-    points: numpy.ndarray, triangles: numpy.ndarray, target_quads: int, scene: bpy.types.Scene
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    quad: float,
+    scene: bpy.types.Scene,
+    *,
+    limit: int,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    points, triangles = reduced(points, triangles, input_triangles(target_quads), scene)
-    _, areas = face_normals(points, triangles)
-    quad = quad_size(float(areas.sum()), target_quads)
+    # At most `limit` triangles. `quad` is the side of the quads to come.
+    points, triangles = reduced(points, triangles, limit, scene)
     points, triangles = repaired(points, triangles, _TEAR * quad)
     return close_tears(points, triangles, _TEAR * quad, _TEAR_SEARCH * quad)
 

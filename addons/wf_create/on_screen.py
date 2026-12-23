@@ -1,16 +1,21 @@
 # What the 3D view shows of the retopology, asked by the shortcuts, the panel and the drawings.
 import bpy
 
-from . import completion, state
+from . import completion
 from .core.heat import Brush
 from .selection import selected_source
 
 TAB = "WorkFlow"
+# In pixels: a click on the open tab folds the sidebar down to the names of the tabs, 26 wide, and
+# Blender never leaves an open one under 90.
+_FOLDED = 60.0
 
 
-def panel_is_open(area: bpy.types.Area) -> bool:
+def panel_is_open(area: bpy.types.Area, scale: float) -> bool:
     return area.spaces.active.show_region_ui and any(
-        region.active_panel_category == TAB for region in area.regions if region.type == "UI"
+        region.width > _FOLDED * scale and region.active_panel_category == TAB
+        for region in area.regions
+        if region.type == "UI"
     )
 
 
@@ -39,7 +44,7 @@ def _tab_is_open(context: bpy.types.Context, tab: str) -> bool:
     return (
         context.window_manager.wf_create.retopology_tab == tab
         and context.space_data.overlay.show_overlays
-        and panel_is_open(context.area)
+        and panel_is_open(context.area, context.preferences.system.ui_scale)
     )
 
 
@@ -47,8 +52,7 @@ def _can_draw(context: bpy.types.Context) -> bool:
     view = context.space_data
     if view is None or view.type != "VIEW_3D" or context.mode != "OBJECT":
         return False
-    # Until the new quads are in place, which deletes the last ones.
-    if state.retopology_job() is not None and completion.is_waiting():
+    if completion.quads_are_coming():
         return False
     try:
         selected_source(context)

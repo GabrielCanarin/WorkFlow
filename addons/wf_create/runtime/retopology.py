@@ -5,14 +5,14 @@ import math
 import shutil
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
 import numpy
 
 from ..core.mirror import Plane, part_quads
-from ..core.quads import Layout, TriangleMesh, input_triangles
+from ..core.quads import Layout, TriangleMesh, border_length, input_triangles
 from .files import Cancelled
 from .heat import Heat, Strokes, run_worker, save_heat
 from .jobs import Report
@@ -29,6 +29,8 @@ _STEPS = {
 }
 # How fast the bar moves inside a step whose program does not say how far it is.
 _STEP_SECONDS = 25.0
+# How much the border may grow when the flow is traced, and how often it is traced again.
+_SAME_BORDER, _TRACED_AGAIN = 1e-3, 2
 # The share of the triangles asked for that a thinned mesh may lack.
 _ENOUGH = 0.99
 
@@ -81,6 +83,8 @@ class Retopology:
     rebuilt: TriangleMesh | None = None
     strokes: Strokes | None = None
     drawing: Drawing | None = None
+    # From 0 to 1: how many of the bumps to take out of the quads.
+    smooth: float = 0.0
 
 
 class _Progress:
@@ -91,17 +95,23 @@ class _Progress:
         self._message = ""
         self._start = self._end = 0.0
         self._since = 0.0
+        self._reached = 0.0
 
     def enter(self, message: str) -> None:
         self._message = message
         self._start, self._end = _STEPS[message]
         self._since = time.monotonic()
-        self._report(self._start, message)
+        self._show(self._start)
 
     def cancelled(self) -> bool:
         share = 1 - math.exp((self._since - time.monotonic()) / _STEP_SECONDS)
-        self._report(self._start + share * (self._end - self._start), self._message)
+        self._show(self._start + share * (self._end - self._start))
         return self._cancelled()
+
+    def _show(self, place: float) -> None:
+        # A step that is done again does not take the bar back.
+        self._reached = max(self._reached, place)
+        self._report(self._reached, self._message)
 
 
 def retopologize(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
@@ -116,10 +126,36 @@ def retopologize(task: Retopology, report: Report, cancelled: Cancelled) -> Quad
 def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     work, engine = task.work, QuadEngine(task.engine_files)
     target = part_quads(task.target_quads, task.planes)
+    _write_task(task, progress)
+    surface = task.rebuilt or _rebuilt(task, engine, target, progress)
+    _save_mesh(work / "rebuilt.npz", surface)
+    layout = _designed(task, target, progress)
+    progress.enter("Tracing the flow")
+    traced = _traced(task, engine, layout, progress)
+    progress.enter("Placing the quads")
+    placed = engine.place(traced, target, work / "engine", progress.cancelled)
+    if any(len(face) != 4 for face in placed.faces):
+        raise QuadEngineError("The engine left faces that are not quads.")
+
+    progress.enter("Laying the quads on the surface")
+    points, quads = numpy.array(placed.vertices), numpy.array(placed.faces)
+    numpy.savez(work / "quads.npz", points=points, quads=quads)
+    files = ("surface.npz", "flow.npz", "quads.npz", "fitted.npz")
+    _blender(task, ["fit", str(target), *files], progress)
+    # A cancel that arrives with the last file still means nothing is added.
+    if progress.cancelled():
+        raise QuadEngineCancelled("Retopology cancelled.")
+    with numpy.load(work / "fitted.npz") as fitted:
+        return Quads(fitted["points"], fitted["quads"], surface, fitted.get("paint"))
+
+
+def _write_task(task: Retopology, progress: _Progress) -> None:
+    work = task.work
     progress.enter("Reading the mesh")
     planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
     planes = planes.reshape(-1, 3)
     given = {"points": task.points, "triangles": task.triangles, "planes": planes}
+    given["smooth"] = numpy.array(task.smooth)
     if task.strokes is not None:
         given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
     if task.drawing is not None:
@@ -131,38 +167,6 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     numpy.savez(work / "surface.npz", **given)
     if task.heat is not None:
         save_heat(work / "heat.npz", task.heat)
-    surface = task.rebuilt or _rebuilt(task, engine, target, progress)
-    points, triangles = numpy.array(surface.vertices), numpy.array(surface.triangles)
-    numpy.savez(work / "rebuilt.npz", points=points, triangles=triangles)
-
-    progress.enter("Designing the flow")
-    files = ("surface.npz", "rebuilt.npz", "flow.npz")
-    _blender(task, ["design", str(target), *files, *_heat(task, progress)], progress)
-    with numpy.load(work / "flow.npz") as flow:
-        layout = Layout(
-            TriangleMesh(_tuples(flow["points"]), surface.triangles),
-            _tuples(flow["sharp"]),
-            _tuples(flow["directions"]),
-            tuple(flow["sizes"].tolist()),
-        )
-
-    progress.enter("Tracing the flow")
-    traced = engine.trace(layout, work / "engine", progress.cancelled)
-    progress.enter("Placing the quads")
-    placed = engine.place(traced, target, work / "engine", progress.cancelled)
-    if any(len(face) != 4 for face in placed.faces):
-        raise QuadEngineError("The engine left faces that are not quads.")
-
-    progress.enter("Laying the quads on the surface")
-    points, quads = numpy.array(placed.vertices), numpy.array(placed.faces)
-    numpy.savez(work / "quads.npz", points=points, quads=quads)
-    files = ("surface.npz", "rebuilt.npz", "quads.npz", "fitted.npz")
-    _blender(task, ["fit", str(target), *files], progress)
-    # A cancel that arrives with the last file still means nothing is added.
-    if progress.cancelled():
-        raise QuadEngineCancelled("Retopology cancelled.")
-    with numpy.load(work / "fitted.npz") as fitted:
-        return Quads(fitted["points"], fitted["quads"], surface, fitted.get("paint"))
 
 
 def _rebuilt(
@@ -179,6 +183,39 @@ def _rebuilt(
     return engine.rebuild(prepared, target, task.work / "engine", progress.cancelled)
 
 
+def _designed(task: Retopology, target: int, progress: _Progress) -> Layout:
+    progress.enter("Designing the flow")
+    files = ("surface.npz", "rebuilt.npz", "flow.npz")
+    _blender(task, ["design", str(target), *files, *_heat(task, progress)], progress)
+    with numpy.load(task.work / "flow.npz") as flow:
+        return Layout(
+            TriangleMesh(_tuples(flow["points"]), _tuples(flow["triangles"])),
+            _tuples(flow["sharp"]),
+            _tuples(flow["directions"]),
+            tuple(flow["sizes"].tolist()),
+        )
+
+
+def _traced(
+    task: Retopology, engine: QuadEngine, layout: Layout, progress: _Progress
+) -> TriangleMesh:
+    # What the engine leaves out of the surface shows as new borders.
+    work, border = task.work, border_length(layout.mesh)
+    traced = engine.trace(layout, work / "engine", progress.cancelled)
+    for _ in range(_TRACED_AGAIN):
+        if border_length(traced) < border + _SAME_BORDER:
+            break
+        _save_mesh(work / "traced.npz", traced)
+        _blender(task, ["release", "0", "traced.npz", "flow.npz"], progress)
+        with numpy.load(work / "flow.npz") as flow:
+            sharp = _tuples(flow["sharp"])
+        if len(sharp) == len(layout.sharp):
+            break
+        layout = replace(layout, sharp=sharp)
+        traced = engine.trace(layout, work / "engine", progress.cancelled)
+    return traced
+
+
 def _heat(task: Retopology, progress: _Progress) -> list[str]:
     if not task.detail:
         return []
@@ -190,6 +227,10 @@ def _heat(task: Retopology, progress: _Progress) -> list[str]:
 def _triangle_mesh(path: Path) -> TriangleMesh:
     with numpy.load(path) as mesh:
         return TriangleMesh(_tuples(mesh["points"]), _tuples(mesh["triangles"]))
+
+
+def _save_mesh(path: Path, mesh: TriangleMesh) -> None:
+    numpy.savez(path, points=numpy.array(mesh.vertices), triangles=numpy.array(mesh.triangles))
 
 
 def _blender(task: Retopology, arguments: Sequence[str], progress: _Progress) -> None:

@@ -17,3 +17,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0011-mirror-by-making-one-part.md` | Mirror by making one part of the mesh | Accepted |
 | `0012-heat-map-and-quad-sizes.md` | A heat map decides the size of the quads | Accepted |
 | `0013-lines-drawn-over-the-mesh.md` | Lines drawn over the mesh guide the edges | Accepted |
+| `0014-retopology-settings.md` | Settings that fine-tune the retopology before it is made | Accepted |

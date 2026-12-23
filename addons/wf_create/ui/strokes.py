@@ -1,11 +1,20 @@
-# Lines, circles and discs that the brushes and the pen draw over the view.
+# Lines, circles and discs that the plugin draws over the view.
 import math
 from collections.abc import Sequence
 
 import gpu
+import numpy
 from gpu_extras.batch import batch_for_shader
+from mathutils import Matrix
 
 _CORNERS = 64
+_DARK = (0.0, 0.0, 0.0)
+# In pixels: a line that guides the quads, with its dark edge.
+_WIDTH, _EDGE = 3.0, 5.5
+# How far in front of the mesh, so that it does not cut the lines that lie on it.
+_CLOSER = 5.0
+# Enough for every colour of the lines and the one under the mouse, in a few views.
+_KEPT = 12
 
 
 def circle(middle: Sequence[float], radius: float) -> list[tuple[float, float]]:
@@ -16,8 +25,15 @@ def circle(middle: Sequence[float], radius: float) -> list[tuple[float, float]]:
 
 
 def stroke(places: Sequence[Sequence[float]], width: float, color: tuple[float, ...]) -> None:
-    shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-    batch = batch_for_shader(shader, "LINE_STRIP", {"pos": places})
+    _draw_line(batch_for_shader(_line_shader(), "LINE_STRIP", {"pos": places}), width, color)
+
+
+def _line_shader() -> gpu.types.GPUShader:
+    return gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+
+
+def _draw_line(batch: gpu.types.GPUBatch, width: float, color: tuple[float, ...]) -> None:
+    shader = _line_shader()
     shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
     shader.uniform_float("lineWidth", width)
     shader.uniform_float("color", color)
@@ -30,3 +46,53 @@ def fill(edge: Sequence[Sequence[float]], color: tuple[float, ...]) -> None:
     batch = batch_for_shader(shader, "TRI_FAN", {"pos": edge})
     shader.uniform_float("color", color)
     batch.draw(shader)
+
+
+def nearer(scale: float) -> Matrix:
+    # Towards the eye, so nothing moves on the screen.
+    projection = gpu.matrix.get_projection_matrix()
+    step = 2 * _CLOSER * scale / (projection[0][0] * gpu.state.viewport_get()[2])
+    if projection[3][3]:
+        return Matrix.Translation((0, 0, step))
+    return Matrix.Diagonal((1 - step, 1 - step, 1 - step, 1))
+
+
+class Guides:
+    # The lines that guide the quads. A model may have hundreds of them, so the graphics card keeps
+    # the ones of each colour together from one frame to the next.
+    def __init__(self) -> None:
+        self._batches: dict[bytes, gpu.types.GPUBatch] = {}
+
+    def draw(
+        self,
+        lines: Sequence[numpy.ndarray],
+        color: tuple[float, float, float],
+        strength: float,
+        scale: float,
+    ) -> None:
+        places = pieces(lines)
+        if not len(places):
+            return
+        batch = self._batch(places)
+        _draw_line(batch, _EDGE * scale, (*_DARK, 0.45 * strength))
+        _draw_line(batch, _WIDTH * scale, (*color, strength))
+
+    def clear(self) -> None:
+        self._batches.clear()
+
+    def _batch(self, places: numpy.ndarray) -> gpu.types.GPUBatch:
+        mark = places.tobytes()
+        batch = self._batches.pop(mark, None)
+        if batch is None:
+            batch = batch_for_shader(_line_shader(), "LINES", {"pos": places})
+        # The last one drawn goes last, so the first is the one nobody asks for any more.
+        self._batches[mark] = batch
+        while len(self._batches) > _KEPT:
+            del self._batches[next(iter(self._batches))]
+        return batch
+
+
+def pieces(lines: Sequence[numpy.ndarray]) -> numpy.ndarray:
+    # Both ends of every piece of every line.
+    ends = [numpy.stack((line[:-1], line[1:]), axis=1).reshape(-1, 3) for line in lines]
+    return numpy.concatenate([numpy.zeros((0, 3)), *ends]).astype(numpy.float32)

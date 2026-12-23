@@ -100,3 +100,30 @@ def test_seam_leaves_out_a_border_away_from_the_plane():
     seam = Seam.of(STRIP, QUADS, [Plane(0, 0.0)])
 
     assert seam.on[:, 0].tolist() == [True, True] + 6 * [False]
+
+
+def test_joined_leaves_out_a_quad_that_lies_on_the_seam():
+    # Its reflection would be the same quad again.
+    points = numpy.array([(0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1), (1, 0, 0), (1, 0, 1)], float)
+    quads = numpy.array([(0, 1, 2, 3), (0, 3, 5, 4)])
+
+    _, whole = joined(points, quads, Seam([Plane(0, 0.0)], points[:, :1] == 0))
+
+    assert len(whole) == 2
+
+
+def test_seam_gives_a_short_edge_at_the_corner_to_one_plane_only():
+    # The second vertex is next to nothing away from the first plane, along the other one.
+    points = numpy.array([(0.0, 0, 0), (0.1, 0, 0), (0.6, 1, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0)])
+    quads = numpy.array([(0, 1, 2, 3), (1, 4, 5, 2)])
+
+    seam = Seam.of(points, quads, [Plane(0, 0.0), Plane(1, 0.0)])
+
+    assert seam.on.tolist() == [
+        [True, True],
+        [False, True],
+        [False, False],
+        [True, False],
+        [False, True],
+        [False, False],
+    ]

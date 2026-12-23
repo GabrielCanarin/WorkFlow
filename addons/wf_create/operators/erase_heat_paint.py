@@ -1,5 +1,6 @@
 import bpy
 
+from .. import redraw
 from ..selection import selected_source
 from ..services.heat_stroke import can_be_painted, erase_strokes, is_painted
 
@@ -22,4 +23,6 @@ class WF_CREATE_OT_erase_heat_paint(bpy.types.Operator):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         erase_strokes(selected_source(context))
+        # The click is on the sidebar, which would leave the view as it was.
+        redraw.redraw_views()
         return {"FINISHED"}

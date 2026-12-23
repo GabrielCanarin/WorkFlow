@@ -19,8 +19,9 @@ def watch(follow_up: Callable[[JobState], object] | None = None) -> None:
         bpy.app.timers.register(poll, first_interval=_POLL_SECONDS, persistent=True)
 
 
-def is_waiting() -> bool:
-    return _follow_up is not None
+def quads_are_coming() -> bool:
+    # Until they are in place, which deletes the last ones.
+    return state.retopology_job() is not None and _follow_up is not None
 
 
 def poll() -> float | None:

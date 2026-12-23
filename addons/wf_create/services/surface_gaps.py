@@ -1,0 +1,120 @@
+# What the engine leaves out when it traces the flow. It drops a strip that the held edges close in
+# without a way across, and the new mesh would have a hole there: letting go of those edges joins
+# the strip to what is around it. What is still open at the end is filled.
+from collections.abc import Iterator
+
+import numpy
+from mathutils.kdtree import KDTree
+
+from .polylines import point_tree
+from .surface_topology import Surface
+
+# Tracing moves an edge by less than this share of the mean one.
+_NEAR = 0.5
+# Tracing again takes as long as the first time, so the held edges must run along this share of the
+# gaps: other gaps come from elsewhere and would open again.
+_AT_FAULT = 0.5
+# Around the smallest gap a quad fits in.
+_FEWEST = 4
+
+
+def released_sides(surface: Surface, sharp: numpy.ndarray, traced: Surface) -> numpy.ndarray:
+    # Each row is a side of an edge, as in `Flow.sharp`. The ones around a gap are not returned.
+    near = _NEAR * float(numpy.linalg.norm(_sides(surface, surface.edges.pairs), axis=1).mean())
+    around = _middles(traced, traced.edges.border)
+    if len(surface.edges.border):
+        border = point_tree(_middles(surface, surface.edges.border))
+        around = around[[border.find(place)[2] > near for place in around.tolist()]]
+    if not len(around):
+        return sharp
+    gaps = point_tree(around)
+    convex, faces, corners = sharp.T
+    ends = numpy.stack(
+        (surface.triangles[faces, corners], surface.triangles[faces, (corners + 1) % 3]), axis=1
+    )
+    middles = _middles(surface, ends)
+    held = numpy.array([gaps.find(place)[2] <= near for place in middles.tolist()])
+    edges = len(numpy.unique(numpy.sort(ends[held], axis=1), axis=0))
+    if edges < _AT_FAULT * len(around):
+        return sharp
+    # Of the two corners of a step the one that stands out shows the most, so it goes last.
+    hollow = held & (convex == 0)
+    return sharp[~(hollow if hollow.any() else held)]
+
+
+def _sides(surface: Surface, ends: numpy.ndarray) -> numpy.ndarray:
+    return surface.points[ends[:, 1]] - surface.points[ends[:, 0]]
+
+
+def _middles(surface: Surface, ends: numpy.ndarray) -> numpy.ndarray:
+    return surface.points[ends].mean(axis=1)
+
+
+def filled(
+    points: numpy.ndarray, quads: numpy.ndarray, surface: Surface
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The quads laid on the surface, with the gaps closed that the surface does not have.
+    starts, ends = quads.ravel(), numpy.roll(quads, -1, axis=1).ravel()
+    lengths = numpy.linalg.norm(points[ends] - points[starts], axis=1)
+    border = point_tree(_middles(surface, surface.edges.border))
+    open_sides = ~numpy.isin(ends * len(points) + starts, starts * len(points) + ends)
+    near = float(numpy.median(lengths))
+    pieces, faces = [points], [quads]
+    # A side of the quad that would go there runs the other way.
+    for loop in _loops(ends[open_sides], starts[open_sides]):
+        own = all(_distance(border, place) < near for place in points[loop].tolist())
+        if own or len(loop) < _FEWEST or len(loop) % 2:
+            continue
+        inside, patch = _patch(points, numpy.array(loop), sum(map(len, pieces)))
+        # As large as the mesh itself, it is the outside of a sheet.
+        if len(patch) >= len(quads):
+            continue
+        pieces.append(inside)
+        faces.append(patch)
+    return numpy.concatenate(pieces), numpy.concatenate(faces)
+
+
+def _loops(starts: numpy.ndarray, ends: numpy.ndarray) -> Iterator[list[int]]:
+    following: dict[int, list[int]] = {}
+    for start, end in zip(starts.tolist(), ends.tolist(), strict=True):
+        following.setdefault(start, []).append(end)
+    for start in following:
+        trail = [start]
+        while following.get(trail[-1]):
+            here = following[trail[-1]].pop()
+            if here not in trail:
+                trail.append(here)
+                continue
+            # Two gaps may share a corner.
+            yield trail[trail.index(here) :]
+            del trail[trail.index(here) + 1 :]
+
+
+def _distance(places: KDTree, place: list[float]) -> float:
+    distance = places.find(place)[2]
+    return numpy.inf if distance is None else distance
+
+
+def _patch(
+    points: numpy.ndarray, loop: numpy.ndarray, count: int
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # A grid between four stretches of the loop. The new vertices are numbered from `count`.
+    across = len(loop) // 4
+    along = len(loop) // 2 - across
+    grid = numpy.empty((along + 1, across + 1), dtype=loop.dtype)
+    grid[0], grid[:, -1] = loop[: across + 1], loop[across : across + along + 1]
+    grid[-1] = loop[across + along : 2 * across + along + 1][::-1]
+    grid[1:, 0] = loop[2 * across + along :][::-1]
+    grid[1:-1, 1:-1] = count + numpy.arange((along - 1) * (across - 1)).reshape(
+        along - 1, across - 1
+    )
+
+    up = numpy.linspace(0, 1, along + 1)[1:-1, None, None]
+    aside = numpy.linspace(0, 1, across + 1)[None, 1:-1, None]
+    low, high = points[grid[0, 1:-1]][None], points[grid[-1, 1:-1]][None]
+    left, right = points[grid[1:-1, 0]][:, None], points[grid[1:-1, -1]][:, None]
+    a, b, c, d = points[grid[[0, 0, -1, -1], [0, -1, 0, -1]]]
+    inside = (1 - up) * low + up * high + (1 - aside) * left + aside * right
+    inside -= (1 - up) * ((1 - aside) * a + aside * b) + up * ((1 - aside) * c + aside * d)
+    corners = (grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1])
+    return inside.reshape(-1, 3), numpy.stack(corners, axis=-1).reshape(-1, 4)

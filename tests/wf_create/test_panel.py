@@ -19,7 +19,7 @@ from wf_create.ui.panel import (
     stage_of,
     stage_text,
 )
-from wf_create.ui.retopology_panel import faces_text
+from wf_create.ui.retopology_panel import SHOWN, faces_text
 
 GB = 1024**3
 
@@ -146,6 +146,15 @@ def test_level_icons_differ_for_each_level():
 )
 def test_create_button_is_enabled_only_when_the_engine_is_installed(status, expected):
     assert create_enabled(status) is expected
+
+
+@pytest.mark.blender
+def test_the_tabs_with_something_on_the_model_have_an_eye(clean_scene, registered):
+    view = bpy.context.window_manager.wf_create
+    tabs = [item.identifier for item in view.bl_rna.properties["retopology_tab"].enum_items]
+
+    assert tabs == [*SHOWN, "SETTINGS"]
+    assert all(getattr(view, shown) for shown in SHOWN.values())
 
 
 @pytest.mark.blender

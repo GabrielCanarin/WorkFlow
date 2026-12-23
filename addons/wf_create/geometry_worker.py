@@ -1,9 +1,6 @@
 # The heavy geometry of a retopology, run by a second Blender in the background so the user's own
-# never freezes: `prepare` thins the mesh for the engine, `design` draws the flow the quads follow
-# and `fit` lays the quads on the original. `heat` reads where the mesh asks for small quads and
-# `show` reads that map on the vertices of the mesh on screen. With mirror planes only the part
-# beside them is made and `fit` adds its reflections. Arguments: the step, the number of quads and
-# the files.
+# never freezes. With mirror planes only the part beside them is made, and `fit` adds its
+# reflections. Arguments: the step, the number of quads and the files.
 import importlib
 import sys
 from collections.abc import Mapping
@@ -14,6 +11,8 @@ import bpy
 import numpy
 
 ADDON = Path(__file__).resolve().parent
+# In quads: what is kept past a mirror while the mesh is thinned, which wears its open borders.
+_SPARE = 4.0
 
 
 def _module(name: str) -> ModuleType:
@@ -34,12 +33,21 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
 
 def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
     # The lighter copy the heat map was read from is as good a source, when there is one.
-    with numpy.load(source or surface) as given:
-        points, triangles = _service("surface_prep").prepare_surface(
-            given["points"], given["triangles"], target_quads, bpy.data.scenes[0]
-        )
+    quads, mirror = _module("core.quads"), _service("surface_mirror")
     with numpy.load(surface) as original:
-        points, triangles = _service("surface_mirror").cut(points, triangles, _planes(original))
+        planes = _planes(original)
+    with numpy.load(source or surface) as given:
+        whole = given["points"], given["triangles"]
+    _, areas = _service("surface_topology").face_normals(*whole)
+    quad = quads.quad_size(float(areas.sum()), target_quads)
+    part = mirror.cut(*whole, [plane.with_spare(_SPARE * quad) for plane in planes])
+    points, triangles = _service("surface_prep").prepare_surface(
+        *part,
+        quad,
+        bpy.data.scenes[0],
+        limit=round(quads.input_triangles(target_quads) * len(part[1]) / len(whole[1])),
+    )
+    points, triangles = mirror.cut(points, triangles, planes)
     numpy.savez(output, points=points, triangles=triangles)
 
 
@@ -51,13 +59,22 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
     flow = _service("surface_flow").design_flow(
         points, triangles, target_quads, planes, sizes, drawn=drawn
     )
-    numpy.savez(
-        output,
-        points=flow.points,
-        sharp=flow.sharp,
-        directions=flow.directions,
-        sizes=flow.sizes,
-    )
+    numpy.savez(output, **vars(flow))
+
+
+def release(_target_quads: int, traced: str, flow: str) -> None:
+    # Writes over the flow.
+    surface_of = _service("surface_topology").Surface.of
+    with numpy.load(flow) as saved:
+        designed = dict(saved)
+    with numpy.load(traced) as mesh:
+        whole = surface_of(designed["points"], designed["triangles"])
+        designed["sharp"] = _service("surface_gaps").released_sides(
+            whole,
+            designed["sharp"],
+            surface_of(mesh["points"], mesh["triangles"]),
+        )
+    numpy.savez(flow, **designed)
 
 
 def _drawn(original: Mapping[str, numpy.ndarray]) -> list:
@@ -118,27 +135,39 @@ def show(_target_quads: int, heat_map: str, places: str, output: str) -> None:
     numpy.save(output, shown.astype(numpy.float32))
 
 
-def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) -> None:
-    service, flow = _service("surface_fit"), _service("surface_flow")
+def fit(target_quads: int, given: str, flow: str, quads: str, output: str) -> None:
+    service, carrier = _service("surface_fit"), _service("surface_flow")
     mirror, topology = _service("surface_mirror"), _service("surface_topology")
-    with numpy.load(given) as original, numpy.load(rebuilt) as base, numpy.load(quads) as placed:
+    with numpy.load(given) as original, numpy.load(flow) as base, numpy.load(quads) as placed:
         planes = _planes(original)
-        surface = topology.Surface.of(base["points"], base["triangles"])
+        surface = topology.Surface.of(base["firm"], base["triangles"])
         facing = service.quad_vertex_normals(placed["points"], placed["quads"])
-        points = flow.carried_back(placed["points"], facing, surface, target_quads, planes)
+        points = carrier.carried_back(placed["points"], facing, surface, base["soft"], target_quads)
         part = mirror.cut(original["points"], original["triangles"], planes)
         seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
-        points = service.fit_quads(
-            points, placed["quads"], topology.triangle_tree(*part), seam.hold
-        )
-        points, faces = service.without_crumbs(*mirror.joined(points, placed["quads"], seam))
+        tree = topology.triangle_tree(*part)
+        points = service.fit_quads(points, placed["quads"], tree, seam.hold)
+        faces = service.split_like(points, placed["quads"], tree)
+        points, faces = mirror.joined(points, faces, seam)
+        seam = mirror.Seam.of(surface.points, surface.triangles, planes)
+        whole = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))
+        points, faces = _service("surface_gaps").filled(points, faces, whole)
+        points = _service("surface_smooth").smoothed_quads(points, faces, float(original["smooth"]))
+        points, faces = service.without_crumbs(points, faces)
         # What was painted stays on the new mesh, to be seen and changed there too.
         paint = _paint(original, points, service.quad_vertex_normals(points, faces))
     painted = {} if paint is None else {"paint": paint}
     numpy.savez(output, points=points, quads=faces, **painted)
 
 
-STEPS = {"prepare": prepare, "design": design, "fit": fit, "heat": heat, "show": show}
+STEPS = {
+    "prepare": prepare,
+    "design": design,
+    "release": release,
+    "fit": fit,
+    "heat": heat,
+    "show": show,
+}
 
 
 def main(arguments: list[str]) -> None:

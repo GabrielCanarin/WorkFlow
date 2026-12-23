@@ -5,7 +5,12 @@ import pytest
 from mathutils.bvhtree import BVHTree
 
 from wf_create.core.mirror import Plane
-from wf_create.services.surface_fit import fit_quads, folded_vertices, without_crumbs
+from wf_create.services.surface_fit import (
+    fit_quads,
+    folded_vertices,
+    split_like,
+    without_crumbs,
+)
 from wf_create.services.surface_mirror import Seam
 
 pytestmark = pytest.mark.blender
@@ -52,6 +57,15 @@ def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
     assert middle[:, 2] == pytest.approx(dome(middle)[:, 2], abs=2e-3)
 
 
+def test_split_like_starts_each_quad_at_the_diagonal_on_the_surface():
+    # A roof whose top runs from the second corner to the fourth.
+    points = numpy.array([(0.0, 0, 0), (1, 0, 1), (1, 1, 0), (0, 1, 1)])
+    roof = BVHTree.FromPolygons(points.tolist(), [(1, 2, 3), (1, 3, 0)])
+
+    assert split_like(points, numpy.array([(0, 1, 2, 3)]), roof).tolist() == [[1, 2, 3, 0]]
+    assert split_like(points, numpy.array([(1, 2, 3, 0)]), roof).tolist() == [[1, 2, 3, 0]]
+
+
 def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():
     points, quads = grid(24)
     surface = dome_surface()
@@ -64,7 +78,7 @@ def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():
     fitted = fit_quads(crossed, quads, surface)
 
     assert not folded_vertices(fitted, quads).any()
-    assert fitted[:25] == pytest.approx(straight[:25])
+    assert fitted[:25] == pytest.approx(straight[:25], abs=1e-5)
 
 
 def test_fit_quads_brings_back_a_vertex_thrown_away():

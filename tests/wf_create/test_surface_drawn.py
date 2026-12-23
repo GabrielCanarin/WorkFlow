@@ -30,10 +30,8 @@ def test_drawn_on_part_brings_over_a_line_of_the_side_that_is_not_made():
     assert parts[0].points[0] == pytest.approx((1, 0, 0))
 
 
-def test_guides_without_a_drawing_are_the_creases():
-    creases = [straight((0, 0, 0), (1, 0, 0))]
-
-    assert guides([], creases, [], QUAD) == creases
+def test_guides_without_a_drawing_are_none():
+    assert guides([], [straight((0, 0, 0), (1, 0, 0))], [], QUAD) == []
 
 
 def test_guides_put_a_drawn_line_on_the_corner_it_follows():
@@ -49,10 +47,9 @@ def test_guides_keep_a_drawn_line_that_crosses_a_corner():
     corner = straight((0, 0, 0), (1, 0, 0))
     drawn = straight((0.5, -0.5, 0), (0.5, 0.5, 0))
 
-    guide, crease = guides([drawn], [corner], [], QUAD)
+    (guide,) = guides([drawn], [corner], [], QUAD)
 
     assert numpy.abs(guide.points[:, 0] - 0.5).max() < 1e-6
-    assert crease.length == pytest.approx(1)
 
 
 def test_guides_drop_a_line_drawn_twice():

@@ -3,7 +3,7 @@
 import bpy
 import gpu
 import numpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 from .. import flow_pen
 from ..core.heat import Brush
@@ -11,16 +11,15 @@ from ..on_screen import lines_are_wanted, pen_in_hand
 from ..selection import selected_source, shown_mesh
 from ..services.flow_lines import shown_lines
 from .brush_cursor import draw_badge
-from .strokes import circle, fill, stroke
+from .strokes import Guides, circle, fill, nearer, stroke
 
 _LINE, _NEW = (0.30, 1.0, 0.62), (1.0, 1.0, 1.0)
 _ERASED, _DARK = (1.0, 0.30, 0.26), (0.0, 0.0, 0.0)
 _REFLECTED = 0.5
 # In pixels.
-_WIDTH, _EDGE, _PEN, _DOT = 3.0, 5.5, 3.5, 6.0
-# How far in front of the mesh, so that it does not cut the lines that lie on it.
-_CLOSER = 5.0
+_PEN, _DOT = 3.5, 6.0
 _handles: list[object] = []
+_guides = Guides()
 
 
 def draw_lines() -> None:
@@ -39,17 +38,17 @@ def draw_lines() -> None:
     gpu.state.depth_mask_set(False)
     scale = context.preferences.system.ui_scale
     with gpu.matrix.push_pop():
-        gpu.matrix.load_matrix(_nearer(scale) @ gpu.matrix.get_model_view_matrix())
+        gpu.matrix.load_matrix(nearer(scale) @ gpu.matrix.get_model_view_matrix())
         gpu.matrix.multiply_matrix(shown_mesh(context).matrix_world)
-        # The drawn ones come first in the list and last on the screen, over their reflections.
-        for place in reversed(range(len(lines))):
-            number, line = lines[place]
-            chosen = sight is not None and sight.chosen == number
-            strength = 1.0 if place < drawn or chosen else _REFLECTED
-            _draw(line.points, _ERASED if chosen else _LINE, strength, scale)
+        chosen = None if sight is None else sight.chosen
+        # The reflections come last in the list and first on the screen, under the drawn ones.
+        for part, strength in ((lines[drawn:], _REFLECTED), (lines[:drawn], 1.0)):
+            kept = [line.points for number, line in part if number != chosen]
+            _guides.draw(kept, _LINE, strength, scale)
+        aimed = [line.points for number, line in lines if number == chosen]
+        _guides.draw(aimed, _ERASED, 1.0, scale)
         if sight is not None:
-            for piece in sight.drawn:
-                _draw(piece, _LINE if sight.closing else _NEW, 1.0, scale)
+            _guides.draw(sight.drawn, _LINE if sight.closing else _NEW, 1.0, scale)
             if sight.landing is not None:
                 _dot(sight.landing, scale)
     gpu.state.depth_mask_set(True)
@@ -82,23 +81,6 @@ def draw_pen(mouse: tuple[int, int]) -> None:
     gpu.state.blend_set("NONE")
 
 
-def _nearer(scale: float) -> Matrix:
-    # Towards the eye, so nothing moves on the screen.
-    projection = gpu.matrix.get_projection_matrix()
-    step = 2 * _CLOSER * scale / (projection[0][0] * gpu.state.viewport_get()[2])
-    if projection[3][3]:
-        return Matrix.Translation((0, 0, step))
-    return Matrix.Diagonal((1 - step, 1 - step, 1 - step, 1))
-
-
-def _draw(
-    points: numpy.ndarray, color: tuple[float, float, float], strength: float, scale: float
-) -> None:
-    places = points.astype(numpy.float32)
-    stroke(places, _EDGE * scale, (*_DARK, 0.45 * strength))
-    stroke(places, _WIDTH * scale, (*color, strength))
-
-
 def _dot(place: numpy.ndarray, scale: float) -> None:
     # A round one, always facing the eye.
     middle = gpu.matrix.get_model_view_matrix() @ Vector(place)
@@ -126,3 +108,4 @@ def unregister() -> None:
         bpy.types.WindowManager.draw_cursor_remove(pen)
         _handles.clear()
     flow_pen.put_away()
+    _guides.clear()

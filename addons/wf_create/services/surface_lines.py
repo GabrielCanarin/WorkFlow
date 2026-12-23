@@ -145,10 +145,10 @@ def _crests(
     slope += _TIE_BREAKER * numpy.abs(slope).max()
     growth = (slope * direction).sum(axis=1)
 
-    pairs, edge_of = numpy.unique(
-        numpy.sort(half_edges(triangles), axis=1), axis=0, return_inverse=True
-    )
-    first, second = pairs.T
+    # One number for both ends sorts many times faster than the pair.
+    ends = numpy.sort(half_edges(triangles), axis=1).astype(numpy.int64)
+    pairs, edge_of = numpy.unique(ends[:, 0] * len(points) + ends[:, 1], return_inverse=True)
+    first, second = numpy.divmod(pairs, len(points))
     same_way = numpy.where((direction[first] * direction[second]).sum(axis=1) < 0, -1, 1)
     here, there = growth[first], growth[second] * same_way
     step = points[second] - points[first]

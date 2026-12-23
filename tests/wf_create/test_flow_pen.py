@@ -8,7 +8,7 @@ from mathutils import Matrix
 from test_heat_stroke import add_quads
 from test_paint_heat import looking_at
 
-from wf_create import completion, flow_pen, state
+from wf_create import completion, flow_pen, redraw, state
 from wf_create.flow_pen import Pen, sight
 from wf_create.on_screen import brush_in_hand, pen_in_hand
 from wf_create.operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
@@ -289,7 +289,7 @@ def test_pen_is_put_aside_where_there_is_nothing_to_draw_on(view, away):
 def test_pen_is_put_aside_while_the_quads_are_made(view, monkeypatch):
     # Also while the finished ones wait to take the place of the last ones.
     monkeypatch.setattr(state, "retopology_job", lambda: SimpleNamespace(running=False))
-    monkeypatch.setattr(completion, "is_waiting", lambda: True)
+    monkeypatch.setattr(completion, "_follow_up", lambda _snapshot: None)
 
     assert not pen_in_hand(looking_at())
 
@@ -301,6 +301,18 @@ def test_erase_flow_lines_takes_them_all(sheet, above, view):
     assert bpy.ops.wf_create.erase_flow_lines() == {"FINISHED"}
 
     assert read_lines(sheet) == []
+
+
+def test_erase_flow_lines_takes_them_off_the_screen(sheet, above, view, monkeypatch):
+    redraws = []
+    monkeypatch.setattr(redraw, "redraw_views", lambda: redraws.append(True))
+    draw(above, (300, 500), (600, 500))
+    assert flow_pen.sight() is not None
+
+    bpy.ops.wf_create.erase_flow_lines()
+
+    assert redraws == [True]
+    assert flow_pen.sight() is None
 
 
 @pytest.mark.parametrize("action", ["aim_flow_pen", "draw_flow_line"])

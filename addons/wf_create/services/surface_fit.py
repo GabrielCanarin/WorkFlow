@@ -7,7 +7,15 @@ from mathutils.bvhtree import BVHTree
 
 from .surface_flow import nearest_facing
 from .surface_squares import squared_up
-from .surface_topology import connected_labels, cross, grown, neighbour_mean, unit, vertex_sum
+from .surface_topology import (
+    connected_labels,
+    cross,
+    grown,
+    neighbour_mean,
+    quad_edges,
+    unit,
+    vertex_sum,
+)
 
 # Rounds spent opening folds along the surface, then letting go of it: in a tight crease the
 # nearest point keeps pulling both sides of a quad onto the same wall.
@@ -31,7 +39,7 @@ def _free(points: numpy.ndarray) -> numpy.ndarray:
 def fit_quads(
     vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
 ) -> numpy.ndarray:
-    edges = _edges(quads)
+    edges = quad_edges(quads)
     points = _without_strays(vertices, edges)
     reach = float(numpy.median(_lengths(points, edges)))
     everything = numpy.ones(len(points), dtype=bool)
@@ -59,11 +67,26 @@ def fit_quads(
     return points
 
 
+def split_like(points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -> numpy.ndarray:
+    # A quad is drawn as two triangles, split from its first corner: it starts at the one whose
+    # diagonal is closer to the surface, or a corner that crosses it is drawn as a notch.
+    corners = points[quads]
+    away = [
+        [surface.find_nearest(place)[3] for place in middles.tolist()]
+        for middles in (
+            (corners[:, 0] + corners[:, 2]) / 2,
+            (corners[:, 1] + corners[:, 3]) / 2,
+        )
+    ]
+    other = numpy.greater(*away)
+    return numpy.where(other[:, None], numpy.roll(quads, -1, axis=1), quads)
+
+
 def without_crumbs(
     points: numpy.ndarray, quads: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Where a wire is thinner than a quad the engine can leave loose bits of it behind.
-    edges = _edges(quads)
+    edges = quad_edges(quads)
     part = connected_labels(len(points), edges[:, 0], edges[:, 1])
     low, high = numpy.full_like(points, numpy.inf), numpy.full_like(points, -numpy.inf)
     numpy.minimum.at(low, part, points)
@@ -90,11 +113,6 @@ def folded_vertices(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarra
     folded = numpy.zeros(len(points), dtype=bool)
     folded[quads[(turns <= 0).any(axis=1)]] = True
     return folded
-
-
-def _edges(quads: numpy.ndarray) -> numpy.ndarray:
-    pairs = numpy.stack((quads, numpy.roll(quads, -1, axis=1)), axis=2).reshape(-1, 2)
-    return numpy.unique(numpy.sort(pairs, axis=1), axis=0)
 
 
 def _lengths(points: numpy.ndarray, edges: numpy.ndarray) -> numpy.ndarray:

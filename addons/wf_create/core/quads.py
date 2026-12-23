@@ -71,6 +71,16 @@ def border_sides(mesh: TriangleMesh) -> tuple[Side, ...]:
     return tuple(side for side in sides.values() if side is not None)
 
 
+def border_length(mesh: TriangleMesh) -> float:
+    return sum(
+        math.dist(
+            mesh.vertices[mesh.triangles[face][corner]],
+            mesh.vertices[mesh.triangles[face][(corner + 1) % 3]],
+        )
+        for _, face, corner in border_sides(mesh)
+    )
+
+
 def edge_scale(mesh: TriangleMesh, target_quads: int) -> float:
     _require_quads(target_quads)
     # The engine measures quads in average edges of the mesh it receives, along each triangle.

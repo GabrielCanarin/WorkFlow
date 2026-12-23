@@ -12,6 +12,7 @@ from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Drawing, Quads
 from ..selection import selected_source
 from ..services.flow_lines import lines_in_engine
+from ..services.hard_edges import mark_hard_edges
 from ..services.retopology import (
     measure_sides,
     mirror_planes,
@@ -30,6 +31,33 @@ class _Pending:
     # What tells the mesh and its settings from another, to start the next run from this one.
     mesh: heat_reader.Key
     purpose: heat_reader.Purpose
+    # The settings may change while it runs.
+    hard_angle: float | None
+
+
+def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> _Pending:
+    surface = read_surface(source, depsgraph)
+    if needs_measuring(source):
+        measure_sides(source, surface)
+    settings = source.wf_create_retopology
+    mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
+    purpose = settings.quads, mirror_planes(source, surface.to_local)
+    run = state.start_retopology(
+        surface.points,
+        surface.triangles,
+        *purpose,
+        detail=settings.detail / 100,
+        relief=settings.relief / 100,
+        smooth=settings.smooth / 100,
+        heat=heat_reader.known_heat(source, depsgraph),
+        rebuilt=heat_reader.known_surface(mesh, purpose),
+        drawing=Drawing.of(
+            [(line.points, line.closed) for line in lines_in_engine(source, surface.to_local)]
+        ),
+        strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
+    )
+    hard_angle = settings.hard_angle if settings.hard_edges else None
+    return _Pending(source.session_uid, surface.to_local, run, mesh, purpose, hard_angle)
 
 
 def _finish(pending: _Pending, finished: JobState) -> None:
@@ -53,6 +81,8 @@ def _finish(pending: _Pending, finished: JobState) -> None:
         source.users_scene[0],
         paint=quads.paint,
     )
+    if pending.hard_angle is not None:
+        mark_hard_edges(result.data, pending.hard_angle)
     _show(context.view_layer, source, result)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Generate Retopology")
@@ -89,34 +119,11 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
             source = selected_source(context)
             if state.job_running():
                 raise RuntimeError("Another task is already running.")
-            depsgraph = context.evaluated_depsgraph_get()
-            surface = read_surface(source, depsgraph)
-            if needs_measuring(source):
-                measure_sides(source, surface)
-            settings = source.wf_create_retopology
-            mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
-            purpose = settings.quads, mirror_planes(source, surface.to_local)
-            run = state.start_retopology(
-                surface.points,
-                surface.triangles,
-                *purpose,
-                detail=settings.detail / 100,
-                relief=settings.relief / 100,
-                heat=heat_reader.known_heat(source, depsgraph),
-                rebuilt=heat_reader.known_surface(mesh, purpose),
-                drawing=Drawing.of(
-                    [
-                        (line.points, line.closed)
-                        for line in lines_in_engine(source, surface.to_local)
-                    ]
-                ),
-                strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
-            )
+            pending = _start(source, context.evaluated_depsgraph_get())
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        pending = _Pending(source.session_uid, surface.to_local, run, mesh, purpose)
         completion.watch(functools.partial(_finish, pending))
         self.report({"INFO"}, f"Generating the retopology of {source.name}")
         return {"FINISHED"}

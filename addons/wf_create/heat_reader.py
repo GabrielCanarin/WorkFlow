@@ -25,7 +25,7 @@ _SCALE_DIGITS = 5
 # Which mesh it is and what tells that it changed: how often it was edited, its vertices or how it
 # is stretched.
 Key = tuple[int, int, int, tuple[float, ...], tuple[float, ...]]
-# The number of quads and the mirror planes a surface was rebuilt for.
+# What a surface was rebuilt for: the number of quads and the mirror planes.
 Purpose = tuple[int, tuple[Plane, ...]]
 
 

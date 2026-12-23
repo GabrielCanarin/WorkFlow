@@ -6,10 +6,15 @@ import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
 
 from wf_create.core.mirror import Plane
+from wf_create.services import surface_chains
 from wf_create.services.polylines import Line
 from wf_create.services.surface_chains import lay_lines
 from wf_create.services.surface_field import irregular_vertices, quad_directions
-from wf_create.services.surface_flow import carried_back, design_flow, softened
+from wf_create.services.surface_flow import (
+    carried_back,
+    design_flow,
+    softened,
+)
 from wf_create.services.surface_lines import crease_lines, surface_curvature
 from wf_create.services.surface_mirror import Seam, cut
 from wf_create.services.surface_rings import closed_rings
@@ -118,8 +123,9 @@ def test_design_flow_asks_for_the_sizes_it_is_given_without_jumps():
 
     first, second = box.edges.pairs.T
     jump = numpy.abs(numpy.log(flow.sizes[first] / flow.sizes[second]))
-    assert flow.sizes[box.points[:, 2] > 0.95].max() > 2
-    assert flow.sizes[box.points[:, 2] < -0.9].max() < 0.5
+    # Less than asked for, which is what the engine makes without slanting the quads.
+    assert flow.sizes[box.points[:, 2] > 0.95].max() == pytest.approx(2**0.6, rel=0.05)
+    assert flow.sizes[box.points[:, 2] < -0.95].min() == pytest.approx(0.5**0.6, rel=0.05)
     assert jump.max() < 0.3
 
 
@@ -196,6 +202,17 @@ def test_lay_lines_holds_nothing_where_there_is_no_room():
     assert ((laid.normals * pipe.normals).sum(axis=1) > -0.25).all()
 
 
+def test_lay_lines_holds_the_other_lines_when_one_place_stays_spoiled(monkeypatch):
+    pipe = cylinder()
+    at_the_first = numpy.abs(pipe.middles()[:, 2] - 1) < 0.1
+    looks = iter([True] * surface_chains._LOOSENINGS)
+    monkeypatch.setattr(surface_chains, "_spoiled", lambda *_: at_the_first & next(looks, False))
+
+    _, hard = lay_lines(pipe, [circle(1.0, 1.03), circle(1.0, 3.03)])
+
+    assert set(numpy.round(pipe.points[numpy.unique(hard), 2], 1).tolist()) == {3.0}
+
+
 def test_lay_lines_without_lines_changes_nothing():
     pipe = cylinder()
 
@@ -221,7 +238,7 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     assert len(flow.directions) == len(box.triangles)
 
 
-def test_design_flow_lays_edges_along_a_drawn_line():
+def test_design_flow_runs_along_a_drawn_line_without_an_edge_on_it():
     box = cube(40)
     turn = numpy.linspace(0, math.tau, 80)
     x, y = 0.5 * numpy.cos(turn), 0.5 * numpy.sin(turn)
@@ -229,12 +246,17 @@ def test_design_flow_lays_edges_along_a_drawn_line():
 
     flow = design_flow(box.points, box.triangles, 2_400, drawn=[drawn])
 
+    middles = flow.points[box.triangles].mean(axis=1)
+    out = numpy.hypot(middles[:, 0], middles[:, 1])
+    beside = (numpy.abs(out - 0.5) < 0.03) & (middles[:, 2] > 0.9)
+    along = numpy.stack((-middles[:, 1], middles[:, 0]), axis=1)[beside] / out[beside, None]
+    share = numpy.abs((flow.directions[beside, :2] * along).sum(axis=1))
+    # A quad runs both ways, so across the line is as good as along it.
+    assert numpy.median(numpy.maximum(share, numpy.sqrt(1 - share**2))) > 0.98
     _, faces, corners = flow.sharp.T
     starts = flow.points[box.triangles[faces, corners]]
-    away = numpy.linalg.norm(drawn.points[:, None] - starts[None], axis=2).min(axis=1)
-    assert away.max() < 0.05
-    on_circle = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.01
-    assert (on_circle & (starts[:, 2] > 0.9)).sum() > 40
+    on_line = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.005
+    assert (on_line & (starts[:, 2] > 0.9)).sum() < 40
 
 
 def test_design_flow_twice_gives_the_same_flow():
@@ -252,7 +274,7 @@ def test_carried_back_returns_a_softened_surface_to_its_own_place():
     corner = int(numpy.argmax(box.points.sum(axis=1)))
     assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.05
 
-    back = carried_back(soft, soft, box, 1_000)
+    back = carried_back(soft, box.points, box, soft, 1_000)
 
     assert back == pytest.approx(box.points, abs=1e-5)
 

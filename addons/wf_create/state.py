@@ -473,6 +473,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     rebuilt: TriangleMesh | None = None,
     strokes: Strokes | None = None,
     drawing: Drawing | None = None,
+    smooth: float = 0.0,
 ) -> Run[Quads]:
     task = Retopology(
         points,
@@ -488,6 +489,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         rebuilt,
         strokes,
         drawing,
+        smooth,
     )
     run: Run[Quads] = Run()
 

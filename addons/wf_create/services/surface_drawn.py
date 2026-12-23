@@ -1,6 +1,5 @@
-# The lines the user drew over the mesh, as guides beside the creases that were found on it. Theirs
-# come first: a crease that runs beside one gives way, and where both follow the same corner the
-# drawn one moves onto it. Lengths are in quads.
+# The lines the user drew over the mesh, as guides for the quads. One drawn along a crease of the
+# mesh moves onto it. Lengths are in quads.
 from collections.abc import Sequence
 
 import numpy
@@ -10,8 +9,6 @@ from .polylines import Line, point_tree, reflected, resampled, samples, smoothed
 
 # How far a drawn line goes to follow a corner, and how close two drawn lines may run.
 _SNAP, _BESIDE = 1.0, 0.7
-# The room a crease leaves beside a drawn line, as between two creases.
-_CREASE_ROOM = 2.0
 # Lines that run the same way, as the cosine between them. The others cross.
 _SAME_WAY = 0.8
 _STEP, _BLUR = 1 / 3, 3
@@ -32,7 +29,7 @@ def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
 def guides(
     drawn: Sequence[Line], creases: Sequence[Line], planes: Sequence[Plane], quad: float
 ) -> list[Line]:
-    # `drawn` is already on the part that is made. The most important first.
+    # `drawn` is already on the part that is made.
     kept: list[Line] = []
     corners = samples(creases, _STEP * quad)
     for line in drawn:
@@ -43,15 +40,7 @@ def guides(
             for part in _off_the_planes(free, planes, quad)
             if part.length >= _SHORTEST * quad
         ]
-    if not kept:
-        return list(creases)
-    taken = samples(kept, _STEP * quad)
-    return kept + [
-        part
-        for crease in creases
-        for part in _apart(crease, taken, _CREASE_ROOM * quad)
-        if part.length >= _CREASE_ROOM * quad
-    ]
+    return kept
 
 
 def _snapped(line: Line, corners: tuple[numpy.ndarray, numpy.ndarray], quad: float) -> Line:
