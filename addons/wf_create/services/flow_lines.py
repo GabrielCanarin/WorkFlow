@@ -80,6 +80,45 @@ def line_near(source: bpy.types.Object, place: Vector, reach: float) -> int | No
     return int(numbers[nearest]) if away[nearest] <= reach else None
 
 
+def landing(source: bpy.types.Object, place: Vector, reach: float) -> numpy.ndarray | None:
+    # Where a line that starts or ends here meets one already drawn, or a mirror. The open end of a
+    # line comes first, because the new one goes on from there.
+    here = numpy.array(place)
+    lines = [line for _, line in shown_lines(source)]
+    ends = [line.points[end] for line in lines if not line.closed for end in (0, -1)]
+    settings = source.wf_create_retopology
+    feet = [_foot(line.points, here) for line in lines]
+    for axis in range(3):
+        if settings.mirror[axis]:
+            foot = here.copy()
+            foot[axis] = settings.mirror_at[axis]
+            feet.append(foot)
+    for found in (ends, feet):
+        if found:
+            away = numpy.linalg.norm(numpy.array(found) - here, axis=1)
+            if away.min() <= reach:
+                return found[int(away.argmin())]
+    return None
+
+
+def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: float) -> numpy.ndarray:
+    # The line up to where it last came close to the tip and then the tip, without what went past.
+    away = numpy.linalg.norm(points - tip, axis=1)
+    beyond = numpy.flatnonzero(away > reach)
+    near = int(beyond[-1]) + 1 if len(beyond) else 0
+    if near == len(points):
+        return numpy.concatenate((points, tip[None]))
+    closest = near + int(away[near:].argmin())
+    return numpy.concatenate((points[: max(closest, 1)], tip[None]))
+
+
+def _foot(points: numpy.ndarray, place: numpy.ndarray) -> numpy.ndarray:
+    starts, ways = points[:-1], numpy.diff(points, axis=0)
+    share = ((place - starts) * ways).sum(axis=1) / numpy.maximum((ways**2).sum(axis=1), 1e-20)
+    feet = starts + numpy.clip(share, 0, 1)[:, None] * ways
+    return feet[int(((feet - place) ** 2).sum(axis=1).argmin())]
+
+
 def calmed(points: numpy.ndarray, closed: bool, spacing: float, seen: bpy.types.Object) -> Line:
     # What the hand drew without its shakes, back on the surface.
     line = Line(numpy.concatenate((points, points[:1])) if closed else points, closed)

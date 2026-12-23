@@ -96,6 +96,67 @@ def test_drawing_across_a_gap_leaves_a_line_on_each_side(sheet, above, view):
     assert ends == [pytest.approx((-0.4, -0.1), abs=0.02), pytest.approx((0.1, 0.4), abs=0.02)]
 
 
+def test_a_line_that_goes_a_little_past_another_ends_on_it(sheet, above, view):
+    draw(above, (300, 500), (700, 500))
+
+    draw(above, (500, 300), (500, 400), (500, 514))
+
+    end = read_lines(sheet)[1].points[-1]
+    assert end == pytest.approx((0, 0, 0), abs=0.002)
+
+
+def test_a_line_that_stops_just_before_another_reaches_it(sheet, above, view):
+    draw(above, (300, 500), (700, 500))
+
+    draw(above, (500, 300), (500, 400), (500, 485))
+
+    assert read_lines(sheet)[1].points[-1] == pytest.approx((0, 0, 0), abs=0.002)
+
+
+def test_a_line_that_starts_beside_another_starts_on_it(sheet, above, view):
+    draw(above, (300, 500), (700, 500))
+
+    draw(above, (500, 515), (500, 700))
+
+    assert read_lines(sheet)[1].points[0] == pytest.approx((0, 0, 0), abs=0.002)
+
+
+def test_a_line_that_goes_on_crosses_the_other(sheet, above, view):
+    draw(above, (300, 500), (700, 500))
+
+    draw(above, (500, 300), (500, 700))
+
+    assert read_lines(sheet)[1].points[-1, 1] == pytest.approx(0.4, abs=0.01)
+
+
+def test_the_end_of_a_line_is_chosen_before_its_side(sheet, above, view):
+    draw(above, (300, 500), (600, 500))
+
+    draw(above, (610, 510), (610, 700))
+
+    assert len(read_lines(sheet)) == 1
+
+
+def test_a_line_that_goes_a_little_past_the_mirror_ends_on_it(sheet, above, view):
+    sheet.wf_create_retopology.mirror = (True, False, False)
+
+    draw(above, (700, 600), (600, 600), (488, 600))
+
+    ends = read_lines(sheet)[0].points[[0, -1], 0]
+    assert ends == pytest.approx((0.4, 0), abs=0.002)
+
+
+def test_the_pen_shows_where_the_line_will_meet_another(sheet, above, view):
+    draw(above, (300, 500), (700, 500))
+    pen = Pen(above)
+
+    pen.aim(above, (500, 510), erasing=False)
+    assert sight().landing == pytest.approx((0, 0, 0), abs=0.002)
+
+    pen.aim(above, (500, 560), erasing=False)
+    assert sight().landing is None
+
+
 def test_drawing_far_from_the_mesh_does_not_start(above, view):
     assert not Pen(above).start(above, (100, 500))
 

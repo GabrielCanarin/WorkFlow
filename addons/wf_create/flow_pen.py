@@ -10,12 +10,19 @@ from .core.heat import places_between
 from .core.pen import SHORTEST, STRING, Place, closes, pulled
 from .selection import selected_source, shown_mesh
 from .services.brush_aim import Spot, spot_under
-from .services.flow_lines import add_line, calmed, line_near, remove_line
+from .services.flow_lines import (
+    add_line,
+    calmed,
+    cut_at,
+    landing,
+    line_near,
+    remove_line,
+)
 from .services.heat_stroke import can_be_painted
 
 # In pixels: how often the pen reads the mesh and how close the mouse is to a line to erase it.
 _STEP, _PICK = 3.0, 14.0
-# The ends of two lines this close become one line.
+# A line that starts or ends this close to another, or to a mirror, meets it there.
 _JOIN = 24.0
 # A line may start this far beside the mesh.
 _BESIDE = 40.0
@@ -26,7 +33,7 @@ _LEAP = 12.0
 @dataclass(frozen=True)
 class Sight:
     pen: Place
-    # The string to the mouse, only while it draws.
+    # Where the string to it is held, only while it draws.
     mouse: Place | None = None
     erasing: bool = False
     # The line that would be erased.
@@ -34,6 +41,8 @@ class Sight:
     # What was drawn so far, in the space of the original, and whether it would close now.
     drawn: tuple[numpy.ndarray, ...] = ()
     closing: bool = False
+    # Where the line would start or end on another one, or on a mirror.
+    landing: numpy.ndarray | None = None
 
 
 class _Seen:
@@ -69,7 +78,8 @@ class Pen:
 
     def aim(self, context: bpy.types.Context, mouse: Place, erasing: bool) -> None:
         chosen = self._line_under(context, mouse) if erasing else None
-        _seen.sight = Sight(mouse, erasing=erasing, chosen=chosen)
+        landed = None if erasing else self._landing(context, mouse)
+        _seen.sight = Sight(mouse, erasing=erasing, chosen=chosen, landing=landed)
 
     def erase(self, context: bpy.types.Context, mouse: Place) -> bool:
         number = self._line_under(context, mouse)
@@ -86,22 +96,25 @@ class Pen:
             return False
         self._reach = self._length(near.reach)
         self._pieces = [[self._placed(spot)] if spot else []]
-        self._look(mouse)
+        landed = self._landing(context, mouse)
+        if landed is not None:
+            self._pieces = [[tuple(landed.tolist())]]
+        self._look(context, mouse)
         return True
 
     def draw(self, context: bpy.types.Context, mouse: Place) -> None:
         wanted = pulled(self._pen, mouse, STRING * self._scale)
         self._follow(context, wanted)
-        self._look(mouse)
+        self._look(context, mouse)
 
     def finish(self, context: bpy.types.Context, mouse: Place) -> bool:
         # Whether there was enough of a line to keep. One that stays open goes up to the mouse.
         if not self._closing():
             self._follow(context, mouse)
         whole = self._closing() and len(self._pieces) == 1
+        landed = self._end(context, mouse)
         seen, lines = self._mesh(context), []
-        for piece in self._pieces:
-            points = numpy.array(piece)
+        for points in self._drawn(landed):
             if len(points) * _STEP < SHORTEST:
                 continue
             length = float(numpy.linalg.norm(numpy.diff(points, axis=0), axis=1).sum())
@@ -137,9 +150,28 @@ class Pen:
             self._pieces.append(piece)
         piece.append(here)
 
-    def _look(self, mouse: Place) -> None:
-        drawn = tuple(numpy.array(piece) for piece in self._pieces if len(piece) > 1)
-        _seen.sight = Sight(self._pen, mouse, drawn=drawn, closing=self._closing())
+    def _look(self, context: bpy.types.Context, mouse: Place) -> None:
+        landed = self._end(context, mouse)
+        drawn = tuple(piece for piece in self._drawn(landed) if len(piece) > 1)
+        _seen.sight = Sight(self._pen, mouse, drawn=drawn, closing=self._closing(), landing=landed)
+
+    def _drawn(self, landed: numpy.ndarray | None) -> list[numpy.ndarray]:
+        pieces = [numpy.array(piece) for piece in self._pieces if piece]
+        if landed is not None and pieces:
+            pieces[-1] = cut_at(pieces[-1], landed, self._reach)
+        return pieces
+
+    def _end(self, context: bpy.types.Context, mouse: Place) -> numpy.ndarray | None:
+        # Not before the line has left the one it may have started on.
+        if self._closing() or self._travelled < 2 * _JOIN * self._scale:
+            return None
+        return self._landing(context, mouse)
+
+    def _landing(self, context: bpy.types.Context, mouse: Place) -> numpy.ndarray | None:
+        spot = self._spot(context, mouse, _JOIN)
+        if spot is None:
+            return None
+        return landing(self._source, self._placed(spot), self._length(spot.reach))
 
     def _closing(self) -> bool:
         return closes(self._start, self._pen, self._travelled, self._scale)

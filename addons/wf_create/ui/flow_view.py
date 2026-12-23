@@ -2,12 +2,13 @@
 # with the line it is making.
 import math
 from collections.abc import Sequence
+from itertools import pairwise
 
 import bpy
 import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 from .. import flow_pen
 from ..core.heat import Brush
@@ -20,7 +21,7 @@ _LINE, _NEW = (0.30, 1.0, 0.62), (1.0, 1.0, 1.0)
 _ERASED, _DARK = (1.0, 0.30, 0.26), (0.0, 0.0, 0.0)
 _REFLECTED = 0.5
 # In pixels.
-_WIDTH, _EDGE, _PEN = 3.0, 5.5, 3.5
+_WIDTH, _EDGE, _PEN, _DOT = 3.0, 5.5, 3.5, 6.0
 # How far in front of the mesh, so that it does not cut the lines that lie on it.
 _CLOSER = 5.0
 _handles: list[object] = []
@@ -54,6 +55,8 @@ def draw_lines() -> None:
         if sight is not None:
             for piece in sight.drawn:
                 _draw(piece, _LINE if sight.closing else _NEW, 1.0, scale)
+            if sight.landing is not None:
+                _dot(sight.landing, scale)
     gpu.state.depth_mask_set(True)
     gpu.state.depth_test_set("NONE")
     gpu.state.blend_set("NONE")
@@ -106,6 +109,23 @@ def _draw(
     places = points.astype(numpy.float32)
     _stroke(places, (*_DARK, 0.45 * strength), _EDGE * scale)
     _stroke(places, (*color, strength), _WIDTH * scale)
+
+
+def _dot(place: numpy.ndarray, scale: float) -> None:
+    # A round one, always facing the eye.
+    middle = gpu.matrix.get_model_view_matrix() @ Vector(place)
+    projection = gpu.matrix.get_projection_matrix()
+    pixel = 2 / (projection[0][0] * gpu.state.viewport_get()[2])
+    if not projection[3][3]:
+        pixel *= -middle.z
+    with gpu.matrix.push_pop():
+        gpu.matrix.load_identity()
+        for radius, color in ((_DOT + 1.5, _DARK), (_DOT, _LINE)):
+            edge = [(x, y, middle.z) for x, y in _circle(middle, radius * scale * pixel)]
+            corners = [corner for pair in pairwise(edge) for corner in (middle, *pair)]
+            shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+            shader.uniform_float("color", (*color, 1.0))
+            batch_for_shader(shader, "TRIS", {"pos": corners}).draw(shader)
 
 
 def _stroke(points: Sequence, color: tuple[float, ...], width: float) -> None:
