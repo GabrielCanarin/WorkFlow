@@ -8,6 +8,7 @@ from bpy.utils.previews import ImagePreviewCollection
 import wf_create
 from wf_create.canvas import cards
 from wf_create.canvas.tree import CANVAS_NAME, ensure_canvas
+from wf_create.core.graphs import REFINED_FACE_CAP
 from wf_create.runtime.jobs import JobState
 
 pytestmark = pytest.mark.blender
@@ -57,7 +58,8 @@ def test_ensure_canvas_creates_image_wired_to_mesh_wired_to_texture(canvas_file)
     }
     assert image.remove_background
     assert mesh.target_height == pytest.approx(1.0)
-    assert mesh.final_faces == 30_000
+    assert not mesh.refine
+    assert mesh.final_faces == 300_000
 
 
 def test_ensure_canvas_keeps_an_existing_tree(canvas_file):
@@ -263,16 +265,24 @@ def draw_mesh_card(canvas_file, monkeypatch, **values) -> list[tuple[str, object
     return layout.calls
 
 
-def test_mesh_card_refines_by_default_and_hides_the_final_faces(canvas_file, monkeypatch):
-    calls = draw_mesh_card(canvas_file, monkeypatch)
+def test_mesh_card_takes_as_many_final_faces_as_a_refined_mesh_keeps(canvas_file):
+    _, mesh = cards_of(ensure_canvas(canvas_file))
+
+    mesh.final_faces = REFINED_FACE_CAP + 1
+
+    assert mesh.final_faces == REFINED_FACE_CAP
+
+
+def test_mesh_card_with_refine_hides_the_final_faces(canvas_file, monkeypatch):
+    calls = draw_mesh_card(canvas_file, monkeypatch, refine=True)
 
     props = [name for kind, name in calls if kind == "prop"]
     assert props[:2] == ["refine", "target_height"]
     assert "final_faces" not in props
 
 
-def test_mesh_card_without_refine_draws_the_final_faces_over_the_height(canvas_file, monkeypatch):
-    calls = draw_mesh_card(canvas_file, monkeypatch, refine=False)
+def test_mesh_card_draws_the_final_faces_over_the_height_by_default(canvas_file, monkeypatch):
+    calls = draw_mesh_card(canvas_file, monkeypatch)
 
     props = [name for kind, name in calls if kind == "prop"]
     assert props[:3] == ["refine", "final_faces", "target_height"]
