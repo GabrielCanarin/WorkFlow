@@ -20,6 +20,7 @@ from surface_shapes import cube
 from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
+from wf_create.core.quads import TriangleMesh
 from wf_create.core.tuning import CREASE_STEPS, Tuning
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
@@ -121,11 +122,11 @@ def test_retopologize_with_detail_reads_the_map_it_does_not_have(tmp_path):
 
 
 @needs_engine
-def test_retopologize_again_starts_from_the_surface_it_rebuilt(tmp_path, monkeypatch):
+def test_retopologize_again_starts_from_the_shape_it_prepared(tmp_path, monkeypatch):
     first = retopologize(task(tmp_path), silent, never)
     monkeypatch.delattr(QuadEngine, "rebuild")
 
-    again = retopologize(replace(task(tmp_path), rebuilt=first.rebuilt), silent, never)
+    again = retopologize(replace(task(tmp_path), shape=first.shape), silent, never)
 
     assert numpy.array_equal(again.faces, first.faces)
     assert again.points == pytest.approx(first.points)
@@ -139,8 +140,34 @@ def test_retopologize_starts_from_the_copy_the_map_was_read_from(tmp_path):
 
     result = retopologize(replace(job, heat=copy), silent, never)
 
-    height = numpy.array(result.rebuilt.vertices)[:, 2].max()
+    height = numpy.array(result.shape.rebuilt.vertices)[:, 2].max()
     assert height == pytest.approx(0.36, abs=0.01)
+
+
+@needs_engine
+def test_retopologize_traces_again_what_the_engine_left_out(tmp_path, monkeypatch):
+    # The first tracing loses the upper part of the ring, where a line keeps it closed in.
+    turn = numpy.linspace(0, math.tau, 100)
+    top = numpy.stack((numpy.cos(turn), numpy.sin(turn), numpy.full(100, 0.4)), axis=1)
+    layouts, trace = [], QuadEngine.trace
+
+    def losing(engine, layout, *how):
+        layouts.append(layout)
+        traced = trace(engine, layout, *how)
+        if len(layouts) > 1:
+            return traced
+        heights = numpy.array(traced.vertices)[numpy.array(traced.triangles)][:, :, 2].mean(axis=1)
+        kept = numpy.array(traced.triangles)[heights < 0.35]
+        return TriangleMesh(traced.vertices, tuple(map(tuple, kept.tolist())))
+
+    monkeypatch.setattr(QuadEngine, "trace", losing)
+
+    result = retopologize(replace(task(tmp_path), drawing=Drawing.of([(top, True)])), silent, never)
+
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    assert (uses == 2).all()
+    assert len(layouts) == 2
+    assert set(layouts[1].sharp) < set(layouts[0].sharp)
 
 
 def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, tmp_path):
@@ -165,9 +192,11 @@ def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, 
 
 
 @needs_engine
-def test_find_creases_gives_the_lines_of_every_step_and_the_surface(tmp_path):
+@pytest.mark.parametrize("cells", [20, 1])
+def test_find_creases_gives_the_lines_of_every_step_and_the_lighter_mesh(tmp_path, cells):
     # Half a cube. The four whole edges it keeps, 8 long, are creases; the cut ones are too short.
-    box = cube(20)
+    # Twelve triangles are enough to tell.
+    box = cube(cells)
     job = replace(
         task(tmp_path), points=box.points, triangles=box.triangles, planes=(Plane(0, 0.0),)
     )
@@ -182,7 +211,7 @@ def test_find_creases_gives_the_lines_of_every_step_and_the_surface(tmp_path):
     assert lengths[0] == 0
     assert lengths[5] == pytest.approx(8, rel=0.3)
     assert min(line[:, 0].min() for line in found.steps[5]) > -0.05
-    assert numpy.array(found.rebuilt.vertices)[:, 0].min() == pytest.approx(0, abs=0.01)
+    assert numpy.array(found.shape.lighter.vertices)[:, 0].min() == pytest.approx(0, abs=0.01)
     assert not job.work.exists()
 
 
@@ -193,9 +222,7 @@ def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
     job = replace(job, points=job.points + noise)
 
     rough = retopologize(job, silent, never)
-    smooth = retopologize(
-        replace(job, rebuilt=rough.rebuilt, tuning=Tuning(smooth=1)), silent, never
-    )
+    smooth = retopologize(replace(job, shape=rough.shape, tuning=Tuning(smooth=1)), silent, never)
 
     def bumps(quads: Quads) -> float:
         # How far each vertex stands from the ones around it, over the round shape.

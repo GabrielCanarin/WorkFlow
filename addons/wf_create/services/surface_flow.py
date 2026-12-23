@@ -9,22 +9,29 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
-from ..core.tuning import Tuning, crease_bar, ring_room
+from ..core.tuning import Tuning, crease_bar
 from .polylines import Line, smoothed
+from .surface_bends import Curvature, crease_curvature, surface_curvature
 from .surface_chains import lay_lines
 from .surface_drawn import drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
-from .surface_lines import Curvature, crease_lines, surface_curvature
+from .surface_lines import crease_lines
 from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
+from .surface_split import split_long_edges
 from .surface_topology import Surface, neighbour_mean
 
 _SOFTENING = 8
 _CARRIED_BLUR = 3
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
-# The engine evens the sizes out, so it is asked for more difference than it should make.
-_SIZE_PUSH = 1.35
+# In quads: a longer one hides how the surface bends along it.
+_LONGEST_EDGE = 1.5
+# How far the sizes are evened out, in quads.
+_EVEN = 1.0
+# The engine is asked for less difference than it should make: the flow brings the rest, and quads
+# between two close lines slant when the sizes on their two sides disagree.
+_SIZE_PUSH = 0.6
 # Two walls of a thin sheet are told apart by the way they face.
 _SAME_SIDE, _WALL_REACH = 0.2, 0.8
 
@@ -47,25 +54,26 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     planes: Sequence[Plane] = (),
     sizes: numpy.ndarray | None = None,
     *,
+    detailed: Surface | None = None,
     drawn: Sequence[Line] = (),
     tuning: Tuning | None = None,
 ) -> Flow:
-    # `drawn` are lines of the user, anywhere beside the whole mesh.
+    # `detailed` is the mesh before the engine rounded its creases and `drawn` are lines of the
+    # user, anywhere beside the whole mesh.
     tuning = tuning or Tuning()
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
     if sizes is not None:
         sizes = _gradual(sizes, surface, quad)
     soft = surface.moved(softened(surface, seam))
-    creases = part_creases(surface, seam, quad, [tuning.creases])[0]
-    lines = _on_soft(guides(_laid(drawn, surface, planes), creases, planes, quad), surface, soft)
+    creases = _laid(part_creases(detailed or surface, planes, quad, [tuning.creases])[0], surface)
+    drawn = _laid(drawn_on_part(drawn, planes), surface)
+    lines = _on_soft(guides(drawn, creases, planes, quad), surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
-    bends = _curvature(soft, seam)
+    bends = _of_part(surface_curvature(_whole(soft, seam)), soft)
     directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
     irregular = irregular_vertices(soft, directions)
-    room = ring_room(tuning.loops)
-    if room is not None:
-        lines += closed_rings(soft, directions, irregular, lines, quad, room=room)
+    lines += closed_rings(soft, directions, irregular, lines, quad)
 
     laid, hard = lay_lines(soft, lines)
     laid = laid.moved(seam.hold(laid.points))
@@ -75,10 +83,13 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
 
 
 def part_creases(
-    surface: Surface, seam: Seam, quad: float, shares: Sequence[float]
+    surface: Surface, planes: Sequence[Plane], quad: float, shares: Sequence[float]
 ) -> list[list[Line]]:
     # The creases the quads follow at each of the settings.
-    curvature, beside = _curvature(surface, seam), numpy.flatnonzero(seam.on.any(axis=1))
+    surface = split_long_edges(surface, _LONGEST_EDGE * quad)
+    seam = Seam.of(surface.points, surface.triangles, planes)
+    curvature = _of_part(crease_curvature(_whole(surface, seam), quad), surface)
+    beside = numpy.flatnonzero(seam.on.any(axis=1))
     bars = [crease_bar(share) for share in shares]
     return [
         [] if bar is None else crease_lines(surface, curvature, quad, beside, bar=bar)
@@ -86,9 +97,8 @@ def part_creases(
     ]
 
 
-def _laid(drawn: Sequence[Line], surface: Surface, planes: Sequence[Plane]) -> list[Line]:
-    # They were drawn on the mesh before it was thinned.
-    lines = drawn_on_part(drawn, planes)
+def _laid(lines: Sequence[Line], surface: Surface) -> list[Line]:
+    # They were found or drawn on the mesh before it was thinned.
     if not lines:
         return []
     tree = surface.tree()
@@ -126,7 +136,7 @@ def _gradual(sizes: numpy.ndarray, surface: Surface, quad: float) -> numpy.ndarr
         if numpy.abs(growth - before).max() < _SETTLED:
             break
     growth = growth[:, None]
-    for _ in range(int(2 * (quad / edges.mean()) ** 2) + 1):
+    for _ in range(int(2 * (_EVEN * quad / edges.mean()) ** 2) + 1):
         growth = 0.5 * (growth + neighbour_mean(growth, surface.edges.pairs))
     return numpy.exp(growth[:, 0])
 
@@ -162,8 +172,8 @@ def _whole(surface: Surface, seam: Seam | None) -> Surface:
     return Surface.of(*joined(surface.points, surface.triangles, seam))
 
 
-def _curvature(surface: Surface, seam: Seam) -> Curvature:
-    count, whole = len(surface.points), surface_curvature(_whole(surface, seam))
+def _of_part(whole: Curvature, surface: Surface) -> Curvature:
+    count = len(surface.points)
     return Curvature(whole.bends[:count], whole.directions[:count])
 
 

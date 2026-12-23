@@ -104,13 +104,11 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
 
     def _draw_settings(self, settings: bpy.types.PropertyGroup) -> None:
         column = self.layout.column(align=True)
-        for name in ("creases", "loops", "holes", "smooth"):
+        for name in ("creases", "holes", "smooth"):
             column.prop(settings, name, slider=True)
         column = self.layout.column(align=True)
-        row = column.row(align=True, heading="Hard Edges")
-        row.prop(settings, "mark_sharp", toggle=True)
-        row.prop(settings, "mark_crease", toggle=True)
-        if settings.mark_sharp or settings.mark_crease:
+        column.prop(settings, "hard_edges")
+        if settings.hard_edges:
             column.prop(settings, "hard_angle")
 
     def _draw_pen(self, view: bpy.types.PropertyGroup) -> None:

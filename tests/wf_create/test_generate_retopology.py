@@ -10,7 +10,6 @@ from wf_create.core.tuning import Tuning
 from wf_create.operators import generate_retopology
 from wf_create.runtime.jobs import Outcome
 from wf_create.services.flow_lines import add_line
-from wf_create.services.hard_edges import HardEdges
 from wf_create.services.heat_paint import read_paint, write_paint
 from wf_create.services.polylines import Line
 from wf_create.services.retopology import measure_sides, read_surface
@@ -303,13 +302,13 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
     flag = add_whole_mesh("Flag")
     flag.wf_create_retopology.detail = 80
     flag.wf_create_retopology.relief = 25
-    flag.wf_create_retopology.loops = 75
+    flag.wf_create_retopology.holes = 75
     flag.wf_create_retopology.smooth = 100
     select(flag)
-    heat, surface = object(), object()
+    heat, shape = object(), object()
     given = {}
     monkeypatch.setattr(heat_reader, "known_heat", lambda *_: heat)
-    monkeypatch.setattr(heat_reader, "known_surface", lambda *_: surface)
+    monkeypatch.setattr(heat_reader, "known_shape", lambda *_: shape)
     monkeypatch.setattr(
         state, "start_retopology", lambda *_, **how: given.update(how) or state.Run()
     )
@@ -317,11 +316,11 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
     bpy.ops.wf_create.generate_retopology()
 
     assert given == {
-        "tuning": Tuning(creases=0.5, loops=0.75, holes=0.5, smooth=1.0),
+        "tuning": Tuning(creases=0.5, holes=0.75, smooth=1.0),
         "detail": pytest.approx(0.8),
         "relief": 0.25,
         "heat": heat,
-        "rebuilt": surface,
+        "shape": shape,
         "strokes": None,
         "drawing": None,
     }
@@ -346,21 +345,21 @@ def test_generate_retopology_passes_the_lines_drawn_over_the_mesh(scene, script,
 def test_generate_retopology_marks_the_hard_edges_asked_for(scene, script, monkeypatch):
     script(WORKS)
     flag = add_whole_mesh("Flag")
-    flag.wf_create_retopology.mark_sharp = True
+    flag.wf_create_retopology.hard_edges = True
     flag.wf_create_retopology.hard_angle = 1
     select(flag)
     asked = []
     monkeypatch.setattr(
-        generate_retopology, "mark_hard_edges", lambda mesh, wanted: asked.append((mesh, wanted))
+        generate_retopology, "mark_hard_edges", lambda mesh, angle: asked.append((mesh, angle))
     )
 
     assert bpy.ops.wf_create.generate_retopology() == {"FINISHED"}
-    flag.wf_create_retopology.mark_sharp = False
+    flag.wf_create_retopology.hard_edges = False
     state.job.join(30)
     completion.poll()
 
     result = flag.wf_create_retopology.result
-    assert asked == [(result.data, HardEdges(1, sharp=True, crease=False))]
+    assert asked == [(result.data, 1)]
 
 
 def test_generate_retopology_leaves_the_paint_on_the_quads(scene, script):

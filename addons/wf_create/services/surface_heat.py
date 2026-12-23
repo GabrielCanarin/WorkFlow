@@ -10,8 +10,8 @@ from mathutils import Vector
 from ..core.heat import RELIEF_HEIGHTS, asked_growth, level_shares
 from .heat_paint import painted_heat
 from .polylines import point_tree
+from .surface_bends import surface_curvature
 from .surface_flow import carried
-from .surface_lines import surface_curvature
 from .surface_prep import reduced
 from .surface_topology import Surface, neighbour_mean, unit, vertex_sum
 

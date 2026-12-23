@@ -115,7 +115,7 @@ def mirror_planes(obj: bpy.types.Object, to_local: Matrix) -> tuple[Plane, ...]:
 
 def tuning_of(obj: bpy.types.Object) -> Tuning:
     settings = obj.wf_create_retopology
-    shares = (settings.creases, settings.loops, settings.holes, settings.smooth)
+    shares = (settings.creases, settings.holes, settings.smooth)
     return Tuning(*(share / 100 for share in shares))
 
 

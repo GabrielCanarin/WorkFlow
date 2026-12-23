@@ -11,7 +11,7 @@ from .polylines import Line, point_tree, reflected, resampled, samples, smoothed
 # How far a drawn line goes to follow a corner, and how close two drawn lines may run.
 _SNAP, _BESIDE = 1.0, 0.7
 # The room a crease leaves beside a drawn line, as between two creases.
-_CREASE_ROOM = 2.0
+_CREASE_ROOM = 1.0
 # Lines that run the same way, as the cosine between them. The others cross.
 _SAME_WAY = 0.8
 _STEP, _BLUR = 1 / 3, 3

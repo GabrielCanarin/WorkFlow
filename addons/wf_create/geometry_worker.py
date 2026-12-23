@@ -47,13 +47,24 @@ def prepare(target_quads: int, surface: str, output: str, source: str = "") -> N
     numpy.savez(output, points=points, triangles=triangles)
 
 
-def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: str) -> None:
+def design(
+    target_quads: int, surface: str, lighter: str, rebuilt: str, output: str, *heat: str
+) -> None:
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
         drawn, tuning = _drawn(original), _tuning(original)
+    with numpy.load(lighter) as mesh:
+        detailed = _service("surface_topology").Surface.of(mesh["points"], mesh["triangles"])
     flow = _service("surface_flow").design_flow(
-        points, triangles, target_quads, planes, sizes, drawn=drawn, tuning=tuning
+        points,
+        triangles,
+        target_quads,
+        planes,
+        sizes,
+        detailed=detailed,
+        drawn=drawn,
+        tuning=tuning,
     )
     numpy.savez(
         output,
@@ -64,14 +75,29 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
     )
 
 
-def creases(target_quads: int, surface: str, rebuilt: str, output: str) -> None:
+def release(_target_quads: int, surface: str, traced: str, flow: str) -> None:
+    # Writes over the flow.
+    surface_of = _service("surface_topology").Surface.of
+    with numpy.load(flow) as saved:
+        designed = dict(saved)
+    with numpy.load(surface) as base, numpy.load(traced) as mesh:
+        whole = surface_of(designed["points"], base["triangles"])
+        designed["sharp"] = _service("surface_gaps").released_sides(
+            whole,
+            designed["sharp"],
+            surface_of(mesh["points"], mesh["triangles"]),
+        )
+    numpy.savez(flow, **designed)
+
+
+def creases(target_quads: int, surface: str, lighter: str, output: str) -> None:
     steps = _module("core.tuning").CREASE_STEPS
-    with numpy.load(surface) as original, numpy.load(rebuilt) as base:
+    with numpy.load(surface) as original, numpy.load(lighter) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
     part = _service("surface_topology").Surface.of(points, triangles)
     found = _service("surface_flow").part_creases(
         part,
-        _service("surface_mirror").Seam.of(points, triangles, planes),
+        planes,
         _module("core.quads").quad_size(float(part.areas.sum()), target_quads),
         [step / steps for step in range(steps + 1)],
     )
@@ -156,6 +182,9 @@ def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) ->
             points, placed["quads"], topology.triangle_tree(*part), seam.hold
         )
         points, faces = mirror.joined(points, placed["quads"], seam)
+        seam = mirror.Seam.of(surface.points, surface.triangles, planes)
+        whole = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))
+        points, faces = _service("surface_gaps").filled(points, faces, whole)
         rounds = _module("core.tuning").smoothing_rounds(_tuning(original).smooth)
         points = _service("surface_smooth").smoothed_quads(points, faces, rounds)
         points, faces = service.without_crumbs(points, faces)
@@ -169,6 +198,7 @@ STEPS = {
     "prepare": prepare,
     "creases": creases,
     "design": design,
+    "release": release,
     "fit": fit,
     "heat": heat,
     "show": show,

@@ -31,7 +31,6 @@ from .core.model_match import extra_model_paths_yaml
 from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
-from .core.quads import TriangleMesh
 from .core.refine import refine_graph
 from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
@@ -64,6 +63,7 @@ from .runtime.retopology import (
     Drawing,
     Quads,
     Retopology,
+    Shape,
     find_creases,
     retopologize,
 )
@@ -479,7 +479,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     detail: float = 0.0,
     relief: float = 0.0,
     heat: Heat | None = None,
-    rebuilt: TriangleMesh | None = None,
+    shape: Shape | None = None,
     strokes: Strokes | None = None,
     drawing: Drawing | None = None,
     tuning: Tuning,
@@ -495,7 +495,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         detail,
         relief,
         heat,
-        rebuilt,
+        shape,
         strokes,
         drawing,
         tuning,
@@ -518,7 +518,7 @@ def start_creases(  # noqa: PLR0913 - the mesh and what the user asked for
     *,
     tuning: Tuning,
     heat: Heat | None = None,
-    rebuilt: TriangleMesh | None = None,
+    shape: Shape | None = None,
 ) -> Run[Creases] | None:
     # None while others are being read.
     task = Retopology(
@@ -530,7 +530,7 @@ def start_creases(  # noqa: PLR0913 - the mesh and what the user asked for
         _work_folder("creases"),
         planes,
         heat=heat,
-        rebuilt=rebuilt,
+        shape=shape,
         tuning=tuning,
     )
     run: Run[Creases] = Run()

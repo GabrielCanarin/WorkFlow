@@ -7,6 +7,7 @@ import numpy
 from mathutils.kdtree import KDTree
 
 from .polylines import Line, point_tree, resampled, smoothed, tangents
+from .surface_bends import Curvature
 from .surface_paths import Roads, cheapest_path
 from .surface_topology import (
     Surface,
@@ -14,43 +15,35 @@ from .surface_topology import (
     cross,
     half_edges,
     neighbour_lists,
-    neighbour_mean,
     unit,
     vertex_sum,
 )
 
-_CURVATURE_BLUR = 4
-# A line starts where the surface turns this much (radians) per quad, and has a clear stretch. A
-# right-angled corner comes out near 0.4, because the blur spreads it over the quads beside it.
-_WEAK_BEND, _CLEAR_BEND = 0.2, 0.3
+# A line starts where the surface turns this much (radians) per quad, and has a clear stretch.
+_WEAK_BEND, _CLEAR_BEND = 0.3, 0.35
 _CLEAR_SHARE = 0.4
 _TIE_BREAKER = 1e-6 * numpy.array((0.61, 0.53, 0.59))
 _MIN_PIECE = 5.0
 _PIECE_BLUR = 6
-_LINE_BLUR = 12
+_LINE_BLUR = 4
 # Two ends this close are one line that the detail interrupted; a ring may miss a longer stretch.
 _GAP = 8.0
 _RING_GAP_SHARE, _MAX_RING_GAP = 0.12, 25.0
 _MIN_FACING, _MIN_FACING_NEAR = 0.35, -0.3
 _BRIDGE_VISITS = 4_000
-_BRIDGE_BEND = 0.15
+_BRIDGE_BEND = 0.4
 _LONGEST_BRIDGE = 1.6
-# Lines closer than this would leave no room for a whole quad between them.
-_APART = 2.5
+# Between lines closer than this the engine finds no way across. The row of quads beside the line
+# that stays falls on the other corner anyway.
+_APART = 1.4
 # A line pointing at the seam by more than this (the cosine) crosses it instead of running beside.
 _ALONG_SEAM = 0.7
-_MIN_RING, _MIN_OPEN = 6.0, 10.0
-_RING_BEND, _OPEN_BEND = 0.3, 0.33
+_MIN_RING, _MIN_OPEN = 6.0, 5.0
+# A crease stands out from what is this far around it, or bends more than any grain does.
+_AROUND, _SPARSE = 4.0, 4
+_ALONE, _OVER_AROUND, _BEYOND_GRAIN = 0.35, 2.3, 2.3
 # A ring that keeps at least this share of its way clear of other lines stays closed.
 _WHOLE_RING = 0.97
-
-
-@dataclass(frozen=True)
-class Curvature:
-    # The bends of the surface at each vertex, from the most concave to the most convex, and the
-    # direction of each one in the columns.
-    bends: numpy.ndarray
-    directions: numpy.ndarray
 
 
 @dataclass(frozen=True)
@@ -58,43 +51,6 @@ class _Grid:
     points: numpy.ndarray
     neighbours: list[list[int]]
     nearest: KDTree
-
-
-def surface_curvature(surface: Surface, blur: int = _CURVATURE_BLUR) -> Curvature:
-    triangles, normals, areas = surface.triangles, surface.normals, surface.areas
-    count = len(surface.points)
-    corners, weights = triangles.ravel(), numpy.repeat(areas, 3)
-    at_vertex = unit(vertex_sum(count, corners, numpy.repeat(normals * areas[:, None], 3, axis=0)))
-    bends = _triangle_bends(surface, at_vertex) * areas[:, None]
-    total = vertex_sum(count, corners, numpy.repeat(bends, 3, axis=0))
-    tensor = total / numpy.maximum(numpy.bincount(corners, weights, count), 1e-30)[:, None]
-    for _ in range(blur):
-        tensor = 0.5 * tensor + 0.5 * neighbour_mean(tensor, surface.edges.pairs)
-    flatten = numpy.eye(3) - at_vertex[:, :, None] * at_vertex[:, None, :]
-    return Curvature(*numpy.linalg.eigh(flatten @ tensor.reshape(-1, 3, 3) @ flatten))
-
-
-def _triangle_bends(surface: Surface, at_vertex: numpy.ndarray) -> numpy.ndarray:
-    # Each triangle's bend explains, as well as it can, how the normal turns along its edges.
-    points, triangles = surface.points, surface.triangles
-    across = unit(points[triangles[:, 1]] - points[triangles[:, 0]])
-    along = cross(surface.normals, across)
-    rows, turns = [], []
-    for corner in range(3):
-        start, end = triangles[:, corner], triangles[:, (corner + 1) % 3]
-        step, turn = points[end] - points[start], at_vertex[end] - at_vertex[start]
-        u, v = (step * across).sum(axis=1), (step * along).sum(axis=1)
-        nothing = numpy.zeros_like(u)
-        rows += [numpy.stack((u, v, nothing), axis=1), numpy.stack((nothing, u, v), axis=1)]
-        turns += [(turn * across).sum(axis=1), (turn * along).sum(axis=1)]
-    equations, results = numpy.stack(rows, axis=1), numpy.stack(turns, axis=1)
-    normal_equations = numpy.einsum("fki,fkj->fij", equations, equations)
-    normal_equations += 1e-9 * (surface.areas.mean() + 1e-30) * numpy.eye(3)
-    right_side = numpy.einsum("fki,fk->fi", equations, results)[..., None]
-    a, b, c = numpy.linalg.solve(normal_equations, right_side)[..., 0].T
-    flat = numpy.stack((a, b, b, c), axis=1).reshape(-1, 2, 2)
-    frame = numpy.stack((across, along), axis=2)
-    return numpy.einsum("fai,fij,fbj->fab", frame, flat, frame).reshape(-1, 9)
 
 
 def crease_lines(
@@ -105,7 +61,7 @@ def crease_lines(
     *,
     bar: float = 1.0,
 ) -> list[Line]:
-    # The most important first. No two run side by side with less than two quads between them, nor
+    # The most important first. No two run side by side with less than a quad between them, nor
     # beside the seam of a mirror, whose vertices are given: it is a line of its own. With a `bar`
     # of 2 the surface has to bend twice as much.
     points = surface.points
@@ -282,32 +238,51 @@ def _spaced_out(
         even = smoothed(resampled(line, quad / 3), _LINE_BLUR)
         nearest = (vertices.find_n(place, 4) for place in even.points.tolist())
         bends = numpy.array([max(bend[index] for _, index, _ in found) for found in nearest])
+        bends /= min(
+            _ALONE + _OVER_AROUND * _bend_around(even, vertices, bend, quad), _BEYOND_GRAIN
+        )
         weight = float(numpy.median(bends)) * min(line.length / quad, 40)
         ranked.append((weight * (1.5 if line.closed else 1), even, bends))
     ranked.sort(key=lambda entry: -entry[0])
 
     kept: list[Line] = []
     for _, whole, bends in ranked:
-        line, chosen = _with_room(whole, kept, quad)
-        shortest, weakest = (_MIN_RING, _RING_BEND) if line.closed else (_MIN_OPEN, _OPEN_BEND)
-        if len(line.points) < 4 or line.length < shortest * quad:
-            continue
-        if numpy.median(bends[chosen]) >= weakest:
-            kept.append(line)
+        kept += [
+            line
+            for line, bent in _with_room(whole, bends, kept, quad)
+            if len(line.points) >= 4
+            and line.length >= (_MIN_RING if line.closed else _MIN_OPEN) * quad
+            and numpy.median(bent) >= 1
+        ]
     return kept
 
 
-def _with_room(line: Line, others: list[Line], quad: float) -> tuple[Line, slice]:
-    # The longest stretch of the line that runs away from the others, and where it is.
-    free = numpy.ones(len(line.points), dtype=bool)
-    if others:
-        taken = point_tree(numpy.concatenate([other.points for other in others]))
-        gaps = [taken.find(place)[2] for place in line.points.tolist()]
-        free = numpy.array(gaps) > _APART * quad
-    if line.closed and free.mean() >= _WHOLE_RING:
-        return line, slice(None)
-    stretch = max(_runs(free), key=lambda run: run.stop - run.start, default=slice(0, 0))
-    return Line(line.points[stretch]), stretch
+def _bend_around(line: Line, vertices: KDTree, bend: numpy.ndarray, quad: float) -> float:
+    around = [
+        numpy.median(bend[[index for _, index, _ in vertices.find_range(place, _AROUND * quad)]])
+        for place in line.points[::_SPARSE].tolist()
+    ]
+    return float(numpy.median(around))
+
+
+def _with_room(
+    line: Line, bends: numpy.ndarray, others: list[Line], quad: float
+) -> list[tuple[Line, numpy.ndarray]]:
+    # The stretches of the line that run away from the others, and how much they bend.
+    if not others:
+        return [(line, bends)]
+    taken = point_tree(numpy.concatenate([other.points for other in others]))
+    gaps = [taken.find(place)[2] for place in line.points.tolist()]
+    free, points = numpy.array(gaps) > _APART * quad, line.points
+    if free.all() or (line.closed and free.mean() >= _WHOLE_RING):
+        return [(line, bends)]
+    if line.closed:
+        # Starting at a gap, no stretch is cut in two.
+        start = -int(numpy.argmin(free[:-1]))
+        points, bends, free = (
+            numpy.roll(values[:-1], start, axis=0) for values in (points, bends, free)
+        )
+    return [(Line(points[run]), bends[run]) for run in _runs(free)]
 
 
 def _runs(chosen: numpy.ndarray) -> list[slice]:

@@ -20,7 +20,7 @@ _POLL_SECONDS = 0.25
 # Enough to try a few sizes and come back to the first one.
 _KEPT = 6
 
-# The mesh and what its surface is rebuilt for: other quads give other creases.
+# The mesh and what its shape is made for: other quads give other creases.
 Key = tuple[heat_reader.Key, heat_reader.Purpose]
 Lines = tuple[numpy.ndarray, ...]
 
@@ -94,7 +94,7 @@ def _look(context: bpy.types.Context) -> bool:
         _finish(_reader.reading)
     source = selected_source(context)
     if context.mode != "OBJECT" or needs_measuring(source) or completion.quads_are_coming():
-        # The run that makes the quads needs the whole machine, and leaves the surface to read.
+        # The run that makes the quads needs the whole machine, and leaves the shape to read.
         state.crease_job.cancel()
         return False
     depsgraph = context.evaluated_depsgraph_get()
@@ -125,7 +125,7 @@ def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, key: Key) -
         planes,
         tuning=tuning_of(source),
         heat=heat_reader.known_heat(source, depsgraph),
-        rebuilt=heat_reader.known_surface(key[0], purpose),
+        shape=heat_reader.known_shape(key[0], purpose),
     )
     if run is not None:
         _reader.reading = _Reading(key, purpose, surface.to_local, run)
@@ -137,7 +137,7 @@ def _finish(reading: _Reading) -> None:
     outcome = state.crease_job.snapshot().outcome
     if outcome is Outcome.DONE:
         found = reading.run.result
-        heat_reader.keep_surface(reading.key[0], reading.purpose, found.rebuilt)
+        heat_reader.keep_shape(reading.key[0], reading.purpose, found.shape)
         _reader.found[reading.key] = tuple(_on_the_mesh(lines, reading) for lines in found.steps)
         while len(_reader.found) > _KEPT:
             del _reader.found[next(iter(_reader.found))]

@@ -197,15 +197,8 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         50,
     )
     creases: _share(
-        "Creases",
-        "How soft a fold can be and still guide the quads. The orange lines show the ones they "
-        "will follow",
-        50,
-    )
-    loops: _share(
-        "Loops",
-        "How many loops close around the model, as on an arm or a leg. With few of them the rows "
-        "may turn into a spiral",
+        "Follow Creases",
+        "The edges of the quads run along the orange lines. Raise it to follow softer folds too",
         50,
     )
     holes: _share(
@@ -219,15 +212,10 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         "small details",
         0,
     )
-    mark_sharp: BoolProperty(
-        name="Sharp",
-        description="The new mesh comes with its hard edges marked sharp, for the shading",
-        default=False,
-    )
-    mark_crease: BoolProperty(
-        name="Crease",
-        description="The new mesh comes with its hard edges creased, so that the Subdivision "
-        "modifier keeps them",
+    hard_edges: BoolProperty(
+        name="Hard Edges",
+        description="The corners of the new mesh stay crisp, both in the shading (Mark Sharp) and "
+        "under a Subdivision modifier (Edge Crease)",
         default=False,
     )
     hard_angle: FloatProperty(

@@ -6,7 +6,6 @@ from wf_create.core.tuning import (
     crease_bar,
     crease_step,
     largest_hole,
-    ring_room,
     smoothing_rounds,
 )
 
@@ -15,7 +14,6 @@ def test_defaults_leave_the_flow_as_it_was():
     tuning = Tuning()
 
     assert crease_bar(tuning.creases) == 1
-    assert ring_room(tuning.loops) == 1
     assert largest_hole(tuning.holes) == 8
     assert smoothing_rounds(tuning.smooth) == 0
 
@@ -28,9 +26,8 @@ def test_crease_bar_falls_as_the_slider_goes_up():
     assert bars[-1] < 0.5
 
 
-@pytest.mark.parametrize("meaning", [crease_bar, ring_room])
-def test_nothing_is_looked_for_at_zero(meaning):
-    assert meaning(0) is None
+def test_no_crease_is_looked_for_at_zero():
+    assert crease_bar(0) is None
 
 
 @pytest.mark.parametrize(("share", "step"), [(0, 0), (0.04, 0), (0.06, 1), (0.52, 5), (1, 10)])
@@ -40,10 +37,6 @@ def test_crease_step_is_the_nearest_one(share, step):
 
 def test_crease_bar_is_the_one_of_the_step_on_screen():
     assert crease_bar(0.52) == crease_bar(0.5)
-
-
-def test_ring_room_shrinks_as_more_loops_are_asked_for():
-    assert ring_room(0.1) > ring_room(0.5) > ring_room(1)
 
 
 def test_largest_hole_goes_from_none_to_large_ones():

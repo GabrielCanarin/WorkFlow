@@ -12,7 +12,7 @@ from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = pytest.mark.blender
 
-SURFACE = object()
+SHAPE = object()
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def tasks(monkeypatch) -> list:
     def find(task, _report, _cancelled) -> Creases:
         found.append(task)
         line = numpy.array([(0.1, 0, 0), (0.5, 0, 0)])
-        return Creases(tuple((line,) * step for step in range(CREASE_STEPS + 1)), SURFACE)
+        return Creases(tuple((line,) * step for step in range(CREASE_STEPS + 1)), SHAPE)
 
     monkeypatch.setattr(state, "find_creases", find)
     return found
@@ -120,7 +120,7 @@ def test_check_keeps_the_surface_for_the_next_retopology(flag, tasks):
     depsgraph = bpy.context.evaluated_depsgraph_get()
     key = heat_reader.mesh_key(flag, flag.data)
     to_local = read_surface(flag, depsgraph).to_local
-    assert heat_reader.known_surface(key, heat_reader.purpose_of(flag, to_local)) is SURFACE
+    assert heat_reader.known_shape(key, heat_reader.purpose_of(flag, to_local)) is SHAPE
 
 
 def test_check_leaves_the_machine_to_the_quads(flag, tasks, monkeypatch):
