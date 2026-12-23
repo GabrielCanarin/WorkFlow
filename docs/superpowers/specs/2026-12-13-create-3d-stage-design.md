@@ -81,7 +81,7 @@ Top bar, valid for the whole flow: Quality (Light, Standard, Strong; detected fr
 | Variations | Seed | number or random | random, lockable |
 | Views | Generate views with AI | back, sides | off |
 | 3D | Refine | on, off | on |
-| 3D | Final faces | 5k to 300k | by final use (PC game: 30k) |
+| 3D | Final faces | 5k to 1M | 300k |
 | Texture | Engine | Auto, UltraTex, TRELLIS.2 | Auto |
 | Texture | Size | 1K, 2K, 4K | 2K |
 | Texture | Metallic and roughness | on, off | on |
@@ -162,7 +162,7 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 2. Pha
 | Image card | Always an image file: the file path with a load button, its thumbnail and "Remove background" (on by default, skipped when the image already has transparency). It does not pick a stage 1 reference and has no height |
 | Paste image | Ctrl+V with the mouse over the canvas pastes the image from the system clipboard on the active Image card, or the first Image card when none is active. The image is saved as a PNG in a `Pasted` folder beside the engine folder (`%LOCALAPPDATA%\WorkFlow\Pasted`), outside the `.blend`, and the card points to it; the temporary image datablock is removed. Without an image on the clipboard it warns and changes nothing. The shortcut only applies on the canvas, so Blender's node paste keeps working in other node editors. The card shows a one-line hint |
 | Scale | The 3D card's "Height (m)" is the real height of the mesh. The generated mesh is scaled to that height and stands on the ground (z = 0) at the 3D cursor location taken when Generate is pressed. The size lives only on the 3D card because later phases put Parts and Views cards between Image and 3D |
-| 3D card | Shows "Final faces" (default from Final use, PC game 30k), "Height (m)" under it (default 1.0, above 0; always typed by the user, never estimated), a Generate button (or progress with Cancel while a run is going) and the last error |
+| 3D card | Shows "Final faces" (default 300k), "Height (m)" under it (default 1.0, above 0; always typed by the user, never estimated), a Generate button (or progress with Cancel while a run is going) and the last error |
 | Generated meshes | Each Generate adds a new mesh to the `High Poly` collection and leaves the earlier ones untouched; the user shows, hides or deletes meshes in the outliner. The add-on does not track versions. The mesh is named after the image; Blender's own `.001` suffix handles repeats |
 | Engine | Starts in the background as soon as the Create 3D canvas opens, so it is usually ready before Generate; Generate also starts it when it is off, and a run waits for a start already under way (the panel has no Start button). Generate is locked with a short reason while the core models are not ready |
 | Speed | The samplers use 8, 12 and 8 steps (structure, shape, upsample) instead of the template's 12, 20 and 12: on a real PC the meshes matched and a run went from about 29 s to 22 s. About 75 % of a run is sampling |

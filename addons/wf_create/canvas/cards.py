@@ -16,6 +16,7 @@ from bpy.props import (
 )
 
 from .. import state
+from ..core.graphs import REFINED_FACE_CAP
 from ..core.part_prompts import Kind, Subject
 from ..core.parts_graph import MAX_VARIATIONS
 from ..core.sides import VIEW_ORDER, View
@@ -598,9 +599,9 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     final_faces: IntProperty(
         name="Final faces",
         description="Face count of the generated mesh",
-        default=30_000,
+        default=300_000,
         min=5_000,
-        max=300_000,
+        max=REFINED_FACE_CAP,
         step=1_000,
     )
     target_height: FloatProperty(
