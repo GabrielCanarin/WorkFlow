@@ -138,3 +138,8 @@ def connected_labels(count: int, first: numpy.ndarray, second: numpy.ndarray) ->
             if (shorter == label).all():
                 break
             label = shorter
+
+
+def quad_edges(quads: numpy.ndarray) -> numpy.ndarray:
+    pairs = numpy.stack((quads, numpy.roll(quads, -1, axis=1)), axis=2).reshape(-1, 2)
+    return numpy.unique(numpy.sort(pairs, axis=1), axis=0)

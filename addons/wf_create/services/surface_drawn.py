@@ -32,14 +32,14 @@ def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
 def guides(
     drawn: Sequence[Line], creases: Sequence[Line], planes: Sequence[Plane], quad: float
 ) -> list[Line]:
-    # `drawn` is already on the part that is made. The most important first.
+    # `drawn` is already on the part that is made, and comes first.
     kept: list[Line] = []
     corners = samples(creases, _STEP * quad)
     for line in drawn:
         even = _snapped(resampled(line, _STEP * quad), corners, quad)
         kept += [
             part
-            for free in _apart(even, samples(kept, _STEP * quad), _BESIDE * quad)
+            for free in apart(even, samples(kept, _STEP * quad), _BESIDE * quad)
             for part in _off_the_planes(free, planes, quad)
             if part.length >= _SHORTEST * quad
         ]
@@ -49,7 +49,7 @@ def guides(
     return kept + [
         part
         for crease in creases
-        for part in _apart(crease, taken, _CREASE_ROOM * quad)
+        for part in apart(crease, taken, _CREASE_ROOM * quad)
         if part.length >= _CREASE_ROOM * quad
     ]
 
@@ -64,7 +64,7 @@ def _snapped(line: Line, corners: tuple[numpy.ndarray, numpy.ndarray], quad: flo
     return smoothed(Line(points, line.closed), _BLUR)
 
 
-def _apart(line: Line, others: tuple[numpy.ndarray, numpy.ndarray], room: float) -> list[Line]:
+def apart(line: Line, others: tuple[numpy.ndarray, numpy.ndarray], room: float) -> list[Line]:
     # What is left of the line where no other runs along with it.
     beside, _ = _beside(line, others, room)
     return _runs(line, ~beside)

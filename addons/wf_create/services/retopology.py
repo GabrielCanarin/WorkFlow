@@ -115,7 +115,7 @@ def mirror_planes(obj: bpy.types.Object, to_local: Matrix) -> tuple[Plane, ...]:
 
 def tuning_of(obj: bpy.types.Object) -> Tuning:
     settings = obj.wf_create_retopology
-    return Tuning(settings.holes / 100, settings.smooth / 100)
+    return Tuning(settings.holes / 100, settings.smooth / 100, settings.creases / 100)
 
 
 def place_quads(  # noqa: PLR0913 - the new mesh and where it goes

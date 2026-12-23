@@ -89,6 +89,19 @@ def test_toggle_erases_a_crease_with_its_reflection_and_brings_it_back(flag, tas
     assert not flag.wf_create_retopology.erased
 
 
+def test_creases_come_and_go_with_the_slider_without_another_reading(flag, tasks):
+    read(flag)
+    toggle(flag, 1)
+
+    flag.wf_create_retopology.creases = 50
+    assert [crease.number for crease in creases(flag)] == [0]
+    flag.wf_create_retopology.creases = 0
+    assert creases(flag) == []
+    flag.wf_create_retopology.creases = 100
+    assert [crease.erased for crease in creases(flag)] == [False, True]
+    assert len(tasks) == 1
+
+
 def test_an_erased_crease_stays_erased_when_the_quads_change(flag, tasks):
     read(flag)
     toggle(flag, 0)

@@ -5,10 +5,18 @@ from collections.abc import Callable
 import numpy
 from mathutils.bvhtree import BVHTree
 
+from .surface_corners import Corners
 from .surface_flow import nearest_facing
 from .surface_squares import squared_up
-from .surface_topology import connected_labels, cross, grown, neighbour_mean, unit, vertex_sum
-from .surface_tracks import Riders
+from .surface_topology import (
+    connected_labels,
+    cross,
+    grown,
+    neighbour_mean,
+    quad_edges,
+    unit,
+    vertex_sum,
+)
 
 # Rounds spent opening folds along the surface, then letting go of it: in a tight crease the
 # nearest point keeps pulling both sides of a quad onto the same wall.
@@ -34,16 +42,9 @@ def fit_quads(
     quads: numpy.ndarray,
     surface: BVHTree,
     hold: Hold = _free,
-    riders: Riders | None = None,
+    corners: Corners | None = None,
 ) -> numpy.ndarray:
-    # `riders` are the vertices on a crease, which stay on it unless their quads fold there.
-    riders = riders or Riders.none()
-    keep = hold
-
-    def hold(moved: numpy.ndarray) -> numpy.ndarray:
-        return keep(riders.hold(moved))
-
-    edges = _edges(quads)
+    edges = quad_edges(quads)
     points = _without_strays(vertices, edges)
     reach = float(numpy.median(_lengths(points, edges)))
     everything = numpy.ones(len(points), dtype=bool)
@@ -55,6 +56,13 @@ def fit_quads(
             break
         laid = _on_surface(points, pulled, quads, surface, reach)
         points = hold(laid)
+    if corners is not None:
+        riders, seam = corners.riders(points, quads), hold
+
+        def hold(moved: numpy.ndarray) -> numpy.ndarray:
+            return seam(riders.hold(moved))
+
+        points = hold(points)
     points = squared_up(
         points, quads, lambda moved: hold(_on_surface(moved, everything, quads, surface, reach))
     )
@@ -65,7 +73,7 @@ def fit_quads(
         shift = neighbour_mean(points, edges)[moving] - points[moving]
         points = points.copy()
         points[moving] += _UNFOLD_STEP * shift
-        if attempt >= _HELD_ROUNDS:
+        if corners is not None and attempt >= _HELD_ROUNDS:
             riders.release(moving)
         if attempt < _SLIDE_ROUNDS:
             points = _on_surface(points, moving, quads, surface, reach)
@@ -73,11 +81,26 @@ def fit_quads(
     return points
 
 
+def split_like(points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -> numpy.ndarray:
+    # A quad is drawn as two triangles, split from its first corner: it starts at the one whose
+    # diagonal is closer to the surface, or a corner that crosses it is drawn as a notch.
+    corners = points[quads]
+    away = [
+        [surface.find_nearest(place)[3] for place in middles.tolist()]
+        for middles in (
+            (corners[:, 0] + corners[:, 2]) / 2,
+            (corners[:, 1] + corners[:, 3]) / 2,
+        )
+    ]
+    other = numpy.greater(*away)
+    return numpy.where(other[:, None], numpy.roll(quads, -1, axis=1), quads)
+
+
 def without_crumbs(
     points: numpy.ndarray, quads: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Where a wire is thinner than a quad the engine can leave loose bits of it behind.
-    edges = _edges(quads)
+    edges = quad_edges(quads)
     part = connected_labels(len(points), edges[:, 0], edges[:, 1])
     low, high = numpy.full_like(points, numpy.inf), numpy.full_like(points, -numpy.inf)
     numpy.minimum.at(low, part, points)
@@ -104,11 +127,6 @@ def folded_vertices(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarra
     folded = numpy.zeros(len(points), dtype=bool)
     folded[quads[(turns <= 0).any(axis=1)]] = True
     return folded
-
-
-def _edges(quads: numpy.ndarray) -> numpy.ndarray:
-    pairs = numpy.stack((quads, numpy.roll(quads, -1, axis=1)), axis=2).reshape(-1, 2)
-    return numpy.unique(numpy.sort(pairs, axis=1), axis=0)
 
 
 def _lengths(points: numpy.ndarray, edges: numpy.ndarray) -> numpy.ndarray:

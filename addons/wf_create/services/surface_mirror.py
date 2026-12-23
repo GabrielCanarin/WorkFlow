@@ -102,6 +102,7 @@ def joined(
         twin = numpy.arange(len(points))
         twin[apart] = len(points) + numpy.arange(len(reflected))
         points = numpy.concatenate((points, reflected))
-        faces = numpy.concatenate((faces, twin[faces][:, ::-1]))
+        # Turned over from the same first corner, so a quad is split along the same diagonal.
+        faces = numpy.concatenate((faces, numpy.roll(twin[faces][:, ::-1], 1, axis=1)))
         on = numpy.concatenate((on, on[apart]))
     return points, faces

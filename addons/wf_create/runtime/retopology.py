@@ -34,7 +34,7 @@ _STEP_SECONDS = 25.0
 # How much the border may grow when the flow is traced, and how many times it is traced.
 _SAME_BORDER, _TRACINGS = 1e-3, 3
 # The engine gives up on some knots of lines. Then only the creases this far apart are followed, in
-# quads, starting with the most important. 0 is all of them.
+# quads, starting with the longest. 0 is all of them.
 _ROOMS = (0.0, 1.4, 3.0)
 
 

@@ -85,8 +85,10 @@ def design(  # noqa: PLR0913, PLR0917 - the files and how sparse the creases are
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
         drawn, erased = _lines(original, "drawn"), _lines(original, "erased")
+        share = _tuning(original).creases
     with numpy.load(creases) as found:
         lines, quad = _lines(found, "creases"), float(found["quad"])
+    lines = lines[: _module("core.tuning").followed_creases(share, len(lines))]
     gone = _service("erased_creases").are_erased(lines, erased, planes, quad)
     lines = [line for line, is_gone in zip(lines, gone, strict=True) if not is_gone]
     if float(room):
@@ -100,8 +102,9 @@ def design(  # noqa: PLR0913, PLR0917 - the files and how sparse the creases are
         creases=lines,
         drawn=drawn,
     )
-    given = {name: values for name, values in vars(flow).items() if name != "tracks"}
-    numpy.savez(output, **given, **vars(flow.tracks))
+    runtime = _module("runtime.retopology")
+    corners = runtime.Lines.of([(line.points, line.closed) for line in lines])
+    numpy.savez(output, **vars(flow), **runtime.named_lines(corners=corners))
 
 
 def release(_target_quads: int, traced: str, flow: str) -> None:
@@ -181,19 +184,18 @@ def fit(target_quads: int, given: str, flow: str, quads: str, output: str) -> No
         points = carrier.carried_back(placed["points"], facing, surface, base["soft"], target_quads)
         part = mirror.cut(original["points"], original["triangles"], planes)
         seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
-        tracks = _service("surface_tracks").Tracks(
-            *(base[name] for name in ("made", "laid", "ends"))
-        )
         quad = _module("core.quads").quad_size(float(surface.areas.sum()), target_quads)
-        riders = tracks.riders(placed["points"], quad)
+        corners = _service("surface_corners").Corners.of(_lines(base, "corners"), quad)
+        tree = topology.triangle_tree(*part)
         points = service.fit_quads(
-            riders.start(points),
+            points,
             placed["quads"],
-            topology.triangle_tree(*part),
+            tree,
             seam.hold,
-            riders,
+            corners,
         )
-        points, faces = mirror.joined(points, placed["quads"], seam)
+        faces = service.split_like(points, placed["quads"], tree)
+        points, faces = mirror.joined(points, faces, seam)
         seam = mirror.Seam.of(surface.points, surface.triangles, planes)
         whole = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))
         points, faces = _service("surface_gaps").filled(points, faces, whole)

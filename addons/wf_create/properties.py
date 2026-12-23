@@ -89,7 +89,7 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
             (
                 "FLOW",
                 "Flow",
-                "Draw lines over the model for the edges to follow, like the creases it has",
+                "Draw lines over the model to guide the way the edges run",
             ),
             (
                 "SETTINGS",
@@ -101,7 +101,7 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     show_creases: BoolProperty(
         name="Show Creases",
-        description="Show the creases of the model that the quads will follow",
+        description="Show the creases of the model that guide the quads",
         default=True,
         update=_redraw,
     )
@@ -120,7 +120,7 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     flow_pen: BoolProperty(
         name="Draw",
-        description="Drag over the model to draw a line for the edges to follow. Shift erases the "
+        description="Drag over the model to show which way the edges run. Shift erases the "
         "line under the mouse, Esc puts the pen down",
         default=True,
         update=_redraw,
@@ -202,6 +202,12 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         "How high a detail stands before it gets small quads. Raise it to leave "
         "scratches and grain to the normal map",
         50,
+    )
+    creases: _share(
+        "Creases",
+        "How many of the creases of the model guide the quads, the longest first. The rows "
+        "run along them. At 0% there are none",
+        100,
     )
     holes: _share(
         "Close Holes",

@@ -12,15 +12,15 @@ from ..core.quads import quad_size
 from .polylines import Line, smoothed
 from .surface_bends import Curvature, crease_curvature, surface_curvature
 from .surface_chains import lay_lines
+from .surface_corners import are_corners
 from .surface_drawn import drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import crease_lines
 from .surface_mirror import Seam, joined
-from .surface_narrow import Narrows
 from .surface_rings import closed_rings
 from .surface_split import split_long_edges
+from .surface_streams import held_rows
 from .surface_topology import Surface, neighbour_mean
-from .surface_tracks import Tracks
 
 _SOFTENING = 8
 _CARRIED_BLUR = 3
@@ -30,9 +30,8 @@ _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
 _LONGEST_EDGE = 1.5
 # How far the sizes are evened out, in quads.
 _EVEN = 1.0
-# The engine is asked for less difference than it should make: the flow brings the rest. Between two
-# close lines even less, because quads slant when the sizes on their two sides disagree.
-_SIZE_PUSH, _NARROW_PUSH = 0.6, 0.3
+# The engine is asked for less difference than it should make: the flow brings the rest.
+_SIZE_PUSH = 0.6
 # Two walls of a thin sheet are told apart by the way they face.
 _SAME_SIDE, _WALL_REACH = 0.2, 0.8
 
@@ -50,7 +49,6 @@ class Flow:
     # The points on the surface before it was softened and after, with no lines laid on it.
     firm: numpy.ndarray
     soft: numpy.ndarray
-    tracks: Tracks
 
 
 def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
@@ -71,23 +69,21 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     softer = softened(surface, seam)
     if sizes is not None:
         softer = numpy.column_stack((softer, _gradual(sizes, surface, quad)))
-    narrows = Narrows(lines, quad, surface)
-    surface, softer = narrows.refined(surface, softer)
-    seam = Seam.of(surface.points, surface.triangles, planes)
     soft = surface.moved(softer[:, :3])
     sizes = None if sizes is None else softer[:, 3]
-    firm, lines = lines, _on_soft(lines, surface, soft)
-    tracks = Tracks.of(lines, firm)
+    is_corner = are_corners(lines, surface, quad)
+    lines = _on_soft(lines, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _of_part(surface_curvature(_whole(soft, seam)), soft)
     directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
     irregular = irregular_vertices(soft, directions)
-    lines += closed_rings(soft, directions, irregular, lines, quad)
-
-    laid, hard = lay_lines(soft, lines)
+    # The lines say which way the quads run. What the engine holds follows the flow beside them.
+    held = held_rows(soft, directions, lines, is_corner, quad)
+    held += closed_rings(soft, directions, irregular, held, quad)
+    laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
-    directions = quad_directions(laid, bends, lines, hard, quad, sizes=sizes)
-    asked = numpy.zeros(0) if sizes is None else _asked(sizes, narrows.nearness(surface.points))
+    directions = quad_directions(laid, bends, lines + held, hard, quad, sizes=sizes)
+    asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
     return Flow(
         laid.points,
         surface.triangles,
@@ -96,12 +92,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         asked,
         surface.points,
         soft.points,
-        tracks,
     )
-
-
-def _asked(sizes: numpy.ndarray, narrow: numpy.ndarray) -> numpy.ndarray:
-    return sizes ** (_SIZE_PUSH + narrow * (_NARROW_PUSH - _SIZE_PUSH))
 
 
 def part_creases(surface: Surface, planes: Sequence[Plane], quad: float) -> list[Line]:

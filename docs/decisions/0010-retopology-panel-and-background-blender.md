@@ -24,7 +24,7 @@ ADR 0009 brought the engine that turns triangles into quads. This one decides ho
   1. finds the creases and corners of the thinned original as long lines, joined over short gaps, even two that run close together (`surface_lines.py`, ADR 0014);
   2. solves the direction of the quads on a softened copy of the surface, because a dent smaller than a quad only adds irregular vertices (`surface_field.py`). The quads are carried back to the real surface at the end;
   3. walks that direction, and where a loop comes back almost to its start holds one ring closed, so the loops beside it close too (`surface_rings.py`);
-  4. moves vertices onto the lines so that they are edges of the mesh, which the engine must keep (`surface_chains.py`).
+  4. moves vertices onto those rings, onto the corners of the model and onto a row beside each crease (`surface_streams.py`, ADR 0014), so that they are edges of the mesh, which the engine must keep (`surface_chains.py`).
 - Before that the mesh is made a proper surface (`surface_repair.py`): every triangle faces the same side as its neighbours, and walls that share one edge are told apart.
 - Tears smaller than two quads across are closed first (`surface_tears.py`): the shortest loop around each one is cut and both sides are capped. A loop around material, such as a handle, is left alone. Larger openings are part of the model.
 

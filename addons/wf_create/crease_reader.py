@@ -9,6 +9,7 @@ from mathutils import Matrix
 
 from . import completion, heat_reader, redraw, state
 from .core.mirror import Plane
+from .core.tuning import followed_creases
 from .runtime.jobs import Outcome
 from .runtime.retopology import Shape
 from .selection import selected_source
@@ -77,7 +78,7 @@ _reader = _Reader()
 
 
 def creases(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> list[Crease] | None:
-    # Asks for them when they are not there yet.
+    # The ones the settings ask for. Asks for them when they are not there yet.
     key = _key(source, depsgraph)
     found = _reader.found.get(key)
     if found is None:
@@ -85,7 +86,12 @@ def creases(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> list[Cr
             _ask(key)
         return None
     erased = found.erased(source)
-    return [Crease(number, points, erased[number]) for number, points in found.placed]
+    followed = followed_creases(tuning_of(source).creases, len(found.lines))
+    return [
+        Crease(number, points, erased[number])
+        for number, points in found.placed
+        if number < followed
+    ]
 
 
 def toggle(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, number: int) -> None:

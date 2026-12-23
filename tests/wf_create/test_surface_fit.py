@@ -6,9 +6,14 @@ from mathutils.bvhtree import BVHTree
 
 from wf_create.core.mirror import Plane
 from wf_create.services.polylines import Line
-from wf_create.services.surface_fit import fit_quads, folded_vertices, without_crumbs
+from wf_create.services.surface_corners import Corners
+from wf_create.services.surface_fit import (
+    fit_quads,
+    folded_vertices,
+    split_like,
+    without_crumbs,
+)
 from wf_create.services.surface_mirror import Seam
-from wf_create.services.surface_tracks import Tracks
 
 pytestmark = pytest.mark.blender
 
@@ -54,32 +59,25 @@ def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
     assert middle[:, 2] == pytest.approx(dome(middle)[:, 2], abs=2e-3)
 
 
-def test_fit_quads_keeps_a_vertex_on_the_crease_it_was_made_on():
+def test_fit_quads_slides_the_row_beside_a_crease_onto_it():
     points, quads = grid(12)
-    # A crease beside the row of vertices that was made on it.
-    made = Line(numpy.array([(0.0, -1, 0), (0, 1, 0)]))
-    laid = Line(dome(made.points + numpy.array((0.05, 0, 0))))
     middle = numpy.flatnonzero(points[:, 0] == 0)
-    riders = Tracks.of([made], [laid]).riders(points, 2 / 12)
+    crease = Line(dome(points[middle] + numpy.array((0.05, 0, 0))))
     alone = fit_quads(points, quads, dome_surface())
 
-    fitted = fit_quads(riders.start(points), quads, dome_surface(), riders=riders)
+    fitted = fit_quads(points, quads, dome_surface(), corners=Corners.of([crease], 2 / 12))
 
     assert numpy.abs(alone[middle, 0]).max() < 0.01
     assert fitted[middle, 0] == pytest.approx(0.05, abs=1e-6)
 
 
-def test_fit_quads_lets_go_of_a_crease_where_the_quads_would_fold():
-    points, quads = grid(12)
-    row = numpy.flatnonzero(points[:, 0] == 0)
-    # Past the next row of vertices.
-    made = Line(points[row])
-    laid = Line(points[row] + numpy.array((0.4, 0, 0)))
-    riders = Tracks.of([made], [laid]).riders(points, 2 / 12)
+def test_split_like_starts_each_quad_at_the_diagonal_on_the_surface():
+    # A roof whose top runs from the second corner to the fourth.
+    points = numpy.array([(0.0, 0, 0), (1, 0, 1), (1, 1, 0), (0, 1, 1)])
+    roof = BVHTree.FromPolygons(points.tolist(), [(1, 2, 3), (1, 3, 0)])
 
-    fitted = fit_quads(riders.start(points), quads, dome_surface(), riders=riders)
-
-    assert not folded_vertices(fitted, quads).any()
+    assert split_like(points, numpy.array([(0, 1, 2, 3)]), roof).tolist() == [[1, 2, 3, 0]]
+    assert split_like(points, numpy.array([(1, 2, 3, 0)]), roof).tolist() == [[1, 2, 3, 0]]
 
 
 def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():

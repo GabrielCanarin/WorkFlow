@@ -67,7 +67,7 @@ def crease_lines(
     quad: float,
     seam: numpy.ndarray | None = None,
 ) -> list[Line]:
-    # The most important first. No two run side by side with next to no room between them, nor
+    # The longest first. No two run side by side with next to no room between them, nor
     # beside the seam of a mirror, whose vertices are given: it is a line of its own.
     points = surface.points
     beside = point_tree(points[seam]) if seam is not None and len(seam) else None
@@ -85,11 +85,15 @@ def crease_lines(
         found += _joined(grid, list(compress(lines, kept)), bend, quad)
     found = [part for line in found for part in _off_the_seam(line, beside, quad)]
     quads = float(surface.areas.sum()) / quad**2
-    return _spaced_out(_ranked(found, grid.nearest, strongest, quad), quad, _CROWDED * quads)
+    ranked = _ranked(found, grid.nearest, strongest, quad)
+    # Where two compete for a place the stronger one wins. A long one says more about the model.
+    return sorted(
+        _spaced_out(ranked, quad, _CROWDED * quads), key=lambda line: line.length, reverse=True
+    )
 
 
 def sparser(lines: Sequence[Line], quad: float, room: float) -> list[Line]:
-    # The most important come first, and the others stay where they have the room, in quads.
+    # The longest come first, and the others stay where they have the room, in quads.
     return _spaced_out([(line, numpy.ones(len(line.points))) for line in lines], quad, 0.0, room)
 
 

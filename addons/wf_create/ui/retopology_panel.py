@@ -109,6 +109,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column.enabled = view.show_creases
         row = labelled_row(column, "Creases")
         row.use_property_split = False
+        row.prop(settings, "creases", text="", slider=True)
         row.prop(view, "crease_eraser", toggle=True)
         column = self.layout.column(align=True)
         for name in ("holes", "smooth"):

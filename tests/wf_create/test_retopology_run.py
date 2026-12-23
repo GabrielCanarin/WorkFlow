@@ -71,27 +71,29 @@ def test_retopologize_lays_only_quads_on_the_surface(tmp_path):
 
 
 @needs_engine
-def test_retopologize_lays_edges_along_a_drawn_line(tmp_path):
+def test_retopologize_runs_along_a_drawn_line(tmp_path):
     # A wave around the tube, where the quads alone would go straight.
     turn = numpy.linspace(0, math.tau, 100)
-    along, out = 0.15 * numpy.sin(turn), 1 + 0.4 * numpy.cos(turn)
+    along, out = 0.3 * numpy.sin(turn), 1 + 0.4 * numpy.cos(turn)
     wave = numpy.stack((out * numpy.cos(along), out * numpy.sin(along), 0.4 * numpy.sin(turn)), 1)
     job = replace(task(tmp_path), drawn=Lines.of([(wave, True)]))
 
-    result = retopologize(job, silent, never)
+    guided = retopologize(job, silent, never)
+    alone = retopologize(replace(job, drawn=None), silent, never)
 
+    assert _slant(guided, wave) < 0.6 * _slant(alone, wave)
+
+
+def _slant(result: Quads, line: numpy.ndarray) -> float:
+    # In degrees, between the line and the sides of the quads around it that run most like it.
     starts, ends = result.points[edges(result.faces)].transpose(1, 0, 2)
-    way = ends - starts
-    share = ((wave[:, None] - starts) * way).sum(axis=2) / (way**2).sum(axis=1)
-    nearest = starts + numpy.clip(share, 0, 1)[..., None] * way
-    away = numpy.linalg.norm(wave[:, None] - nearest, axis=2)
-    straight = (way / numpy.linalg.norm(way, axis=1)[:, None]) @ numpy.gradient(wave, axis=0).T
-    straight = (
-        numpy.abs(straight.T) / numpy.linalg.norm(numpy.gradient(wave, axis=0), axis=1)[:, None]
-    )
-    away[straight < 0.8] = numpy.inf
-    quad = numpy.median(numpy.linalg.norm(way, axis=1))
-    assert numpy.median(away.min(axis=1)) < 0.12 * quad
+    way = (ends - starts) / numpy.linalg.norm(ends - starts, axis=1)[:, None]
+    steps = numpy.diff(line, axis=0)
+    steps /= numpy.linalg.norm(steps, axis=1)[:, None]
+    middles = (line[:-1] + line[1:]) / 2
+    apart = numpy.linalg.norm(middles[:, None] - (starts + ends) / 2, axis=2)
+    alike = numpy.abs((way[apart.argsort(axis=1)[:, :4]] * steps[:, None]).sum(axis=2))
+    return float(numpy.degrees(numpy.arccos(numpy.minimum(alike.max(axis=1), 1))).mean())
 
 
 @needs_engine
@@ -273,8 +275,9 @@ def test_retopologize_does_not_follow_an_erased_crease(tmp_path, monkeypatch):
 
     retopologize(replace(job, shape=shape), silent, never)
     retopologize(replace(job, shape=shape, erased=shape.creases), silent, never)
+    retopologize(replace(job, shape=shape, tuning=Tuning(creases=0)), silent, never)
 
-    assert sharp[-1] < sharp[0] / 2
+    assert sharp[-1] == sharp[-2] < sharp[0] / 2
 
 
 @needs_engine
