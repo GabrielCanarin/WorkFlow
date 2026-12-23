@@ -99,12 +99,19 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         elif view.retopology_tab == "FLOW":
             self._draw_pen(view)
         else:
-            self._draw_settings(settings)
+            self._draw_settings(settings, view)
         layout.separator(type="LINE")
 
-    def _draw_settings(self, settings: bpy.types.PropertyGroup) -> None:
+    def _draw_settings(
+        self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup
+    ) -> None:
+        column = self.layout.column()
+        column.enabled = view.show_creases
+        row = labelled_row(column, "Creases")
+        row.use_property_split = False
+        row.prop(view, "crease_eraser", toggle=True)
         column = self.layout.column(align=True)
-        for name in ("creases", "holes", "smooth"):
+        for name in ("holes", "smooth"):
             column.prop(settings, name, slider=True)
         column = self.layout.column(align=True)
         column.prop(settings, "hard_edges")

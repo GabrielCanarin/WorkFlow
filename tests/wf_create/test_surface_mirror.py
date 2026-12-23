@@ -100,3 +100,13 @@ def test_seam_leaves_out_a_border_away_from_the_plane():
     seam = Seam.of(STRIP, QUADS, [Plane(0, 0.0)])
 
     assert seam.on[:, 0].tolist() == [True, True] + 6 * [False]
+
+
+def test_joined_leaves_out_a_quad_that_lies_on_the_seam():
+    # Its reflection would be the same quad again.
+    points = numpy.array([(0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1), (1, 0, 0), (1, 0, 1)], float)
+    quads = numpy.array([(0, 1, 2, 3), (0, 3, 5, 4)])
+
+    _, whole = joined(points, quads, Seam([Plane(0, 0.0)], points[:, :1] == 0))
+
+    assert len(whole) == 2

@@ -14,7 +14,7 @@ from wf_create.on_screen import brush_in_hand, pen_in_hand
 from wf_create.operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
 from wf_create.operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
 from wf_create.operators.drop_brush import WF_CREATE_OT_drop_brush
-from wf_create.services.flow_lines import read_lines
+from wf_create.services.saved_lines import read_lines
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 

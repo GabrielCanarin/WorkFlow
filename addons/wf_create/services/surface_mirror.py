@@ -94,6 +94,8 @@ def joined(
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     on = seam.on
     for column, plane in enumerate(seam.planes):
+        # A face with no corner off the plane would only be there twice.
+        faces = faces[~on[faces, column].all(axis=1)]
         apart = ~on[:, column]
         reflected = points[apart]
         reflected[:, plane.axis] = 2 * plane.place - reflected[:, plane.axis]

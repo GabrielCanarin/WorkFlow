@@ -6,11 +6,18 @@ import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
 
 from wf_create.core.mirror import Plane
+from wf_create.core.quads import quad_size
 from wf_create.services.polylines import Line
 from wf_create.services.surface_bends import crease_curvature, surface_curvature
 from wf_create.services.surface_chains import lay_lines
 from wf_create.services.surface_field import irregular_vertices, quad_directions
-from wf_create.services.surface_flow import carried_back, design_flow, softened
+from wf_create.services.surface_flow import (
+    Flow,
+    carried_back,
+    design_flow,
+    part_creases,
+    softened,
+)
 from wf_create.services.surface_lines import crease_lines
 from wf_create.services.surface_mirror import Seam, cut
 from wf_create.services.surface_rings import closed_rings
@@ -27,8 +34,16 @@ def circle(radius: float, height: float) -> Line:
     return Line(numpy.stack((x, y, numpy.full_like(x, height)), axis=1), closed=True)
 
 
-def creases(surface: Surface, quad: float, bar: float = 1.0) -> list[Line]:
-    return crease_lines(surface, crease_curvature(surface, quad), quad, bar=bar)
+def creases(surface: Surface, quad: float) -> list[Line]:
+    return crease_lines(surface, crease_curvature(surface, quad), quad)
+
+
+def designed(
+    points: numpy.ndarray, triangles: numpy.ndarray, target: int, planes: list = (), **how: object
+) -> Flow:
+    surface = Surface.of(points, triangles)
+    found = part_creases(surface, planes, quad_size(float(surface.areas.sum()), target))
+    return design_flow(points, triangles, target, planes, creases=found, **how)
 
 
 def quarter_turns(directions: numpy.ndarray, expected: numpy.ndarray) -> numpy.ndarray:
@@ -71,20 +86,12 @@ def test_crease_lines_of_a_smooth_surface_are_none():
     assert creases(ring(), 0.05) == []
 
 
-def test_crease_lines_with_a_higher_bar_leave_the_soft_folds():
-    points, triangles = flat(40, 40)
-    points[:, 2] = 0.3 * numpy.abs(points[:, 0] - 20)
-    fold = Surface.of(points, triangles)
-
-    assert creases(fold, 3.0)
-    assert creases(fold, 3.0, bar=3.0) == []
-
-
 def test_crease_lines_of_two_close_corners_run_along_each_of_them():
     points, triangles = flat(60, 60)
     points[:, 2] = numpy.clip(points[:, 0] - 28, 0, 4)
 
-    lines = creases(Surface.of(points, triangles), 2.5)
+    # Less than a quad and a half apart.
+    lines = creases(Surface.of(points, triangles), 4.0)
 
     places = sorted(numpy.median(line.points[:, 0]) for line in lines)
     assert places == pytest.approx([28, 32], abs=0.4)
@@ -95,6 +102,22 @@ def test_crease_lines_leave_the_grain_of_a_surface():
     points[:, 2] = 0.3 * numpy.sin(points[:, 0] * math.tau / 6)
 
     assert creases(Surface.of(points, triangles), 3.0) == []
+
+
+def test_crease_lines_do_not_join_a_dent_to_a_crease_it_does_not_reach():
+    points, triangles = flat(80, 80)
+    x, y = points[:, 0], points[:, 1]
+    fold = numpy.abs(x - 60)
+    # A furrow that points at the fold and ends 12 before it, four quads of flat ground.
+    furrow = numpy.maximum(3 - numpy.abs(y - 40), 0) * (x < 48)
+    points[:, 2] = numpy.where(x > 60, fold, 0) - furrow
+
+    lines = creases(Surface.of(points, triangles), 3.0)
+
+    assert any(numpy.abs(line.points[:, 0] - 60).max() < 1 for line in lines)
+    assert not [
+        line for line in lines if numpy.ptp(line.points[:, 0]) > 20 and line.points[:, 0].max() > 55
+    ]
 
 
 def test_quad_directions_follow_the_hard_edges():
@@ -141,7 +164,7 @@ def test_design_flow_asks_for_the_sizes_it_is_given_without_jumps():
     box = cube(40)
     sizes = numpy.where(box.points[:, 2] > 0, 2.0, 0.5)
 
-    flow = design_flow(box.points, box.triangles, 2_400, sizes=sizes)
+    flow = designed(box.points, box.triangles, 2_400, sizes=sizes)
 
     first, second = box.edges.pairs.T
     jump = numpy.abs(numpy.log(flow.sizes[first] / flow.sizes[second]))
@@ -154,7 +177,7 @@ def test_design_flow_asks_for_the_sizes_it_is_given_without_jumps():
 def test_design_flow_with_even_quads_asks_for_no_sizes():
     box = block_with_hole(6)
 
-    assert not len(design_flow(box.points, box.triangles, 500).sizes)
+    assert not len(designed(box.points, box.triangles, 500).sizes)
 
 
 def test_quad_directions_of_a_ball_without_a_main_bend_stay_calm():
@@ -236,7 +259,7 @@ def test_lay_lines_without_lines_changes_nothing():
 def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     box = cube(40)
 
-    flow = design_flow(box.points, box.triangles, 2_400)
+    flow = designed(box.points, box.triangles, 2_400)
 
     kinds, faces, corners = flow.sharp.T
     starts = box.triangles[faces, corners]
@@ -255,7 +278,7 @@ def test_design_flow_lays_edges_along_a_drawn_line():
     x, y = 0.5 * numpy.cos(turn), 0.5 * numpy.sin(turn)
     drawn = Line(numpy.stack((x, y, numpy.ones_like(x)), axis=1), closed=True)
 
-    flow = design_flow(box.points, box.triangles, 2_400, drawn=[drawn])
+    flow = designed(box.points, box.triangles, 2_400, drawn=[drawn])
 
     _, faces, corners = flow.sharp.T
     starts = flow.points[box.triangles[faces, corners]]
@@ -265,10 +288,18 @@ def test_design_flow_lays_edges_along_a_drawn_line():
     assert (on_circle & (starts[:, 2] > 0.9)).sum() > 40
 
 
+def test_design_flow_follows_only_the_creases_it_is_given():
+    box = cube(20)
+
+    flow = design_flow(box.points, box.triangles, 600, creases=[])
+
+    assert not len(flow.tracks.ends)
+
+
 def test_design_flow_twice_gives_the_same_flow():
     box = block_with_hole(6)
 
-    first, second = (design_flow(box.points, box.triangles, 500) for _ in range(2))
+    first, second = (designed(box.points, box.triangles, 500) for _ in range(2))
 
     assert (first.sharp == second.sharp).all()
     assert (first.directions == second.directions).all()
@@ -280,7 +311,7 @@ def test_carried_back_returns_a_softened_surface_to_its_own_place():
     corner = int(numpy.argmax(box.points.sum(axis=1)))
     assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.05
 
-    back = carried_back(soft, soft, box, 1_000)
+    back = carried_back(soft, box.points, box, soft, 1_000)
 
     assert back == pytest.approx(box.points, abs=1e-5)
 
@@ -307,7 +338,7 @@ def test_design_flow_of_a_part_has_no_line_beside_the_seam():
     planes = [Plane(0, 0.0)]
     part = cut(points, triangles, planes)
 
-    flow = design_flow(*part, 200, planes)
+    flow = designed(*part, 200, planes)
 
     seam = numpy.abs(part[0][:, 0]) < 1e-9
     _, faces, corners = flow.sharp.T

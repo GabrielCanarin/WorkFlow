@@ -2,6 +2,7 @@
 # short gaps. Lengths are in quads, so the same shape gives the same lines at any size.
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import compress
 
 import numpy
 from mathutils.kdtree import KDTree
@@ -20,28 +21,33 @@ from .surface_topology import (
 )
 
 # A line starts where the surface turns this much (radians) per quad, and has a clear stretch.
-_WEAK_BEND, _CLEAR_BEND = 0.3, 0.35
+_WEAK_BEND, _CLEAR_BEND = 0.1, 0.12
 _CLEAR_SHARE = 0.4
 _TIE_BREAKER = 1e-6 * numpy.array((0.61, 0.53, 0.59))
-_MIN_PIECE = 5.0
+# In quads, and that times the bend: a short one has to be sharp.
+_MIN_PIECE, _MIN_WHOLE_BEND = 2.5, 2.0
 _PIECE_BLUR = 6
 _LINE_BLUR = 4
 # Two ends this close are one line that the detail interrupted; a ring may miss a longer stretch.
 _GAP = 8.0
 _RING_GAP_SHARE, _MAX_RING_GAP = 0.12, 25.0
-_MIN_FACING, _MIN_FACING_NEAR = 0.35, -0.3
+_MIN_FACING = 0.35
 _BRIDGE_VISITS = 4_000
-_BRIDGE_BEND = 0.4
+_BRIDGE_BEND = 0.13
 _LONGEST_BRIDGE = 1.6
-# Between lines closer than this the engine finds no way across. The row of quads beside the line
-# that stays falls on the other corner anyway.
-_APART = 1.4
+# A longer bridge has to bend at least this much all the way: over flat ground there is no crease.
+_SHORT_BRIDGE, _BRIDGED_BEND = 0.7, 0.1
+# Closer than this two lines are the same corner found twice.
+_APART = 0.4
 # A line pointing at the seam by more than this (the cosine) crosses it instead of running beside.
 _ALONG_SEAM = 0.7
 _MIN_RING, _MIN_OPEN = 6.0, 5.0
 # A crease stands out from what is this far around it, or bends more than any grain does.
 _AROUND, _SPARSE = 4.0, 4
-_ALONE, _OVER_AROUND, _BEYOND_GRAIN = 0.35, 2.3, 2.3
+_ALONE, _OVER_AROUND, _BEYOND_GRAIN = 0.12, 2.3, 2.3
+# The grain of wood or cloth: this many quads of lines around one, running its way and bending half
+# as much or more.
+_GRAIN, _GRAIN_STEP, _LIKE_IT, _SAME_WAY = 100, 0.8, 0.5, 0.8
 # A ring that keeps at least this share of its way clear of other lines stays closed.
 _WHOLE_RING = 0.97
 
@@ -58,22 +64,23 @@ def crease_lines(
     curvature: Curvature,
     quad: float,
     seam: numpy.ndarray | None = None,
-    *,
-    bar: float = 1.0,
 ) -> list[Line]:
-    # The most important first. No two run side by side with less than a quad between them, nor
-    # beside the seam of a mirror, whose vertices are given: it is a line of its own. With a `bar`
-    # of 2 the surface has to bend twice as much.
+    # The most important first. No two run side by side with next to no room between them, nor
+    # beside the seam of a mirror, whose vertices are given: it is a line of its own.
     points = surface.points
     beside = point_tree(points[seam]) if seam is not None and len(seam) else None
     grid = _Grid(points, neighbour_lists(len(points), surface.edges.pairs), point_tree(points))
+    strongest = numpy.maximum(curvature.bends[:, 2], -curvature.bends[:, 0]) * quad
+    bends = [curvature.bends[:, 2] * quad, -curvature.bends[:, 0] * quad]
+    pieces = [
+        _crests(surface, bend, curvature.directions[:, :, column], quad)
+        for bend, column in zip(bends, (2, 0), strict=True)
+    ]
+    clear = _off_the_grain([*pieces[0], *pieces[1]], grid.nearest, strongest, quad)
+    convex, concave = clear[: len(pieces[0])], clear[len(pieces[0]) :]
     found = []
-    for side in (1, -1):
-        bend = side * curvature.bends[:, 2 if side > 0 else 0] * quad / bar
-        direction = curvature.directions[:, :, 2 if side > 0 else 0]
-        pieces = _crests(surface, bend, direction, quad)
-        found += _joined(grid, pieces, bend, quad)
-    strongest = numpy.maximum(curvature.bends[:, 2], -curvature.bends[:, 0]) * quad / bar
+    for lines, kept, bend in zip(pieces, (convex, concave), bends, strict=True):
+        found += _joined(grid, list(compress(lines, kept)), bend, quad)
     found = [part for line in found for part in _off_the_seam(line, beside, quad)]
     return _spaced_out(found, grid.nearest, strongest, quad)
 
@@ -129,9 +136,11 @@ def _crests(
     lengths = numpy.linalg.norm(places[links[:, 0]] - places[links[:, 1]], axis=1)
     piece = connected_labels(len(pairs), links[:, 0], links[:, 1])[links[:, 0]]
     total = numpy.bincount(piece, lengths, len(pairs))[piece]
-    clear = lengths * (strength[links].mean(axis=1) > _CLEAR_BEND)
-    clear = numpy.bincount(piece, clear, len(pairs))[piece]
-    kept = links[(total >= _MIN_PIECE * quad) & (clear >= _CLEAR_SHARE * total)]
+    bent = strength[links].mean(axis=1)
+    clear = numpy.bincount(piece, lengths * (bent > _CLEAR_BEND), len(pairs))[piece]
+    whole = numpy.bincount(piece, lengths * bent, len(pairs))[piece]
+    long = (total >= _MIN_PIECE * quad) & (whole >= _MIN_WHOLE_BEND * quad)
+    kept = links[long & (clear >= _CLEAR_SHARE * total)]
     return [smoothed(line, _PIECE_BLUR) for line in _walked(places, kept)]
 
 
@@ -184,6 +193,8 @@ def _joined(grid: _Grid, pieces: list[Line], bend: numpy.ndarray, quad: float) -
             straight = max(float(numpy.linalg.norm(first[-1] - second[0])), quad)
             if bridge.length > _LONGEST_BRIDGE * straight:
                 continue
+            if bridge.length > _SHORT_BRIDGE * quad and bend[path].min() < _BRIDGED_BEND:
+                continue
             used |= {one, other}
             if one == other:
                 rings.append(
@@ -224,8 +235,7 @@ def _facing_ends(lines: list[Line], quad: float) -> list[tuple[tuple[int, int], 
                 continue
             between = (places[other] - place) / max(distance, 1e-20)
             facing = away[one] @ between, -(away[other] @ between)
-            needed = _MIN_FACING if distance > quad else _MIN_FACING_NEAR
-            if min(facing) >= needed or distance < 1e-9 * quad:
+            if min(facing) >= _MIN_FACING or distance < 1e-9 * quad:
                 matches.append((distance * (5 - 2 * sum(facing)), one, other))
     return [(names[one], names[other]) for _, one, other in sorted(matches)]
 
@@ -236,8 +246,7 @@ def _spaced_out(
     ranked = []
     for line in lines:
         even = smoothed(resampled(line, quad / 3), _LINE_BLUR)
-        nearest = (vertices.find_n(place, 4) for place in even.points.tolist())
-        bends = numpy.array([max(bend[index] for _, index, _ in found) for found in nearest])
+        bends = _bends_along(even, vertices, bend)
         bends /= min(
             _ALONE + _OVER_AROUND * _bend_around(even, vertices, bend, quad), _BEYOND_GRAIN
         )
@@ -255,6 +264,33 @@ def _spaced_out(
             and numpy.median(bent) >= 1
         ]
     return kept
+
+
+def _bends_along(line: Line, vertices: KDTree, bend: numpy.ndarray) -> numpy.ndarray:
+    nearest = (vertices.find_n(place, 4) for place in line.points.tolist())
+    return numpy.array([max(bend[index] for _, index, _ in found) for found in nearest])
+
+
+def _off_the_grain(
+    lines: Sequence[Line], vertices: KDTree, bend: numpy.ndarray, quad: float
+) -> list[bool]:
+    if not lines:
+        return []
+    even = [resampled(line, _GRAIN_STEP * quad) for line in lines]
+    strengths = [float(numpy.median(_bends_along(line, vertices, bend))) for line in even]
+    places = point_tree(numpy.concatenate([line.points for line in even]))
+    along = numpy.concatenate([tangents(line) for line in even])
+    strength_at = numpy.repeat(strengths, [len(line.points) for line in even])
+    clear = []
+    for line, strength in zip(even, strengths, strict=True):
+        crowds = []
+        for place, way in zip(line.points.tolist(), tangents(line), strict=True):
+            around = [index for _, index, _ in places.find_range(place, _AROUND * quad)]
+            alike = strength_at[around] >= _LIKE_IT * strength
+            alike &= numpy.abs(along[around] @ way) > _SAME_WAY
+            crowds.append(numpy.count_nonzero(alike))
+        clear.append(float(numpy.median(crowds)) * _GRAIN_STEP < _GRAIN)
+    return clear
 
 
 def _bend_around(line: Line, vertices: KDTree, bend: numpy.ndarray, quad: float) -> float:

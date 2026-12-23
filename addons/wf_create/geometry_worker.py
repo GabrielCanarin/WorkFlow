@@ -11,6 +11,8 @@ import bpy
 import numpy
 
 ADDON = Path(__file__).resolve().parent
+# In quads: what is kept past a mirror while the mesh is thinned, which wears its open borders.
+_SPARE = 4.0
 
 
 def _module(name: str) -> ModuleType:
@@ -33,55 +35,72 @@ def _tuning(surface: Mapping[str, numpy.ndarray]) -> object:
     return _module("core.tuning").Tuning(*surface["tuning"].tolist())
 
 
-def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
-    # The lighter copy the heat map was read from is as good a source, when there is one.
-    with numpy.load(surface) as original, numpy.load(source or surface) as given:
-        points, triangles = _service("surface_prep").prepare_surface(
-            given["points"],
-            given["triangles"],
-            target_quads,
+def prepare(target_quads: int, surface: str, output: str) -> None:
+    quads, topology = _module("core.quads"), _service("surface_topology")
+    mirror, runtime = _service("surface_mirror"), _module("runtime.retopology")
+    with numpy.load(surface) as original:
+        planes, holes = _planes(original), _tuning(original).holes
+        whole = original["points"], original["triangles"]
+    _, areas = topology.face_normals(*whole)
+    quad = quads.quad_size(float(areas.sum()), target_quads)
+    mesh = mirror.cut(*whole, [plane.with_spare(_SPARE * quad) for plane in planes])
+    share = len(mesh[1]) / len(whole[1])
+    parts = []
+    # The creases are found on a finer one than the engine rebuilds, thinned from the first.
+    for limit in (quads.crease_triangles(target_quads), quads.input_triangles(target_quads)):
+        mesh = _service("surface_prep").prepare_surface(
+            *mesh,
+            quad,
             bpy.data.scenes[0],
-            largest_hole=_module("core.tuning").largest_hole(_tuning(original).holes),
+            limit=round(limit * share),
+            largest_hole=_module("core.tuning").largest_hole(holes),
         )
-        points, triangles = _service("surface_mirror").cut(points, triangles, _planes(original))
-    numpy.savez(output, points=points, triangles=triangles)
+        parts.append(mirror.cut(*mesh, planes))
+    detailed, (points, triangles) = topology.Surface.of(*parts[0]), parts[1]
+    quad = quads.quad_size(
+        float(detailed.areas.sum()), _module("core.mirror").part_quads(target_quads, planes)
+    )
+    creases = _service("surface_flow").part_creases(detailed, planes, quad)
+    lines = runtime.Lines.of([(line.points, line.closed) for line in creases])
+    numpy.savez(
+        output,
+        points=points,
+        triangles=triangles,
+        quad=quad,
+        **runtime.named_lines(creases=lines),
+    )
 
 
 def design(
-    target_quads: int, surface: str, lighter: str, rebuilt: str, output: str, *heat: str
+    target_quads: int, surface: str, creases: str, rebuilt: str, output: str, *heat: str
 ) -> None:
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
-        drawn, tuning = _drawn(original), _tuning(original)
-    with numpy.load(lighter) as mesh:
-        detailed = _service("surface_topology").Surface.of(mesh["points"], mesh["triangles"])
+        drawn, erased = _lines(original, "drawn"), _lines(original, "erased")
+    with numpy.load(creases) as found:
+        lines, quad = _lines(found, "creases"), float(found["quad"])
+    gone = _service("erased_creases").are_erased(lines, erased, planes, quad)
     flow = _service("surface_flow").design_flow(
         points,
         triangles,
         target_quads,
         planes,
         sizes,
-        detailed=detailed,
+        creases=[line for line, is_gone in zip(lines, gone, strict=True) if not is_gone],
         drawn=drawn,
-        tuning=tuning,
     )
-    numpy.savez(
-        output,
-        points=flow.points,
-        sharp=flow.sharp,
-        directions=flow.directions,
-        sizes=flow.sizes,
-    )
+    given = {name: values for name, values in vars(flow).items() if name != "tracks"}
+    numpy.savez(output, **given, **vars(flow.tracks))
 
 
-def release(_target_quads: int, surface: str, traced: str, flow: str) -> None:
+def release(_target_quads: int, traced: str, flow: str) -> None:
     # Writes over the flow.
     surface_of = _service("surface_topology").Surface.of
     with numpy.load(flow) as saved:
         designed = dict(saved)
-    with numpy.load(surface) as base, numpy.load(traced) as mesh:
-        whole = surface_of(designed["points"], base["triangles"])
+    with numpy.load(traced) as mesh:
+        whole = surface_of(designed["points"], designed["triangles"])
         designed["sharp"] = _service("surface_gaps").released_sides(
             whole,
             designed["sharp"],
@@ -90,35 +109,9 @@ def release(_target_quads: int, surface: str, traced: str, flow: str) -> None:
     numpy.savez(flow, **designed)
 
 
-def creases(target_quads: int, surface: str, lighter: str, output: str) -> None:
-    steps = _module("core.tuning").CREASE_STEPS
-    with numpy.load(surface) as original, numpy.load(lighter) as base:
-        points, triangles, planes = base["points"], base["triangles"], _planes(original)
-    part = _service("surface_topology").Surface.of(points, triangles)
-    found = _service("surface_flow").part_creases(
-        part,
-        planes,
-        _module("core.quads").quad_size(float(part.areas.sum()), target_quads),
-        [step / steps for step in range(steps + 1)],
-    )
-    lines = [line for step in found for line in step]
-    numpy.savez(
-        output,
-        points=numpy.concatenate([numpy.zeros((0, 3)), *(line.points for line in lines)]),
-        ends=numpy.cumsum([len(line.points) for line in lines], dtype=int),
-        in_step=numpy.array([len(step) for step in found]),
-    )
-
-
-def _drawn(original: Mapping[str, numpy.ndarray]) -> list:
-    if "line_ends" not in original:
-        return []
-    line = _service("polylines").Line
-    parts = numpy.split(original["line_points"], original["line_ends"][:-1])
-    return [
-        line(points, bool(closed))
-        for points, closed in zip(parts, original["line_closed"], strict=True)
-    ]
+def _lines(saved: Mapping[str, numpy.ndarray], name: str) -> list:
+    line, found = _service("polylines").Line, _module("runtime.retopology").saved_lines(saved, name)
+    return [line(points, closed) for points, closed in found.each()]
 
 
 def _sizes(
@@ -168,18 +161,27 @@ def show(_target_quads: int, heat_map: str, places: str, output: str) -> None:
     numpy.save(output, shown.astype(numpy.float32))
 
 
-def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) -> None:
-    service, flow = _service("surface_fit"), _service("surface_flow")
+def fit(target_quads: int, given: str, flow: str, quads: str, output: str) -> None:
+    service, carrier = _service("surface_fit"), _service("surface_flow")
     mirror, topology = _service("surface_mirror"), _service("surface_topology")
-    with numpy.load(given) as original, numpy.load(rebuilt) as base, numpy.load(quads) as placed:
+    with numpy.load(given) as original, numpy.load(flow) as base, numpy.load(quads) as placed:
         planes = _planes(original)
-        surface = topology.Surface.of(base["points"], base["triangles"])
+        surface = topology.Surface.of(base["firm"], base["triangles"])
         facing = service.quad_vertex_normals(placed["points"], placed["quads"])
-        points = flow.carried_back(placed["points"], facing, surface, target_quads, planes)
+        points = carrier.carried_back(placed["points"], facing, surface, base["soft"], target_quads)
         part = mirror.cut(original["points"], original["triangles"], planes)
         seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
+        tracks = _service("surface_tracks").Tracks(
+            *(base[name] for name in ("made", "laid", "ends"))
+        )
+        quad = _module("core.quads").quad_size(float(surface.areas.sum()), target_quads)
+        riders = tracks.riders(placed["points"], quad)
         points = service.fit_quads(
-            points, placed["quads"], topology.triangle_tree(*part), seam.hold
+            riders.start(points),
+            placed["quads"],
+            topology.triangle_tree(*part),
+            seam.hold,
+            riders,
         )
         points, faces = mirror.joined(points, placed["quads"], seam)
         seam = mirror.Seam.of(surface.points, surface.triangles, planes)
@@ -196,7 +198,6 @@ def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) ->
 
 STEPS = {
     "prepare": prepare,
-    "creases": creases,
     "design": design,
     "release": release,
     "fit": fit,

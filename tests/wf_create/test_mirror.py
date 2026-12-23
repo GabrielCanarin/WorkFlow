@@ -17,3 +17,8 @@ def test_part_quads_leaves_at_least_one():
 @pytest.mark.parametrize(("share", "alone"), [(0.8, False), (0.93, True), (1.0, True)])
 def test_share_says_when_an_axis_turns_on(share, alone):
     assert mirrors_itself(share) is alone
+
+
+@pytest.mark.parametrize(("side", "place"), [(1, 0.3), (-1, 0.7)])
+def test_with_spare_moves_the_plane_away_from_the_side_it_keeps(side, place):
+    assert Plane(0, 0.5, side).with_spare(0.2).place == pytest.approx(place)

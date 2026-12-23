@@ -6,13 +6,19 @@ import pytest
 
 import wf_create
 from wf_create import completion, crease_reader, heat_reader, state
-from wf_create.core.tuning import CREASE_STEPS
-from wf_create.runtime.retopology import Creases
+from wf_create.core.quads import TriangleMesh
+from wf_create.runtime.retopology import Lines, Shape
 from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = pytest.mark.blender
 
-SHAPE = object()
+LOW = numpy.array([(0.1, 0, 0), (0.5, 0, 0)])
+HIGH = numpy.array([(0.1, 0.2, 0), (0.5, 0.2, 0)])
+SHAPE = Shape(
+    TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),)),
+    Lines.of([(LOW, False), (HIGH, False)]),
+    0.05,
+)
 
 
 @pytest.fixture
@@ -31,15 +37,14 @@ def flag(clean_scene, registered) -> bpy.types.Object:
 
 @pytest.fixture
 def tasks(monkeypatch) -> list:
-    # Stands in for the background Blender: as many lines as the number of the step.
+    # Stands in for the background Blender.
     found = []
 
-    def find(task, _report, _cancelled) -> Creases:
+    def find(task, _report, _cancelled) -> Shape:
         found.append(task)
-        line = numpy.array([(0.1, 0, 0), (0.5, 0, 0)])
-        return Creases(tuple((line,) * step for step in range(CREASE_STEPS + 1)), SHAPE)
+        return SHAPE
 
-    monkeypatch.setattr(state, "find_creases", find)
+    monkeypatch.setattr(state, "find_shape", find)
     return found
 
 
@@ -52,22 +57,46 @@ def read(obj: bpy.types.Object) -> None:
         bpy.app.timers.unregister(crease_reader.check)
 
 
-def creases(obj: bpy.types.Object) -> tuple | None:
+def creases(obj: bpy.types.Object) -> list | None:
     return crease_reader.creases(obj, bpy.context.evaluated_depsgraph_get())
 
 
-def test_creases_are_asked_for_once_and_follow_the_slider(flag, tasks):
+def toggle(obj: bpy.types.Object, number: int) -> None:
+    crease_reader.toggle(obj, bpy.context.evaluated_depsgraph_get(), number)
+
+
+def test_creases_are_asked_for_once(flag, tasks):
     assert creases(flag) is None
     assert bpy.app.timers.is_registered(crease_reader.check)
 
     read(flag)
+    read(flag)
 
-    assert len(creases(flag)) == 5
-    flag.wf_create_retopology.creases = 80
-    assert len(creases(flag)) == 8
-    flag.wf_create_retopology.creases = 0
-    assert creases(flag) == ()
+    assert [crease.erased for crease in creases(flag)] == [False, False]
     assert len(tasks) == 1
+
+
+def test_toggle_erases_a_crease_with_its_reflection_and_brings_it_back(flag, tasks):
+    flag.wf_create_retopology.mirror = (True, False, False)
+    read(flag)
+
+    toggle(flag, 1)
+    assert {crease.number for crease in creases(flag) if crease.erased} == {1}
+    assert sum(crease.erased for crease in creases(flag)) == 2
+
+    toggle(flag, 1)
+    assert not any(crease.erased for crease in creases(flag))
+    assert not flag.wf_create_retopology.erased
+
+
+def test_an_erased_crease_stays_erased_when_the_quads_change(flag, tasks):
+    read(flag)
+    toggle(flag, 0)
+
+    flag.wf_create_retopology.quads = 3_000
+    read(flag)
+
+    assert [crease.erased for crease in creases(flag)] == [True, False]
 
 
 def test_creases_are_in_the_space_of_the_mesh_with_their_reflections(flag, tasks):
@@ -76,7 +105,7 @@ def test_creases_are_in_the_space_of_the_mesh_with_their_reflections(flag, tasks
     read(flag)
 
     # The engine sees the flag centred and one unit large.
-    here, there = creases(flag)[0], creases(flag)[5]
+    here, _, there, _ = (crease.points for crease in creases(flag))
     assert here == pytest.approx(numpy.array([(1.2, 0.5, 0), (2, 0.5, 0)]))
     assert there == pytest.approx(numpy.array([(0.8, 0.5, 0), (0, 0.5, 0)]))
 
@@ -136,7 +165,7 @@ def test_a_failed_reading_is_not_repeated(flag, monkeypatch):
     def fail(*_task) -> None:
         raise RuntimeError("No creases today")
 
-    monkeypatch.setattr(state, "find_creases", fail)
+    monkeypatch.setattr(state, "find_shape", fail)
     read(flag)
 
     assert creases(flag) is None

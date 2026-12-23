@@ -1,7 +1,8 @@
 # The planes a mesh is mirrored over. Only the part on one side of every plane is made; the rest is
 # its reflection.
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Self
 
 AXES = "XYZ"
 # Whether the side kept at first is the negative one: a model in Blender looks towards -Y.
@@ -16,6 +17,10 @@ class Plane:
     axis: int
     place: float
     side: int = 1
+
+    def with_spare(self, room: float) -> Self:
+        # A little farther out, so that more than the side is kept.
+        return replace(self, place=self.place - self.side * room)
 
 
 def part_quads(target_quads: int, planes: Sequence[Plane]) -> int:

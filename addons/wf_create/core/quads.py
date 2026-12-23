@@ -61,6 +61,11 @@ def input_triangles(target_quads: int) -> int:
     return surface_faces(target_quads) * 5 // 3
 
 
+def crease_triangles(target_quads: int) -> int:
+    # Two corners less than a quad apart are one bump on a mesh as light as the engine's.
+    return input_triangles(target_quads) * 5 // 2
+
+
 def border_sides(mesh: TriangleMesh) -> tuple[Side, ...]:
     # Unless it is told to keep them, the engine wears the open borders of a surface away.
     sides = {}

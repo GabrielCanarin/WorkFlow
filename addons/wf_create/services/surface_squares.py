@@ -6,7 +6,7 @@ import numpy
 
 from .surface_topology import cross, surface_edges, unit, vertex_sum
 
-_ROUNDS, _STEP = 8, 0.5
+_ROUNDS, _STEP = 30, 0.5
 # Vertices of an edge that turns more than this (cosine) stay on it.
 _EDGE_TURN = 0.85
 # An edge that turns more than this (cosine between its two ways out) has a corner there.
@@ -24,13 +24,27 @@ def squared_up(
     count = len(points)
     shared = numpy.maximum(numpy.bincount(quads.ravel(), minlength=count), 1)[:, None]
     held, sliding, beside = edge_vertices(points, quads)
+    ends = numpy.stack((quads, numpy.roll(quads, -1, axis=1)), axis=2).reshape(-1, 2)
+    ends = numpy.concatenate((ends, ends[:, ::-1]))
+    ends = ends[numpy.isin(ends[:, 0], sliding)]
     for _ in range(_ROUNDS):
         rectangles = _rectangles(points[quads]).reshape(-1, 3)
         shift = _STEP * (vertex_sum(count, quads.ravel(), rectangles) / shared - points)
-        shift[sliding] = _along(shift[sliding], points[beside] - points[sliding, None])
+        pulled = _to_the_closest(points, ends)
+        shift[sliding] = _along(pulled[sliding], points[beside] - points[sliding, None])
         shift[held] = 0
         points = lay(points + shift)
     return points
+
+
+def _to_the_closest(points: numpy.ndarray, ends: numpy.ndarray) -> numpy.ndarray:
+    # Towards what is around a vertex, and most of all what is close: between two lines that run
+    # side by side, that makes the short sides of the quads go straight across.
+    ways = points[ends[:, 1]] - points[ends[:, 0]]
+    pull = 1 / (numpy.linalg.norm(ways, axis=1) + 1e-12)
+    total = vertex_sum(len(points), ends[:, 0], ways * pull[:, None])
+    weight = numpy.bincount(ends[:, 0], pull, len(points))
+    return total / numpy.maximum(weight, 1e-30)[:, None]
 
 
 def edge_vertices(

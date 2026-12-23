@@ -37,8 +37,10 @@ _REBUILD = f"do_remesh 1\n{_COMMON}compute_field 0\n"
 _KEEP = f"do_remesh 0\n{_COMMON}"
 _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
+_PATCH_OF_EACH = "layout_rem_p0.patch"
 _SIZES = "layout_rem_p0.sizing"
-_RESULT = "layout_rem_p0_0_quadrangulation_smooth.obj"
+# Not the smoothed one: smoothing pulls what is between two close lines across them.
+_RESULT = "layout_rem_p0_0_quadrangulation.obj"
 
 
 class QuadEngineError(RuntimeError):
@@ -83,18 +85,19 @@ class QuadEngine:
         work.mkdir(parents=True, exist_ok=True)
         _write_layout(work, layout)
         (work / "keep.txt").write_text(_KEEP, encoding="ascii")
-        patches = work / _PATCHES
-        with _expecting(patches, "The engine could not trace the flow"):
+        found = work / _PATCHES
+        with _expecting(found, "The engine could not trace the flow"):
             run_step(
                 [quadwild, "layout.obj", "2", "keep.txt", "layout.sharp", "layout.rosy"],
                 work,
                 cancelled,
             )
-        surface = _read_obj(patches, "The engine could not trace the flow")
+        surface = _read_obj(found, "The engine could not trace the flow")
         traced = TriangleMesh(surface.vertices, surface.faces)
         (work / _SIZES).unlink(missing_ok=True)
         if layout.sizes:
-            numpy.savetxt(work / _SIZES, _traced_sizes(layout, traced), fmt="%.4f")
+            patches = numpy.loadtxt(work / _PATCH_OF_EACH, dtype=int, skiprows=1, ndmin=1)
+            numpy.savetxt(work / _SIZES, _traced_sizes(layout, traced, patches), fmt="%.4f")
         return traced
 
     def place(
@@ -197,7 +200,7 @@ def _write_layout(work: Path, layout: Layout) -> None:
         stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)
 
 
-def _traced_sizes(layout: Layout, traced: TriangleMesh) -> numpy.ndarray:
+def _traced_sizes(layout: Layout, traced: TriangleMesh, patches: numpy.ndarray) -> numpy.ndarray:
     # One for each triangle. Tracing numbers the vertices again, moves them a little and adds some.
     tree = KDTree(len(layout.mesh.vertices))
     for index, place in enumerate(layout.mesh.vertices):
@@ -206,9 +209,12 @@ def _traced_sizes(layout: Layout, traced: TriangleMesh) -> numpy.ndarray:
     match = [tree.find(place)[1] for place in traced.vertices]
     places = numpy.array(traced.vertices)
     corners = numpy.array(traced.triangles)
-    sizes = numpy.exp(numpy.log(numpy.array(layout.sizes))[match][corners].mean(axis=1))
+    sizes = numpy.log(numpy.array(layout.sizes))[match][corners].mean(axis=1)
     first, second, third = places[corners].transpose(1, 0, 2)
     areas = numpy.linalg.norm(numpy.cross(second - first, third - first), axis=1)
+    # The engine takes the mean of each patch, where many small triangles would count too much.
+    whole = numpy.maximum(numpy.bincount(patches, areas), 1e-30)
+    sizes = numpy.exp((numpy.bincount(patches, areas * sizes) / whole)[patches])
     too_many = (areas / sizes**2).sum() / max(areas.sum(), 1e-30)
     return sizes * too_many**0.5 * _FIRST_TRY
 

@@ -58,15 +58,7 @@ from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
-from .runtime.retopology import (
-    Creases,
-    Drawing,
-    Quads,
-    Retopology,
-    Shape,
-    find_creases,
-    retopologize,
-)
+from .runtime.retopology import Lines, Quads, Retopology, Shape, find_shape, retopologize
 from .runtime.views import run_views
 
 RETOPOLOGY_ENGINE = Path(__file__).parent / "quad_engine"
@@ -481,7 +473,8 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     heat: Heat | None = None,
     shape: Shape | None = None,
     strokes: Strokes | None = None,
-    drawing: Drawing | None = None,
+    drawn: Lines | None = None,
+    erased: Lines | None = None,
     tuning: Tuning,
 ) -> Run[Quads]:
     task = Retopology(
@@ -497,7 +490,8 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         heat,
         shape,
         strokes,
-        drawing,
+        drawn,
+        erased,
         tuning,
     )
     run: Run[Quads] = Run()
@@ -517,9 +511,8 @@ def start_creases(  # noqa: PLR0913 - the mesh and what the user asked for
     planes: tuple[Plane, ...],
     *,
     tuning: Tuning,
-    heat: Heat | None = None,
     shape: Shape | None = None,
-) -> Run[Creases] | None:
+) -> Run[Shape] | None:
     # None while others are being read.
     task = Retopology(
         points,
@@ -529,14 +522,13 @@ def start_creases(  # noqa: PLR0913 - the mesh and what the user asked for
         RETOPOLOGY_ENGINE,
         _work_folder("creases"),
         planes,
-        heat=heat,
         shape=shape,
         tuning=tuning,
     )
-    run: Run[Creases] = Run()
+    run: Run[Shape] = Run()
 
     def work(report: Report, cancelled: Cancelled) -> None:
-        run.result = find_creases(task, report, cancelled)
+        run.result = find_shape(task, report, cancelled)
 
     return run if crease_job.start(work) else None
 

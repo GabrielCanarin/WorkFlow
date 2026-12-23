@@ -1,5 +1,7 @@
 # Splits the long edges of a surface, which keeps its shape: a flat side made of two triangles has
 # nothing in the middle to measure.
+from collections.abc import Callable
+
 import numpy
 
 from .surface_topology import Surface, half_edges
@@ -14,15 +16,28 @@ _PIECES = {
 
 
 def split_long_edges(surface: Surface, longest: float) -> Surface:
-    points, triangles = surface.points, surface.triangles
+    points, triangles = split_edges(
+        surface.points,
+        surface.triangles,
+        lambda first, second: numpy.linalg.norm(second - first, axis=1) > longest,
+    )
+    return surface if triangles is surface.triangles else Surface.of(points, triangles)
+
+
+def split_edges(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    too_long: Callable[[numpy.ndarray, numpy.ndarray], numpy.ndarray],
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # In half, as many times as it takes. Whatever else the points carry is split with them.
     while True:
         ends = numpy.sort(half_edges(triangles), axis=1)
         pairs, edge_of = numpy.unique(ends, axis=0, return_inverse=True)
         edge_of = edge_of.reshape(-1, 3)
         first, second = points[pairs].transpose(1, 0, 2)
-        long = numpy.linalg.norm(second - first, axis=1) > longest
+        long = too_long(first, second)
         if not long.any():
-            return surface if triangles is surface.triangles else Surface.of(points, triangles)
+            return points, triangles
         middle = numpy.cumsum(long) - 1 + len(points)
         points = numpy.concatenate((points, (first + second)[long] / 2))
         split = long[edge_of]

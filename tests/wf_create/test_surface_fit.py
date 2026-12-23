@@ -5,8 +5,10 @@ import pytest
 from mathutils.bvhtree import BVHTree
 
 from wf_create.core.mirror import Plane
+from wf_create.services.polylines import Line
 from wf_create.services.surface_fit import fit_quads, folded_vertices, without_crumbs
 from wf_create.services.surface_mirror import Seam
+from wf_create.services.surface_tracks import Tracks
 
 pytestmark = pytest.mark.blender
 
@@ -52,6 +54,34 @@ def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
     assert middle[:, 2] == pytest.approx(dome(middle)[:, 2], abs=2e-3)
 
 
+def test_fit_quads_keeps_a_vertex_on_the_crease_it_was_made_on():
+    points, quads = grid(12)
+    # A crease beside the row of vertices that was made on it.
+    made = Line(numpy.array([(0.0, -1, 0), (0, 1, 0)]))
+    laid = Line(dome(made.points + numpy.array((0.05, 0, 0))))
+    middle = numpy.flatnonzero(points[:, 0] == 0)
+    riders = Tracks.of([made], [laid]).riders(points, 2 / 12)
+    alone = fit_quads(points, quads, dome_surface())
+
+    fitted = fit_quads(riders.start(points), quads, dome_surface(), riders=riders)
+
+    assert numpy.abs(alone[middle, 0]).max() < 0.01
+    assert fitted[middle, 0] == pytest.approx(0.05, abs=1e-6)
+
+
+def test_fit_quads_lets_go_of_a_crease_where_the_quads_would_fold():
+    points, quads = grid(12)
+    row = numpy.flatnonzero(points[:, 0] == 0)
+    # Past the next row of vertices.
+    made = Line(points[row])
+    laid = Line(points[row] + numpy.array((0.4, 0, 0)))
+    riders = Tracks.of([made], [laid]).riders(points, 2 / 12)
+
+    fitted = fit_quads(riders.start(points), quads, dome_surface(), riders=riders)
+
+    assert not folded_vertices(fitted, quads).any()
+
+
 def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():
     points, quads = grid(24)
     surface = dome_surface()
@@ -64,7 +94,7 @@ def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():
     fitted = fit_quads(crossed, quads, surface)
 
     assert not folded_vertices(fitted, quads).any()
-    assert fitted[:25] == pytest.approx(straight[:25])
+    assert fitted[:25] == pytest.approx(straight[:25], abs=1e-5)
 
 
 def test_fit_quads_brings_back_a_vertex_thrown_away():

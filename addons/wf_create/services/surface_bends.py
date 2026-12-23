@@ -7,7 +7,7 @@ from .surface_topology import Surface, cross, neighbour_mean, unit, vertex_sum
 
 _BLUR = 4
 # To find the creases the blur reaches this far in quads: farther would join two close corners.
-_CREASE_BLUR, _MOST_BLUR = 0.68, 12
+_CREASE_BLUR, _MOST_BLUR = 0.35, 60
 
 
 @dataclass(frozen=True)

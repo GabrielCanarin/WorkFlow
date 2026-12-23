@@ -1,6 +1,7 @@
 import collections
 import math
 
+import numpy
 import pytest
 from quad_doubles import (
     ENGINE_FILES,
@@ -98,7 +99,8 @@ def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_
 def test_trace_carries_the_sizes_to_the_triangles_it_leaves(scripted_engine, tmp_path):
     # The engine moved the second vertex and added a fourth one beside the third.
     traced = "printf 'v 0 0 0\\nv 0.9 0 0\\nv 0 1 0\\nv 0.1 1 0\\nf 1 2 3\\nf 2 4 3\\n'"
-    engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj"))
+    patches = "printf '2\\n0\\n1\\n' > layout_rem_p0.patch"
+    engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj; {patches}"))
     mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
     layout = Layout(mesh, (), ((1.0, 0.0, 0.0),), (1.0, 1.0, 8.0))
 
@@ -109,6 +111,25 @@ def test_trace_carries_the_sizes_to_the_triangles_it_leaves(scripted_engine, tmp
     assert large / small == pytest.approx(2, rel=1e-3)
     # The engine starts from too few quads: triangles of the areas 0.45 and 0.405.
     assert 0.45 / small**2 + 0.405 / large**2 < 0.5 * (0.45 + 0.405)
+
+
+def test_trace_gives_a_patch_the_mean_size_of_its_area(scripted_engine, tmp_path):
+    # Two triangles in one patch, the one with the large quads nine times the area of the other.
+    traced = "printf 'v 0 0 0\\nv 1 0 0\\nv 0 1 0\\nv -9 0 0\\nf 1 2 3\\nf 1 3 4\\n'"
+    patches = "printf '2\\n0\\n0\\n' > layout_rem_p0.patch"
+    engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj; {patches}"))
+    corners = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (-9.0, 0.0, 0.0))
+    mesh = TriangleMesh(corners, ((0, 1, 2), (0, 2, 3)))
+    given = []
+
+    for sizes in ((1.0, 1.0, 1.0, 8.0), (1.0, 8.0, 1.0, 1.0)):
+        layout = Layout(mesh, (), ((1.0, 0.0, 0.0),) * 2, sizes)
+        engine.trace(layout, tmp_path / "work", never)
+        given.append(numpy.loadtxt(tmp_path / "work/layout_rem_p0.sizing"))
+
+    # The same for both triangles and, after the total is evened out, for both ways around.
+    assert given[0][0] == given[0][1]
+    assert given[0] == pytest.approx(given[1])
 
 
 def test_trace_without_sizes_leaves_none_of_an_earlier_run(scripted_engine, tmp_path):

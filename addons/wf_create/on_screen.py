@@ -39,6 +39,12 @@ def pen_in_hand(context: bpy.types.Context) -> bool:
     return context.window_manager.wf_create.flow_pen
 
 
+def eraser_in_hand(context: bpy.types.Context) -> bool:
+    if not _can_draw(context) or not creases_are_wanted(context):
+        return False
+    return context.window_manager.wf_create.crease_eraser
+
+
 def _tab_is_open(context: bpy.types.Context, tab: str) -> bool:
     return (
         context.window_manager.wf_create.retopology_tab == tab

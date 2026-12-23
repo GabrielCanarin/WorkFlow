@@ -4,6 +4,7 @@ from wf_create.core.quads import (
     TriangleMesh,
     border_length,
     border_sides,
+    crease_triangles,
     edge_scale,
     input_triangles,
     quad_size,
@@ -25,6 +26,10 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
 def test_surface_faces_target_without_quads_raises(target):
     with pytest.raises(ValueError, match=str(target)):
         surface_faces(target)
+
+
+def test_creases_are_looked_for_on_a_finer_mesh_than_the_engine_gets():
+    assert crease_triangles(12_000) == 2.5 * input_triangles(12_000)
 
 
 def test_border_length_goes_around_the_outside():

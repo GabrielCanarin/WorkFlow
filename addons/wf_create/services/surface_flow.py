@@ -9,7 +9,6 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
-from ..core.tuning import Tuning, crease_bar
 from .polylines import Line, smoothed
 from .surface_bends import Curvature, crease_curvature, surface_curvature
 from .surface_chains import lay_lines
@@ -17,9 +16,11 @@ from .surface_drawn import drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import crease_lines
 from .surface_mirror import Seam, joined
+from .surface_narrow import Narrows
 from .surface_rings import closed_rings
 from .surface_split import split_long_edges
 from .surface_topology import Surface, neighbour_mean
+from .surface_tracks import Tracks
 
 _SOFTENING = 8
 _CARRIED_BLUR = 3
@@ -29,9 +30,9 @@ _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
 _LONGEST_EDGE = 1.5
 # How far the sizes are evened out, in quads.
 _EVEN = 1.0
-# The engine is asked for less difference than it should make: the flow brings the rest, and quads
-# between two close lines slant when the sizes on their two sides disagree.
-_SIZE_PUSH = 0.6
+# The engine is asked for less difference than it should make: the flow brings the rest. Between two
+# close lines even less, because quads slant when the sizes on their two sides disagree.
+_SIZE_PUSH, _NARROW_PUSH = 0.6, 0.3
 # Two walls of a thin sheet are told apart by the way they face.
 _SAME_SIDE, _WALL_REACH = 0.2, 0.8
 
@@ -41,10 +42,15 @@ class Flow:
     # The softened surface with the lines laid on it, the triangles beside each edge the quads must
     # follow (convex or not, triangle, corner) and the direction of the quads on each triangle.
     points: numpy.ndarray
+    triangles: numpy.ndarray
     sharp: numpy.ndarray
     directions: numpy.ndarray
     # The side to ask for at each vertex, where the mean one is 1. Empty when all are alike.
     sizes: numpy.ndarray
+    # The points on the surface before it was softened and after, with no lines laid on it.
+    firm: numpy.ndarray
+    soft: numpy.ndarray
+    tracks: Tracks
 
 
 def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
@@ -54,21 +60,24 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     planes: Sequence[Plane] = (),
     sizes: numpy.ndarray | None = None,
     *,
-    detailed: Surface | None = None,
+    creases: Sequence[Line] = (),
     drawn: Sequence[Line] = (),
-    tuning: Tuning | None = None,
 ) -> Flow:
-    # `detailed` is the mesh before the engine rounded its creases and `drawn` are lines of the
+    # `creases` were found on the mesh before the engine rounded them and `drawn` are lines of the
     # user, anywhere beside the whole mesh.
-    tuning = tuning or Tuning()
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
+    lines = guides(drawn_on_part(drawn, planes), creases, planes, quad)
+    softer = softened(surface, seam)
     if sizes is not None:
-        sizes = _gradual(sizes, surface, quad)
-    soft = surface.moved(softened(surface, seam))
-    creases = _laid(part_creases(detailed or surface, planes, quad, [tuning.creases])[0], surface)
-    drawn = _laid(drawn_on_part(drawn, planes), surface)
-    lines = _on_soft(guides(drawn, creases, planes, quad), surface, soft)
+        softer = numpy.column_stack((softer, _gradual(sizes, surface, quad)))
+    narrows = Narrows(lines, quad)
+    surface, softer = narrows.refined(surface, softer)
+    seam = Seam.of(surface.points, surface.triangles, planes)
+    soft = surface.moved(softer[:, :3])
+    sizes = None if sizes is None else softer[:, 3]
+    firm, lines = lines, _on_soft(lines, surface, soft)
+    tracks = Tracks.of(lines, firm)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _of_part(surface_curvature(_whole(soft, seam)), soft)
     directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
@@ -78,37 +87,29 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     laid, hard = lay_lines(soft, lines)
     laid = laid.moved(seam.hold(laid.points))
     directions = quad_directions(laid, bends, lines, hard, quad, sizes=sizes)
-    asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
-    return Flow(laid.points, _sharp_sides(laid, hard), directions, asked)
+    asked = numpy.zeros(0) if sizes is None else _asked(sizes, narrows.nearness(surface.points))
+    return Flow(
+        laid.points,
+        surface.triangles,
+        _sharp_sides(laid, hard),
+        directions,
+        asked,
+        surface.points,
+        soft.points,
+        tracks,
+    )
 
 
-def part_creases(
-    surface: Surface, planes: Sequence[Plane], quad: float, shares: Sequence[float]
-) -> list[list[Line]]:
-    # The creases the quads follow at each of the settings.
+def _asked(sizes: numpy.ndarray, narrow: numpy.ndarray) -> numpy.ndarray:
+    return sizes ** (_SIZE_PUSH + narrow * (_NARROW_PUSH - _SIZE_PUSH))
+
+
+def part_creases(surface: Surface, planes: Sequence[Plane], quad: float) -> list[Line]:
     surface = split_long_edges(surface, _LONGEST_EDGE * quad)
     seam = Seam.of(surface.points, surface.triangles, planes)
     curvature = _of_part(crease_curvature(_whole(surface, seam), quad), surface)
     beside = numpy.flatnonzero(seam.on.any(axis=1))
-    bars = [crease_bar(share) for share in shares]
-    return [
-        [] if bar is None else crease_lines(surface, curvature, quad, beside, bar=bar)
-        for bar in bars
-    ]
-
-
-def _laid(lines: Sequence[Line], surface: Surface) -> list[Line]:
-    # They were found or drawn on the mesh before it was thinned.
-    if not lines:
-        return []
-    tree = surface.tree()
-    return [
-        Line(
-            numpy.array([tree.find_nearest(place)[0][:] for place in line.points.tolist()]),
-            line.closed,
-        )
-        for line in lines
-    ]
+    return crease_lines(surface, curvature, quad, beside)
 
 
 def _on_soft(lines: list[Line], surface: Surface, soft: Surface) -> list[Line]:
@@ -145,14 +146,12 @@ def carried_back(
     vertices: numpy.ndarray,
     facing: numpy.ndarray,
     surface: Surface,
+    soft: numpy.ndarray,
     target_quads: int,
-    planes: Sequence[Plane] = (),
 ) -> numpy.ndarray:
     # From the softened surface to the same place of the one it came from.
-    seam = Seam.of(surface.points, surface.triangles, planes)
-    soft = surface.moved(softened(surface, seam))
     quad = quad_size(float(surface.areas.sum()), target_quads)
-    return carried(vertices, soft, surface.points, facing, _WALL_REACH * quad)
+    return carried(vertices, surface.moved(soft), surface.points, facing, _WALL_REACH * quad)
 
 
 def softened(surface: Surface, seam: Seam | None = None) -> numpy.ndarray:

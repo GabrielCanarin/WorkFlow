@@ -1,9 +1,10 @@
 import time
+from unittest.mock import ANY
 
 import bpy
 import numpy
 import pytest
-from quad_doubles import QUAD, RESULT, TRIANGLE, steps
+from quad_doubles import QUAD, RESULT, TRACED, steps
 
 from wf_create import completion, heat_reader, sides_check, state
 from wf_create.core.tuning import Tuning
@@ -13,10 +14,11 @@ from wf_create.services.flow_lines import add_line
 from wf_create.services.heat_paint import read_paint, write_paint
 from wf_create.services.polylines import Line
 from wf_create.services.retopology import measure_sides, read_surface
+from wf_create.services.saved_lines import Kind, store_lines
 
 pytestmark = pytest.mark.blender
 
-WORKS = steps(trace=f"{TRIANGLE} > layout_rem_p0.obj", place=f"{QUAD} > {RESULT}")
+WORKS = steps(trace=TRACED, place=f"{QUAD} > {RESULT}")
 
 
 @pytest.fixture
@@ -105,7 +107,7 @@ def test_generate_retopology_asks_for_the_quads_of_the_selected_mesh(scene, scri
     asked = tmp_path / "asked"
     script(
         steps(
-            trace=f"{TRIANGLE} > layout_rem_p0.obj",
+            trace=TRACED,
             place=f"echo $WF_TARGET_QUADS > {asked}; {QUAD} > {RESULT}",
         )
     )
@@ -234,7 +236,7 @@ def test_generate_retopology_compares_the_sides_of_a_mesh_nobody_looked_at(scene
     asked = tmp_path / "asked"
     script(
         steps(
-            trace=f"{TRIANGLE} > layout_rem_p0.obj",
+            trace=TRACED,
             place=f"echo $WF_TARGET_QUADS > {asked}; {QUAD} > {RESULT}",
         )
     )
@@ -316,13 +318,14 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
     bpy.ops.wf_create.generate_retopology()
 
     assert given == {
-        "tuning": Tuning(creases=0.5, holes=0.75, smooth=1.0),
+        "tuning": Tuning(holes=0.75, smooth=1.0),
         "detail": pytest.approx(0.8),
         "relief": 0.25,
         "heat": heat,
         "shape": shape,
         "strokes": None,
-        "drawing": None,
+        "drawn": ANY,
+        "erased": ANY,
     }
 
 
@@ -338,8 +341,26 @@ def test_generate_retopology_passes_the_lines_drawn_over_the_mesh(scene, script,
 
     bpy.ops.wf_create.generate_retopology()
 
-    assert given["drawing"].ends.tolist() == [3]
-    assert given["drawing"].closed.tolist() == [False]
+    assert given["drawn"].ends.tolist() == [3]
+    assert given["drawn"].closed.tolist() == [False]
+    assert given["erased"].each() == []
+
+
+def test_generate_retopology_passes_the_erased_creases(scene, script, monkeypatch):
+    script(WORKS)
+    flag = add_whole_mesh("Flag")
+    crease = Line(numpy.array([[0.1, 0.1, 0], [0.8, 0.1, 0]]))
+    store_lines(flag, [crease], Kind.ERASED)
+    select(flag)
+    given = {}
+    monkeypatch.setattr(
+        state, "start_retopology", lambda *_, **how: given.update(how) or state.Run()
+    )
+
+    bpy.ops.wf_create.generate_retopology()
+
+    assert given["erased"].ends.tolist() == [2]
+    assert given["drawn"].each() == []
 
 
 def test_generate_retopology_marks_the_hard_edges_asked_for(scene, script, monkeypatch):

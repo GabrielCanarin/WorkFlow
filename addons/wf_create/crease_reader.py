@@ -1,6 +1,5 @@
-# Finds the creases of the selected mesh in the background, once for every step of their slider, so
-# that moving it only changes which lines are shown. Drawing may not change anything, so the view
-# only asks and a timer does the rest.
+# Finds the creases of the selected mesh in the background and tells which ones were erased.
+# Drawing may not change anything, so the view only asks and a timer does the rest.
 import contextlib
 from dataclasses import dataclass, field
 
@@ -9,12 +8,14 @@ import numpy
 from mathutils import Matrix
 
 from . import completion, heat_reader, redraw, state
-from .core.tuning import crease_step
+from .core.mirror import Plane
 from .runtime.jobs import Outcome
-from .runtime.retopology import Creases
+from .runtime.retopology import Shape
 from .selection import selected_source
-from .services.polylines import reflected
+from .services.erased_creases import are_erased, toggled
+from .services.polylines import Line, reflected
 from .services.retopology import needs_measuring, read_surface, tuning_of
+from .services.saved_lines import Kind, lines_in_engine, store_lines
 
 _POLL_SECONDS = 0.25
 # Enough to try a few sizes and come back to the first one.
@@ -22,7 +23,34 @@ _KEPT = 6
 
 # The mesh and what its shape is made for: other quads give other creases.
 Key = tuple[heat_reader.Key, heat_reader.Purpose]
-Lines = tuple[numpy.ndarray, ...]
+
+
+@dataclass(frozen=True)
+class Crease:
+    # In the space of the mesh. Its reflections have the same number.
+    number: int
+    points: numpy.ndarray
+    erased: bool
+
+
+@dataclass
+class _Found:
+    # In the space of the engine, on the part that is made.
+    lines: list[Line]
+    quad: float
+    planes: tuple[Plane, ...]
+    to_local: Matrix
+    # Every line with its reflections, where the mesh is.
+    placed: list[tuple[int, numpy.ndarray]]
+    # What was erased when it was last looked up, and which lines that takes away.
+    looked_up: tuple[bytes, list[bool]] | None = None
+
+    def erased(self, source: bpy.types.Object) -> list[bool]:
+        gone = lines_in_engine(source, self.to_local, Kind.ERASED)
+        mark = b"".join(line.points.tobytes() for line in gone)
+        if self.looked_up is None or self.looked_up[0] != mark:
+            self.looked_up = mark, are_erased(self.lines, gone, self.planes, self.quad)
+        return self.looked_up[1]
 
 
 @dataclass(frozen=True)
@@ -31,13 +59,12 @@ class _Reading:
     # The same as in the key, but in the space of the engine.
     purpose: heat_reader.Purpose
     to_local: Matrix
-    run: state.Run[Creases]
+    run: state.Run[Shape]
 
 
 @dataclass
 class _Reader:
-    # In the space of the mesh, with their reflections.
-    found: dict[Key, tuple[Lines, ...]] = field(default_factory=dict)
+    found: dict[Key, _Found] = field(default_factory=dict)
     failed: set[Key] = field(default_factory=set)
     reading: _Reading | None = None
     # What the view missed the last time it was drawn: nothing is read for a tab that was closed.
@@ -49,18 +76,25 @@ class _Reader:
 _reader = _Reader()
 
 
-def creases(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Lines | None:
-    # Those the quads would follow now. Asks for them when they are not there yet.
-    step = crease_step(source.wf_create_retopology.creases / 100)
-    if not step:
-        return ()
+def creases(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> list[Crease] | None:
+    # Asks for them when they are not there yet.
     key = _key(source, depsgraph)
     found = _reader.found.get(key)
     if found is None:
         if key not in _reader.failed:
             _ask(key)
         return None
-    return found[step]
+    erased = found.erased(source)
+    return [Crease(number, points, erased[number]) for number, points in found.placed]
+
+
+def toggle(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, number: int) -> None:
+    # Erases the crease, or brings it back.
+    found = _reader.found[_key(source, depsgraph)]
+    before = lines_in_engine(source, found.to_local, Kind.ERASED)
+    after = toggled(found.lines[number], before, found.planes, found.quad)
+    placed = [Line(_moved(line.points, found.to_local), line.closed) for line in after]
+    store_lines(source, placed, Kind.ERASED)
 
 
 def has_failed(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> bool:
@@ -108,8 +142,7 @@ def _look(context: bpy.types.Context) -> bool:
         return True
     if key != _reader.asked:
         return False
-    # The map brings a lighter copy of the mesh, which is as good to start from.
-    if settled and not heat_reader.reading():
+    if settled:
         _start(source, depsgraph, key)
     return True
 
@@ -124,7 +157,6 @@ def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, key: Key) -
         quads,
         planes,
         tuning=tuning_of(source),
-        heat=heat_reader.known_heat(source, depsgraph),
         shape=heat_reader.known_shape(key[0], purpose),
     )
     if run is not None:
@@ -136,9 +168,9 @@ def _finish(reading: _Reading) -> None:
     _reader.reading = None
     outcome = state.crease_job.snapshot().outcome
     if outcome is Outcome.DONE:
-        found = reading.run.result
-        heat_reader.keep_shape(reading.key[0], reading.purpose, found.shape)
-        _reader.found[reading.key] = tuple(_on_the_mesh(lines, reading) for lines in found.steps)
+        shape = reading.run.result
+        heat_reader.keep_shape(reading.key[0], reading.purpose, shape)
+        _reader.found[reading.key] = _on_the_mesh(shape, reading)
         while len(_reader.found) > _KEPT:
             del _reader.found[next(iter(_reader.found))]
     elif outcome is Outcome.FAILED:
@@ -146,13 +178,19 @@ def _finish(reading: _Reading) -> None:
     redraw.redraw_views()
 
 
-def _on_the_mesh(lines: Lines, reading: _Reading) -> Lines:
+def _on_the_mesh(shape: Shape, reading: _Reading) -> _Found:
     _, planes, _ = reading.purpose
-    whole = list(lines)
+    lines = [Line(points, closed) for points, closed in shape.creases.each()]
+    whole = [(number, line.points) for number, line in enumerate(lines)]
     for plane in planes:
-        whole += [reflected(points, plane) for points in whole]
-    placed = numpy.array(reading.to_local)
-    return tuple(points @ placed[:3, :3].T + placed[:3, 3] for points in whole)
+        whole += [(number, reflected(points, plane)) for number, points in whole]
+    placed = [(number, _moved(points, reading.to_local)) for number, points in whole]
+    return _Found(lines, shape.quad, planes, reading.to_local, placed)
+
+
+def _moved(points: numpy.ndarray, to: Matrix) -> numpy.ndarray:
+    placed = numpy.array(to)
+    return points @ placed[:3, :3].T + placed[:3, 3]
 
 
 def unregister() -> None:

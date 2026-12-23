@@ -22,6 +22,7 @@ addons/wf_create/
 ├── heat_reader.py              # timer that reads the heat map of the mesh on screen (ADR 0012)
 ├── heat_brush.py               # the brush of the heat map: its aim and its stroke (ADR 0012)
 ├── crease_reader.py            # timer that finds the creases of the mesh on screen (ADR 0014)
+├── crease_eraser.py            # the eraser that takes a crease away from the quads (ADR 0014)
 ├── flow_pen.py                 # the pen that draws the lines the edges follow (ADR 0013)
 ├── selection.py                # which mesh the retopology panel works on
 ├── on_screen.py                # what the 3D view shows and which brush or pen is in hand

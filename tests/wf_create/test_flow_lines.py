@@ -10,12 +10,11 @@ from wf_create.services.flow_lines import (
     clear_lines,
     landing,
     line_near,
-    lines_in_engine,
-    read_lines,
     remove_line,
     shown_lines,
 )
 from wf_create.services.polylines import Line
+from wf_create.services.saved_lines import Kind, lines_in_engine, read_lines, store_lines
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 
@@ -141,14 +140,14 @@ def test_line_near_finds_a_line_by_its_reflection(sheet):
     sheet.wf_create_retopology.mirror = (True, False, False)
     add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
 
-    assert line_near(sheet, Vector((-0.5, 0.41, 0)), REACH) == 0
-    assert line_near(sheet, Vector((-0.5, 0.9, 0)), REACH) is None
+    assert line_near(shown_lines(sheet), Vector((-0.5, 0.41, 0)), REACH) == 0
+    assert line_near(shown_lines(sheet), Vector((-0.5, 0.9, 0)), REACH) is None
 
 
 def test_line_near_finds_a_line_between_two_of_its_points(sheet):
     add_line(sheet, Line(numpy.array([[-0.8, 0.4, 0], [0.8, 0.4, 0]])), REACH)
 
-    assert line_near(sheet, Vector((0.1, 0.41, 0)), REACH) == 0
+    assert line_near(shown_lines(sheet), Vector((0.1, 0.41, 0)), REACH) == 0
 
 
 def test_close_is_measured_as_seen_in_the_scene(sheet):
@@ -156,9 +155,9 @@ def test_close_is_measured_as_seen_in_the_scene(sheet):
     stretched = Reach(0.05, numpy.diag((10.0, 1.0, 1.0)))
     add_line(sheet, across((0.2, -0.5, 0), (0.2, 0.5, 0)), stretched)
 
-    assert line_near(sheet, Vector((0.22, 0, 0)), stretched) is None
+    assert line_near(shown_lines(sheet), Vector((0.22, 0, 0)), stretched) is None
     assert landing(sheet, Vector((0.22, 0, 0)), stretched) is None
-    assert line_near(sheet, Vector((0.204, 0, 0)), stretched) == 0
+    assert line_near(shown_lines(sheet), Vector((0.204, 0, 0)), stretched) == 0
     assert landing(sheet, Vector((0.204, 0, 0)), stretched) == pytest.approx((0.2, 0, 0))
 
 
@@ -180,3 +179,14 @@ def test_calmed_takes_the_shakes_out_and_stays_on_the_mesh(sheet):
     assert numpy.abs(line.points[2:-2, 1]).max() < 0.001
     assert numpy.abs(line.points[:, 2]).max() < 1e-6
     assert line.points[[0, -1], 0] == pytest.approx((-0.8, 0.8), abs=0.02)
+
+
+def test_erased_creases_go_along_with_the_mesh_beside_the_drawn_lines(sheet):
+    add_line(sheet, across((0.2, 0.2, 0), (0.8, 0.2, 0)), REACH)
+    sheet.data.transform(Matrix.Translation((1, 0, 0)))
+
+    store_lines(sheet, [across((1.0, 0.5, 0), (1.5, 0.5, 0))], Kind.ERASED)
+    sheet.data.transform(Matrix.Translation((1, 0, 0)))
+
+    assert read_lines(sheet)[0].points[0] == pytest.approx((2.2, 0.2, 0), abs=1e-5)
+    assert read_lines(sheet, Kind.ERASED)[0].points[0] == pytest.approx((2, 0.5, 0), abs=1e-5)

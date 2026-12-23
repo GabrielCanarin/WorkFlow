@@ -9,9 +9,8 @@ from mathutils import Matrix
 from .. import completion, heat_reader, state
 from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
-from ..runtime.retopology import Drawing, Quads
+from ..runtime.retopology import Lines, Quads
 from ..selection import selected_source
-from ..services.flow_lines import lines_in_engine
 from ..services.hard_edges import mark_hard_edges
 from ..services.retopology import (
     measure_sides,
@@ -20,6 +19,7 @@ from ..services.retopology import (
     read_surface,
     tuning_of,
 )
+from ..services.saved_lines import Kind, lines_in_engine
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,11 @@ def _finish(pending: _Pending, finished: JobState) -> None:
     _show(context.view_layer, source, result)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Generate Retopology")
+
+
+def _saved(source: bpy.types.Object, to_local: Matrix, kind: Kind) -> Lines:
+    lines = lines_in_engine(source, to_local, kind)
+    return Lines.of([(line.points, line.closed) for line in lines])
 
 
 def _show(layer: bpy.types.ViewLayer, source: bpy.types.Object, result: bpy.types.Object) -> None:
@@ -112,12 +117,8 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
                 relief=settings.relief / 100,
                 heat=heat_reader.known_heat(source, depsgraph),
                 shape=heat_reader.known_shape(mesh, purpose),
-                drawing=Drawing.of(
-                    [
-                        (line.points, line.closed)
-                        for line in lines_in_engine(source, surface.to_local)
-                    ]
-                ),
+                drawn=_saved(source, surface.to_local, Kind.DRAWN),
+                erased=_saved(source, surface.to_local, Kind.ERASED),
                 strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
             )
         except (RuntimeError, ValueError) as error:

@@ -5,16 +5,20 @@
 
 ## Context
 
-How far a surface must bend to be a crease, how large a tear is and whether the bumps stay were fixed numbers (ADR 0010). They suit most meshes, not all: the grain of a wooden shield came out as creases, and a dress kept tunnels that nobody wants. The new mesh also came without any hard edge marked, which was work left for every mesh.
+How large a tear is and whether the bumps stay were fixed numbers (ADR 0010), and nobody could tell the quads not to follow a crease. They suit most meshes, not all: a dress kept tunnels that nobody wants, and a scratch on a helmet guided the quads as much as its corners do. The new mesh also came without any hard edge marked, which was work left for every mesh.
 
 ## Decision
 
-- **Settings** is a third tab beside Heat Map and Flow. Everything in it is automatic: nothing is marked on the model. Half way suits most meshes, so whoever never opens the tab loses nothing.
-- **Follow Creases** divides or multiplies by up to 3 how much the surface must bend to guide the quads, in steps of 10%. At 0% there are none. **Close Holes** goes up to 32 quads around, with 8 half way. **Smooth** is up to 10 rounds of Taubin smoothing on the finished quads, which takes the bumps out without shrinking the mesh, and the vertices on a border stay in place.
+- **Settings** is a third tab beside Heat Map and Flow. It works by itself: nothing has to be marked on the model. Half way suits most meshes, so whoever never opens the tab loses nothing.
+- The quads follow **every crease**, and the tab shows them as orange lines over the model. A click on one takes it away, with its reflections, and another click brings it back (`crease_eraser.py`). What was erased is saved on the original as a line, beside the drawn ones, and a crease counts as erased when most of it runs along such a line (`services/erased_creases.py`), so it stays erased when the number of quads changes.
+- **Close Holes** goes up to 32 quads around, with 8 half way. **Smooth** is up to 10 rounds of Taubin smoothing on the finished quads, which takes the bumps out without shrinking the mesh, and the vertices on a border stay in place.
 - **Hard Edges** is one switch, off at first. It marks the corners sharp, for the shading, and creased, for the Subdivision modifier (`services/hard_edges.py`). A line of edges is marked whole when a quarter of it turns more than the **Angle** and the rest at least half as much, and short loose bits are left out.
-- A crease is looked for on the thinned mesh, before the engine rounds its corners, with a blur of under a quad (`surface_bends.py`): farther would put one line in the middle of two close corners. Bends are carried around a corner instead of averaged across it, so a perfectly sharp one counts whole. A line has to bend about twice as much as what is around it, which tells a corner from the grain of wood. A mesh of few large triangles is split first (`surface_split.py`).
-- Two lines keep 1.4 quads between them. Closer than that the engine finds no way across and leaves the strip out, as a hole. When it still happens, which shows as a longer border, the edges around the strip are let go, the hollow ones first, and the flow is traced again; what is open at the end is filled (`surface_gaps.py`).
-- While the tab is open the creases are drawn over the model, with their reflections. A background job thins the mesh once and finds the lines of all the steps of the slider (`crease_reader.py`), so moving it only changes which ones are drawn. Another number of quads, mirror or hole size asks for another mesh: the reader waits until the setting stops changing. The next retopology starts from the mesh found there, so the wait is not lost, and generating cancels a reading that is not over.
+- A crease is looked for on a mesh with 2.5 times the triangles the engine gets, with a blur of a third of a quad (`surface_bends.py`): on less, two close corners are one bump with a line in its middle. Bends are carried around a corner instead of averaged across it, so a perfectly sharp one counts whole. A line has to bend about twice as much as what is around it. A mesh of few large triangles is split first (`surface_split.py`).
+- Pieces of a line are joined over a gap only if they point at each other and, past 0.7 quads, if the surface bends all the way between them. A scratch keeps its own line and does not reach for a corner beside it. Pieces crowded by others that run the same way are the grain of wood or cloth and are left out before anything is joined.
+- Both of two close corners get a line, down to 0.4 quads apart, and the quads between them are as small as they have to be. The heat map says where quads can be saved, not how large each one is. The engine used to leave such a strip out, as a hole, because it had no triangle inside it to walk through: the surface is refined there before the flow is designed (`surface_narrow.py`). When a strip is still lost, which shows as a longer border, the edges around it are let go, the hollow ones first, and the flow is traced again; what is open at the end is filled (`surface_gaps.py`).
+- The smoothing at the end of the engine pulls the rows between two close lines across them, so the quads are taken before it and squared by the add-on alone (`surface_squares.py`). A vertex made on a crease stays on that crease while it is laid on the original (`surface_tracks.py`), unless its quads fold there.
+- The size the engine gives a patch is the mean over its area, since the refined strips would count too much by triangle.
+- While the tab is open the creases are drawn over the model, with their reflections. A background job thins the mesh and finds them (`crease_reader.py`). Another number of quads, mirror or hole size asks for another mesh: the reader waits until the setting stops changing. The next retopology starts from the mesh and the creases found there, so the wait is not lost, and generating cancels a reading that is not over. With a mirror only the side that is kept is thinned, with a little to spare.
 - The numbers of each step live in `core/tuning.py`, and `Tuning` goes with the job.
 
 ## Alternatives considered
@@ -31,11 +35,17 @@ How far a surface must bend to be a crease, how large a tear is and whether the 
 - **Cons:** work on a mesh of a million triangles.
 - **Why not:** the Flow tab already draws a guide where one is missing.
 
-### Find the creases again at every move of the slider
+### A slider for how much a surface bends to be a crease
 
-- **Pros:** no steps.
-- **Cons:** 0.3 to 1 second for each move, in the background Blender.
-- **Why not:** the lines have to follow the slider at once.
+- **Pros:** one control for the whole model.
+- **Cons:** it was built first. Raising it for one missing corner brought in every scratch, and lowering it for one scratch lost corners.
+- **Why not:** what is unwanted is one line in one place, and pointing at it is easier.
+
+### One line for two corners closer than 1.4 quads
+
+- **Pros:** quads of one size and nothing to refine.
+- **Cons:** it was built first. The shape shows two corners and the lines showed one.
+- **Why not:** small quads there are what a person would make.
 
 ### Sharp and Crease as two switches, and a slider for the loops
 
@@ -45,14 +55,14 @@ How far a surface must bend to be a crease, how large a tear is and whether the 
 
 ### More sliders
 
-The weights of the engine, the rounds that square the quads and the softness of the flow were tried on the same meshes and changed almost nothing, or only for the worse. They stay fixed.
+The weights of the engine, the rounds that square the quads and the softness of the flow have one best value for every mesh tried, so they stay fixed. With close lines in the flow two of them moved: `alpha` in `quad_engine/setup.txt` from 0.005 to 0.05, which keeps the rows between two lines straighter, and the squaring rounds from 8 to 30.
 
 ## Consequences
 
-- On 4 cores, the creases of a helmet of 1 million triangles show up about 26 seconds after the tab is opened for the first time, and thinning the mesh, most of that, is work the next retopology does not repeat.
+- On 4 cores, the creases of a helmet of 1 million triangles show up about 15 seconds after the tab is opened for the first time, and that is work the next retopology does not repeat. The whole run takes 60 to 95 seconds from nothing on four real models, all closed and without folded quads.
 - **Positive:** a grainy surface, a torn one and a bumpy one each have a control that answers for it.
-- **Negative:** the angle of the hard edges is not live: changing it asks for a new mesh. Of two corners closer than 1.4 quads only one shows a line; the quads beside it fall on the other, and more quads give both a line.
+- **Negative:** the angle of the hard edges is not live: changing it asks for a new mesh. The mesh the heat map was read from is too light to find creases on, so the first run thins the original again.
 
 ## How to undo
 
-Remove `core/tuning.py`, `crease_reader.py`, `services/hard_edges.py`, `services/surface_smooth.py`, `services/surface_gaps.py` with the `release` step and `ui/crease_view.py`, the `SETTINGS` tab and its properties, `find_creases` in `runtime/retopology.py`, the `creases` step of `geometry_worker.py`, `crease_job` in `state.py` and the `tuning` parameters.
+Remove `core/tuning.py`, `crease_reader.py`, `crease_eraser.py` with its two operators, `services/erased_creases.py`, `services/hard_edges.py`, `services/surface_smooth.py`, `services/surface_gaps.py` with the `release` step and `ui/crease_view.py`, the `SETTINGS` tab and its properties, `find_shape` in `runtime/retopology.py`, `crease_job` in `state.py` and the `tuning` and `erased` parameters. `surface_narrow.py` and `surface_tracks.py` can stay without the tab.

@@ -18,6 +18,7 @@ from .services.flow_lines import (
     landing,
     line_near,
     remove_line,
+    shown_lines,
 )
 from .services.heat_stroke import can_be_painted
 
@@ -185,7 +186,7 @@ class Pen:
         spot = self._spot(context, mouse, _PICK)
         if spot is None:
             return None
-        return line_near(self._source, spot.place, self._reach_of(spot))
+        return line_near(shown_lines(self._source), spot.place, self._reach_of(spot))
 
     def _spot(self, context: bpy.types.Context, place: Place, pixels: float) -> Spot | None:
         eye = context.region, context.region_data
