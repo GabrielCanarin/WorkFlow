@@ -11,6 +11,7 @@ from ..core.mirror import Plane
 from ..core.quads import quad_size
 from .polylines import Line, smoothed
 from .surface_chains import lay_lines
+from .surface_drawn import drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
@@ -38,13 +39,16 @@ class Flow:
     sizes: numpy.ndarray
 
 
-def design_flow(
+def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     points: numpy.ndarray,
     triangles: numpy.ndarray,
     target_quads: int,
     planes: Sequence[Plane] = (),
     sizes: numpy.ndarray | None = None,
+    *,
+    drawn: Sequence[Line] = (),
 ) -> Flow:
+    # `drawn` are lines of the user, anywhere beside the whole mesh.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
     if sizes is not None:
@@ -52,7 +56,7 @@ def design_flow(
     soft = surface.moved(softened(surface, seam))
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
-    lines = _on_soft(creases, surface, soft)
+    lines = _on_soft(guides(_laid(drawn, surface, planes), creases, planes, quad), surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
     directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
@@ -66,15 +70,30 @@ def design_flow(
     return Flow(laid.points, _sharp_sides(laid, hard), directions, asked)
 
 
-def _on_soft(creases: list[Line], surface: Surface, soft: Surface) -> list[Line]:
-    if not creases:
+def _laid(drawn: Sequence[Line], surface: Surface, planes: Sequence[Plane]) -> list[Line]:
+    # They were drawn on the mesh before it was thinned.
+    lines = drawn_on_part(drawn, planes)
+    if not lines:
+        return []
+    tree = surface.tree()
+    return [
+        Line(
+            numpy.array([tree.find_nearest(place)[0][:] for place in line.points.tolist()]),
+            line.closed,
+        )
+        for line in lines
+    ]
+
+
+def _on_soft(lines: list[Line], surface: Surface, soft: Surface) -> list[Line]:
+    if not lines:
         return []
     # All at once: getting the surface ready to be searched is what takes long.
-    places = carried(numpy.concatenate([line.points for line in creases]), surface, soft.points)
-    ends = numpy.cumsum([len(line.points) for line in creases])[:-1]
+    places = carried(numpy.concatenate([line.points for line in lines]), surface, soft.points)
+    ends = numpy.cumsum([len(line.points) for line in lines])[:-1]
     return [
         smoothed(Line(moved, line.closed), _CARRIED_BLUR)
-        for line, moved in zip(creases, numpy.split(places, ends), strict=True)
+        for line, moved in zip(lines, numpy.split(places, ends), strict=True)
     ]
 
 

@@ -16,3 +16,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0010-retopology-panel-and-background-blender.md` | Retopology in a panel, its geometry in a background Blender | Accepted |
 | `0011-mirror-by-making-one-part.md` | Mirror by making one part of the mesh | Accepted |
 | `0012-heat-map-and-quad-sizes.md` | A heat map decides the size of the quads | Accepted |
+| `0013-lines-drawn-over-the-mesh.md` | Lines drawn over the mesh guide the edges | Accepted |

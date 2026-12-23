@@ -6,6 +6,7 @@ from ..core.mirror import AXES
 from ..core.text import wrap_lines
 from ..on_screen import TAB
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
+from ..operators.erase_flow_lines import WF_CREATE_OT_erase_flow_lines
 from ..operators.erase_heat_paint import WF_CREATE_OT_erase_heat_paint
 from ..operators.flip_mirror import WF_CREATE_OT_flip_mirror
 from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology
@@ -48,7 +49,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         size.label(text=faces_text(source))
         sides_check.pending(source)
         self._draw_mirror(settings, context.window_manager.wf_create)
-        self._draw_heat(settings, context.window_manager.wf_create)
+        self._draw_tabs(settings, context.window_manager.wf_create)
         layout.prop(settings, "quads")
         self._draw_error(context, job)
         row = layout.row()
@@ -77,7 +78,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         row.separator()
         row.label(text="", icon="BLANK1")
 
-    def _draw_heat(self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup) -> None:
+    def _draw_tabs(self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup) -> None:
         layout = self.layout
         layout.separator(type="LINE")
         row = layout.row()
@@ -85,13 +86,25 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         tabs = row.row()
         tabs.scale_y = 1.2
         tabs.prop(view, "retopology_tab", expand=True)
-        eye = "HIDE_OFF" if view.show_heat else "HIDE_ON"
-        row.prop(view, "show_heat", text="", icon=eye, emboss=False)
-        column = layout.column(align=True)
-        column.prop(settings, "detail", slider=True)
-        column.prop(settings, "relief", slider=True)
-        self._draw_brushes(view)
+        shown = {"HEAT": "show_heat", "FLOW": "show_lines"}[view.retopology_tab]
+        eye = "HIDE_OFF" if getattr(view, shown) else "HIDE_ON"
+        row.prop(view, shown, text="", icon=eye, emboss=False)
+        if view.retopology_tab == "HEAT":
+            column = layout.column(align=True)
+            column.prop(settings, "detail", slider=True)
+            column.prop(settings, "relief", slider=True)
+            self._draw_brushes(view)
+        else:
+            self._draw_pen(view)
         layout.separator(type="LINE")
+
+    def _draw_pen(self, view: bpy.types.PropertyGroup) -> None:
+        column = self.layout.column()
+        column.enabled = view.show_lines
+        row = labelled_row(column, "Lines")
+        row.use_property_split = False
+        row.prop(view, "flow_pen", toggle=True)
+        row.operator(WF_CREATE_OT_erase_flow_lines.bl_idname, text="", icon="TRASH")
 
     def _draw_brushes(self, view: bpy.types.PropertyGroup) -> None:
         column = self.layout.column(align=True)

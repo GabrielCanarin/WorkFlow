@@ -58,7 +58,7 @@ from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
-from .runtime.retopology import Quads, Retopology, retopologize
+from .runtime.retopology import Drawing, Quads, Retopology, retopologize
 from .runtime.views import run_views
 
 RETOPOLOGY_ENGINE = Path(__file__).parent / "quad_engine"
@@ -477,6 +477,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     heat: Heat | None = None,
     rebuilt: TriangleMesh | None = None,
     strokes: Strokes | None = None,
+    drawing: Drawing | None = None,
 ) -> Run[Quads]:
     task = Retopology(
         points,
@@ -491,6 +492,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         heat,
         rebuilt,
         strokes,
+        drawing,
     )
     run: Run[Quads] = Run()
 

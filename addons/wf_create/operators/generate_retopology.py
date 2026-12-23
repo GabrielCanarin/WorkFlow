@@ -9,8 +9,9 @@ from mathutils import Matrix
 from .. import completion, heat_reader, state
 from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
-from ..runtime.retopology import Quads
+from ..runtime.retopology import Drawing, Quads
 from ..selection import selected_source
+from ..services.flow_lines import lines_in_engine
 from ..services.retopology import (
     measure_sides,
     mirror_planes,
@@ -103,6 +104,12 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
                 relief=settings.relief / 100,
                 heat=heat_reader.known_heat(source, depsgraph),
                 rebuilt=heat_reader.known_surface(mesh, purpose),
+                drawing=Drawing.of(
+                    [
+                        (line.points, line.closed)
+                        for line in lines_in_engine(source, surface.to_local)
+                    ]
+                ),
                 strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
             )
         except (RuntimeError, ValueError) as error:

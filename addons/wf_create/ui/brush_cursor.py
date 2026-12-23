@@ -31,13 +31,12 @@ def draw_cursor(mouse: tuple[int, int]) -> None:
         # Beside the mesh there is no area to show, only how large the brush is.
         _lines(_circle(mouse, context.window_manager.wf_create.brush_size), 1.5 * scale, _FAINT)
     fewer = aim is not None and aim.fewer
-    middle = mouse[0] + _BADGE * scale, mouse[1] + _BADGE * scale
-    _badge(middle, scale, brush, fewer)
+    draw_badge(mouse, scale, brush, fewer)
     gpu.state.blend_set("NONE")
 
 
-def _badge(middle: tuple[float, float], scale: float, brush: Brush, fewer: bool) -> None:
-    x, y = middle
+def draw_badge(mouse: tuple[int, int], scale: float, brush: Brush, fewer: bool) -> None:
+    middle = x, y = mouse[0] + _BADGE * scale, mouse[1] + _BADGE * scale
     color = _ALIKE if brush is Brush.BLEND else _FEWER if fewer else _MORE
     edge = _circle(middle, _RADIUS * scale)
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")

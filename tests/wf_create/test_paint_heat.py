@@ -68,7 +68,7 @@ def test_brush_in_hand_is_put_aside_while_the_quads_are_made(view, monkeypatch):
 
 @pytest.mark.parametrize(
     "action",
-    ["aim_heat_brush", "paint_heat", "drop_heat_brush", "size_heat_brush"],
+    ["aim_heat_brush", "paint_heat", "drop_brush", "size_heat_brush"],
 )
 def test_brush_shortcuts_are_off_outside_the_view(view, action):
     view.heat_brush = "PAINT"

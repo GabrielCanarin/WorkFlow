@@ -221,6 +221,22 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     assert len(flow.directions) == len(box.triangles)
 
 
+def test_design_flow_lays_edges_along_a_drawn_line():
+    box = cube(40)
+    turn = numpy.linspace(0, math.tau, 80)
+    x, y = 0.5 * numpy.cos(turn), 0.5 * numpy.sin(turn)
+    drawn = Line(numpy.stack((x, y, numpy.ones_like(x)), axis=1), closed=True)
+
+    flow = design_flow(box.points, box.triangles, 2_400, drawn=[drawn])
+
+    _, faces, corners = flow.sharp.T
+    starts = flow.points[box.triangles[faces, corners]]
+    away = numpy.linalg.norm(drawn.points[:, None] - starts[None], axis=2).min(axis=1)
+    assert away.max() < 0.05
+    on_circle = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.01
+    assert (on_circle & (starts[:, 2] > 0.9)).sum() > 40
+
+
 def test_design_flow_twice_gives_the_same_flow():
     box = block_with_hole(6)
 

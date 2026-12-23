@@ -85,7 +85,27 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
                 "SHADING_RENDERED",
                 0,
             ),
+            (
+                "FLOW",
+                "Flow",
+                "Draw lines over the model for the edges to follow, like the creases it has",
+                "MOD_CURVE",
+                1,
+            ),
         ),
+        update=_redraw,
+    )
+    show_lines: BoolProperty(
+        name="Show Lines",
+        description="Show the lines drawn over the model",
+        default=True,
+        update=_redraw,
+    )
+    flow_pen: BoolProperty(
+        name="Draw",
+        description="Drag over the model to draw a line for the edges to follow. Shift erases the "
+        "line under the mouse, Esc puts the pen down",
+        default=True,
         update=_redraw,
     )
     show_heat: BoolProperty(
@@ -120,6 +140,15 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         precision=0,
         subtype="PERCENTAGE",
     )
+
+
+class WF_CREATE_PG_place(bpy.types.PropertyGroup):
+    place: FloatVectorProperty(name="Place", size=3, subtype="TRANSLATION")
+
+
+class WF_CREATE_PG_line(bpy.types.PropertyGroup):
+    places: CollectionProperty(type=WF_CREATE_PG_place)
+    closed: BoolProperty(name="Closed", description="Whether its last place is its first one")
 
 
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
@@ -158,6 +187,17 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         name="Paint Mark",
         description="Another number for each stroke over the heat map, 0 with nothing painted",
         min=0,
+    )
+    lines: CollectionProperty(
+        type=WF_CREATE_PG_line,
+        name="Lines",
+        description="Drawn over the mesh for the edges of the quads to follow",
+    )
+    line_anchors: FloatVectorProperty(
+        name="Line Anchors",
+        description="Where a few vertices were when the lines were drawn: a new origin or an "
+        "applied transform moves them all, and the lines with them",
+        size=24,
     )
     mirror: BoolVectorProperty(
         name="Mirror",
@@ -234,7 +274,13 @@ def stored_findings(settings: bpy.types.PropertyGroup) -> list[Finding]:
     ]
 
 
-classes = (WF_CREATE_PG_finding, WF_CREATE_PG_settings, WF_CREATE_PG_retopology)
+classes = (
+    WF_CREATE_PG_finding,
+    WF_CREATE_PG_settings,
+    WF_CREATE_PG_place,
+    WF_CREATE_PG_line,
+    WF_CREATE_PG_retopology,
+)
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)
 
 
