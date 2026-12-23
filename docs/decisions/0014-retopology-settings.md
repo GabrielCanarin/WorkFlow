@@ -41,7 +41,7 @@ The weights of the engine, the rounds that square the quads and the softness of 
 
 ## Consequences
 
-- A shield of 1 million triangles, 4 cores: the creases show up 43 seconds after the tab is opened for the first time. Finding the lines takes 4 of them, and the rest is work the next retopology does not repeat.
+- A shield of 1 million triangles, 4 cores: the creases show up about 35 seconds after the tab is opened for the first time. Finding the lines takes 4 of them, and the rest is work the next retopology does not repeat.
 - **Positive:** a grainy surface, a torn one and a bumpy one each have a control that answers for it.
 - **Negative:** the angle of the hard edges is not live: changing it asks for a new mesh. Turning Loops down lets the rows wind into spirals, and turning it up adds irregular vertices.
 
