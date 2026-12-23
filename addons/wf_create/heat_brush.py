@@ -10,7 +10,7 @@ from . import heat_reader
 from .core.heat import Brush, level_shares
 from .on_screen import brush_in_hand
 from .selection import selected_source, shown_mesh
-from .services.heat_aim import dab_under
+from .services.brush_aim import dab_under
 from .services.heat_paint import Dab
 from .services.heat_stroke import Stroke, can_be_painted, keep_stroke
 from .services.retopology import mirror_planes

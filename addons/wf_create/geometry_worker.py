@@ -47,7 +47,10 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
-    flow = _service("surface_flow").design_flow(points, triangles, target_quads, planes, sizes)
+        drawn = _drawn(original)
+    flow = _service("surface_flow").design_flow(
+        points, triangles, target_quads, planes, sizes, drawn=drawn
+    )
     numpy.savez(
         output,
         points=flow.points,
@@ -55,6 +58,17 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
         directions=flow.directions,
         sizes=flow.sizes,
     )
+
+
+def _drawn(original: Mapping[str, numpy.ndarray]) -> list:
+    if "line_ends" not in original:
+        return []
+    line = _service("polylines").Line
+    parts = numpy.split(original["line_points"], original["line_ends"][:-1])
+    return [
+        line(points, bool(closed))
+        for points, closed in zip(parts, original["line_closed"], strict=True)
+    ]
 
 
 def _sizes(

@@ -7,7 +7,9 @@ from quad_doubles import QUAD, RESULT, TRIANGLE, steps
 
 from wf_create import completion, heat_reader, sides_check, state
 from wf_create.runtime.jobs import Outcome
+from wf_create.services.flow_lines import add_line
 from wf_create.services.heat_paint import read_paint, write_paint
+from wf_create.services.polylines import Line
 from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = pytest.mark.blender
@@ -315,7 +317,24 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
         "heat": heat,
         "rebuilt": surface,
         "strokes": None,
+        "drawing": None,
     }
+
+
+def test_generate_retopology_passes_the_lines_drawn_over_the_mesh(scene, script, monkeypatch):
+    script(WORKS)
+    flag = add_whole_mesh("Flag")
+    add_line(flag, Line(numpy.array([[0.1, 0.1, 0], [0.4, 0.1, 0], [0.8, 0.1, 0]])), 0.01)
+    select(flag)
+    given = {}
+    monkeypatch.setattr(
+        state, "start_retopology", lambda *_, **how: given.update(how) or state.Run()
+    )
+
+    bpy.ops.wf_create.generate_retopology()
+
+    assert given["drawing"].ends.tolist() == [3]
+    assert given["drawing"].closed.tolist() == [False]
 
 
 def test_generate_retopology_leaves_the_paint_on_the_quads(scene, script):

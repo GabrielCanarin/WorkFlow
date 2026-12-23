@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 from dataclasses import replace
@@ -20,7 +21,7 @@ from test_engine import pid_gone
 from wf_create.core.mirror import Plane
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
-from wf_create.runtime.retopology import Retopology, retopologize
+from wf_create.runtime.retopology import Drawing, Retopology, retopologize
 
 
 def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) -> Retopology:
@@ -53,6 +54,30 @@ def test_retopologize_lays_only_quads_on_the_surface(tmp_path):
     distance = numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4)
     assert distance.max() < 0.002
     assert not job.work.exists()
+
+
+@needs_engine
+def test_retopologize_lays_edges_along_a_drawn_line(tmp_path):
+    # A wave around the tube, where the quads alone would go straight.
+    turn = numpy.linspace(0, math.tau, 100)
+    along, out = 0.15 * numpy.sin(turn), 1 + 0.4 * numpy.cos(turn)
+    wave = numpy.stack((out * numpy.cos(along), out * numpy.sin(along), 0.4 * numpy.sin(turn)), 1)
+    job = replace(task(tmp_path), drawing=Drawing.of([(wave, True)]))
+
+    result = retopologize(job, silent, never)
+
+    starts, ends = result.points[edges(result.faces)].transpose(1, 0, 2)
+    way = ends - starts
+    share = ((wave[:, None] - starts) * way).sum(axis=2) / (way**2).sum(axis=1)
+    nearest = starts + numpy.clip(share, 0, 1)[..., None] * way
+    away = numpy.linalg.norm(wave[:, None] - nearest, axis=2)
+    straight = (way / numpy.linalg.norm(way, axis=1)[:, None]) @ numpy.gradient(wave, axis=0).T
+    straight = (
+        numpy.abs(straight.T) / numpy.linalg.norm(numpy.gradient(wave, axis=0), axis=1)[:, None]
+    )
+    away[straight < 0.8] = numpy.inf
+    quad = numpy.median(numpy.linalg.norm(way, axis=1))
+    assert numpy.median(away.min(axis=1)) < 0.12 * quad
 
 
 @needs_engine

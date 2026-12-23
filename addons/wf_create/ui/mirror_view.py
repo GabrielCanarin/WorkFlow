@@ -175,7 +175,10 @@ def _draw_tint(
     shader.uniform_float("tint", (*tint, 0 if heat_is_wanted(context) else _TINT_ALPHA))
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
+    # It lies in front of the mesh, where it would hide the lines drawn over it.
+    gpu.state.depth_mask_set(False)
     batch.draw(shader)
+    gpu.state.depth_mask_set(True)
     gpu.state.depth_test_set("NONE")
     gpu.state.blend_set("NONE")
 

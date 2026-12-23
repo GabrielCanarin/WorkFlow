@@ -8,12 +8,15 @@ from . import (
     suggest_parts,
 )
 from .add_linked_card import WF_CREATE_OT_add_linked_card
+from .aim_flow_pen import WF_CREATE_OT_aim_flow_pen
 from .aim_heat_brush import WF_CREATE_OT_aim_heat_brush
 from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_stop_downloads
 from .cancel_generation import WF_CREATE_OT_cancel_generation
 from .cancel_install import WF_CREATE_OT_cancel_install
 from .cancel_retopology import WF_CREATE_OT_cancel_retopology
-from .drop_heat_brush import WF_CREATE_OT_drop_heat_brush
+from .draw_flow_line import WF_CREATE_OT_draw_flow_line
+from .drop_brush import WF_CREATE_OT_drop_brush
+from .erase_flow_lines import WF_CREATE_OT_erase_flow_lines
 from .erase_heat_paint import WF_CREATE_OT_erase_heat_paint
 from .flip_mirror import WF_CREATE_OT_flip_mirror
 from .generate import WF_CREATE_OT_generate
@@ -57,7 +60,10 @@ classes = (
     WF_CREATE_OT_erase_heat_paint,
     WF_CREATE_OT_pick_heat_brush,
     WF_CREATE_OT_aim_heat_brush,
-    WF_CREATE_OT_drop_heat_brush,
+    WF_CREATE_OT_drop_brush,
+    WF_CREATE_OT_draw_flow_line,
+    WF_CREATE_OT_aim_flow_pen,
+    WF_CREATE_OT_erase_flow_lines,
     WF_CREATE_OT_size_heat_brush,
     *edit_parts.classes,
     *suggest_parts.classes,

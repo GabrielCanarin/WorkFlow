@@ -7,6 +7,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import numpy
 
@@ -43,6 +44,24 @@ class Quads:
 
 
 @dataclass(frozen=True)
+class Drawing:
+    # The lines the user drew, one after the other: where each one ends and whether it closes.
+    points: numpy.ndarray
+    ends: numpy.ndarray
+    closed: numpy.ndarray
+
+    @classmethod
+    def of(cls, lines: Sequence[tuple[numpy.ndarray, bool]]) -> Self | None:
+        if not lines:
+            return None
+        return cls(
+            numpy.concatenate([points for points, _ in lines]),
+            numpy.cumsum([len(points) for points, _ in lines]),
+            numpy.array([closed for _, closed in lines]),
+        )
+
+
+@dataclass(frozen=True)
 class Retopology:
     points: numpy.ndarray
     triangles: numpy.ndarray
@@ -61,6 +80,7 @@ class Retopology:
     # From an earlier run of the same mesh, planes and number of quads.
     rebuilt: TriangleMesh | None = None
     strokes: Strokes | None = None
+    drawing: Drawing | None = None
 
 
 class _Progress:
@@ -102,6 +122,12 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     given = {"points": task.points, "triangles": task.triangles, "planes": planes}
     if task.strokes is not None:
         given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
+    if task.drawing is not None:
+        given |= {
+            "line_points": task.drawing.points,
+            "line_ends": task.drawing.ends,
+            "line_closed": task.drawing.closed,
+        }
     numpy.savez(work / "surface.npz", **given)
     if task.heat is not None:
         save_heat(work / "heat.npz", task.heat)

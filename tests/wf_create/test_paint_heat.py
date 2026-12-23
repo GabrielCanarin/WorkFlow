@@ -5,7 +5,7 @@ import numpy
 import pytest
 from test_heat_view import window
 
-from wf_create import state
+from wf_create import completion, state
 from wf_create.core.contract import HEAT_PAINT
 from wf_create.core.heat import Brush
 from wf_create.on_screen import brush_in_hand
@@ -61,14 +61,16 @@ def test_brush_in_hand_is_put_aside_where_there_is_no_map(view, away):
 
 def test_brush_in_hand_is_put_aside_while_the_quads_are_made(view, monkeypatch):
     view.heat_brush = "PAINT"
-    monkeypatch.setattr(state, "retopology_running", lambda: True)
+    # Also while the finished ones wait to take the place of the last ones.
+    monkeypatch.setattr(state, "retopology_job", lambda: SimpleNamespace(running=False))
+    monkeypatch.setattr(completion, "is_waiting", lambda: True)
 
     assert brush_in_hand(looking_at()) is Brush.NONE
 
 
 @pytest.mark.parametrize(
     "action",
-    ["aim_heat_brush", "paint_heat", "drop_heat_brush", "size_heat_brush"],
+    ["aim_heat_brush", "paint_heat", "drop_brush", "size_heat_brush"],
 )
 def test_brush_shortcuts_are_off_outside_the_view(view, action):
     view.heat_brush = "PAINT"
