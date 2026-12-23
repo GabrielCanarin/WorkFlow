@@ -5,6 +5,7 @@ import numpy
 import pytest
 from test_heat_view import window
 
+from wf_create import state
 from wf_create.core.contract import HEAT_PAINT
 from wf_create.core.heat import Brush
 from wf_create.on_screen import brush_in_hand
@@ -20,11 +21,12 @@ def view():
     settings.property_unset("heat_brush")
 
 
-def looking_at(mode: str = "OBJECT", tab: str = "WorkFlow", kind: str = "MESH") -> SimpleNamespace:
+def looking_at(mode: str = "OBJECT", tab: str = "WorkFlow", meshes: int = 1) -> SimpleNamespace:
     context = window(tab)
     context.space_data.type = "VIEW_3D"
     context.mode = mode
-    context.selected_objects = [SimpleNamespace(type=kind)]
+    mesh = bpy.data.meshes.new("Sheet")
+    context.selected_objects = [bpy.data.objects.new("Sheet", mesh) for _ in range(meshes)]
     return context
 
 
@@ -47,14 +49,27 @@ def test_brush_in_hand_is_the_picked_one_over_the_map(view):
     assert brush_in_hand(looking_at()) is Brush.BLEND
 
 
-@pytest.mark.parametrize("away", [{"mode": "SCULPT"}, {"tab": "Item"}, {"kind": "CAMERA"}])
+@pytest.mark.parametrize(
+    "away",
+    [{"mode": "SCULPT"}, {"tab": "Item"}, {"meshes": 0}, {"meshes": 2}],
+)
 def test_brush_in_hand_is_put_aside_where_there_is_no_map(view, away):
     view.heat_brush = "PAINT"
 
     assert brush_in_hand(looking_at(**away)) is Brush.NONE
 
 
-@pytest.mark.parametrize("action", ["paint_heat", "drop_heat_brush", "size_heat_brush"])
+def test_brush_in_hand_is_put_aside_while_the_quads_are_made(view, monkeypatch):
+    view.heat_brush = "PAINT"
+    monkeypatch.setattr(state, "retopology_running", lambda: True)
+
+    assert brush_in_hand(looking_at()) is Brush.NONE
+
+
+@pytest.mark.parametrize(
+    "action",
+    ["aim_heat_brush", "paint_heat", "drop_heat_brush", "size_heat_brush"],
+)
 def test_brush_shortcuts_are_off_outside_the_view(view, action):
     view.heat_brush = "PAINT"
 
@@ -66,7 +81,6 @@ def test_erase_heat_paint_removes_everything_painted():
     cube = bpy.context.object
     assert not bpy.ops.wf_create.erase_heat_paint.poll()
     write_paint(cube.data, numpy.ones((8, 2)))
-    cube.wf_create_retopology.paint_mark = 7
 
     assert bpy.ops.wf_create.erase_heat_paint() == {"FINISHED"}
 

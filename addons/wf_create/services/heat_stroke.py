@@ -7,6 +7,7 @@ import bpy
 import numpy
 from mathutils import Matrix
 
+from ..core.contract import HEAT_PAINT
 from ..core.mirror import Plane
 from .heat_paint import (
     Canvas,
@@ -39,12 +40,18 @@ class Stroke:
     def paint(self) -> numpy.ndarray:
         return self._canvas.paint
 
+    @property
+    def is_empty(self) -> bool:
+        return not self._dabs
+
+    def reached(self, dab: Dab, heat: float | None) -> list[Dab]:
+        # What a touch does, its reflections too: it brings an even heat, or without one the heat
+        # that is around the brush.
+        goal = dab.to(heat) if heat is not None else self._like_around(dab)
+        return [] if goal is None else reflections(goal, self._planes)
+
     def bring(self, dab: Dab, heat: float | None) -> None:
-        # To an even heat, or without one to the heat around the brush.
-        reached = dab.to(heat) if heat is not None else self._like_around(dab)
-        if reached is None:
-            return
-        for each in reflections(reached, self._planes):
+        for each in self.reached(dab, heat):
             self._canvas.apply(each)
             self._dabs.append(each)
 
@@ -73,6 +80,15 @@ def keep_stroke(
         paint = stroke.paint if alike else stroke.painted_on(obj.data, to_local)
         write_paint(obj.data, paint)
     source.wf_create_retopology.paint_mark = random.randint(1, _LARGEST_MARK)
+
+
+def can_be_painted(source: bpy.types.Object) -> bool:
+    objects = _painted_objects(source)
+    return all(obj.is_editable and obj.data.is_editable for obj in objects)
+
+
+def is_painted(source: bpy.types.Object) -> bool:
+    return any(HEAT_PAINT in obj.data.attributes for obj in _painted_objects(source))
 
 
 def erase_strokes(source: bpy.types.Object) -> None:

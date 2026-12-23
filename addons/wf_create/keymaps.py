@@ -3,10 +3,12 @@
 # polls where it belongs, so Blender's own shortcuts keep working elsewhere.
 import bpy
 
+from .operators.aim_heat_brush import WF_CREATE_OT_aim_heat_brush
+from .operators.drop_heat_brush import WF_CREATE_OT_drop_heat_brush
 from .operators.link_drag import WF_CREATE_OT_link_drag
 from .operators.paint_heat import WF_CREATE_OT_paint_heat
 from .operators.paste_image import WF_CREATE_OT_paste_image
-from .operators.pick_heat_brush import WF_CREATE_OT_drop_heat_brush, WF_CREATE_OT_size_heat_brush
+from .operators.size_heat_brush import WF_CREATE_OT_size_heat_brush
 
 _items: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
@@ -30,6 +32,9 @@ def register() -> None:
     ):
         item = keymap.keymap_items.new(action.bl_idname, key, "PRESS", shift=shift)
         _items.append((keymap, item))
+    for key in ("MOUSEMOVE", "LEFT_SHIFT", "RIGHT_SHIFT"):
+        aim = WF_CREATE_OT_aim_heat_brush.bl_idname
+        _items.append((keymap, keymap.keymap_items.new(aim, key, "ANY", any=True)))
 
 
 def unregister() -> None:

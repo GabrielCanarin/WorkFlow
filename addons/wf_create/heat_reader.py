@@ -22,8 +22,9 @@ _POLL_SECONDS = 0.1
 _KEPT = 4
 _SCALE_DIGITS = 5
 
-# Which mesh it is and what tells that it changed: its vertices or how it is stretched.
-Key = tuple[int, int, tuple[float, ...], tuple[float, ...]]
+# Which mesh it is and what tells that it changed: how often it was edited, its vertices or how it
+# is stretched.
+Key = tuple[int, int, int, tuple[float, ...], tuple[float, ...]]
 # The number of quads and the mirror planes a surface was rebuilt for.
 Purpose = tuple[int, tuple[Plane, ...]]
 
@@ -60,6 +61,9 @@ class _Reader:
     shown: dict[Key, Shown] = field(default_factory=dict)
     surfaces: dict[Key, tuple[Purpose, TriangleMesh]] = field(default_factory=dict)
     failed: set[Key] = field(default_factory=set)
+    # Edited or sculpted, a mesh may keep the count and the places its key is made of. What was
+    # read from it before is then kept under a key nobody asks for.
+    edits: dict[int, int] = field(default_factory=dict)
     reading: _Reading | None = None
     # What a stroke that is not over yet has painted, and how many times it changed.
     live: tuple[Key, numpy.ndarray] | None = None
@@ -80,7 +84,8 @@ def mesh_key(obj: bpy.types.Object, mesh: bpy.types.Mesh) -> Key:
     scale = obj.matrix_world.to_scale()
     largest = max(map(abs, scale)) or 1.0
     stretch = tuple(round(share / largest, _SCALE_DIGITS) for share in scale)
-    return obj.session_uid, len(mesh.vertices), few_places(mesh), stretch
+    edits = _reader.edits.get(obj.session_uid, 0)
+    return obj.session_uid, edits, len(mesh.vertices), few_places(mesh), stretch
 
 
 def shown(key: Key) -> Shown | None:
@@ -131,12 +136,12 @@ def reading() -> bool:
     return _reader.reading is not None
 
 
-def has_failed(obj: bpy.types.Object) -> bool:
-    return any(key[0] == obj.session_uid for key in _reader.failed)
+def has_failed(key: Key) -> bool:
+    return key in _reader.failed
 
 
 def forget(obj: bpy.types.Object) -> None:
-    # Edited or sculpted, a mesh may keep the count and the places its key is made of.
+    _reader.edits[obj.session_uid] = _reader.edits.get(obj.session_uid, 0) + 1
     for kept in (_reader.maps, _reader.shown, _reader.surfaces):
         for key in [key for key in kept if key[0] == obj.session_uid]:
             del kept[key]

@@ -152,7 +152,7 @@ def test_check_does_not_insist_on_a_mesh_it_cannot_read(flag, monkeypatch):
     read()
 
     assert not heat_reader.reading()
-    assert heat_reader.has_failed(flag)
+    assert heat_reader.has_failed(heat_reader.mesh_key(flag, flag.data))
     assert shown_levels(flag) is None
     assert not bpy.app.timers.is_registered(heat_reader.check)
 
@@ -216,3 +216,19 @@ def test_paint_of_follows_the_stroke_until_it_ends(flag):
     heat_reader.end_stroke()
     assert not heat_reader.paint_of(key, flag.data).any()
     assert heat_reader.paint_stamp(key, 3) == before
+
+
+def test_check_drops_a_map_of_a_mesh_edited_while_it_was_read(flag, painted):
+    heat_reader.check()
+    heat_reader.forget(flag)
+    state.heat_job.join(10)
+
+    heat_reader.check()
+
+    assert shown_levels(flag) is None
+
+
+def test_mesh_key_of_a_mesh_without_vertices(flag):
+    flag.data.clear_geometry()
+
+    assert heat_reader.mesh_key(flag, flag.data)[2] == 0

@@ -75,6 +75,8 @@ def needs_measuring(obj: bpy.types.Object) -> bool:
 
 
 def few_places(mesh: bpy.types.Mesh) -> tuple[float, ...]:
+    if not mesh.vertices:
+        return ()
     # Enough to notice that a mesh changed, and quick enough for every redraw.
     vertices = mesh.vertices
     return tuple(value for share in range(3) for value in vertices[share * len(vertices) // 3].co)

@@ -6,11 +6,11 @@ import bpy
 import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
-from .. import heat_reader
-from ..core.heat import example_sides, level_shares
-from ..on_screen import heat_is_wanted
+from .. import heat_brush, heat_reader
+from ..core.heat import Brush, example_sides, level_shares
+from ..on_screen import brush_in_hand, heat_is_wanted
 from ..selection import selected_source, shown_mesh
 from ..services.mesh_data import triangle_corners, vertex_normals, vertex_positions
 
@@ -21,6 +21,9 @@ _QUAD, _BAR, _GAP, _ABOVE = 26.0, 150.0, 12.0, 60.0
 _TEXT_SIZE = 12.0
 # How fast the colours part with the detail: the default uses all of them.
 _CONTRAST = 4 / 3
+# How much of the colour to come covers the area of the brush, and how much of the edge is seen
+# where the mirror repeats it.
+_FILL, _REFLECTED = 0.75, 0.45
 _handles: list[object] = []
 
 _PALETTE = """
@@ -30,6 +33,13 @@ vec3 palette(float heat) {
     color = mix(color, vec3(0.42, 0.80, 0.52), clamp(place - 1.0, 0.0, 1.0));
     color = mix(color, vec3(0.98, 0.78, 0.30), clamp(place - 2.0, 0.0, 1.0));
     return mix(color, vec3(0.93, 0.27, 0.22), clamp(place - 3.0, 0.0, 1.0));
+}
+"""
+_OVER = """
+void over(inout vec4 below, vec3 color, float amount) {
+    amount = clamp(amount, 0.0, 1.0);
+    float total = amount + below.a * (1.0 - amount);
+    below = vec4(mix(below.rgb, color, amount / (total + 1e-6)), total);
 }
 """
 _HEAT_VERTEX = """
@@ -54,6 +64,35 @@ void main() {
 }
 """
 )
+_REACH_VERTEX = """
+void main() {
+    at = (position - middle.xyz) * stretch.xyz;
+    toward = dot(normal, facing.xyz);
+    gl_Position = to_screen * vec4(position, 1.0);
+    // In front of the map, that is in front of the mesh.
+    gl_Position.z -= 4e-5 * gl_Position.w;
+}
+"""
+_REACH_FRAGMENT = (
+    _PALETTE
+    + _OVER
+    + """
+void main() {
+    float away = length(at) / middle.w;
+    float pixel = fwidth(away);
+    if (toward <= 0.0 || away > 1.0 + 2.0 * pixel) {
+        discard;
+    }
+    float inside = max(1.0 - away * away, 0.0);
+    vec4 color = vec4(0.0);
+    over(color, palette(facing.w), strength.x * smoothstep(0.0, 0.6, inside));
+    float line = abs(away - 1.0) / pixel;
+    over(color, vec3(0.0), 0.5 * strength.y * clamp(2.5 - line, 0.0, 1.0));
+    over(color, vec3(1.0), strength.y * clamp(1.5 - line, 0.0, 1.0));
+    FragColor = vec4(pow(color.rgb, vec3(2.2)), color.a);
+}
+"""
+)
 _EXAMPLE_VERTEX = """
 void main() {
     at = position;
@@ -62,16 +101,11 @@ void main() {
 """
 _EXAMPLE_FRAGMENT = (
     _PALETTE
+    + _OVER
     + """
 float outside(vec2 place, vec2 half_size, float corner) {
     vec2 away = abs(place) - half_size + corner;
     return length(max(away, 0.0)) + min(max(away.x, away.y), 0.0) - corner;
-}
-
-void over(inout vec4 below, vec3 color, float amount) {
-    amount = clamp(amount, 0.0, 1.0);
-    float total = amount + below.a * (1.0 - amount);
-    below = vec4(mix(below.rgb, color, amount / (total + 1e-6)), total);
 }
 
 void quad(inout vec4 below, vec2 place, float side, vec3 color, float pixel) {
@@ -115,6 +149,25 @@ def _heat_shader() -> gpu.types.GPUShader:
     info.fragment_out(0, "VEC4", "FragColor")
     info.vertex_source(_HEAT_VERTEX)
     info.fragment_source(_HEAT_FRAGMENT)
+    return gpu.shader.create_from_info(info)
+
+
+def _reach_shader() -> gpu.types.GPUShader:
+    passed = gpu.types.GPUStageInterfaceInfo("wf_create_reach")
+    passed.smooth("VEC3", "at")
+    passed.smooth("FLOAT", "toward")
+    info = gpu.types.GPUShaderCreateInfo()
+    # `middle` holds the radius too, `facing` the heat to come and `strength` how much of the fill
+    # and of the edge is seen.
+    info.push_constant("MAT4", "to_screen")
+    for name in ("stretch", "middle", "facing", "strength"):
+        info.push_constant("VEC4", name)
+    info.vertex_in(0, "VEC3", "position")
+    info.vertex_in(1, "VEC3", "normal")
+    info.vertex_out(passed)
+    info.fragment_out(0, "VEC4", "FragColor")
+    info.vertex_source(_REACH_VERTEX)
+    info.fragment_source(_REACH_FRAGMENT)
     return gpu.shader.create_from_info(info)
 
 
@@ -169,6 +222,9 @@ class _HeatBatch:
         return self._batch
 
 
+_SHADERS = {"heat": _heat_shader, "reach": _reach_shader, "example": _example_shader}
+
+
 class _OnCard:
     # What the graphics card keeps between two frames.
     def __init__(self) -> None:
@@ -178,7 +234,7 @@ class _OnCard:
 
     def shader(self, name: str) -> gpu.types.GPUShader:
         if name not in self.shaders:
-            self.shaders[name] = {"heat": _heat_shader, "example": _example_shader}[name]()
+            self.shaders[name] = _SHADERS[name]()
         return self.shaders[name]
 
     def batch(
@@ -213,8 +269,9 @@ def _painted(context: bpy.types.Context) -> tuple[bpy.types.Object, bpy.types.Ob
 def draw_heat() -> None:
     context = bpy.context
     if context.mode != "OBJECT" and context.active_object is not None:
-        # The mesh may be about to change.
-        heat_reader.forget(context.active_object)
+        # The meshes may be about to change.
+        for obj in {context.active_object, *context.objects_in_mode}:
+            heat_reader.forget(obj)
         _on_card.clear()
         return
     painted = _painted(context)
@@ -225,7 +282,8 @@ def draw_heat() -> None:
     if not mesh.polygons:
         return
     settings = source.wf_create_retopology
-    batch = _on_card.batch(heat_reader.mesh_key(shown, mesh), mesh, settings.paint_mark)
+    key = heat_reader.mesh_key(shown, mesh)
+    batch = _on_card.batch(key, mesh, settings.paint_mark)
     if batch is None:
         return
     *shares, last = level_shares(settings.relief / 100)
@@ -243,7 +301,38 @@ def draw_heat() -> None:
     gpu.state.depth_mask_set(True)
     batch.draw(shader)
     gpu.state.depth_mask_set(False)
+    aim = heat_brush.aim()
+    if aim is not None and aim.key == key and brush_in_hand(context) is not Brush.NONE:
+        contrast = _CONTRAST * settings.detail / 100
+        _draw_reach(
+            aim, batch, context.region_data.perspective_matrix @ shown.matrix_world, contrast
+        )
     gpu.state.depth_test_set("NONE")
+
+
+def _draw_reach(
+    aim: heat_brush.Aim, batch: gpu.types.GPUBatch, to_screen: Matrix, contrast: float
+) -> None:
+    # Before the press it fills the area with the colour to come; during the stroke only the edge
+    # stays, so that the paint itself is seen.
+    turned = aim.to_local.to_3x3()
+    inside_out = -1 if turned.determinant() < 0 else 1
+    to_engine = aim.to_local.inverted()
+    shader = _on_card.shader("reach")
+    shader.bind()
+    shader.uniform_float("to_screen", to_screen)
+    shader.uniform_float("stretch", (*(to_engine[axis][axis] for axis in range(3)), 0))
+    gpu.state.blend_set("ALPHA")
+    for index, dab in enumerate(aim.dabs):
+        goal = float(numpy.mean(dab.heat))
+        middle = aim.to_local @ Vector(dab.centre)
+        facing = inside_out * (turned @ Vector(dab.facing))
+        shader.uniform_float("middle", (*middle, dab.radius))
+        shader.uniform_float("facing", (*facing, 0.5 + (goal - 0.5) * contrast))
+        fill = 0.0 if aim.painting else _FILL
+        shader.uniform_float("strength", (fill, 1.0 if index == 0 else _REFLECTED, 0, 0))
+        batch.draw(shader)
+    gpu.state.blend_set("NONE")
 
 
 def draw_example() -> None:
@@ -257,7 +346,8 @@ def draw_example() -> None:
     if heat_reader.reading():
         _draw_text("Reading the shape", middle, scale)
         return
-    if heat_reader.has_failed(shown):
+    mesh = shown.evaluated_get(context.evaluated_depsgraph_get()).data
+    if heat_reader.has_failed(heat_reader.mesh_key(shown, mesh)):
         _draw_text("This shape could not be read", middle, scale)
         return
     largest, smallest = example_sides(source.wf_create_retopology.detail / 100)

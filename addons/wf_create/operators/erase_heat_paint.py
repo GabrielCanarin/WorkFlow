@@ -1,7 +1,7 @@
 import bpy
 
 from ..selection import selected_source
-from ..services.heat_stroke import erase_strokes
+from ..services.heat_stroke import can_be_painted, erase_strokes, is_painted
 
 
 class WF_CREATE_OT_erase_heat_paint(bpy.types.Operator):
@@ -15,9 +15,10 @@ class WF_CREATE_OT_erase_heat_paint(bpy.types.Operator):
         if context.mode != "OBJECT":
             return False
         try:
-            return bool(selected_source(context).wf_create_retopology.paint_mark)
+            source = selected_source(context)
         except ValueError:
             return False
+        return can_be_painted(source) and is_painted(source)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         erase_strokes(selected_source(context))
