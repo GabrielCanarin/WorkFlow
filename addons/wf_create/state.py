@@ -1,5 +1,5 @@
 # The live objects of the add-on: the engine process, the single background job (ADR 0007) and the
-# readings of a mesh for the screen, which go on beside it (ADR 0012 and 0014).
+# reading of a heat map, which goes on beside it (ADR 0012).
 import atexit
 import contextlib
 import functools
@@ -31,6 +31,7 @@ from .core.model_match import extra_model_paths_yaml
 from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
+from .core.quads import TriangleMesh
 from .core.refine import refine_graph
 from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
@@ -58,7 +59,7 @@ from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
-from .runtime.retopology import Lines, Quads, Retopology, Shape, find_shape, retopologize
+from .runtime.retopology import Drawing, Quads, Retopology, retopologize
 from .runtime.views import run_views
 
 RETOPOLOGY_ENGINE = Path(__file__).parent / "quad_engine"
@@ -67,7 +68,6 @@ _RETOPOLOGY = "retopology"
 session: EngineSession | None = None
 job: Job | None = None
 heat_job: Job | None = None
-crease_job: Job | None = None
 background: BackgroundDownloads | None = None
 
 
@@ -471,10 +471,9 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     detail: float = 0.0,
     relief: float = 0.0,
     heat: Heat | None = None,
-    shape: Shape | None = None,
+    rebuilt: TriangleMesh | None = None,
     strokes: Strokes | None = None,
-    drawn: Lines | None = None,
-    erased: Lines | None = None,
+    drawing: Drawing | None = None,
     tuning: Tuning,
 ) -> Run[Quads]:
     task = Retopology(
@@ -488,10 +487,9 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         detail,
         relief,
         heat,
-        shape,
+        rebuilt,
         strokes,
-        drawn,
-        erased,
+        drawing,
         tuning,
     )
     run: Run[Quads] = Run()
@@ -502,35 +500,6 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     if not job.start(work, tag=_RETOPOLOGY):
         raise RuntimeError(_BUSY)
     return run
-
-
-def start_creases(  # noqa: PLR0913 - the mesh and what the user asked for
-    points: numpy.ndarray,
-    triangles: numpy.ndarray,
-    target_quads: int,
-    planes: tuple[Plane, ...],
-    *,
-    tuning: Tuning,
-    shape: Shape | None = None,
-) -> Run[Shape] | None:
-    # None while others are being read.
-    task = Retopology(
-        points,
-        triangles,
-        target_quads,
-        _background_blender(),
-        RETOPOLOGY_ENGINE,
-        _work_folder("creases"),
-        planes,
-        shape=shape,
-        tuning=tuning,
-    )
-    run: Run[Shape] = Run()
-
-    def work(report: Report, cancelled: Cancelled) -> None:
-        run.result = find_shape(task, report, cancelled)
-
-    return run if crease_job.start(work) else None
 
 
 def start_heat(
@@ -556,23 +525,22 @@ def _work_folder(name: str) -> Path:
 
 
 def open_session() -> None:
-    global session, job, heat_job, crease_job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, heat_job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
     session = EngineSession(session_command(paths), paths.comfyui, paths.log)
-    job, heat_job, crease_job = Job(), Job(), Job()
+    job, heat_job = Job(), Job()
     atexit.register(session.stop)
     atexit.register(job.abort)
     atexit.register(heat_job.abort)
-    atexit.register(crease_job.abort)
     atexit.register(stop_background)
 
 
 def close_session() -> None:
-    global session, job, heat_job, crease_job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, heat_job  # noqa: PLW0603 - the live objects of ADR 0007
     stop_background()
     discard_background()
     atexit.unregister(stop_background)
-    for running in (job, heat_job, crease_job):
+    for running in (job, heat_job):
         if running is not None:
             running.abort()
             running.join(2.0)
@@ -581,4 +549,4 @@ def close_session() -> None:
         session.stop()
         atexit.unregister(session.stop)
     session = None
-    job = heat_job = crease_job = None
+    job = heat_job = None

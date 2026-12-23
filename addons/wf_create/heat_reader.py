@@ -10,9 +10,9 @@ from mathutils import Matrix
 
 from . import redraw, state
 from .core.mirror import Plane
+from .core.quads import TriangleMesh
 from .runtime.heat import Heat, Painting
 from .runtime.jobs import Outcome
-from .runtime.retopology import Shape
 from .selection import selected_source, shown_mesh
 from .services.heat_paint import Ground, read_paint, unpainted
 from .services.retopology import few_places, in_the_engine, mirror_planes, read_surface
@@ -25,7 +25,7 @@ _SCALE_DIGITS = 5
 # Which mesh it is and what tells that it changed: how often it was edited, its vertices or how it
 # is stretched.
 Key = tuple[int, int, int, tuple[float, ...], tuple[float, ...]]
-# What a shape was made for: the number of quads, the mirror planes and the holes to close.
+# What a surface was rebuilt for: the number of quads, the mirror planes and the holes to close.
 Purpose = tuple[int, tuple[Plane, ...], float]
 
 
@@ -59,7 +59,7 @@ class Shown:
 class _Reader:
     maps: dict[Key, Heat] = field(default_factory=dict)
     shown: dict[Key, Shown] = field(default_factory=dict)
-    shapes: dict[Key, tuple[Purpose, Shape]] = field(default_factory=dict)
+    surfaces: dict[Key, tuple[Purpose, TriangleMesh]] = field(default_factory=dict)
     failed: set[Key] = field(default_factory=set)
     # Edited or sculpted, a mesh may keep the count and the places its key is made of. What was
     # read from it before is then kept under a key nobody asks for.
@@ -127,14 +127,14 @@ def purpose_of(source: bpy.types.Object, to_local: Matrix) -> Purpose:
     return settings.quads, mirror_planes(source, to_local), settings.holes / 100
 
 
-def known_shape(key: Key, purpose: Purpose) -> Shape | None:
-    made_for, shape = _reader.shapes.get(key, (None, None))
-    return shape if made_for == purpose else None
+def known_surface(key: Key, purpose: Purpose) -> TriangleMesh | None:
+    made_for, surface = _reader.surfaces.get(key, (None, None))
+    return surface if made_for == purpose else None
 
 
-def keep_shape(key: Key, purpose: Purpose, shape: Shape) -> None:
+def keep_surface(key: Key, purpose: Purpose, surface: TriangleMesh) -> None:
     # Only the last one: moving a slider and generating again is what it is for.
-    _reader.shapes = {key: (purpose, shape)}
+    _reader.surfaces = {key: (purpose, surface)}
 
 
 def reading() -> bool:
@@ -147,7 +147,7 @@ def has_failed(key: Key) -> bool:
 
 def forget(obj: bpy.types.Object) -> None:
     _reader.edits[obj.session_uid] = _reader.edits.get(obj.session_uid, 0) + 1
-    for kept in (_reader.maps, _reader.shown, _reader.shapes):
+    for kept in (_reader.maps, _reader.shown, _reader.surfaces):
         for key in [key for key in kept if key[0] == obj.session_uid]:
             del kept[key]
     _reader.failed = {key for key in _reader.failed if key[0] != obj.session_uid}

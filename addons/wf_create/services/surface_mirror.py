@@ -76,9 +76,11 @@ class Seam:
         reach = _SEAM_REACH * float(numpy.median(length))
         border = pairs[uses == 1]
         on = numpy.zeros((len(points), len(planes)), dtype=bool)
-        for column, plane in enumerate(planes):
-            near = numpy.abs(_above(points, plane)) < reach
-            on[border[near[border].all(axis=1)], column] = True
+        away = [numpy.abs(_above(points, plane))[border].max(axis=1) for plane in planes]
+        for column, distance in enumerate(away):
+            # Where two planes meet, a short edge is close to both and lies on one.
+            closest = distance <= numpy.min(away, axis=0)
+            on[border[(distance < reach) & closest], column] = True
         return cls(planes, on)
 
     def hold(self, points: numpy.ndarray) -> numpy.ndarray:

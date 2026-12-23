@@ -1,11 +1,10 @@
 # One retopology from start to finish on the worker thread: a background Blender thins the mesh,
 # the engine rebuilds it, a background Blender designs the flow the quads follow, the engine fills
 # it with quads and a background Blender lays them on the original.
-import contextlib
 import math
 import shutil
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import astuple, dataclass, field, replace
 from pathlib import Path
 from typing import Self
@@ -13,12 +12,12 @@ from typing import Self
 import numpy
 
 from ..core.mirror import Plane, part_quads
-from ..core.quads import Layout, QuadMesh, TriangleMesh, border_length
+from ..core.quads import Layout, TriangleMesh, border_length, input_triangles
 from ..core.tuning import Tuning
 from .files import Cancelled
 from .heat import Heat, Strokes, run_worker, save_heat
 from .jobs import Report
-from .quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError, QuadEngineStoppedError
+from .quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 
 # The part of the bar each step takes.
 _STEPS = {
@@ -33,64 +32,36 @@ _STEPS = {
 _STEP_SECONDS = 25.0
 # How much the border may grow when the flow is traced, and how many times it is traced.
 _SAME_BORDER, _TRACINGS = 1e-3, 3
-# The engine gives up on some knots of lines. Then only the creases this far apart are followed, in
-# quads, starting with the longest. 0 is all of them.
-_ROOMS = (0.0, 1.4, 3.0)
-
-
-@dataclass(frozen=True)
-class Lines:
-    # One after the other: where each one ends and whether it closes.
-    points: numpy.ndarray
-    ends: numpy.ndarray
-    closed: numpy.ndarray
-
-    @classmethod
-    def of(cls, lines: Sequence[tuple[numpy.ndarray, bool]]) -> Self:
-        return cls(
-            numpy.concatenate([numpy.zeros((0, 3)), *(points for points, _ in lines)]),
-            numpy.cumsum([len(points) for points, _ in lines], dtype=int),
-            numpy.array([closed for _, closed in lines], dtype=bool),
-        )
-
-    def each(self) -> list[tuple[numpy.ndarray, bool]]:
-        parts = numpy.split(self.points, self.ends)[:-1]
-        return list(zip(parts, self.closed.tolist(), strict=True))
-
-
-def named_lines(**groups: Lines | None) -> dict[str, numpy.ndarray]:
-    # As they go into a file, and back.
-    return {
-        f"{name}_{part}": values
-        for name, lines in groups.items()
-        if lines is not None
-        for part, values in vars(lines).items()
-    }
-
-
-def saved_lines(saved: Mapping[str, numpy.ndarray], name: str) -> Lines:
-    if f"{name}_ends" not in saved:
-        return Lines.of([])
-    return Lines(*(saved[f"{name}_{part}"] for part in ("points", "ends", "closed")))
-
-
-@dataclass(frozen=True)
-class Shape:
-    # What is made of a mesh before its flow is designed, for the next run to start from: the part
-    # with fewer triangles, its creases, the side of a quad on it and what the engine rebuilds.
-    lighter: TriangleMesh
-    creases: Lines
-    quad: float
-    rebuilt: TriangleMesh | None = None
+# The share of the triangles asked for that a thinned mesh may lack.
+_ENOUGH = 0.99
 
 
 @dataclass(frozen=True)
 class Quads:
     points: numpy.ndarray
     faces: numpy.ndarray
-    shape: Shape
+    # What the engine made of the mesh before it knew the sizes: the next run can start from it.
+    rebuilt: TriangleMesh
     # What was painted on the original, on each point of the quads.
     paint: numpy.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class Drawing:
+    # The lines the user drew, one after the other: where each one ends and whether it closes.
+    points: numpy.ndarray
+    ends: numpy.ndarray
+    closed: numpy.ndarray
+
+    @classmethod
+    def of(cls, lines: Sequence[tuple[numpy.ndarray, bool]]) -> Self | None:
+        if not lines:
+            return None
+        return cls(
+            numpy.concatenate([points for points, _ in lines]),
+            numpy.cumsum([len(points) for points, _ in lines]),
+            numpy.array([closed for _, closed in lines]),
+        )
 
 
 @dataclass(frozen=True)
@@ -110,11 +81,9 @@ class Retopology:
     # Read from the mesh when the quads change size and it is not there yet.
     heat: Heat | None = None
     # From an earlier run of the same mesh, planes and number of quads.
-    shape: Shape | None = None
+    rebuilt: TriangleMesh | None = None
     strokes: Strokes | None = None
-    drawn: Lines | None = None
-    # The creases the quads do not follow.
-    erased: Lines | None = None
+    drawing: Drawing | None = None
     tuning: Tuning = field(default_factory=Tuning)
 
 
@@ -146,55 +115,25 @@ class _Progress:
 
 
 def retopologize(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
-    with _working(task):
-        return _retopologize(task, _Progress(report, cancelled))
-
-
-def find_shape(task: Retopology, report: Report, cancelled: Cancelled) -> Shape:
-    # Only what is needed to show the creases.
-    with _working(task):
-        progress = _Progress(report, cancelled)
-        _start(task, progress)
-        return _shape(task, progress)
-
-
-@contextlib.contextmanager
-def _working(task: Retopology) -> Iterator[None]:
+    progress = _Progress(report, cancelled)
     task.work.mkdir(parents=True)
     try:
-        yield
+        return _retopologize(task, progress)
     finally:
         shutil.rmtree(task.work, ignore_errors=True)
 
 
-def _start(task: Retopology, progress: _Progress) -> int:
-    # Writes what the background Blender reads and says how many quads the part that is made gets.
-    work, target = task.work, part_quads(task.target_quads, task.planes)
-    progress.enter("Reading the mesh")
-    planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
-    planes = planes.reshape(-1, 3)
-    given = {"points": task.points, "triangles": task.triangles, "planes": planes}
-    given["tuning"] = numpy.array(astuple(task.tuning))
-    if task.strokes is not None:
-        given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
-    given |= named_lines(drawn=task.drawn, erased=task.erased)
-    numpy.savez(work / "surface.npz", **given)
-    if task.heat is not None:
-        save_heat(work / "heat.npz", task.heat)
-    return target
-
-
 def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     work, engine = task.work, QuadEngine(task.engine_files)
-    target = _start(task, progress)
-    shape = _shape(task, progress)
-    if shape.rebuilt is None:
-        progress.enter("Preparing the surface")
-        rebuilt = engine.rebuild(shape.lighter, target, work / "engine", progress.cancelled)
-        shape = replace(shape, rebuilt=rebuilt)
-    _save_mesh(work / "rebuilt.npz", shape.rebuilt)
-    numpy.savez(work / "creases.npz", quad=shape.quad, **named_lines(creases=shape.creases))
-    placed = _placed(task, target, progress)
+    target = part_quads(task.target_quads, task.planes)
+    _write_task(task, progress)
+    surface = task.rebuilt or _rebuilt(task, engine, target, progress)
+    _save_mesh(work / "rebuilt.npz", surface)
+    layout = _designed(task, target, progress)
+    progress.enter("Tracing the flow")
+    traced = _traced(task, engine, layout, progress)
+    progress.enter("Placing the quads")
+    placed = engine.place(traced, target, work / "engine", progress.cancelled)
     if any(len(face) != 4 for face in placed.faces):
         raise QuadEngineError("The engine left faces that are not quads.")
 
@@ -207,30 +146,47 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     if progress.cancelled():
         raise QuadEngineCancelled("Retopology cancelled.")
     with numpy.load(work / "fitted.npz") as fitted:
-        return Quads(fitted["points"], fitted["quads"], shape, fitted.get("paint"))
+        return Quads(fitted["points"], fitted["quads"], surface, fitted.get("paint"))
 
 
-def _placed(task: Retopology, target: int, progress: _Progress) -> QuadMesh:
-    for room in _ROOMS[:-1]:
-        with contextlib.suppress(QuadEngineStoppedError):
-            return _placed_along(task, target, room, progress)
-    return _placed_along(task, target, _ROOMS[-1], progress)
+def _write_task(task: Retopology, progress: _Progress) -> None:
+    work = task.work
+    progress.enter("Reading the mesh")
+    planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
+    planes = planes.reshape(-1, 3)
+    given = {"points": task.points, "triangles": task.triangles, "planes": planes}
+    given["tuning"] = numpy.array(astuple(task.tuning))
+    if task.strokes is not None:
+        given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
+    if task.drawing is not None:
+        given |= {
+            "line_points": task.drawing.points,
+            "line_ends": task.drawing.ends,
+            "line_closed": task.drawing.closed,
+        }
+    numpy.savez(work / "surface.npz", **given)
+    if task.heat is not None:
+        save_heat(work / "heat.npz", task.heat)
 
 
-def _placed_along(task: Retopology, target: int, room: float, progress: _Progress) -> QuadMesh:
+def _rebuilt(
+    task: Retopology, engine: QuadEngine, target: int, progress: _Progress
+) -> TriangleMesh:
+    files = ["surface.npz", "prepared.npz"]
+    # Thinning a million triangles is slow, and the map was read from a copy already thinned.
+    needed = _ENOUGH * min(input_triangles(task.target_quads), len(task.triangles))
+    if task.heat is not None and len(task.heat.triangles) >= needed:
+        files.append("heat.npz")
+    _blender(task, ["prepare", str(task.target_quads), *files], progress)
+    progress.enter("Preparing the surface")
+    prepared = _triangle_mesh(task.work / "prepared.npz")
+    return engine.rebuild(prepared, target, task.work / "engine", progress.cancelled)
+
+
+def _designed(task: Retopology, target: int, progress: _Progress) -> Layout:
     progress.enter("Designing the flow")
-    layout = _designed(task, target, room, progress)
-    progress.enter("Tracing the flow")
-    traced = _traced(task, layout, progress)
-    progress.enter("Placing the quads")
-    engine = QuadEngine(task.engine_files)
-    return engine.place(traced, target, task.work / "engine", progress.cancelled)
-
-
-def _designed(task: Retopology, target: int, room: float, progress: _Progress) -> Layout:
-    files = ("surface.npz", "creases.npz", "rebuilt.npz", "flow.npz")
-    given = ["design", str(target), str(room), *files, *_heat(task, progress)]
-    _blender(task, given, progress)
+    files = ("surface.npz", "rebuilt.npz", "flow.npz")
+    _blender(task, ["design", str(target), *files, *_heat(task, progress)], progress)
     with numpy.load(task.work / "flow.npz") as flow:
         return Layout(
             TriangleMesh(_tuples(flow["points"]), _tuples(flow["triangles"])),
@@ -240,10 +196,11 @@ def _designed(task: Retopology, target: int, room: float, progress: _Progress) -
         )
 
 
-def _traced(task: Retopology, layout: Layout, progress: _Progress) -> TriangleMesh:
+def _traced(
+    task: Retopology, engine: QuadEngine, layout: Layout, progress: _Progress
+) -> TriangleMesh:
     # What the engine leaves out of the surface shows as new borders.
-    work, engine = task.work, QuadEngine(task.engine_files)
-    border = border_length(layout.mesh)
+    work, border = task.work, border_length(layout.mesh)
     for _ in range(_TRACINGS):
         traced = engine.trace(layout, work / "engine", progress.cancelled)
         if border_length(traced) < border + _SAME_BORDER:
@@ -258,22 +215,17 @@ def _traced(task: Retopology, layout: Layout, progress: _Progress) -> TriangleMe
     return traced
 
 
-def _shape(task: Retopology, progress: _Progress) -> Shape:
-    if task.shape is not None:
-        return task.shape
-    files = ("surface.npz", "prepared.npz")
-    _blender(task, ["prepare", str(task.target_quads), *files], progress)
-    with numpy.load(task.work / files[1]) as made:
-        lighter = TriangleMesh(_tuples(made["points"]), _tuples(made["triangles"]))
-        return Shape(lighter, saved_lines(made, "creases"), float(made["quad"]))
-
-
 def _heat(task: Retopology, progress: _Progress) -> list[str]:
     if not task.detail:
         return []
-    if not (task.work / "heat.npz").is_file():
+    if task.heat is None:
         _blender(task, ["heat", "0", "surface.npz", "heat.npz"], progress)
     return ["heat.npz", str(task.detail), str(task.relief)]
+
+
+def _triangle_mesh(path: Path) -> TriangleMesh:
+    with numpy.load(path) as mesh:
+        return TriangleMesh(_tuples(mesh["points"]), _tuples(mesh["triangles"]))
 
 
 def _save_mesh(path: Path, mesh: TriangleMesh) -> None:

@@ -27,10 +27,6 @@ def lines_are_wanted(context: bpy.types.Context) -> bool:
     return context.window_manager.wf_create.show_lines and _tab_is_open(context, "FLOW")
 
 
-def creases_are_wanted(context: bpy.types.Context) -> bool:
-    return context.window_manager.wf_create.show_creases and _tab_is_open(context, "SETTINGS")
-
-
 def brush_in_hand(context: bpy.types.Context) -> Brush:
     # Put aside, not down, while the map is hidden, the mesh is edited or its quads are being made.
     if not _can_draw(context) or not heat_is_wanted(context):
@@ -42,12 +38,6 @@ def pen_in_hand(context: bpy.types.Context) -> bool:
     if not _can_draw(context) or not lines_are_wanted(context):
         return False
     return context.window_manager.wf_create.flow_pen
-
-
-def eraser_in_hand(context: bpy.types.Context) -> bool:
-    if not _can_draw(context) or not creases_are_wanted(context):
-        return False
-    return context.window_manager.wf_create.crease_eraser
 
 
 def _tab_is_open(context: bpy.types.Context, tab: str) -> bool:

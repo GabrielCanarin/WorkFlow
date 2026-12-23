@@ -49,11 +49,6 @@ class QuadEngineError(RuntimeError):
     pass
 
 
-class QuadEngineStoppedError(QuadEngineError):
-    # A program gave up on what it was given. Something simpler may work.
-    pass
-
-
 class QuadEngineCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
     pass
 
@@ -187,7 +182,7 @@ def run_step(
     if process.returncode != 0:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         ending = " ".join(lines[-_LOG_LINES:])
-        raise QuadEngineStoppedError(f"The engine stopped (code {process.returncode}): {ending}")
+        raise QuadEngineError(f"The engine stopped (code {process.returncode}): {ending}")
 
 
 def _write_obj(path: Path, mesh: TriangleMesh) -> None:

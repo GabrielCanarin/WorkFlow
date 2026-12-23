@@ -16,8 +16,8 @@ from ..selection import selected_source
 
 # What Blender gives to the name of a property, so that the rows line up.
 _LABEL_SHARE = 0.4
-# What the eye beside the tabs shows and hides.
-SHOWN = {"HEAT": "show_heat", "FLOW": "show_lines", "SETTINGS": "show_creases"}
+# What the eye beside the tabs shows and hides. Settings has nothing to show on the model.
+SHOWN = {"HEAT": "show_heat", "FLOW": "show_lines"}
 
 
 class WF_CREATE_PT_retopology(bpy.types.Panel):
@@ -88,9 +88,12 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         tabs = row.row()
         tabs.scale_y = 1.2
         tabs.prop(view, "retopology_tab", expand=True)
-        shown = SHOWN[view.retopology_tab]
-        eye = "HIDE_OFF" if getattr(view, shown) else "HIDE_ON"
-        row.prop(view, shown, text="", icon=eye, emboss=False)
+        shown = SHOWN.get(view.retopology_tab)
+        if shown is None:
+            row.label(text="", icon="BLANK1")
+        else:
+            eye = "HIDE_OFF" if getattr(view, shown) else "HIDE_ON"
+            row.prop(view, shown, text="", icon=eye, emboss=False)
         if view.retopology_tab == "HEAT":
             column = layout.column(align=True)
             column.prop(settings, "detail", slider=True)
@@ -99,18 +102,10 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         elif view.retopology_tab == "FLOW":
             self._draw_pen(view)
         else:
-            self._draw_settings(settings, view)
+            self._draw_settings(settings)
         layout.separator(type="LINE")
 
-    def _draw_settings(
-        self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup
-    ) -> None:
-        column = self.layout.column()
-        column.enabled = view.show_creases
-        row = labelled_row(column, "Creases")
-        row.use_property_split = False
-        row.prop(settings, "creases", text="", slider=True)
-        row.prop(view, "crease_eraser", toggle=True)
+    def _draw_settings(self, settings: bpy.types.PropertyGroup) -> None:
         column = self.layout.column(align=True)
         for name in ("holes", "smooth"):
             column.prop(settings, name, slider=True)

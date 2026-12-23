@@ -149,11 +149,11 @@ def test_create_button_is_enabled_only_when_the_engine_is_installed(status, expe
 
 
 @pytest.mark.blender
-def test_every_tab_of_the_retopology_has_an_eye(clean_scene, registered):
+def test_the_tabs_with_something_on_the_model_have_an_eye(clean_scene, registered):
     view = bpy.context.window_manager.wf_create
     tabs = [item.identifier for item in view.bl_rna.properties["retopology_tab"].enum_items]
 
-    assert list(SHOWN) == tabs
+    assert tabs == [*SHOWN, "SETTINGS"]
     assert all(getattr(view, shown) for shown in SHOWN.values())
 
 

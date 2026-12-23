@@ -5,8 +5,6 @@ import pytest
 from mathutils.bvhtree import BVHTree
 
 from wf_create.core.mirror import Plane
-from wf_create.services.polylines import Line
-from wf_create.services.surface_corners import Corners
 from wf_create.services.surface_fit import (
     fit_quads,
     folded_vertices,
@@ -57,18 +55,6 @@ def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
     assert len(middle) == 13
     assert (middle[:, 0] == 0).all()
     assert middle[:, 2] == pytest.approx(dome(middle)[:, 2], abs=2e-3)
-
-
-def test_fit_quads_slides_the_row_beside_a_crease_onto_it():
-    points, quads = grid(12)
-    middle = numpy.flatnonzero(points[:, 0] == 0)
-    crease = Line(dome(points[middle] + numpy.array((0.05, 0, 0))))
-    alone = fit_quads(points, quads, dome_surface())
-
-    fitted = fit_quads(points, quads, dome_surface(), corners=Corners.of([crease], 2 / 12))
-
-    assert numpy.abs(alone[middle, 0]).max() < 0.01
-    assert fitted[middle, 0] == pytest.approx(0.05, abs=1e-6)
 
 
 def test_split_like_starts_each_quad_at_the_diagonal_on_the_surface():

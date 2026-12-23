@@ -5,7 +5,6 @@ from collections.abc import Callable
 import numpy
 from mathutils.bvhtree import BVHTree
 
-from .surface_corners import Corners
 from .surface_flow import nearest_facing
 from .surface_squares import squared_up
 from .surface_topology import (
@@ -20,7 +19,7 @@ from .surface_topology import (
 
 # Rounds spent opening folds along the surface, then letting go of it: in a tight crease the
 # nearest point keeps pulling both sides of a quad onto the same wall.
-_SLIDE_ROUNDS, _HELD_ROUNDS = 8, 3
+_SLIDE_ROUNDS = 8
 _RELEASE_ROUNDS = 12
 _UNFOLD_STEP = 0.6
 # An edge this many times longer than the median means a vertex the engine threw away.
@@ -38,11 +37,7 @@ def _free(points: numpy.ndarray) -> numpy.ndarray:
 
 
 def fit_quads(
-    vertices: numpy.ndarray,
-    quads: numpy.ndarray,
-    surface: BVHTree,
-    hold: Hold = _free,
-    corners: Corners | None = None,
+    vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
 ) -> numpy.ndarray:
     edges = quad_edges(quads)
     points = _without_strays(vertices, edges)
@@ -56,13 +51,6 @@ def fit_quads(
             break
         laid = _on_surface(points, pulled, quads, surface, reach)
         points = hold(laid)
-    if corners is not None:
-        riders, seam = corners.riders(points, quads), hold
-
-        def hold(moved: numpy.ndarray) -> numpy.ndarray:
-            return seam(riders.hold(moved))
-
-        points = hold(points)
     points = squared_up(
         points, quads, lambda moved: hold(_on_surface(moved, everything, quads, surface, reach))
     )
@@ -73,8 +61,6 @@ def fit_quads(
         shift = neighbour_mean(points, edges)[moving] - points[moving]
         points = points.copy()
         points[moving] += _UNFOLD_STEP * shift
-        if corners is not None and attempt >= _HELD_ROUNDS:
-            riders.release(moving)
         if attempt < _SLIDE_ROUNDS:
             points = _on_surface(points, moving, quads, surface, reach)
         points = hold(points)

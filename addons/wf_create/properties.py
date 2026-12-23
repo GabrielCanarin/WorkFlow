@@ -99,19 +99,6 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         ),
         update=_redraw,
     )
-    show_creases: BoolProperty(
-        name="Show Creases",
-        description="Show the creases of the model that guide the quads",
-        default=True,
-        update=_redraw,
-    )
-    crease_eraser: BoolProperty(
-        name="Erase",
-        description="Click an orange line for the quads not to follow it, and once more to bring "
-        "it back",
-        default=True,
-        update=_redraw,
-    )
     show_lines: BoolProperty(
         name="Show Lines",
         description="Show the lines drawn over the model",
@@ -203,12 +190,6 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         "scratches and grain to the normal map",
         50,
     )
-    creases: _share(
-        "Creases",
-        "How many of the creases of the model guide the quads, the longest first. The rows "
-        "run along them. At 0% there are none",
-        100,
-    )
     holes: _share(
         "Close Holes",
         "How large a hole or a tear can be and still be closed. At 0% they all stay open",
@@ -244,11 +225,6 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         name="Lines",
         description="Drawn over the mesh for the edges of the quads to follow",
     )
-    erased: CollectionProperty(
-        type=WF_CREATE_PG_line,
-        name="Erased Creases",
-        description="The creases of the mesh that the quads do not follow",
-    )
     anchors: IntVectorProperty(
         name="Anchors",
         description="A few vertices of the mesh that tell when a new origin or an applied "
@@ -257,7 +233,7 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
     )
     anchors_at: FloatVectorProperty(
         name="Anchors At",
-        description="Where the anchors were when the lines were saved",
+        description="Where the anchors were when the lines were drawn",
         size=24,
     )
     mirror: BoolVectorProperty(

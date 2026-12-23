@@ -10,15 +10,12 @@ from mathutils.bvhtree import BVHTree
 from ..core.mirror import Plane
 from ..core.quads import quad_size
 from .polylines import Line, smoothed
-from .surface_bends import Curvature, crease_curvature, surface_curvature
 from .surface_chains import lay_lines
-from .surface_corners import are_corners
 from .surface_drawn import drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
-from .surface_lines import crease_lines
+from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
-from .surface_split import split_long_edges
 from .surface_streams import held_rows
 from .surface_topology import Surface, neighbour_mean
 
@@ -26,8 +23,6 @@ _SOFTENING = 8
 _CARRIED_BLUR = 3
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
-# In quads: a longer one hides how the surface bends along it.
-_LONGEST_EDGE = 1.5
 # How far the sizes are evened out, in quads.
 _EVEN = 1.0
 # The engine is asked for less difference than it should make: the flow brings the rest.
@@ -58,31 +53,30 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     planes: Sequence[Plane] = (),
     sizes: numpy.ndarray | None = None,
     *,
-    creases: Sequence[Line] = (),
     drawn: Sequence[Line] = (),
 ) -> Flow:
-    # `creases` were found on the mesh before the engine rounded them and `drawn` are lines of the
-    # user, anywhere beside the whole mesh.
+    # `drawn` are lines of the user, anywhere beside the whole mesh.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
-    lines = guides(drawn_on_part(drawn, planes), creases, planes, quad)
+    beside = numpy.flatnonzero(seam.on.any(axis=1))
+    creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
+    drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
     softer = softened(surface, seam)
     if sizes is not None:
         softer = numpy.column_stack((softer, _gradual(sizes, surface, quad)))
     soft = surface.moved(softer[:, :3])
     sizes = None if sizes is None else softer[:, 3]
-    is_corner = are_corners(lines, surface, quad)
-    lines = _on_soft(lines, surface, soft)
+    creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
-    bends = _of_part(surface_curvature(_whole(soft, seam)), soft)
-    directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
+    bends = _curvature(soft, seam)
+    directions = quad_directions(soft, bends, creases + drawn, nothing, quad, sizes=sizes)
     irregular = irregular_vertices(soft, directions)
-    # The lines say which way the quads run. What the engine holds follows the flow beside them.
-    held = held_rows(soft, directions, lines, is_corner, quad)
+    # A crease becomes an edge. A drawn line only says which way the quads beside it run.
+    held = creases + held_rows(soft, directions, drawn, creases, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
-    directions = quad_directions(laid, bends, lines + held, hard, quad, sizes=sizes)
+    directions = quad_directions(laid, bends, drawn + held, hard, quad, sizes=sizes)
     asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
     return Flow(
         laid.points,
@@ -93,14 +87,6 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         surface.points,
         soft.points,
     )
-
-
-def part_creases(surface: Surface, planes: Sequence[Plane], quad: float) -> list[Line]:
-    surface = split_long_edges(surface, _LONGEST_EDGE * quad)
-    seam = Seam.of(surface.points, surface.triangles, planes)
-    curvature = _of_part(crease_curvature(_whole(surface, seam), quad), surface)
-    beside = numpy.flatnonzero(seam.on.any(axis=1))
-    return crease_lines(surface, curvature, quad, beside)
 
 
 def _on_soft(lines: list[Line], surface: Surface, soft: Surface) -> list[Line]:
@@ -162,8 +148,8 @@ def _whole(surface: Surface, seam: Seam | None) -> Surface:
     return Surface.of(*joined(surface.points, surface.triangles, seam))
 
 
-def _of_part(whole: Curvature, surface: Surface) -> Curvature:
-    count = len(surface.points)
+def _curvature(surface: Surface, seam: Seam) -> Curvature:
+    count, whole = len(surface.points), surface_curvature(_whole(surface, seam))
     return Curvature(whole.bends[:count], whole.directions[:count])
 
 

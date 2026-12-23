@@ -17,25 +17,23 @@ from quad_doubles import (
     steps,
     torus,
 )
-from surface_shapes import cube
 from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
 from wf_create.core.tuning import Tuning
-from wf_create.runtime import retopology
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import (
-    Lines,
+    Drawing,
     Quads,
     Retopology,
-    find_shape,
-    named_lines,
     retopologize,
-    saved_lines,
 )
 from wf_create.services.surface_topology import neighbour_mean
+
+# With this many quads the bend of the ring is not a crease of its own.
+FINE = 3_000
 
 
 def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) -> Retopology:
@@ -76,10 +74,10 @@ def test_retopologize_runs_along_a_drawn_line(tmp_path):
     turn = numpy.linspace(0, math.tau, 100)
     along, out = 0.3 * numpy.sin(turn), 1 + 0.4 * numpy.cos(turn)
     wave = numpy.stack((out * numpy.cos(along), out * numpy.sin(along), 0.4 * numpy.sin(turn)), 1)
-    job = replace(task(tmp_path), drawn=Lines.of([(wave, True)]))
+    job = replace(task(tmp_path, target=FINE), drawing=Drawing.of([(wave, True)]))
 
     guided = retopologize(job, silent, never)
-    alone = retopologize(replace(job, drawn=None), silent, never)
+    alone = retopologize(replace(job, drawing=None), silent, never)
 
     assert _slant(guided, wave) < 0.6 * _slant(alone, wave)
 
@@ -134,14 +132,26 @@ def test_retopologize_with_detail_reads_the_map_it_does_not_have(tmp_path):
 
 
 @needs_engine
-def test_retopologize_again_starts_from_the_shape_it_prepared(tmp_path, monkeypatch):
+def test_retopologize_again_starts_from_the_surface_it_rebuilt(tmp_path, monkeypatch):
     first = retopologize(task(tmp_path), silent, never)
     monkeypatch.delattr(QuadEngine, "rebuild")
 
-    again = retopologize(replace(task(tmp_path), shape=first.shape), silent, never)
+    again = retopologize(replace(task(tmp_path), rebuilt=first.rebuilt), silent, never)
 
     assert numpy.array_equal(again.faces, first.faces)
     assert again.points == pytest.approx(first.points)
+
+
+@needs_engine
+def test_retopologize_starts_from_the_copy_the_map_was_read_from(tmp_path):
+    job = task(tmp_path, target=200)
+    # The same ring, told apart by its size.
+    copy = Heat(job.points * 0.9, job.triangles, numpy.full((len(job.points), 5), 0.5))
+
+    result = retopologize(replace(job, heat=copy), silent, never)
+
+    height = numpy.array(result.rebuilt.vertices)[:, 2].max()
+    assert height == pytest.approx(0.36, abs=0.01)
 
 
 @needs_engine
@@ -166,7 +176,8 @@ def test_retopologize_traces_again_what_the_engine_left_out(tmp_path, monkeypatc
 
     monkeypatch.setattr(QuadEngine, "trace", losing)
 
-    job = replace(task(tmp_path), drawn=Lines.of([(line, True) for line in closed_in]))
+    drawing = Drawing.of([(line, True) for line in closed_in])
+    job = replace(task(tmp_path, target=FINE), drawing=drawing)
     result = retopologize(job, silent, never)
 
     _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
@@ -194,100 +205,16 @@ def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, 
     ]
 
 
-@pytest.mark.parametrize("step", ["trace", "place"])
-def test_retopologize_follows_fewer_creases_when_the_engine_gives_up(
-    scripted_engine, tmp_path, monkeypatch, step
-):
-    works = {"trace": TRACED, "place": f"{QUAD} > {RESULT}"}
-    once = "[ -f ../failed ] || { touch ../failed; exit 1; }"
-    files = scripted_engine(steps(**works | {step: f"{once}; {works[step]}"})).files
-    asked, reports, worker = [], [], retopology.run_worker
-
-    def watched(blender, arguments, *rest):
-        asked.append(arguments)
-        worker(blender, arguments, *rest)
-
-    monkeypatch.setattr(retopology, "run_worker", watched)
-    job = replace(task(tmp_path, files), detail=0.5)
-
-    result = retopologize(job, lambda *report: reports.append(report[0]), never)
-
-    assert len(result.faces) == 1
-    assert [float(call[2]) for call in asked if call[0] == "design"] == [0, 1.4]
-    assert [call[0] for call in asked].count("heat") == 1
-    assert reports == sorted(reports)
-
-
-def test_retopologize_stops_when_no_creases_are_left_to_leave_out(scripted_engine, tmp_path):
-    files = scripted_engine(steps(trace="echo knot; exit 1")).files
-
-    with pytest.raises(QuadEngineError, match="knot"):
-        retopologize(task(tmp_path, files), silent, never)
-
-
-@pytest.mark.parametrize("cells", [20, 1])
-def test_find_shape_gives_the_creases_and_the_lighter_mesh(tmp_path, cells):
-    # Half a cube. The four whole edges it keeps, 8 long, are creases; the cut ones are too short.
-    # Twelve triangles are enough to tell.
-    box = cube(cells)
-    job = replace(
-        task(tmp_path), points=box.points, triangles=box.triangles, planes=(Plane(0, 0.0),)
-    )
-
-    found = find_shape(job, silent, never)
-
-    lines = [points for points, _ in found.creases.each()]
-    length = sum(numpy.linalg.norm(numpy.diff(line, axis=0), axis=1).sum() for line in lines)
-    assert length == pytest.approx(8, rel=0.3)
-    assert min(line[:, 0].min() for line in lines) > -0.05
-    assert numpy.array(found.lighter.vertices)[:, 0].min() == pytest.approx(0, abs=0.01)
-    assert not job.work.exists()
-
-
-def test_lines_come_back_from_a_file_as_they_went_in(tmp_path):
-    line = numpy.array([(0.0, 0, 0), (1, 0, 0)])
-    ring = numpy.array([(0.0, 0, 0), (1, 0, 0), (0, 0, 0)])
-    numpy.savez(
-        tmp_path / "lines.npz", **named_lines(drawn=Lines.of([(line, False), (ring, True)]))
-    )
-
-    with numpy.load(tmp_path / "lines.npz") as saved:
-        first, second = saved_lines(saved, "drawn").each()
-        assert saved_lines(saved, "erased").each() == []
-
-    assert numpy.array_equal(first[0], line)
-    assert numpy.array_equal(second[0], ring)
-    assert (first[1], second[1]) == (False, True)
-
-
-@needs_engine
-def test_retopologize_does_not_follow_an_erased_crease(tmp_path, monkeypatch):
-    box = cube(20)
-    job = replace(task(tmp_path, target=600), points=box.points / 2, triangles=box.triangles)
-    shape = find_shape(job, silent, never)
-    sharp, trace = [], QuadEngine.trace
-
-    def noting(engine, layout, *how):
-        sharp.append(len(layout.sharp))
-        return trace(engine, layout, *how)
-
-    monkeypatch.setattr(QuadEngine, "trace", noting)
-
-    retopologize(replace(job, shape=shape), silent, never)
-    retopologize(replace(job, shape=shape, erased=shape.creases), silent, never)
-    retopologize(replace(job, shape=shape, tuning=Tuning(creases=0)), silent, never)
-
-    assert sharp[-1] == sharp[-2] < sharp[0] / 2
-
-
 @needs_engine
 def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
-    job = task(tmp_path)
+    job = task(tmp_path, target=FINE)
     noise = numpy.random.default_rng(0).normal(0, 0.004, job.points.shape)
     job = replace(job, points=job.points + noise)
 
     rough = retopologize(job, silent, never)
-    smooth = retopologize(replace(job, shape=rough.shape, tuning=Tuning(smooth=1)), silent, never)
+    smooth = retopologize(
+        replace(job, rebuilt=rough.rebuilt, tuning=Tuning(smooth=1)), silent, never
+    )
 
     def bumps(quads: Quads) -> float:
         # How far each vertex stands from the ones around it, over the round shape.
