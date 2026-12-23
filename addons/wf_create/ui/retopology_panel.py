@@ -1,16 +1,21 @@
 import bpy
 
 from .. import sides_check, state
+from ..core.heat import Brush
 from ..core.mirror import AXES
 from ..core.text import wrap_lines
+from ..on_screen import TAB
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
+from ..operators.erase_heat_paint import WF_CREATE_OT_erase_heat_paint
 from ..operators.flip_mirror import WF_CREATE_OT_flip_mirror
 from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology
+from ..operators.pick_heat_brush import WF_CREATE_OT_pick_heat_brush
 from ..runtime.jobs import JobState
 from ..selection import selected_source
 
 # What Blender gives to the name of a property, so that the rows line up.
 _LABEL_SHARE = 0.4
+_BRUSH_ICONS = {Brush.PAINT: "BRUSH_DATA", Brush.BLEND: "MOD_SMOOTH"}
 
 
 class WF_CREATE_PT_retopology(bpy.types.Panel):
@@ -18,7 +23,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
     bl_idname = "WF_CREATE_PT_retopology"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "WorkFlow"
+    bl_category = TAB
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -90,7 +95,30 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column = layout.column(align=True)
         column.prop(settings, "detail", slider=True)
         column.prop(settings, "relief", slider=True)
+        self._draw_brushes(settings, view)
         layout.separator(type="LINE")
+
+    def _draw_brushes(
+        self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup
+    ) -> None:
+        column = self.layout.column()
+        column.enabled = view.show_heat
+        row = column.row(align=True)
+        row.scale_y = 1.2
+        for brush, icon in _BRUSH_ICONS.items():
+            row.operator(
+                WF_CREATE_OT_pick_heat_brush.bl_idname,
+                text=brush.value,
+                icon=icon,
+                depress=view.heat_brush == brush.name,
+            ).brush = brush.name
+        if settings.paint_mark:
+            row.separator()
+            row.operator(WF_CREATE_OT_erase_heat_paint.bl_idname, text="", icon="TRASH")
+        if view.heat_brush != Brush.NONE.name:
+            column = column.column(align=True)
+            column.prop(view, "brush_size", slider=True)
+            column.prop(view, "brush_strength", slider=True)
 
     def _draw_error(self, context: bpy.types.Context, job: JobState | None) -> None:
         if job is None or job.error is None:
@@ -99,14 +127,6 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column = self.layout.column(align=True)
         for index, line in enumerate(wrap_lines(job.error, width)):
             column.label(text=line, icon="BLANK1" if index else "ERROR")
-
-
-def panel_is_open(area: bpy.types.Area) -> bool:
-    return area.spaces.active.show_region_ui and any(
-        region.active_panel_category == WF_CREATE_PT_retopology.bl_category
-        for region in area.regions
-        if region.type == "UI"
-    )
 
 
 def faces_text(source: bpy.types.Object) -> str:

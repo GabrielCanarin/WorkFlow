@@ -7,6 +7,7 @@ import bpy
 from mathutils import Matrix
 
 from .. import completion, heat_reader, state
+from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Quads
 from ..selection import selected_source
@@ -43,7 +44,14 @@ def _finish(pending: _Pending, finished: JobState) -> None:
         bpy.ops.object.mode_set(mode="OBJECT")
     quads = pending.run.result
     heat_reader.keep_surface(pending.mesh, pending.purpose, quads.rebuilt)
-    result = place_quads(source, quads.points, quads.faces, pending.to_local, source.users_scene[0])
+    result = place_quads(
+        source,
+        quads.points,
+        quads.faces,
+        pending.to_local,
+        source.users_scene[0],
+        paint=quads.paint,
+    )
     _show(context.view_layer, source, result)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Generate Retopology")
@@ -86,7 +94,7 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
                 measure_sides(source, surface)
             settings = source.wf_create_retopology
             mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
-            purpose = settings.quads, mirror_planes(source, surface)
+            purpose = settings.quads, mirror_planes(source, surface.to_local)
             run = state.start_retopology(
                 surface.points,
                 surface.triangles,
@@ -95,6 +103,7 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
                 relief=settings.relief / 100,
                 heat=heat_reader.known_heat(source, depsgraph),
                 rebuilt=heat_reader.known_surface(mesh, purpose),
+                strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
             )
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))

@@ -21,6 +21,7 @@ addons/wf_create/
 ├── sides_check.py              # timer that compares the sides of the mesh in the panel (ADR 0011)
 ├── heat_reader.py              # timer that reads the heat map of the mesh on screen (ADR 0012)
 ├── selection.py                # which mesh the retopology panel works on
+├── on_screen.py                # what the 3D view shows and which brush is in hand (ADR 0012)
 ├── quad_engine/                # settings of the retopology programs; bin/ is compiled (ADR 0009)
 ├── core/                       # pure rules, no bpy (core.md)
 ├── runtime/                    # downloads, processes, HTTP; no bpy, mathutils is fine (ADR 0007)

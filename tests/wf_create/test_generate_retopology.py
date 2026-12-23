@@ -1,11 +1,13 @@
 import time
 
 import bpy
+import numpy
 import pytest
 from quad_doubles import QUAD, RESULT, TRIANGLE, steps
 
 from wf_create import completion, heat_reader, sides_check, state
 from wf_create.runtime.jobs import Outcome
+from wf_create.services.heat_paint import read_paint, write_paint
 from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = pytest.mark.blender
@@ -307,4 +309,22 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
 
     bpy.ops.wf_create.generate_retopology()
 
-    assert given == {"detail": pytest.approx(0.8), "relief": 0.25, "heat": heat, "rebuilt": surface}
+    assert given == {
+        "detail": pytest.approx(0.8),
+        "relief": 0.25,
+        "heat": heat,
+        "rebuilt": surface,
+        "strokes": None,
+    }
+
+
+def test_generate_retopology_leaves_the_paint_on_the_quads(scene, script):
+    script(WORKS)
+    flag = add_whole_mesh("Flag")
+    write_paint(flag.data, numpy.ones((4, 2)))
+    select(flag)
+
+    generate()
+
+    quads = flag.wf_create_retopology.result
+    assert read_paint(quads.data) == pytest.approx(numpy.ones((len(quads.data.vertices), 2)))

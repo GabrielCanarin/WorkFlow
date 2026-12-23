@@ -55,7 +55,8 @@ def read() -> None:
 
 
 def shown_levels(obj: bpy.types.Object) -> numpy.ndarray | None:
-    return heat_reader.levels(heat_reader.mesh_key(obj, obj.data))
+    shown = heat_reader.shown(heat_reader.mesh_key(obj, obj.data))
+    return None if shown is None else shown.levels
 
 
 def test_levels_ask_for_the_map_and_keep_it(flag, painted):
@@ -176,12 +177,12 @@ def test_check_without_a_mesh_reads_nothing(flag, painted):
 def test_the_maps_go_away_with_the_add_on(flag, painted):
     read()
     key = heat_reader.mesh_key(flag, flag.data)
-    heat_reader.levels((0, 0, (), ()))
+    heat_reader.shown((0, 0, (), ()))
 
     heat_reader.unregister()
 
     assert not bpy.app.timers.is_registered(heat_reader.check)
-    assert heat_reader.levels(key) is None
+    assert heat_reader.shown(key) is None
 
 
 def test_unregister_while_a_map_is_read_stops_it(clean_scene, monkeypatch):
@@ -201,3 +202,17 @@ def test_unregister_while_a_map_is_read_stops_it(clean_scene, monkeypatch):
         wf_create.unregister()
 
     assert stopped == [True]
+
+
+def test_paint_of_follows_the_stroke_until_it_ends(flag):
+    key = heat_reader.mesh_key(flag, flag.data)
+    before = heat_reader.paint_stamp(key, 3)
+    stroke = numpy.ones((4, 2))
+
+    heat_reader.show_stroke(key, stroke)
+
+    assert heat_reader.paint_of(key, flag.data) is stroke
+    assert heat_reader.paint_stamp(key, 3) != before
+    heat_reader.end_stroke()
+    assert not heat_reader.paint_of(key, flag.data).any()
+    assert heat_reader.paint_stamp(key, 3) == before

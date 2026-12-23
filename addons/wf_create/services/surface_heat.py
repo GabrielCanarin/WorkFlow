@@ -8,6 +8,7 @@ import numpy
 from mathutils import Vector
 
 from ..core.heat import RELIEF_HEIGHTS, asked_growth, level_shares
+from .heat_paint import painted_heat
 from .polylines import point_tree
 from .surface_flow import carried
 from .surface_lines import surface_curvature
@@ -63,9 +64,14 @@ def on_places(heat: HeatMap, places: numpy.ndarray, facing: numpy.ndarray) -> nu
     return carried(places, surface, heat.levels, facing, _WALL_REACH)
 
 
-def quad_sizes(levels: numpy.ndarray, detail: float, relief: float) -> numpy.ndarray:
+def quad_sizes(
+    levels: numpy.ndarray, detail: float, relief: float, paint: numpy.ndarray | None = None
+) -> numpy.ndarray:
     # The side to ask for at each place, where the mean one is 1.
-    return numpy.exp(asked_growth(detail) * (0.5 - levels @ numpy.array(level_shares(relief))))
+    heat = levels @ numpy.array(level_shares(relief))
+    if paint is not None:
+        heat = painted_heat(heat, paint)
+    return numpy.exp(asked_growth(detail) * (0.5 - heat))
 
 
 def facing_of(surface: Surface) -> numpy.ndarray:

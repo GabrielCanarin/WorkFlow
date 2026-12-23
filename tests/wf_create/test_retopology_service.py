@@ -209,7 +209,7 @@ def test_mirror_planes_keep_the_side_of_the_object_the_user_chose(scale, below, 
     settings.mirror_at = (2, 0, 0)
     settings.mirror_below = (below, False, False)
 
-    (plane,) = mirror_planes(box, read(box))
+    (plane,) = mirror_planes(box, read(box).to_local)
 
     assert plane == Plane(0, pytest.approx(0, abs=1e-6), side)
 

@@ -14,9 +14,8 @@ from .core.quads import TriangleMesh
 from .runtime.heat import Heat, Painting
 from .runtime.jobs import Outcome
 from .selection import selected_source, shown_mesh
-from .services.mesh_data import vertex_normals, vertex_positions
-from .services.retopology import few_places, read_surface
-from .services.surface_topology import unit
+from .services.heat_paint import Ground, read_paint, unpainted
+from .services.retopology import few_places, in_the_engine, read_surface
 
 _POLL_SECONDS = 0.1
 # Enough to go back and forth between an original and its quads without reading again.
@@ -33,21 +32,43 @@ Purpose = tuple[int, tuple[Plane, ...]]
 class _Reading:
     source: Key
     shown: Key
+    # Where the vertices are in the space of the engine and which way they face.
+    ground: tuple[numpy.ndarray, numpy.ndarray]
+    to_local: Matrix
     run: state.Run[Painting]
+
+
+@dataclass
+class Shown:
+    # A mesh on screen: how hot each vertex is at each relief, and what it takes to paint on it.
+    levels: numpy.ndarray
+    to_local: Matrix
+    _places: numpy.ndarray
+    _facing: numpy.ndarray
+    _ground: Ground | None = None
+
+    def ground(self) -> Ground:
+        # Only when somebody paints: a large mesh takes a moment.
+        if self._ground is None:
+            self._ground = Ground(self._places, self._facing)
+        return self._ground
 
 
 @dataclass
 class _Reader:
     maps: dict[Key, Heat] = field(default_factory=dict)
-    levels: dict[Key, numpy.ndarray] = field(default_factory=dict)
+    shown: dict[Key, Shown] = field(default_factory=dict)
     surfaces: dict[Key, tuple[Purpose, TriangleMesh]] = field(default_factory=dict)
     failed: set[Key] = field(default_factory=set)
     reading: _Reading | None = None
+    # What a stroke that is not over yet has painted, and how many times it changed.
+    live: tuple[Key, numpy.ndarray] | None = None
+    changes: int = 0
 
     def keep(self, reading: _Reading, painting: Painting) -> None:
         self.maps[reading.source] = painting.heat
-        self.levels[reading.shown] = painting.shown
-        for kept in (self.maps, self.levels):
+        self.shown[reading.shown] = Shown(painting.shown, reading.to_local, *reading.ground)
+        for kept in (self.maps, self.shown):
             while len(kept) > _KEPT:
                 del kept[next(iter(kept))]
 
@@ -62,12 +83,34 @@ def mesh_key(obj: bpy.types.Object, mesh: bpy.types.Mesh) -> Key:
     return obj.session_uid, len(mesh.vertices), few_places(mesh), stretch
 
 
-def levels(key: Key) -> numpy.ndarray | None:
-    # How hot each vertex is at each relief. Asks for the map when it is not there yet.
-    found = _reader.levels.get(key)
+def shown(key: Key) -> Shown | None:
+    # Asks for the map when it is not there yet.
+    found = _reader.shown.get(key)
     if found is None and key not in _reader.failed:
         _ask()
     return found
+
+
+def show_stroke(key: Key, paint: numpy.ndarray) -> None:
+    _reader.live = key, paint
+    _reader.changes += 1
+
+
+def end_stroke() -> None:
+    _reader.live = None
+
+
+def paint_stamp(key: Key, mark: int) -> tuple[int, int]:
+    # Another one when the paint of the mesh is no longer the same. `mark` tells the saved ones.
+    is_live = _reader.live is not None and _reader.live[0] == key
+    return (mark, _reader.changes) if is_live else (mark, 0)
+
+
+def paint_of(key: Key, mesh: bpy.types.Mesh) -> numpy.ndarray:
+    if _reader.live is not None and _reader.live[0] == key:
+        return _reader.live[1]
+    paint = read_paint(mesh)
+    return unpainted(len(mesh.vertices)) if paint is None else paint
 
 
 def known_heat(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Heat | None:
@@ -94,7 +137,7 @@ def has_failed(obj: bpy.types.Object) -> bool:
 
 def forget(obj: bpy.types.Object) -> None:
     # Edited or sculpted, a mesh may keep the count and the places its key is made of.
-    for kept in (_reader.maps, _reader.levels, _reader.surfaces):
+    for kept in (_reader.maps, _reader.shown, _reader.surfaces):
         for key in [key for key in kept if key[0] == obj.session_uid]:
             del kept[key]
     _reader.failed = {key for key in _reader.failed if key[0] != obj.session_uid}
@@ -131,28 +174,19 @@ def _start(context: bpy.types.Context) -> None:
     if context.mode != "OBJECT":
         return
     depsgraph = context.evaluated_depsgraph_get()
-    shown = shown_mesh(context)
-    mesh = shown.evaluated_get(depsgraph).data
-    key = mesh_key(shown, mesh)
-    if key in _reader.levels or key in _reader.failed:
+    target = shown_mesh(context)
+    mesh = target.evaluated_get(depsgraph).data
+    key = mesh_key(target, mesh)
+    if key in _reader.shown or key in _reader.failed:
         return
     surface = read_surface(source, depsgraph)
-    places, facing = _in_the_engine(mesh, surface.to_local)
+    places, facing = in_the_engine(mesh, surface.to_local)
     original = mesh_key(source, source.evaluated_get(depsgraph).data)
     known = _reader.maps.get(original)
     run = state.start_heat(surface.points, surface.triangles, places, facing, known)
     if run is not None:
-        _reader.reading = _Reading(original, key, run)
+        _reader.reading = _Reading(original, key, (places, facing), surface.to_local, run)
         redraw.redraw_views()
-
-
-def _in_the_engine(mesh: bpy.types.Mesh, to_local: Matrix) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # The vertices in the space of the engine and the way they face there.
-    to_engine, turned = numpy.array(to_local.inverted()), numpy.array(to_local)[:3, :3]
-    places = vertex_positions(mesh) @ to_engine[:3, :3].T + to_engine[:3, 3]
-    # A mirrored object turns its faces inside out.
-    facing = vertex_normals(mesh) @ turned * numpy.sign(numpy.linalg.det(turned))
-    return places, unit(facing)
 
 
 def unregister() -> None:

@@ -14,6 +14,7 @@ from bpy.props import (
 )
 
 from . import redraw
+from .core.heat import Brush
 from .core.install_plan import EngineStatus
 from .core.mirror import BELOW_AT_FIRST
 from .core.profiles import Profile
@@ -93,6 +94,32 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         default=True,
         update=_redraw,
     )
+    heat_brush: EnumProperty(
+        name="Brush",
+        description="The brush in hand to paint over the heat map",
+        items=[(brush.name, brush.value, "") for brush in Brush],
+        update=_redraw,
+    )
+    brush_size: IntProperty(
+        name="Size",
+        description="How far the brush reaches",
+        default=50,
+        min=1,
+        max=1000,
+        soft_min=5,
+        soft_max=300,
+        subtype="PIXEL",
+        update=_redraw,
+    )
+    brush_strength: FloatProperty(
+        name="Strength",
+        description="How much the brush changes each time it passes",
+        default=50,
+        min=0,
+        max=100,
+        precision=0,
+        subtype="PERCENTAGE",
+    )
 
 
 class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
@@ -126,6 +153,11 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         precision=0,
         subtype="PERCENTAGE",
         update=_redraw,
+    )
+    paint_mark: IntProperty(
+        name="Paint Mark",
+        description="Another number for each stroke over the heat map, 0 with nothing painted",
+        min=0,
     )
     mirror: BoolVectorProperty(
         name="Mirror",

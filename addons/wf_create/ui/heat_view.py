@@ -10,9 +10,9 @@ from mathutils import Vector
 
 from .. import heat_reader
 from ..core.heat import example_sides, level_shares
+from ..on_screen import heat_is_wanted
 from ..selection import selected_source, shown_mesh
 from ..services.mesh_data import triangle_corners, vertex_normals, vertex_positions
-from .retopology_panel import panel_is_open
 
 _LIGHT = (-0.3, 1.0, 0.6)
 # In pixels: the quad of mean size, the bar between both, the gap beside it and the height above
@@ -34,7 +34,8 @@ vec3 palette(float heat) {
 """
 _HEAT_VERTEX = """
 void main() {
-    heat = 0.5 + (dot(levels, shares) + last_level * amounts.x - 0.5) * amounts.y;
+    float map = dot(levels, shares) + last_level * amounts.x;
+    heat = 0.5 + (map * (1.0 - paint.x) + paint.y - 0.5) * amounts.y;
     facing = normal;
     gl_Position = to_screen * vec4(position, 1.0);
     // Just in front of the same triangle drawn by Blender.
@@ -109,6 +110,7 @@ def _heat_shader() -> gpu.types.GPUShader:
     info.vertex_in(1, "VEC3", "normal")
     info.vertex_in(2, "VEC4", "levels")
     info.vertex_in(3, "FLOAT", "last_level")
+    info.vertex_in(4, "VEC2", "paint")
     info.vertex_out(passed)
     info.fragment_out(0, "VEC4", "FragColor")
     info.vertex_source(_HEAT_VERTEX)
@@ -132,18 +134,39 @@ def _example_shader() -> gpu.types.GPUShader:
     return gpu.shader.create_from_info(info)
 
 
-def _painted_batch(mesh: bpy.types.Mesh, levels: numpy.ndarray) -> gpu.types.GPUBatch:
+def _vertices(count: int, columns: dict[str, numpy.ndarray]) -> gpu.types.GPUVertBuf:
     layout = gpu.types.GPUVertFormat()
-    for name, length in (("position", 3), ("normal", 3), ("levels", 4), ("last_level", 1)):
+    for name, values in columns.items():
+        length = 1 if values.ndim == 1 else values.shape[1]
         layout.attr_add(id=name, comp_type="F32", len=length, fetch_mode="FLOAT")
-    corners = gpu.types.GPUVertBuf(layout, len(mesh.vertices))
-    levels = levels.astype(numpy.float32)
-    corners.attr_fill("position", vertex_positions(mesh))
-    corners.attr_fill("normal", vertex_normals(mesh))
-    corners.attr_fill("levels", numpy.ascontiguousarray(levels[:, :-1]))
-    corners.attr_fill("last_level", numpy.ascontiguousarray(levels[:, -1]))
-    order = gpu.types.GPUIndexBuf(type="TRIS", seq=triangle_corners(mesh))
-    return gpu.types.GPUBatch(type="TRIS", buf=corners, elem=order)
+    vertices = gpu.types.GPUVertBuf(layout, count)
+    for name, values in columns.items():
+        vertices.attr_fill(name, numpy.ascontiguousarray(values, dtype=numpy.float32))
+    return vertices
+
+
+class _HeatBatch:
+    # A stroke changes only the paint, so the rest of the mesh is sent to the card once.
+    def __init__(self, mesh: bpy.types.Mesh, levels: numpy.ndarray) -> None:
+        columns = {
+            "position": vertex_positions(mesh),
+            "normal": vertex_normals(mesh),
+            "levels": levels[:, :-1],
+            "last_level": levels[:, -1],
+        }
+        self._shape = _vertices(len(mesh.vertices), columns)
+        self._order = gpu.types.GPUIndexBuf(type="TRIS", seq=triangle_corners(mesh))
+        self._stamp: tuple[int, int] | None = None
+        self._batch: gpu.types.GPUBatch | None = None
+
+    def painted(self, key: heat_reader.Key, mesh: bpy.types.Mesh, mark: int) -> gpu.types.GPUBatch:
+        stamp = heat_reader.paint_stamp(key, mark)
+        if self._batch is None or stamp != self._stamp:
+            paint = _vertices(len(mesh.vertices), {"paint": heat_reader.paint_of(key, mesh)})
+            self._batch = gpu.types.GPUBatch(type="TRIS", buf=self._shape, elem=self._order)
+            self._batch.vertbuf_add(paint)
+            self._stamp = stamp
+        return self._batch
 
 
 class _OnCard:
@@ -151,20 +174,22 @@ class _OnCard:
     def __init__(self) -> None:
         self.shaders: dict[str, gpu.types.GPUShader] = {}
         self._key: heat_reader.Key | None = None
-        self._batch: gpu.types.GPUBatch | None = None
+        self._batch: _HeatBatch | None = None
 
     def shader(self, name: str) -> gpu.types.GPUShader:
         if name not in self.shaders:
             self.shaders[name] = {"heat": _heat_shader, "example": _example_shader}[name]()
         return self.shaders[name]
 
-    def batch(self, key: heat_reader.Key, mesh: bpy.types.Mesh) -> gpu.types.GPUBatch | None:
-        levels = heat_reader.levels(key)
-        if levels is None:
+    def batch(
+        self, key: heat_reader.Key, mesh: bpy.types.Mesh, mark: int
+    ) -> gpu.types.GPUBatch | None:
+        shown = heat_reader.shown(key)
+        if shown is None:
             return None
         if self._batch is None or key != self._key:
-            self._batch, self._key = _painted_batch(mesh, levels), key
-        return self._batch
+            self._batch, self._key = _HeatBatch(mesh, shown.levels), key
+        return self._batch.painted(key, mesh, mark)
 
     def clear(self) -> None:
         self.shaders = {}
@@ -174,19 +199,9 @@ class _OnCard:
 _on_card = _OnCard()
 
 
-def is_wanted(context: bpy.types.Context) -> bool:
-    settings = context.window_manager.wf_create
-    return (
-        settings.show_heat
-        and settings.retopology_tab == "HEAT"
-        and context.space_data.overlay.show_overlays
-        and panel_is_open(context.area)
-    )
-
-
 def _painted(context: bpy.types.Context) -> tuple[bpy.types.Object, bpy.types.Object] | None:
     # The mesh on screen and the one that holds its settings.
-    if context.mode != "OBJECT" or not is_wanted(context):
+    if context.mode != "OBJECT" or not heat_is_wanted(context):
         return None
     try:
         source = selected_source(context)
@@ -209,10 +224,10 @@ def draw_heat() -> None:
     mesh = shown.evaluated_get(context.evaluated_depsgraph_get()).data
     if not mesh.polygons:
         return
-    batch = _on_card.batch(heat_reader.mesh_key(shown, mesh), mesh)
+    settings = source.wf_create_retopology
+    batch = _on_card.batch(heat_reader.mesh_key(shown, mesh), mesh, settings.paint_mark)
     if batch is None:
         return
-    settings = source.wf_create_retopology
     *shares, last = level_shares(settings.relief / 100)
     turn = (
         shown.matrix_world.to_3x3().inverted_safe() @ context.region_data.view_rotation.to_matrix()

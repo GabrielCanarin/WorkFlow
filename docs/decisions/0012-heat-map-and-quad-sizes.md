@@ -9,12 +9,15 @@ Quads of one size waste faces on flat parts and lose the shape where it bends. T
 
 ## Decision
 
-- **Heat Map** paints the selected mesh as soon as its tab is open: red asks for small quads, blue for large ones. Nothing has to be painted by hand. **Detail** sets how far apart the sizes are (at 75%, the default, the largest side is about 1.8 times the smallest, at 100% it is 2.25 times) and **Relief** sets how high a detail must stand to deserve quads. Both are properties of the mesh. The eye hides the map, like the one of the mirror (ADR 0011).
+- **Heat Map** paints the selected mesh as soon as its tab is open: red asks for small quads, blue for large ones. It needs nothing painted by hand. **Detail** sets how far apart the sizes are (at 75%, the default, the largest side is about 1.8 times the smallest, at 100% it is 2.25 times) and **Relief** sets how high a detail must stand to deserve quads. Both are properties of the mesh. The eye hides the map, like the one of the mirror (ADR 0011).
 - `services/surface_heat.py` reads the map from a copy of up to 120,000 triangles. Heat is how much the surface bends compared with the rest of the same mesh. The height of a detail is the difference between the highest and the lowest place around it, measured from a softened surface, not the height at the vertex, which is zero along the very line of a corner. A strong corner keeps its full heat until the relief passes it. Parts that nobody sees from outside, such as the inside of a skirt, are cold: rays from 6,000 places look for a way out.
 - The map is read once, in the background Blender (ADR 0010), at five reliefs. `ui/heat_view.py` keeps the five levels on the graphics card and the shader blends them, so a slider sends a few numbers and the colours follow in the same frame. `heat_reader.py` is a timer like `sides_check.py`: drawing only asks for a map. It keeps the last four maps, numbers and no datablock, and `unregister` clears them. A mesh that was edited or sculpted is read again.
 - Reading the map is a second background job, `state.heat_job`, next to the single job of ADR 0007. It uses the processor for some seconds and never the AI engine, so it does not have to wait for a generation.
 - The sizes enter the design of the flow, not only the engine (`surface_field.py`). Rows of quads can only become smaller where a row ends, and that needs an irregular vertex. The directions are solved as if the surface were stretched by the sizes asked for, which turns them near a change of size, so those vertices appear where the sizes change and nowhere else. The patches of the engine then follow the colours. Neighbouring quads never differ by more than about 20% in the sizes asked for. The engine evens the sizes out, so it is asked for more than it delivers, up to 4.6 times. Asking for more than that made the real difference smaller again, so 100% of Detail stops there, and the two example quads at the bottom of the view show what comes out and not what is asked for.
 - The engine looks for the number of quads by trying, and gives up when the number comes down slowly. With sizes it always starts from too few quads and climbs, which took a dress from 14,166 to 11,774 quads when 12,000 were asked for.
+- Two brushes correct the map by hand. **Paint** asks for more quads and with Shift for fewer; **Blend** makes a place like what is around it. A brush stays in hand until its button is pressed again or Esc is, so the view can turn between strokes, and its size changes with F as in the rest of Blender. The shortcuts only poll with a brush in hand and the map on screen (`on_screen.py`).
+- Paint is two numbers per vertex, how much of the map is covered and the heat laid on it (`services/heat_paint.py`). Every touch brings the heat closer to a goal, so touches add up without leaving the scale and what is not covered keeps following the sliders. It is an attribute of the mesh, `wf_create_heat`: undo, copies and the `.blend` keep it, and it also lies on the quads, where it can be changed before generating again. The mirror reflects every touch.
+- A stroke shows from memory and is written once, when the button is released, because writing an attribute sends the whole mesh to the graphics card again. `paint_mark` changes with every stroke, so the view knows when undo brought other paint back.
 
 ## Alternatives considered
 
@@ -36,11 +39,11 @@ Quads of one size waste faces on flat parts and lose the shape where it bends. T
 - **Cons:** rows still cross the cut with the same number of quads: 1.2 to 1.5 times.
 - **Why not:** weaker than solving the directions with the sizes.
 
-### A brush to paint the map
+### A paint tool of Blender, on vertex colours or weights
 
-- **Pros:** full control.
-- **Cons:** one more tool to learn before the first result.
-- **Why not:** left out until the automatic map proves not to be enough.
+- **Pros:** brushes that exist already.
+- **Cons:** the map turns into colours that hide the automatic one and stop following the sliders. It needs another mode, where the mirror, the panel and the engine know nothing of each other.
+- **Why not:** two brushes over the live map are less to learn.
 
 ## Consequences
 
@@ -60,4 +63,4 @@ A generation starts from the copy already thinned for the map, and a second one 
 
 ## How to undo
 
-Remove `core/heat.py`, `services/surface_heat.py`, `runtime/heat.py`, `heat_reader.py` and `ui/heat_view.py`, `state.heat_job`, the properties `detail`, `relief`, `retopology_tab` and `show_heat` with their panel rows, and the `sizes` parameters in `surface_field.py`, `surface_flow.py`, `core/quads.py` and `runtime/quad_engine.py`.
+Remove `core/heat.py`, `services/surface_heat.py`, `services/heat_paint.py`, `services/heat_stroke.py`, `runtime/heat.py`, `heat_reader.py`, `ui/heat_view.py`, `ui/brush_cursor.py` and the operators `paint_heat`, `pick_heat_brush` and `erase_heat_paint` with their shortcuts, `state.heat_job`, the brush settings and the properties `detail`, `relief`, `paint_mark`, `retopology_tab` and `show_heat` with their panel rows, and the `sizes` parameters in `surface_field.py`, `surface_flow.py`, `core/quads.py` and `runtime/quad_engine.py`.

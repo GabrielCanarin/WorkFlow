@@ -1,6 +1,6 @@
 import bpy
 
-from . import add_menu, flow_bar, heat_view, mirror_view
+from . import add_menu, brush_cursor, flow_bar, heat_view, mirror_view
 from .panel import WF_CREATE_PT_engine
 from .retopology_panel import WF_CREATE_PT_retopology
 
@@ -14,9 +14,11 @@ def register() -> None:
     flow_bar.register()
     heat_view.register()
     mirror_view.register()
+    brush_cursor.register()
 
 
 def unregister() -> None:
+    brush_cursor.unregister()
     mirror_view.unregister()
     heat_view.unregister()
     flow_bar.unregister()

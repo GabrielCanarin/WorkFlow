@@ -13,7 +13,7 @@ import numpy
 from ..core.mirror import Plane, part_quads
 from ..core.quads import Layout, TriangleMesh, input_triangles
 from .files import Cancelled
-from .heat import Heat, run_worker, save_heat
+from .heat import Heat, Strokes, run_worker, save_heat
 from .jobs import Report
 from .quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 
@@ -38,6 +38,8 @@ class Quads:
     faces: numpy.ndarray
     # What the engine made of the mesh before it knew the sizes: the next run can start from it.
     rebuilt: TriangleMesh
+    # What was painted on the original, on each point of the quads.
+    paint: numpy.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,7 @@ class Retopology:
     heat: Heat | None = None
     # From an earlier run of the same mesh, planes and number of quads.
     rebuilt: TriangleMesh | None = None
+    strokes: Strokes | None = None
 
 
 class _Progress:
@@ -96,7 +99,10 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     progress.enter("Reading the mesh")
     planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
     planes = planes.reshape(-1, 3)
-    numpy.savez(work / "surface.npz", points=task.points, triangles=task.triangles, planes=planes)
+    given = {"points": task.points, "triangles": task.triangles, "planes": planes}
+    if task.strokes is not None:
+        given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
+    numpy.savez(work / "surface.npz", **given)
     if task.heat is not None:
         save_heat(work / "heat.npz", task.heat)
     surface = task.rebuilt or _rebuilt(task, engine, target, progress)
@@ -130,7 +136,7 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     if progress.cancelled():
         raise QuadEngineCancelled("Retopology cancelled.")
     with numpy.load(work / "fitted.npz") as fitted:
-        return Quads(fitted["points"], fitted["quads"], surface)
+        return Quads(fitted["points"], fitted["quads"], surface, fitted.get("paint"))
 
 
 def _rebuilt(

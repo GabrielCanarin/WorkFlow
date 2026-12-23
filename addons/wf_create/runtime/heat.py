@@ -22,6 +22,13 @@ class Heat:
 
 
 @dataclass(frozen=True)
+class Strokes:
+    # What was painted over the map on each point of the mesh, and which way the point faces.
+    facing: numpy.ndarray
+    paint: numpy.ndarray
+
+
+@dataclass(frozen=True)
 class HeatTask:
     points: numpy.ndarray
     triangles: numpy.ndarray

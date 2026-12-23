@@ -119,3 +119,13 @@ def test_quad_sizes_ask_for_more_difference_than_the_example_shows(detail):
 
 def test_quad_sizes_without_detail_are_the_same():
     assert quad_sizes(numpy.array([(0.0,) * 5, (1.0,) * 5]), 0.0, 0.3) == pytest.approx([1, 1])
+
+
+def test_quad_sizes_follow_the_paint_over_the_map():
+    levels = numpy.zeros((3, 5))
+    paint = numpy.array([(0, 0), (1, 1), (0.5, 0.5)])
+
+    large, small, middle = quad_sizes(levels, 0.75, 0.3, paint)
+
+    assert small < middle < large
+    assert middle == pytest.approx(1)

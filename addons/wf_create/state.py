@@ -54,7 +54,7 @@ from .runtime.generation import (
     run_mesh,
     run_texture,
 )
-from .runtime.heat import Heat, HeatTask, Painting, paint
+from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
@@ -471,6 +471,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     relief: float = 0.0,
     heat: Heat | None = None,
     rebuilt: TriangleMesh | None = None,
+    strokes: Strokes | None = None,
 ) -> Run[Quads]:
     task = Retopology(
         points,
@@ -484,6 +485,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         relief,
         heat,
         rebuilt,
+        strokes,
     )
     run: Run[Quads] = Run()
 

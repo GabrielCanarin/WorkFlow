@@ -9,11 +9,10 @@ from mathutils import Color
 
 from .. import redraw, sides_check
 from ..core.mirror import AXES
+from ..on_screen import heat_is_wanted, panel_is_open
 from ..selection import selected_source, shown_mesh
 from ..services.mesh_data import triangle_corners, vertex_positions
 from ..services.retopology import few_places
-from . import heat_view
-from .retopology_panel import panel_is_open
 
 Shade = tuple[float, float, float]
 
@@ -173,7 +172,7 @@ def _draw_tint(
     shader.uniform_float("middle", (*settings.mirror_at, width))
     shader.uniform_float("side", side)
     # The colours of the heat map would change under a tint: there only the line stays.
-    shader.uniform_float("tint", (*tint, 0 if heat_view.is_wanted(context) else _TINT_ALPHA))
+    shader.uniform_float("tint", (*tint, 0 if heat_is_wanted(context) else _TINT_ALPHA))
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
     batch.draw(shader)

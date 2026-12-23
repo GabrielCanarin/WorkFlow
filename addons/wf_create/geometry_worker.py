@@ -46,7 +46,7 @@ def prepare(target_quads: int, surface: str, output: str, source: str = "") -> N
 def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: str) -> None:
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
-    sizes = _sizes(points, triangles, *heat) if heat else None
+        sizes = _sizes(base, original, *heat) if heat else None
     flow = _service("surface_flow").design_flow(points, triangles, target_quads, planes, sizes)
     numpy.savez(
         output,
@@ -58,12 +58,27 @@ def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: st
 
 
 def _sizes(
-    points: numpy.ndarray, triangles: numpy.ndarray, heat: str, detail: str, relief: str
+    base: Mapping[str, numpy.ndarray],
+    original: Mapping[str, numpy.ndarray],
+    heat: str,
+    detail: str,
+    relief: str,
 ) -> numpy.ndarray:
     service = _service("surface_heat")
-    facing = service.facing_of(_service("surface_topology").Surface.of(points, triangles))
+    points = base["points"]
+    facing = service.facing_of(_service("surface_topology").Surface.of(points, base["triangles"]))
     levels = service.on_places(_heat_map(heat), points, facing)
-    return service.quad_sizes(levels, float(detail), float(relief))
+    paint = _paint(original, points, facing)
+    return service.quad_sizes(levels, float(detail), float(relief), paint)
+
+
+def _paint(
+    original: Mapping[str, numpy.ndarray], places: numpy.ndarray, facing: numpy.ndarray
+) -> numpy.ndarray | None:
+    if "paint" not in original:
+        return None
+    painted = (original[name] for name in ("points", "facing", "paint"))
+    return _service("heat_paint").sampled_paint(*painted, places, facing)
 
 
 def _heat_map(path: str) -> object:
@@ -103,7 +118,10 @@ def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) ->
             points, placed["quads"], topology.triangle_tree(*part), seam.hold
         )
         points, faces = service.without_crumbs(*mirror.joined(points, placed["quads"], seam))
-    numpy.savez(output, points=points, quads=faces)
+        # What was painted stays on the new mesh, to be seen and changed there too.
+        paint = _paint(original, points, service.quad_vertex_normals(points, faces))
+    painted = {} if paint is None else {"paint": paint}
+    numpy.savez(output, points=points, quads=faces, **painted)
 
 
 STEPS = {"prepare": prepare, "design": design, "fit": fit, "heat": heat, "show": show}
