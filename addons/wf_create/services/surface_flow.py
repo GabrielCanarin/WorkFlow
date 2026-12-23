@@ -19,6 +19,10 @@ from .surface_topology import Surface, neighbour_mean
 
 _SOFTENING = 8
 _CARRIED_BLUR = 3
+# How much larger, as a power of e, one quad may be than the one beside it.
+_GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
+# The engine evens the sizes out, so it is asked for more difference than it should make.
+_SIZE_PUSH = 1.35
 # Two walls of a thin sheet are told apart by the way they face.
 _SAME_SIDE, _WALL_REACH = 0.2, 0.8
 
@@ -30,6 +34,8 @@ class Flow:
     points: numpy.ndarray
     sharp: numpy.ndarray
     directions: numpy.ndarray
+    # The side to ask for at each vertex, where the mean one is 1. Empty when all are alike.
+    sizes: numpy.ndarray
 
 
 def design_flow(
@@ -37,26 +43,57 @@ def design_flow(
     triangles: numpy.ndarray,
     target_quads: int,
     planes: Sequence[Plane] = (),
+    sizes: numpy.ndarray | None = None,
 ) -> Flow:
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     quad = quad_size(float(surface.areas.sum()), target_quads)
+    if sizes is not None:
+        sizes = _gradual(sizes, surface, quad)
     soft = surface.moved(softened(surface, seam))
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
-    lines = [
-        smoothed(Line(carried(line.points, surface, soft.points), line.closed), _CARRIED_BLUR)
-        for line in creases
-    ]
+    lines = _on_soft(creases, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
-    directions = quad_directions(soft, bends, lines, nothing, quad)
+    directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
     irregular = irregular_vertices(soft, directions)
     lines += closed_rings(soft, directions, irregular, lines, quad)
 
     laid, hard = lay_lines(soft, lines)
     laid = laid.moved(seam.hold(laid.points))
-    directions = quad_directions(laid, bends, lines, hard, quad)
-    return Flow(laid.points, _sharp_sides(laid, hard), directions)
+    directions = quad_directions(laid, bends, lines, hard, quad, sizes=sizes)
+    asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
+    return Flow(laid.points, _sharp_sides(laid, hard), directions, asked)
+
+
+def _on_soft(creases: list[Line], surface: Surface, soft: Surface) -> list[Line]:
+    if not creases:
+        return []
+    # All at once: getting the surface ready to be searched is what takes long.
+    places = carried(numpy.concatenate([line.points for line in creases]), surface, soft.points)
+    ends = numpy.cumsum([len(line.points) for line in creases])[:-1]
+    return [
+        smoothed(Line(moved, line.closed), _CARRIED_BLUR)
+        for line, moved in zip(creases, numpy.split(places, ends), strict=True)
+    ]
+
+
+def _gradual(sizes: numpy.ndarray, surface: Surface, quad: float) -> numpy.ndarray:
+    # Small quads keep their size and the others grow away from them, so that a corner narrower
+    # than a quad still gets the small ones it asks for.
+    first, second = surface.edges.pairs.T
+    edges = numpy.linalg.norm(surface.points[first] - surface.points[second], axis=1)
+    growth, room = numpy.log(sizes), _GROWTH * edges / quad
+    for _ in range(_GROWTH_ROUNDS):
+        before = growth.copy()
+        numpy.minimum.at(growth, first, before[second] + room)
+        numpy.minimum.at(growth, second, before[first] + room)
+        if numpy.abs(growth - before).max() < _SETTLED:
+            break
+    growth = growth[:, None]
+    for _ in range(int(2 * (quad / edges.mean()) ** 2) + 1):
+        growth = 0.5 * (growth + neighbour_mean(growth, surface.edges.pairs))
+    return numpy.exp(growth[:, 0])
 
 
 def carried_back(

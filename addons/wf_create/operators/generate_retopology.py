@@ -6,10 +6,11 @@ from dataclasses import dataclass
 import bpy
 from mathutils import Matrix
 
-from .. import completion, state
-from ..properties import retopology_source
+from .. import completion, heat_reader, state
+from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Quads
+from ..selection import selected_source
 from ..services.retopology import (
     measure_sides,
     mirror_planes,
@@ -25,15 +26,9 @@ class _Pending:
     source: int
     to_local: Matrix
     run: state.Run[Quads]
-
-
-def selected_source(context: bpy.types.Context) -> bpy.types.Object:
-    meshes = [obj for obj in context.selected_objects if obj.type == "MESH"]
-    if not meshes:
-        raise ValueError("Select a mesh first.")
-    if len(meshes) > 1:
-        raise ValueError(f"{len(meshes)} meshes are selected. Select only one.")
-    return retopology_source(meshes[0])
+    # What tells the mesh and its settings from another, to start the next run from this one.
+    mesh: heat_reader.Key
+    purpose: heat_reader.Purpose
 
 
 def _finish(pending: _Pending, finished: JobState) -> None:
@@ -48,7 +43,15 @@ def _finish(pending: _Pending, finished: JobState) -> None:
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     quads = pending.run.result
-    result = place_quads(source, quads.points, quads.faces, pending.to_local, source.users_scene[0])
+    heat_reader.keep_surface(pending.mesh, pending.purpose, quads.rebuilt)
+    result = place_quads(
+        source,
+        quads.points,
+        quads.faces,
+        pending.to_local,
+        source.users_scene[0],
+        paint=quads.paint,
+    )
     _show(context.view_layer, source, result)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Generate Retopology")
@@ -85,16 +88,28 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
             source = selected_source(context)
             if state.job_running():
                 raise RuntimeError("Another task is already running.")
-            surface = read_surface(source, context.evaluated_depsgraph_get())
+            depsgraph = context.evaluated_depsgraph_get()
+            surface = read_surface(source, depsgraph)
             if needs_measuring(source):
                 measure_sides(source, surface)
-            quads, planes = source.wf_create_retopology.quads, mirror_planes(source, surface)
-            run = state.start_retopology(surface.points, surface.triangles, quads, planes)
+            settings = source.wf_create_retopology
+            mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
+            purpose = settings.quads, mirror_planes(source, surface.to_local)
+            run = state.start_retopology(
+                surface.points,
+                surface.triangles,
+                *purpose,
+                detail=settings.detail / 100,
+                relief=settings.relief / 100,
+                heat=heat_reader.known_heat(source, depsgraph),
+                rebuilt=heat_reader.known_surface(mesh, purpose),
+                strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
+            )
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        pending = _Pending(source.session_uid, surface.to_local, run)
+        pending = _Pending(source.session_uid, surface.to_local, run, mesh, purpose)
         completion.watch(functools.partial(_finish, pending))
         self.report({"INFO"}, f"Generating the retopology of {source.name}")
         return {"FINISHED"}

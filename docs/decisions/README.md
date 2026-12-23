@@ -15,3 +15,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0009-bundled-retopology-engine.md` | Retopology engine compiled from pinned sources and shipped in the zip | Accepted |
 | `0010-retopology-panel-and-background-blender.md` | Retopology in a panel, its geometry in a background Blender | Accepted |
 | `0011-mirror-by-making-one-part.md` | Mirror by making one part of the mesh | Accepted |
+| `0012-heat-map-and-quad-sizes.md` | A heat map decides the size of the quads | Accepted |

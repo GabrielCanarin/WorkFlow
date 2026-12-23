@@ -1,8 +1,9 @@
 # The heavy geometry of a retopology, run by a second Blender in the background so the user's own
 # never freezes: `prepare` thins the mesh for the engine, `design` draws the flow the quads follow
-# and `fit` lays the quads on the original. With mirror planes only the part beside them is made and
-# `fit` adds its reflections. Arguments: the step, the number of quads, the files it reads and the
-# file it writes.
+# and `fit` lays the quads on the original. `heat` reads where the mesh asks for small quads and
+# `show` reads that map on the vertices of the mesh on screen. With mirror planes only the part
+# beside them is made and `fit` adds its reflections. Arguments: the step, the number of quads and
+# the files.
 import importlib
 import sys
 from collections.abc import Mapping
@@ -31,25 +32,79 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
     return [plane(int(axis), place, int(side)) for axis, place, side in surface["planes"].tolist()]
 
 
-def prepare(target_quads: int, surface: Path, output: Path) -> None:
-    prepare_surface = _service("surface_prep").prepare_surface
-    with numpy.load(surface) as given:
-        points, triangles = prepare_surface(
+def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
+    # The lighter copy the heat map was read from is as good a source, when there is one.
+    with numpy.load(source or surface) as given:
+        points, triangles = _service("surface_prep").prepare_surface(
             given["points"], given["triangles"], target_quads, bpy.data.scenes[0]
         )
-        points, triangles = _service("surface_mirror").cut(points, triangles, _planes(given))
+    with numpy.load(surface) as original:
+        points, triangles = _service("surface_mirror").cut(points, triangles, _planes(original))
     numpy.savez(output, points=points, triangles=triangles)
 
 
-def design(target_quads: int, surface: Path, rebuilt: Path, output: Path) -> None:
+def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: str) -> None:
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
-        flow = _service("surface_flow").design_flow(
-            base["points"], base["triangles"], target_quads, _planes(original)
+        points, triangles, planes = base["points"], base["triangles"], _planes(original)
+        sizes = _sizes(base, original, *heat) if heat else None
+    flow = _service("surface_flow").design_flow(points, triangles, target_quads, planes, sizes)
+    numpy.savez(
+        output,
+        points=flow.points,
+        sharp=flow.sharp,
+        directions=flow.directions,
+        sizes=flow.sizes,
+    )
+
+
+def _sizes(
+    base: Mapping[str, numpy.ndarray],
+    original: Mapping[str, numpy.ndarray],
+    heat: str,
+    detail: str,
+    relief: str,
+) -> numpy.ndarray:
+    service = _service("surface_heat")
+    points = base["points"]
+    facing = service.facing_of(_service("surface_topology").Surface.of(points, base["triangles"]))
+    levels = service.on_places(_heat_map(heat), points, facing)
+    paint = _paint(original, points, facing)
+    return service.quad_sizes(levels, float(detail), float(relief), paint)
+
+
+def _paint(
+    original: Mapping[str, numpy.ndarray], places: numpy.ndarray, facing: numpy.ndarray
+) -> numpy.ndarray | None:
+    if "paint" not in original:
+        return None
+    painted = (original[name] for name in ("points", "facing", "paint"))
+    return _service("heat_paint").sampled_paint(*painted, places, facing)
+
+
+def _heat_map(path: str) -> object:
+    with numpy.load(path) as saved:
+        return _service("surface_heat").HeatMap(
+            saved["points"], saved["triangles"], saved["levels"]
         )
-    numpy.savez(output, points=flow.points, sharp=flow.sharp, directions=flow.directions)
 
 
-def fit(target_quads: int, given: Path, rebuilt: Path, quads: Path, output: Path) -> None:
+def heat(_target_quads: int, surface: str, output: str) -> None:
+    with numpy.load(surface) as given:
+        found = _service("surface_heat").heat_map(
+            given["points"], given["triangles"], bpy.data.scenes[0]
+        )
+    numpy.savez(output, points=found.points, triangles=found.triangles, levels=found.levels)
+
+
+def show(_target_quads: int, heat_map: str, places: str, output: str) -> None:
+    with numpy.load(places) as given:
+        shown = _service("surface_heat").on_places(
+            _heat_map(heat_map), given["places"], given["facing"]
+        )
+    numpy.save(output, shown.astype(numpy.float32))
+
+
+def fit(target_quads: int, given: str, rebuilt: str, quads: str, output: str) -> None:
     service, flow = _service("surface_fit"), _service("surface_flow")
     mirror, topology = _service("surface_mirror"), _service("surface_topology")
     with numpy.load(given) as original, numpy.load(rebuilt) as base, numpy.load(quads) as placed:
@@ -63,15 +118,18 @@ def fit(target_quads: int, given: Path, rebuilt: Path, quads: Path, output: Path
             points, placed["quads"], topology.triangle_tree(*part), seam.hold
         )
         points, faces = service.without_crumbs(*mirror.joined(points, placed["quads"], seam))
-    numpy.savez(output, points=points, quads=faces)
+        # What was painted stays on the new mesh, to be seen and changed there too.
+        paint = _paint(original, points, service.quad_vertex_normals(points, faces))
+    painted = {} if paint is None else {"paint": paint}
+    numpy.savez(output, points=points, quads=faces, **painted)
 
 
-STEPS = {"prepare": prepare, "design": design, "fit": fit}
+STEPS = {"prepare": prepare, "design": design, "fit": fit, "heat": heat, "show": show}
 
 
 def main(arguments: list[str]) -> None:
     step, target_quads, *files = arguments
-    STEPS[step](int(target_quads), *map(Path, files))
+    STEPS[step](int(target_quads), *files)
 
 
 if __name__ == "__main__":

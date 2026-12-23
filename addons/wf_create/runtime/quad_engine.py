@@ -9,6 +9,9 @@ import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+import numpy
+from mathutils.kdtree import KDTree
+
 from ..core.quads import (
     Layout,
     QuadMesh,
@@ -26,10 +29,15 @@ PROGRAMS = ("quadwild", "quad_from_patches")
 
 _POLL_SECONDS = 0.05
 _LOG_LINES = 3
-_REBUILD = "do_remesh 1\nsharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
-_KEEP = _REBUILD.replace("do_remesh 1", "do_remesh 0")
+# The engine gives up on the number of quads when it comes down slowly, never while it climbs, so
+# its first try has quads this many times too large.
+_FIRST_TRY = 2.6
+_COMMON = "sharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
+_REBUILD = f"do_remesh 1\n{_COMMON}compute_field 0\n"
+_KEEP = f"do_remesh 0\n{_COMMON}"
 _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
+_SIZES = "layout_rem_p0.sizing"
 _RESULT = "layout_rem_p0_0_quadrangulation_smooth.obj"
 
 
@@ -82,8 +90,12 @@ class QuadEngine:
                 work,
                 cancelled,
             )
-        traced = _read_obj(patches, "The engine could not trace the flow")
-        return TriangleMesh(traced.vertices, traced.faces)
+        surface = _read_obj(patches, "The engine could not trace the flow")
+        traced = TriangleMesh(surface.vertices, surface.faces)
+        (work / _SIZES).unlink(missing_ok=True)
+        if layout.sizes:
+            numpy.savetxt(work / _SIZES, _traced_sizes(layout, traced), fmt="%.4f")
+        return traced
 
     def place(
         self, traced: TriangleMesh, target_quads: int, work: Path, cancelled: Cancelled
@@ -183,6 +195,22 @@ def _write_layout(work: Path, layout: Layout) -> None:
     with (work / "layout.rosy").open("w", encoding="ascii", newline="\n") as stream:
         stream.write(f"{len(layout.directions)}\n4\n")
         stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)
+
+
+def _traced_sizes(layout: Layout, traced: TriangleMesh) -> numpy.ndarray:
+    # One for each triangle. Tracing numbers the vertices again, moves them a little and adds some.
+    tree = KDTree(len(layout.mesh.vertices))
+    for index, place in enumerate(layout.mesh.vertices):
+        tree.insert(place, index)
+    tree.balance()
+    match = [tree.find(place)[1] for place in traced.vertices]
+    places = numpy.array(traced.vertices)
+    corners = numpy.array(traced.triangles)
+    sizes = numpy.exp(numpy.log(numpy.array(layout.sizes))[match][corners].mean(axis=1))
+    first, second, third = places[corners].transpose(1, 0, 2)
+    areas = numpy.linalg.norm(numpy.cross(second - first, third - first), axis=1)
+    too_many = (areas / sizes**2).sum() / max(areas.sum(), 1e-30)
+    return sizes * too_many**0.5 * _FIRST_TRY
 
 
 def _read_obj(path: Path, failure: str) -> QuadMesh:

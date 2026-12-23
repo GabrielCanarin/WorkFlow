@@ -77,6 +77,14 @@ def test_quadrangulate_step_without_a_result_names_the_step(
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", never)
 
 
+def test_rebuild_does_not_ask_for_the_flow_the_plugin_draws(scripted_engine, tmp_path):
+    engine = scripted_engine(steps(rebuild=f"{TRIANGLE} > mesh_rem.obj"))
+
+    engine.rebuild(torus(8, 6), 100, tmp_path / "work", never)
+
+    assert "compute_field 0\n" in (tmp_path / "work/rebuild.txt").read_text()
+
+
 def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_engine, tmp_path):
     engine = scripted_engine(steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"))
     mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
@@ -85,6 +93,32 @@ def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_
 
     assert (tmp_path / "work/layout.sharp").read_text() == "1\n1,0,2\n"
     assert (tmp_path / "work/layout.rosy").read_text() == "1\n4\n0.600000 0.800000 0.000000\n"
+
+
+def test_trace_carries_the_sizes_to_the_triangles_it_leaves(scripted_engine, tmp_path):
+    # The engine moved the second vertex and added a fourth one beside the third.
+    traced = "printf 'v 0 0 0\\nv 0.9 0 0\\nv 0 1 0\\nv 0.1 1 0\\nf 1 2 3\\nf 2 4 3\\n'"
+    engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj"))
+    mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
+    layout = Layout(mesh, (), ((1.0, 0.0, 0.0),), (1.0, 1.0, 8.0))
+
+    engine.trace(layout, tmp_path / "work", never)
+
+    sizes = (tmp_path / "work/layout_rem_p0.sizing").read_text().split()
+    small, large = (float(size) for size in sizes)
+    assert large / small == pytest.approx(2, rel=1e-3)
+    # The engine starts from too few quads: triangles of the areas 0.45 and 0.405.
+    assert 0.45 / small**2 + 0.405 / large**2 < 0.5 * (0.45 + 0.405)
+
+
+def test_trace_without_sizes_leaves_none_of_an_earlier_run(scripted_engine, tmp_path):
+    engine = scripted_engine(steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"))
+    mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
+    (tmp_path / "layout_rem_p0.sizing").write_text("1\n")
+
+    engine.trace(Layout(mesh, (), ((1.0, 0.0, 0.0),)), tmp_path, never)
+
+    assert not (tmp_path / "layout_rem_p0.sizing").exists()
 
 
 def test_quadrangulate_ignores_the_result_of_an_earlier_run(scripted_engine, tmp_path):

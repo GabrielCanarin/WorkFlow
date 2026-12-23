@@ -7,3 +7,5 @@ RETOPOLOGY_STAGE = "retopology"
 COLLECTION_NAME = "High Poly"
 RETOPOLOGY_COLLECTION_NAME = "Low Poly"
 CARD_KEY = "wf_card"
+# The attribute of the vertices with what was painted over the heat map.
+HEAT_PAINT = "wf_create_heat"

@@ -9,10 +9,10 @@ from mathutils import Color
 
 from .. import redraw, sides_check
 from ..core.mirror import AXES
-from ..operators.generate_retopology import selected_source
+from ..on_screen import heat_is_wanted, panel_is_open
+from ..selection import selected_source, shown_mesh
 from ..services.mesh_data import triangle_corners, vertex_positions
 from ..services.retopology import few_places
-from .retopology_panel import WF_CREATE_PT_retopology
 
 Shade = tuple[float, float, float]
 
@@ -98,14 +98,6 @@ class _Surface:
         self.forget_mesh()
 
 
-def panel_is_open(area: bpy.types.Area) -> bool:
-    return area.spaces.active.show_region_ui and any(
-        region.active_panel_category == WF_CREATE_PT_retopology.bl_category
-        for region in area.regions
-        if region.type == "UI"
-    )
-
-
 class Views:
     # Blender redraws only the sidebar when its tab changes, which would leave the tint behind.
     def __init__(self) -> None:
@@ -155,9 +147,7 @@ def draw() -> None:
     except ValueError:
         return
     if any(source.wf_create_retopology.mirror) and not sides_check.pending(source):
-        # The one on screen: the quads, once they are made, or the original.
-        shown = next(obj for obj in context.selected_objects if obj.type == "MESH")
-        _draw_tint(context, shown, source.wf_create_retopology)
+        _draw_tint(context, shown_mesh(context), source.wf_create_retopology)
 
 
 def _draw_tint(
@@ -181,7 +171,8 @@ def _draw_tint(
     shader.uniform_float("to_screen", context.region_data.perspective_matrix @ shown.matrix_world)
     shader.uniform_float("middle", (*settings.mirror_at, width))
     shader.uniform_float("side", side)
-    shader.uniform_float("tint", (*tint, _TINT_ALPHA))
+    # The colours of the heat map would change under a tint: there only the line stays.
+    shader.uniform_float("tint", (*tint, 0 if heat_is_wanted(context) else _TINT_ALPHA))
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
     batch.draw(shader)

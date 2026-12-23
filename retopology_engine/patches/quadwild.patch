@@ -61,6 +61,29 @@ index f05452f..6f6061b 100644
          ScalarType Vol=m.Volume();
          ScalarType A=m.Area();
          ScalarType FaceA=A/TargetSph;
+diff --git a/components/field_computation/mesh_manager.h b/components/field_computation/mesh_manager.h
+index 39a7b04..c95a32b 100644
+--- a/components/field_computation/mesh_manager.h
++++ b/components/field_computation/mesh_manager.h
+@@ -719,6 +719,8 @@ public:
+         ScalarType remesher_termination_delta = 10000;
+         // The edge length the remesh aims at; 0 lets it choose (ExpectedEdgeL).
+         ScalarType remesher_edge_length = 0;
++        // false stops at the remeshed surface: the field is the slow half.
++        bool ComputeField=true;
+     };
+ 
+     static void BatchProcess(MeshType &mesh,BatchParam &BPar,
+@@ -774,6 +776,9 @@ public:
+ //            MeshPrepocess<MeshType>::InitSharpFeatures(mesh,BPar.sharp_feature_thr,BPar.feature_erode_dilate);
+ //        mesh.ErodeDilate(BPar.feature_erode_dilate);
+ 
++        if (!BPar.ComputeField)
++            return;
++
+         MeshFieldSmoother<MeshType>::AutoSetupParam(mesh,FieldParam,BPar.SharpFactor);
+ 
+         //THEN SMOOTH THE FIELD
 diff --git a/components/quad_from_patches/main.cpp b/components/quad_from_patches/main.cpp
 index a7b7220..ad1f7ab 100644
 --- a/components/quad_from_patches/main.cpp
@@ -149,7 +172,7 @@ index a7b7220..ad1f7ab 100644
  
  
 diff --git a/components/quad_from_patches/smooth_mesh.h b/components/quad_from_patches/smooth_mesh.h
-index bdf1f9d..9367126 100644
+index bdf1f9d..b3fa6ae 100644
 --- a/components/quad_from_patches/smooth_mesh.h
 +++ b/components/quad_from_patches/smooth_mesh.h
 @@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
@@ -247,6 +270,28 @@ index bdf1f9d..9367126 100644
      }
      int t3=clock();
      //normalize the weight and average the direction
+@@ -858,17 +863,17 @@ void SmoothSharpFeatures(PolyMeshType &PolyM,ProjectionBase &PolyProjBase,
+     }
+ 
+ 
+-    for (size_t i=0;i<PolyM.vert.size();i++)
++    wf::parallelFor<char>(PolyM.vert.size(),64,[&](char &,size_t i)
+     {
+-        if (PolyProjBase.VertProjType[i]!=ProjSharp)continue;
+-        if (BlockedV[i])continue;
++        if (PolyProjBase.VertProjType[i]!=ProjSharp)return;
++        if (BlockedV[i])return;
+         size_t IndexE;
+         ScalarType t,MinD;
+         CoordType Clos;
+         ClosestPointEMesh(PolyM.vert[i].P(),EdgeM,IndexE,t,MinD,Clos);
+         //TargetPos.push_back(Clos);
+         PolyM.vert[i].P()=Clos;
+-    }
++    });
+ }
+ 
+ template <class PolyMeshType,class TriMeshType>
 @@ -935,22 +940,16 @@ void SmoothInternal(PolyMeshType &PolyM,TriMeshType &TriM,
          }
      }
@@ -279,11 +324,71 @@ index bdf1f9d..9367126 100644
  
      //    int t4=clock();
      //    std::cout<<"Internal T0: "<<t1-t0<<std::endl;
+diff --git a/libs/quadretopology/quadretopology/quadretopology_impl.h b/libs/quadretopology/quadretopology/quadretopology_impl.h
+index 6ad74d4..ef49ca0 100644
+--- a/libs/quadretopology/quadretopology/quadretopology_impl.h
++++ b/libs/quadretopology/quadretopology/quadretopology_impl.h
+@@ -583,6 +583,9 @@ void quadrangulate(
+     }
+ 
+ 
++    std::vector<int> vMap(newSurface.vert.size(), -1);
++    std::vector<size_t> chartVertices;
++
+     //For each chart
+     for (size_t cId = 0; cId < chartData.charts.size(); cId++) {
+         const Chart& chart = chartData.charts[cId];
+@@ -608,18 +611,37 @@ void quadrangulate(
+         }
+ 
+         //Input mesh
++        // WorkFlow: only the chart is read. Going through the whole surface for every chart was most of
++        // the time this took.
+         Eigen::MatrixXd chartV;
+         Eigen::MatrixXi chartF;
+-        vcg::tri::UpdateFlags<TriangleMeshType>::FaceClearS(newSurface);
+-        vcg::tri::UpdateFlags<TriangleMeshType>::VertexClearS(newSurface);
+-        for (const size_t& fId : chart.faces) {
+-            newSurface.face[fId].SetS();
+-            for (int k = 0; k < newSurface.face[fId].VN(); k++) {
+-                newSurface.face[fId].V(k)->SetS();
++        for (const size_t& vId : chartVertices) {
++            vMap[vId] = -1;
++        }
++        std::vector<size_t> chartFaces(chart.faces.begin(), chart.faces.end());
++        std::sort(chartFaces.begin(), chartFaces.end());
++        chartFaces.erase(std::unique(chartFaces.begin(), chartFaces.end()), chartFaces.end());
++        chartVertices.clear();
++        for (const size_t& fId : chartFaces) {
++            for (int k = 0; k < 3; k++) {
++                chartVertices.push_back(vcg::tri::Index(newSurface, newSurface.face[fId].V(k)));
++            }
++        }
++        std::sort(chartVertices.begin(), chartVertices.end());
++        chartVertices.erase(std::unique(chartVertices.begin(), chartVertices.end()), chartVertices.end());
++        chartV.resize(chartVertices.size(), 3);
++        for (size_t i = 0; i < chartVertices.size(); i++) {
++            vMap[chartVertices[i]] = i;
++            for (int k = 0; k < 3; k++) {
++                chartV(i, k) = newSurface.vert[chartVertices[i]].P()[k];
++            }
++        }
++        chartF.resize(chartFaces.size(), 3);
++        for (size_t i = 0; i < chartFaces.size(); i++) {
++            for (int k = 0; k < 3; k++) {
++                chartF(i, k) = vMap[vcg::tri::Index(newSurface, newSurface.face[chartFaces[i]].V(k))];
+             }
+         }
+-        std::vector<int> vMap, fMap;
+-        QuadRetopology::internal::VCGToEigen(newSurface, chartV, chartF, vMap, fMap, true, 3);
+ 
+         //Input subdivisions
+         Eigen::VectorXi l(chartSides.size());
 diff --git a/quadwild/functions.cpp b/quadwild/functions.cpp
-index 5152077..202fa63 100644
+index 5152077..412e3c0 100644
 --- a/quadwild/functions.cpp
 +++ b/quadwild/functions.cpp
-@@ -12,7 +12,7 @@ inline void remeshAndField(
+@@ -12,13 +12,14 @@ inline void remeshAndField(
      BPar.DoRemesh=parameters.remesh;
      BPar.feature_erode_dilate=4;
      BPar.remesher_aspect_ratio=0.35; // from field_computation/basic_setup*.txt
@@ -292,3 +397,43 @@ index 5152077..202fa63 100644
      BPar.remesher_termination_delta=10000;
      BPar.remesher_edge_length=parameters.remeshEdgeLength;
      BPar.SharpFactor=6;
+     BPar.sharp_feature_thr=parameters.sharpAngle;
+     BPar.surf_dist_check=true;
+     BPar.UpdateSharp=(!parameters.hasFeature);
++    BPar.ComputeField=parameters.computeField;
+ 
+     typename vcg::tri::FieldSmoother<FieldTriMesh>::SmoothParam FieldParam;
+     FieldParam.alpha_curv=0.3;
+@@ -252,6 +253,12 @@ inline bool loadConfigFile(const std::string& filename, Parameters& parameters)
+     // the remesher choose one from the mesh's area and shape.
+     fscanf(f,"remesh_edge_length %f\n",&parameters.remeshEdgeLength);
+ 
++    // Optional too. 0 leaves the cross field out of step 1, for a caller that
++    // only wants the remeshed surface and brings a field of its own to step 2.
++    int computeField=1;
++    fscanf(f,"compute_field %d\n",&computeField);
++    parameters.computeField=(computeField!=0);
++
+     fclose(f);
+ 
+     std::cout << "Successful config import" << std::endl;
+diff --git a/quadwild/functions.h b/quadwild/functions.h
+index 4309055..9c7eb4b 100644
+--- a/quadwild/functions.h
++++ b/quadwild/functions.h
+@@ -19,6 +19,7 @@ struct Parameters {
+         alpha(0.02),
+         scaleFact(1),
+         remeshEdgeLength(0),
++        computeField(true),
+         hasFeature(false),
+         hasField(false)
+     {
+@@ -30,6 +31,7 @@ struct Parameters {
+     float alpha;
+     float scaleFact;
+     float remeshEdgeLength;
++    bool computeField;
+     bool hasFeature;
+     bool hasField;
+ };

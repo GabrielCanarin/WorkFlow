@@ -2,6 +2,7 @@ from . import (
     canvas,
     completion,
     detection,
+    heat_reader,
     housekeeping,
     keymaps,
     operators,
@@ -35,6 +36,7 @@ def register() -> None:
 
 def unregister() -> None:
     sides_check.unregister()
+    heat_reader.unregister()
     completion.unregister()
     state.close_session()
     for module in reversed(_modules):

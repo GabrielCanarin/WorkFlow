@@ -1,6 +1,5 @@
 # Reads the mesh to rebuild and puts the finished quads in its place. The engine sees the mesh as
 # it stands in the scene, modifiers and scale included, centred and one unit large.
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 import bpy
@@ -9,8 +8,9 @@ from mathutils import Matrix, Vector
 
 from ..core import contract
 from ..core.mirror import AXES, BELOW_AT_FIRST, Plane, mirrors_itself
+from .heat_paint import read_paint, write_paint
 from .importer import ensure_collection
-from .mesh_data import triangle_corners, vertex_positions
+from .mesh_data import triangle_corners, vertex_normals, vertex_positions
 from .symmetry import matches
 
 
@@ -20,9 +20,9 @@ class SourceSurface:
     triangles: numpy.ndarray
     # From the engine's space back to the object's own. The axes of both run the same way.
     to_local: Matrix
-
-    def in_engine(self, place: Sequence[float]) -> Vector:
-        return self.to_local.inverted() @ Vector(place)
+    # Which way each point faces and what was painted on it, when something was.
+    facing: numpy.ndarray | None = None
+    paint: numpy.ndarray | None = None
 
 
 def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> SourceSurface:
@@ -34,6 +34,8 @@ def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Sourc
         if not mesh.polygons:
             raise ValueError(f"{obj.name} has no faces.")
         points, triangles = vertex_positions(mesh), triangle_corners(mesh)
+        paint = read_paint(mesh)
+        normals = None if paint is None else vertex_normals(mesh)
     finally:
         evaluated.to_mesh_clear()
     # Turned back to the object's own axes, where its mirrors are.
@@ -46,7 +48,23 @@ def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Sourc
     if not size:
         raise ValueError(f"{obj.name} has no size, all its points are in one place.")
     to_upright = Matrix.Translation(Vector(centre)) @ Matrix.Scale(size, 4)
-    return SourceSurface((points - centre) / size, triangles, upright.inverted() @ to_upright)
+    to_local = upright.inverted() @ to_upright
+    facing = None if normals is None else facing_in_engine(normals, to_local)
+    return SourceSurface((points - centre) / size, triangles, to_local, facing, paint)
+
+
+def in_the_engine(mesh: bpy.types.Mesh, to_local: Matrix) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The vertices in the space of the engine and the way they face there.
+    to_engine = numpy.array(to_local.inverted())
+    places = vertex_positions(mesh) @ to_engine[:3, :3].T + to_engine[:3, 3]
+    return places, facing_in_engine(vertex_normals(mesh), to_local)
+
+
+def facing_in_engine(normals: numpy.ndarray, to_local: Matrix) -> numpy.ndarray:
+    turned = numpy.array(to_local)[:3, :3]
+    # A mirrored object turns its faces inside out.
+    facing = normals @ turned * numpy.sign(numpy.linalg.det(turned))
+    return facing / (numpy.linalg.norm(facing, axis=-1, keepdims=True) + 1e-20)
 
 
 def needs_measuring(obj: bpy.types.Object) -> bool:
@@ -57,6 +75,8 @@ def needs_measuring(obj: bpy.types.Object) -> bool:
 
 
 def few_places(mesh: bpy.types.Mesh) -> tuple[float, ...]:
+    if not mesh.vertices:
+        return ()
     # Enough to notice that a mesh changed, and quick enough for every redraw.
     vertices = mesh.vertices
     return tuple(value for share in range(3) for value in vertices[share * len(vertices) // 3].co)
@@ -66,7 +86,7 @@ def measure_sides(obj: bpy.types.Object, surface: SourceSurface) -> None:
     # The axes on which the mesh mirrors itself turn on. After that they are the user's, until the
     # mesh changes so much that an axis no longer mirrors, or starts to.
     settings = obj.wf_create_retopology
-    found = matches(surface.points, surface.triangles, surface.in_engine((0, 0, 0)))
+    found = matches(surface.points, surface.triangles, surface.to_local.inverted().translation)
     for axis, match in enumerate(found):
         place = Vector((0, 0, 0))
         place[axis] = match.place
@@ -80,24 +100,26 @@ def measure_sides(obj: bpy.types.Object, surface: SourceSurface) -> None:
     settings.measured_places = few_places(obj.data)
 
 
-def mirror_planes(obj: bpy.types.Object, surface: SourceSurface) -> tuple[Plane, ...]:
+def mirror_planes(obj: bpy.types.Object, to_local: Matrix) -> tuple[Plane, ...]:
     settings = obj.wf_create_retopology
-    middle = surface.in_engine(settings.mirror_at)
+    middle = to_local.inverted() @ Vector(settings.mirror_at)
     planes = []
     for axis in range(len(AXES)):
         if settings.mirror[axis]:
             # A negative scale turns the axis around.
-            above = (surface.to_local[axis][axis] > 0) != settings.mirror_below[axis]
+            above = (to_local[axis][axis] > 0) != settings.mirror_below[axis]
             planes.append(Plane(axis, middle[axis], 1 if above else -1))
     return tuple(planes)
 
 
-def place_quads(
+def place_quads(  # noqa: PLR0913 - the new mesh and where it goes
     source: bpy.types.Object,
     points: numpy.ndarray,
     quads: numpy.ndarray,
     to_local: Matrix,
     scene: bpy.types.Scene,
+    *,
+    paint: numpy.ndarray | None = None,
 ) -> bpy.types.Object:
     _discard_result(source)
     name = f"{source.name} Retopology"
@@ -105,6 +127,8 @@ def place_quads(
     mesh.from_pydata(points, [], quads, shade_flat=False)
     mesh.transform(to_local)
     mesh.update()
+    if paint is not None:
+        write_paint(mesh, paint)
     obj = bpy.data.objects.new(name, mesh)
     obj.matrix_world = source.matrix_world
     obj[contract.STAGE_KEY] = contract.RETOPOLOGY_STAGE
@@ -114,10 +138,15 @@ def place_quads(
     return obj
 
 
-def _discard_result(source: bpy.types.Object) -> None:
-    # A copy of the original carries the same result: only the original's own is replaced.
+def own_result(source: bpy.types.Object) -> bpy.types.Object | None:
+    # A copy of the original carries the same result, which is not its own.
     result = source.wf_create_retopology.result
-    if result is None or result.wf_create_retopology.source != source:
+    return result if result and result.wf_create_retopology.source == source else None
+
+
+def _discard_result(source: bpy.types.Object) -> None:
+    result = own_result(source)
+    if result is None:
         return
     mesh = result.data
     bpy.data.objects.remove(result)

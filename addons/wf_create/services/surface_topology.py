@@ -20,25 +20,26 @@ class Edges:
     border_corner: numpy.ndarray
 
 
-def surface_edges(triangles: numpy.ndarray) -> Edges:
-    pairs = numpy.sort(half_edges(triangles), axis=1)
+def surface_edges(faces: numpy.ndarray) -> Edges:
+    pairs = numpy.sort(half_edges(faces), axis=1)
     order = numpy.lexsort((pairs[:, 1], pairs[:, 0]))
     pairs = pairs[order]
     same = (pairs[1:] == pairs[:-1]).all(axis=1)
-    # Among three or more triangles on one edge there are no two sides: it is left out.
+    # Among three or more faces on one edge there are no two sides: it is left out.
     around = numpy.concatenate(([False], same, [False]))
     first = numpy.flatnonzero(same & ~around[:-2] & ~around[2:])
     lonely = ~(around[:-1] | around[1:])[: len(pairs)]
+    sides = faces.shape[1]
     left, right, alone = order[first], order[first + 1], order[lonely]
     return Edges(
         pairs[first],
-        left // 3,
-        right // 3,
-        left % 3,
-        right % 3,
+        left // sides,
+        right // sides,
+        left % sides,
+        right % sides,
         pairs[lonely],
-        alone // 3,
-        alone % 3,
+        alone // sides,
+        alone % sides,
     )
 
 

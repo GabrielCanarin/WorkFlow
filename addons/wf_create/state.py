@@ -1,4 +1,5 @@
-# The two live objects of the add-on: the engine process and the single background job (ADR 0007).
+# The live objects of the add-on: the engine process, the single background job (ADR 0007) and the
+# reading of a heat map, which goes on beside it (ADR 0012).
 import atexit
 import contextlib
 import functools
@@ -30,6 +31,7 @@ from .core.model_match import extra_model_paths_yaml
 from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
+from .core.quads import TriangleMesh
 from .core.refine import refine_graph
 from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
@@ -52,6 +54,7 @@ from .runtime.generation import (
     run_mesh,
     run_texture,
 )
+from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
@@ -63,6 +66,7 @@ _RETOPOLOGY = "retopology"
 
 session: EngineSession | None = None
 job: Job | None = None
+heat_job: Job | None = None
 background: BackgroundDownloads | None = None
 
 
@@ -137,6 +141,11 @@ def retopology_job() -> JobState | None:
     # The running or last job, only when it is a retopology.
     snapshot = job.snapshot() if job is not None else None
     return snapshot if snapshot is not None and snapshot.tag == _RETOPOLOGY else None
+
+
+def retopology_running() -> bool:
+    job = retopology_job()
+    return job is not None and job.running
 
 
 def background_running() -> bool:
@@ -457,15 +466,31 @@ def _background_blender() -> tuple[str, ...]:
     return (bpy.app.binary_path, *options)
 
 
-def start_retopology(
+def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     points: numpy.ndarray,
     triangles: numpy.ndarray,
     target_quads: int,
     planes: tuple[Plane, ...] = (),
+    *,
+    detail: float = 0.0,
+    relief: float = 0.0,
+    heat: Heat | None = None,
+    rebuilt: TriangleMesh | None = None,
+    strokes: Strokes | None = None,
 ) -> Run[Quads]:
-    folder = temporary_folder(engine_root()) / f"retopology-{uuid.uuid4().hex}"
     task = Retopology(
-        points, triangles, target_quads, _background_blender(), RETOPOLOGY_ENGINE, folder, planes
+        points,
+        triangles,
+        target_quads,
+        _background_blender(),
+        RETOPOLOGY_ENGINE,
+        _work_folder("retopology"),
+        planes,
+        detail,
+        relief,
+        heat,
+        rebuilt,
+        strokes,
     )
     run: Run[Quads] = Run()
 
@@ -477,27 +502,51 @@ def start_retopology(
     return run
 
 
+def start_heat(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    places: numpy.ndarray,
+    facing: numpy.ndarray,
+    known: Heat | None,
+) -> Run[Painting] | None:
+    # None while another map is being read.
+    blender, folder = _background_blender(), _work_folder("heat")
+    task = HeatTask(points, triangles, places, facing, blender, folder, known)
+    run: Run[Painting] = Run()
+
+    def work(_report: Report, cancelled: Cancelled) -> None:
+        run.result = paint(task, cancelled)
+
+    return run if heat_job.start(work) else None
+
+
+def _work_folder(name: str) -> Path:
+    return temporary_folder(engine_root()) / f"{name}-{uuid.uuid4().hex}"
+
+
 def open_session() -> None:
-    global session, job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, heat_job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
     session = EngineSession(session_command(paths), paths.comfyui, paths.log)
-    job = Job()
+    job, heat_job = Job(), Job()
     atexit.register(session.stop)
     atexit.register(job.abort)
+    atexit.register(heat_job.abort)
     atexit.register(stop_background)
 
 
 def close_session() -> None:
-    global session, job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, heat_job  # noqa: PLW0603 - the live objects of ADR 0007
     stop_background()
     discard_background()
     atexit.unregister(stop_background)
-    if job is not None:
-        job.abort()
-        job.join(2.0)
-        atexit.unregister(job.abort)
+    for running in (job, heat_job):
+        if running is not None:
+            running.abort()
+            running.join(2.0)
+            atexit.unregister(running.abort)
     if session is not None:
         session.stop()
         atexit.unregister(session.stop)
     session = None
-    job = None
+    job = heat_job = None

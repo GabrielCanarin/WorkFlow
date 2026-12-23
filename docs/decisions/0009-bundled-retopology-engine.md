@@ -15,16 +15,16 @@ It is a set of C++ programs with no official builds that fit: the project needs 
 - `.github/workflows/engine.yml` compiles the programs for Windows and Linux x64, tests them on both and hands them to the CI and release workflows, which pack them in the zip under `addons/wf_create/quad_engine/bin/`. The compiled programs are cached until a source, a patch or the script changes.
 - Retopology does not depend on the AI engine of ADR 0007. It works on any mesh right after the plugin is installed.
 - `runtime/quad_engine.py` runs the programs as separate processes that exchange files in a work folder. A crash or a cancel never takes Blender down.
-- A speed change to the engine is accepted when the output files stay identical, byte for byte, to those of the same build without it. The exception is the number of attempts to reach the quad count, which changes the count itself.
+- A speed change to the engine is accepted when the output files stay identical, byte for byte, to those of the same build without it. The exception is the number of attempts to reach the quad count, which changes the count itself. A fix is accepted when the layouts are as good on real pieces: the original read a variable it never set, so the same input could give two layouts.
 - Blossom V and Gurobi, optional parts with licenses that are not free, stay out of the build. The licenses of the sources that go in travel in the zip, next to the programs.
 
 The changes in the patches:
 
 | Patch | What it does |
 |---|---|
-| `quadwild.patch` | Quad size per patch from a `.sizing` file, surface density from `WF_SURFACE_FACES`, quad count from `WF_TARGET_QUADS` with one smoothing at the end, smoothing on every core |
-| `xfield_tracer.patch` | Searches the paths of the layout on every core and skips stale entries of the search |
-| `vcglib.patch` | Limits distance queries to the distance that matters, and lets threads share a search grid |
+| `quadwild.patch` | Quad size per patch from a `.sizing` file, surface density from `WF_SURFACE_FACES`, quad count from `WF_TARGET_QUADS` with one smoothing at the end, smoothing on every core, `compute_field 0` to skip the directions that the add-on designs by itself, each patch read on its own |
+| `xfield_tracer.patch` | Searches the paths of the layout on every core, in a packed graph and without stale entries. Hash tables in place of trees. Corners are always set before they are read |
+| `vcglib.patch` | Limits distance queries to the distance that matters, lets threads share a search grid, tries the cheap checks of the remesh first and measures shared points once, fits the quads on every core |
 | `comiso.patch` | Builds without an installed BLAS library, and with C++20 on Windows |
 
 Versions checked on 2026-12-22: QuadWild Bi-MDF at `36f5a94` (2026-12-16, latest), and its dependencies at the commits it pins. CoMISo comes from the libigl mirror and OpenMesh 9.0 from the Ubuntu archive, because their own server does not answer from every network.

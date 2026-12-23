@@ -1,11 +1,20 @@
 import bpy
 
-from . import edit_parts, generate_parts, generate_views, run_flow, suggest_parts
+from . import (
+    edit_parts,
+    generate_parts,
+    generate_views,
+    run_flow,
+    suggest_parts,
+)
 from .add_linked_card import WF_CREATE_OT_add_linked_card
+from .aim_heat_brush import WF_CREATE_OT_aim_heat_brush
 from .background_downloads import WF_CREATE_OT_resume_downloads, WF_CREATE_OT_stop_downloads
 from .cancel_generation import WF_CREATE_OT_cancel_generation
 from .cancel_install import WF_CREATE_OT_cancel_install
 from .cancel_retopology import WF_CREATE_OT_cancel_retopology
+from .drop_heat_brush import WF_CREATE_OT_drop_heat_brush
+from .erase_heat_paint import WF_CREATE_OT_erase_heat_paint
 from .flip_mirror import WF_CREATE_OT_flip_mirror
 from .generate import WF_CREATE_OT_generate
 from .generate_retopology import WF_CREATE_OT_generate_retopology
@@ -15,9 +24,12 @@ from .link_drag import WF_CREATE_OT_link_drag
 from .load_image import WF_CREATE_OT_load_image
 from .model_folders import WF_CREATE_OT_add_model_folder, WF_CREATE_OT_remove_model_folder
 from .open_canvas import WF_CREATE_OT_open_canvas, unregister_timer
+from .paint_heat import WF_CREATE_OT_paint_heat
 from .paste_image import WF_CREATE_OT_paste_image
+from .pick_heat_brush import WF_CREATE_OT_pick_heat_brush
 from .remove_engine import WF_CREATE_OT_remove_engine
 from .select_mesh import WF_CREATE_OT_select_mesh
+from .size_heat_brush import WF_CREATE_OT_size_heat_brush
 from .start_engine import WF_CREATE_OT_start_engine
 
 classes = (
@@ -41,6 +53,12 @@ classes = (
     WF_CREATE_OT_generate_retopology,
     WF_CREATE_OT_cancel_retopology,
     WF_CREATE_OT_flip_mirror,
+    WF_CREATE_OT_paint_heat,
+    WF_CREATE_OT_erase_heat_paint,
+    WF_CREATE_OT_pick_heat_brush,
+    WF_CREATE_OT_aim_heat_brush,
+    WF_CREATE_OT_drop_heat_brush,
+    WF_CREATE_OT_size_heat_brush,
     *edit_parts.classes,
     *suggest_parts.classes,
     *generate_parts.classes,

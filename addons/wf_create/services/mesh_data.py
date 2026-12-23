@@ -14,6 +14,12 @@ def vertex_positions(mesh: bpy.types.Mesh) -> numpy.ndarray:
     return positions.reshape(-1, 3)
 
 
+def vertex_normals(mesh: bpy.types.Mesh) -> numpy.ndarray:
+    normals = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
+    mesh.vertex_normals.foreach_get("vector", normals)
+    return normals.reshape(-1, 3)
+
+
 def triangle_corners(mesh: bpy.types.Mesh) -> numpy.ndarray:
     mesh.calc_loop_triangles()
     corners = numpy.empty(len(mesh.loop_triangles) * 3, dtype=numpy.int32)

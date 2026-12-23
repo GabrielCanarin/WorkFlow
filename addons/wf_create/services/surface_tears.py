@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy
+from mathutils.kdtree import KDTree
 
 from .surface_topology import cross, half_edges, surface_edges, vertex_sum
 
@@ -25,11 +26,10 @@ class _Loop:
 
 @dataclass(frozen=True)
 class _Graph:
-    first: list[int]
-    second: list[int]
-    lengths: list[float]
+    ends: numpy.ndarray
     tunnels: list[int]
-    around: list[list[int]]
+    # The ways out of each vertex: where to, how long and which tunnels they cross.
+    around: list[list[tuple[int, float, int]]]
 
 
 def close_tears(
@@ -41,10 +41,12 @@ def close_tears(
         return points, triangles
     small = [loop for loop in _border_loops(triangles) if _around(points, loop) < longest]
     points, triangles = _capped(points, triangles, small)
+    changed = None
     for _ in range(_ROUNDS):
-        loops = _tear_loops(points, triangles, longest, spacing)
+        loops, found = _tear_loops(points, triangles, longest, spacing, changed)
         if not loops:
             break
+        changed = points[found]
         points, triangles = _cut(points, triangles, loops)
     return points, triangles
 
@@ -61,8 +63,10 @@ def _disagrees(triangles: numpy.ndarray) -> bool:
 
 
 def _border_loops(triangles: numpy.ndarray) -> list[list[int]]:
-    ends = set(map(tuple, half_edges(triangles).tolist()))
-    following = {end: start for start, end in ends if (end, start) not in ends}
+    ends = half_edges(triangles)
+    count = int(triangles.max(initial=-1)) + 1
+    met = numpy.isin(ends[:, 1] * count + ends[:, 0], ends[:, 0] * count + ends[:, 1])
+    following = {end: start for start, end in ends[~met].tolist()}
     loops = []
     while following:
         start, here = following.popitem()
@@ -96,20 +100,28 @@ def _capped(
 
 
 def _tear_loops(
-    points: numpy.ndarray, triangles: numpy.ndarray, longest: float, spacing: float
-) -> list[list[int]]:
-    # Loops that do not touch, each around a tear no other one closes.
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    longest: float,
+    spacing: float,
+    changed: numpy.ndarray | None,
+) -> tuple[list[list[int]], list[int]]:
+    # Loops that do not touch, each around a tear no other one closes, and the vertices of all that
+    # were found. After the first round only what is near `changed` can still hide one.
     real = len(points)
     points, triangles = _capped(points, triangles, _border_loops(triangles))
     graph = _tunnel_graph(points, triangles, real)
     starts = _search_starts(graph, points[:real], spacing)
-    found = [_shortest_loop(graph, start, longest / 2) for start in starts]
+    if changed is not None:
+        starts = _beside(points, starts, changed, longest / 2)
+    searched = (_shortest_loop(graph, start, longest / 2) for start in starts)
+    found = [loop for loop in searched if loop]
     normals = _vertex_normals(points, triangles)
 
     used: set[int] = set()
     closed: dict[int, int] = {}
     loops = []
-    for loop in sorted(filter(None, found), key=lambda loop: loop.length):
+    for loop in sorted(found, key=lambda loop: loop.length):
         vertices = loop.vertices
         if len(vertices) < 3 or len(set(vertices)) != len(vertices) or used.intersection(vertices):
             continue
@@ -122,19 +134,27 @@ def _tear_loops(
             continue
         closed[left.bit_length()] = left
         loops.append(vertices)
-        for vertex in vertices:
-            for edge in graph.around[vertex]:
-                used |= {graph.first[edge], graph.second[edge]}
-    return loops
+        used.update(vertices)
+        used.update(way[0] for vertex in vertices for way in graph.around[vertex])
+    return loops, [vertex for loop in found for vertex in loop.vertices]
 
 
 def _search_starts(graph: _Graph, points: numpy.ndarray, spacing: float) -> list[int]:
     # Every loop around a tunnel crosses one of these edges. One start per cell is enough.
-    ends = numpy.stack((graph.first, graph.second), axis=1)
-    starts = numpy.unique(ends[[tunnels != 0 for tunnels in graph.tunnels]])
+    starts = numpy.unique(graph.ends[[tunnels != 0 for tunnels in graph.tunnels]])
     starts = starts[starts < len(points)]
     cells = numpy.floor(points[starts] / spacing).astype(numpy.int64)
     return starts[numpy.unique(cells, axis=0, return_index=True)[1]].tolist()
+
+
+def _beside(
+    points: numpy.ndarray, starts: list[int], places: numpy.ndarray, reach: float
+) -> list[int]:
+    tree = KDTree(len(places))
+    for index, place in enumerate(places.tolist()):
+        tree.insert(place, index)
+    tree.balance()
+    return [start for start in starts if tree.find(points[start])[2] <= reach]
 
 
 def _vertex_normals(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
@@ -189,7 +209,11 @@ def _tunnel_graph(points: numpy.ndarray, triangles: numpy.ndarray, real: int) ->
     lengths = numpy.linalg.norm(points[ends[:, 0]] - points[ends[:, 1]], axis=1)
     # The caps over open borders only complete the surface: no loop runs across them.
     lengths[(ends >= real).any(axis=1)] = _NEVER
-    return _Graph(first, second, lengths.tolist(), tunnels, around)
+    ways: list[list[tuple[int, float, int]]] = [[] for _ in range(count)]
+    for one, other, length, crossed in zip(first, second, lengths.tolist(), tunnels, strict=True):
+        ways[one].append((other, length, crossed))
+        ways[other].append((one, length, crossed))
+    return _Graph(ends, tunnels, ways)
 
 
 def _spanning_tree(
@@ -218,7 +242,7 @@ def _spanning_tree(
 def _shortest_loop(graph: _Graph, start: int, reach: float) -> _Loop | None:
     # The first two ways to the same vertex that pass on different sides of a tunnel.
     distance, side = {start: 0.0}, {start: 0}
-    came_by: dict[int, int] = {}
+    came_from: dict[int, int] = {}
     waiting = [(0.0, start)]
     done: set[int] = set()
     best, meeting = 2 * reach, None
@@ -229,30 +253,29 @@ def _shortest_loop(graph: _Graph, start: int, reach: float) -> _Loop | None:
         if 2 * far > best:
             break
         done.add(vertex)
-        for edge in graph.around[vertex]:
-            other = graph.first[edge] + graph.second[edge] - vertex
-            step, crossed = far + graph.lengths[edge], side[vertex] ^ graph.tunnels[edge]
+        here = side[vertex]
+        for other, length, tunnels in graph.around[vertex]:
+            step = far + length
             if other not in done:
                 if step < distance.get(other, reach):
-                    distance[other], side[other], came_by[other] = step, crossed, edge
+                    distance[other], side[other], came_from[other] = step, here ^ tunnels, vertex
                     heapq.heappush(waiting, (step, other))
-            elif side[other] != crossed and distance[other] + step < best:
-                best, meeting = distance[other] + step, (edge, crossed ^ side[other])
+            elif side[other] != here ^ tunnels and distance[other] + step < best:
+                best = distance[other] + step
+                meeting = (*sorted((vertex, other)), here ^ tunnels ^ side[other])
     if meeting is None:
         return None
-    edge, tunnels = meeting
-    one, other = (_way_back(graph, came_by, end) for end in (graph.first[edge], graph.second[edge]))
+    one, other = (_way_back(came_from, end) for end in meeting[:2])
     while len(one) > 1 and len(other) > 1 and one[-2] == other[-2]:
         one.pop()
         other.pop()
-    return _Loop(best, tunnels, one + other[-2::-1])
+    return _Loop(best, meeting[2], one + other[-2::-1])
 
 
-def _way_back(graph: _Graph, came_by: dict[int, int], vertex: int) -> list[int]:
+def _way_back(came_from: dict[int, int], vertex: int) -> list[int]:
     way = [vertex]
-    while vertex in came_by:
-        edge = came_by[vertex]
-        vertex = graph.first[edge] + graph.second[edge] - vertex
+    while vertex in came_from:
+        vertex = came_from[vertex]
         way.append(vertex)
     return way
 
