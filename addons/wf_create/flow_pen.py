@@ -99,7 +99,7 @@ class Pen:
         if not self._closing():
             self._follow(context, mouse)
         whole = self._closing() and len(self._pieces) == 1
-        kept, seen = False, self._mesh(context)
+        seen, lines = self._mesh(context), []
         for piece in self._pieces:
             points = numpy.array(piece)
             if len(points) * _STEP < SHORTEST:
@@ -107,10 +107,11 @@ class Pen:
             length = float(numpy.linalg.norm(numpy.diff(points, axis=0), axis=1).sum())
             spacing = 2 * length / len(points)
             if spacing:
-                line = calmed(points, whole, spacing, seen)
-                add_line(self._source, line, self._reach)
-                kept = True
-        return kept
+                lines.append(calmed(points, whole, spacing, seen))
+        # Only now: the first one kept changes the original, which frees the mesh that is read.
+        for line in lines:
+            add_line(self._source, line, self._reach)
+        return bool(lines)
 
     def _mesh(self, context: bpy.types.Context) -> bpy.types.Object:
         # Read again each time: a change to the original frees the evaluated one.

@@ -1,6 +1,7 @@
 import math
 from types import SimpleNamespace
 
+import bmesh
 import bpy
 import pytest
 from mathutils import Matrix
@@ -77,6 +78,22 @@ def test_drawing_may_start_just_beside_the_mesh(sheet, above, view):
     assert draw(above, (230, 500), (400, 500))
 
     assert read_lines(sheet)[0].points[0, 0] == pytest.approx(-0.5, abs=0.01)
+
+
+def test_drawing_across_a_gap_leaves_a_line_on_each_side(sheet, above, view):
+    # Blender crashed here: the first line frees the mesh that the second one was read from.
+    mesh = sheet.data
+    edit = bmesh.new()
+    edit.from_mesh(mesh)
+    middle = [face for face in edit.faces if abs(face.calc_center_median().x) < 0.1]
+    bmesh.ops.delete(edit, geom=middle, context="FACES")
+    edit.to_mesh(mesh)
+    edit.free()
+
+    assert draw(above, (300, 500), (700, 500))
+
+    ends = sorted(tuple(line.points[[0, -1], 0]) for line in read_lines(sheet))
+    assert ends == [pytest.approx((-0.4, -0.1), abs=0.02), pytest.approx((0.1, 0.4), abs=0.02)]
 
 
 def test_drawing_far_from_the_mesh_does_not_start(above, view):

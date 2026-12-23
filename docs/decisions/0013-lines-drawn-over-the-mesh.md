@@ -14,7 +14,7 @@ The flow follows the creases and corners it finds (ADR 0010). A smooth body has 
 - The pen follows the mouse on a short string and the finished line is smoothed and laid back on the surface, so a shaky hand still gives an even line. A line may start just beside the mesh, to go across an arm. An end near the end of another line continues it, so a ring can be drawn in pieces while the view turns, and an end near a mirror reaches it.
 - The mirror reflects every line, on the screen and in the quads (ADR 0011).
 - The lines are a property of the original, in its own space: undo, copies and the `.blend` keep them, and they show over the result as well, where they can be changed before generating again. With them are saved the places of eight vertices. When a new origin or an applied transform moves all of them by one transform, the lines move by it too; when the mesh is sculpted they stay where they are.
-- Nothing holds an evaluated mesh between two moves of the mouse. Erasing changes the original, which frees it.
+- Nothing holds an evaluated mesh between two moves of the mouse. Erasing or keeping a line changes the original, which frees it, so all the lines of a stroke that crossed a gap are laid on the surface before the first one is kept.
 
 ## Alternatives considered
 
