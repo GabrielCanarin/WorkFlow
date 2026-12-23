@@ -201,7 +201,7 @@ Decided with the maintainer on 2026-12-13, in the brainstorming for phase 4. The
 
 | Topic | Decision |
 |---|---|
-| Where | A **Refine** checkbox on the 3D card, off by default. There is no Refine card. With Refine off the 3D card stops at the clean Pixal3D mesh, decimated to Final Faces |
+| Where | A **Refine** checkbox on the 3D card, on by default. There is no Refine card. With Refine off the 3D card stops at the clean Pixal3D mesh, decimated to Final Faces |
 | Flow | Since 2026-12-21 there is one refiner and one flow: Pixal3D at the profile's resolution (1024 on Standard), the clean step twice at 1024 (512 on Light), decimation to 1,000,000 faces, Hi3D at 1024 (512, then 1024). It sits between the example workflow of the Hi3D nodes in use (raw 512 mesh, Hi3D 1024) and PixelArtistry-Hi3D (1024 mesh cleaned twice, Hi3D 1536). Two refiners meant two sets of settings and 4.8 GB more of models |
 | Clean | `RemeshMesh` solid, as in AZE. The first pass does not smooth and the last smooths 2 passes: 20 left a refined dress like putty, its lacing and seams gone. Standard cleaned at 768 before, and a dress cleaned there looked melted |
 | Faces | With Refine on, Final Faces is hidden: the mesh keeps Hi3D's detail, capped at 1,000,000 faces. Hi3D reads the mesh it gets on a 64-cell grid, so the same cap before it costs no detail. Hi3D leaves holes in thin parts, so the refined mesh is closed again as one solid at Hi3D's own grid |

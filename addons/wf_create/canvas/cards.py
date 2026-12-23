@@ -594,7 +594,7 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
     refine: BoolProperty(
         name="Refine",
         description="Add fine detail with Hi3D. Takes a few minutes more",
-        default=False,
+        default=True,
     )
     final_faces: IntProperty(
         name="Final faces",

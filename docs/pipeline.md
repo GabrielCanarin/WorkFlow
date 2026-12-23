@@ -16,7 +16,7 @@ Image ──► Parts ──► Part ──► Views ──► 3D ──► Text
 | Parts | The Image card | A list of parts, suggested by the AI or typed, and one Part card for each |
 | Part | A row of the Parts card | The part alone and complete on white, in 1 to 8 variations to choose from |
 | Views | An Image or a Part card | Drawings of the other sides, so the back is not guessed |
-| 3D | An Image, a Part or a Views card | A mesh at the typed height with up to 1,000,000 faces, refined with Hi3D when Refine is ticked |
+| 3D | An Image, a Part or a Views card | A mesh at the typed height, refined with Hi3D up to 1,000,000 faces |
 | Texture | The 3D card | UVs and a material with color, metal, roughness and AO maps, up to 4K |
 
 Every card runs from its own Generate button. Play, on the canvas header, runs all of them in order.

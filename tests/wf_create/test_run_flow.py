@@ -188,12 +188,6 @@ def shaped(card) -> None:
     card.shaped.stamp = shape_stamp(card)
 
 
-def refine_every_mesh(tree: bpy.types.NodeTree) -> None:
-    for node in tree.nodes:
-        if node.bl_idname == "WF_CreateNodeMesh":
-            node.refine = True
-
-
 def test_next_step_shapes_every_3d_card_before_refining_any(canvas):
     tree, image, buttons = canvas
     first = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
@@ -201,7 +195,6 @@ def test_next_step_shapes_every_3d_card_before_refining_any(canvas):
     second.location = (0.0, -600.0)
     tree.links.new(image.outputs[0], second.inputs[0])
 
-    refine_every_mesh(tree)
     run_flow.start(tree, [Stage.MESH])
     run_flow.tick()
     for _ in range(4):
@@ -223,7 +216,6 @@ def test_a_card_whose_shape_failed_is_not_refined(canvas):
     second.location = (0.0, -600.0)
     tree.links.new(image.outputs[0], second.inputs[0])
 
-    refine_every_mesh(tree)
     run_flow.start(tree, [Stage.MESH])
     run_flow.tick()
     buttons.finish()
@@ -239,7 +231,6 @@ def test_a_pause_during_a_refine_keeps_the_shapes_already_made(canvas, monkeypat
     second = tree.nodes.new("WF_CreateNodeMesh")
     second.location = (0.0, -600.0)
     tree.links.new(image.outputs[0], second.inputs[0])
-    refine_every_mesh(tree)
     run_flow.start(tree, [Stage.MESH])
     run_flow.tick()
     buttons.finish(shaped)
@@ -375,7 +366,6 @@ def test_a_parts_card_with_some_parts_drawn_draws_only_the_rest(canvas):
 def test_a_shaped_card_only_refines(canvas):
     tree, _, _ = canvas
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
-    mesh_card.refine = True
     shaped(mesh_card)
 
     steps = run_flow.stage_steps(tree, Stage.MESH)
@@ -386,7 +376,6 @@ def test_a_shaped_card_only_refines(canvas):
 def test_a_shape_made_from_another_picture_is_made_again(canvas, tmp_path):
     tree, image, _ = canvas
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
-    mesh_card.refine = True
     shaped(mesh_card)
     image.image_path = str(save_image(tmp_path / "fox.png", 8, 8))
 
@@ -398,7 +387,6 @@ def test_a_shape_made_from_another_picture_is_made_again(canvas, tmp_path):
 def test_a_shape_stays_ready_once_saving_keeps_its_picture_beside_the_blend(canvas, tmp_path):
     tree, _, _ = canvas
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
-    mesh_card.refine = True
     shaped(mesh_card)
 
     keep_references(tree, tmp_path / "project" / "witch.blend", [tmp_path])
@@ -411,7 +399,6 @@ def test_a_shape_stays_ready_once_saving_keeps_its_picture_beside_the_blend(canv
 def test_a_shape_whose_file_is_gone_is_made_again(canvas):
     tree, _, _ = canvas
     mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
-    mesh_card.refine = True
     shaped(mesh_card)
     Path(mesh_card.shaped.glb).unlink()
 
