@@ -48,10 +48,12 @@ Four real pieces, 12,000 quads asked for, Detail at 75%, on 4 cores. The differe
 
 | Piece | Difference before | Difference now | Quads | Irregular vertices before | Now | Time before | Now |
 |---|---|---|---|---|---|---|---|
-| Shield | none | 1.9 times | 12,100 | 0.1% | 1.5% | 52 s | 58 s |
-| Sword | none | 1.3 times | 12,174 | 0.5% | 0.5% | 42 s | 48 s |
-| Dress, visible part | 2.1 times | 2.2 times | 11,774 | 5.7% | 6.7% | 58 s | 65 s |
-| Lantern | 1.3 times | 2.0 times | 11,836 | 2.2% | 2.3% | 116 s | 128 s |
+| Shield | none | 1.9 times | 11,968 | 0.1% | 1.5% | 52 s | 28 s |
+| Sword | none | 1.3 times | 12,174 | 0.5% | 0.5% | 42 s | 24 s |
+| Dress, visible part | 2.1 times | 2.2 times | 12,126 | 5.7% | 6.8% | 58 s | 33 s |
+| Lantern | 1.3 times | 2.0 times | 11,782 | 2.2% | 2.3% | 116 s | 72 s |
+
+A generation starts from the copy already thinned for the map, and a second one of the same mesh starts from the surface already rebuilt. That, the changes to the engine (ADR 0009) and the squaring of the quads (ADR 0010) are part of the times above; the differences between sizes of the dress were measured before them.
 
 - **Positive:** the parts that bend get the quads that the flat and hidden parts do not need. The hidden parts of the dress take 28% fewer.
 - **Negative:** the difference is larger where the layout is simple. A thin blade is hot almost everywhere and changes little. At 100% a very torn mesh may end about 10% away from the number asked for. Reading the map of a million triangles takes about 20 seconds the first time, in the background.

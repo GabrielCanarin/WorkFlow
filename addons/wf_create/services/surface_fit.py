@@ -6,6 +6,7 @@ import numpy
 from mathutils.bvhtree import BVHTree
 
 from .surface_flow import nearest_facing
+from .surface_squares import squared_up
 from .surface_topology import connected_labels, cross, grown, neighbour_mean, unit, vertex_sum
 
 # Rounds spent opening folds along the surface, then letting go of it: in a tight crease the
@@ -42,6 +43,9 @@ def fit_quads(
             break
         laid = _on_surface(points, pulled, quads, surface, reach)
         points = hold(laid)
+    points = squared_up(
+        points, quads, lambda moved: hold(_on_surface(moved, everything, quads, surface, reach))
+    )
     for attempt in range(_SLIDE_ROUNDS + _RELEASE_ROUNDS):
         moving = grown(folded_vertices(points, quads), edges)
         if not moving.any():

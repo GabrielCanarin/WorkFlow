@@ -19,7 +19,7 @@ from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
 from wf_create.runtime.heat import Heat
-from wf_create.runtime.quad_engine import QuadEngineCancelled, QuadEngineError
+from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import Retopology, retopologize
 
 
@@ -90,6 +90,29 @@ def test_retopologize_with_detail_reads_the_map_it_does_not_have(tmp_path):
     result = retopologize(replace(task(tmp_path), detail=0.5), silent, never)
 
     assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+
+
+@needs_engine
+def test_retopologize_again_starts_from_the_surface_it_rebuilt(tmp_path, monkeypatch):
+    first = retopologize(task(tmp_path), silent, never)
+    monkeypatch.delattr(QuadEngine, "rebuild")
+
+    again = retopologize(replace(task(tmp_path), rebuilt=first.rebuilt), silent, never)
+
+    assert numpy.array_equal(again.faces, first.faces)
+    assert again.points == pytest.approx(first.points)
+
+
+@needs_engine
+def test_retopologize_starts_from_the_copy_the_map_was_read_from(tmp_path):
+    job = task(tmp_path, target=200)
+    # The same ring, told apart by its size.
+    copy = Heat(job.points * 0.9, job.triangles, numpy.full((len(job.points), 5), 0.5))
+
+    result = retopologize(replace(job, heat=copy), silent, never)
+
+    height = numpy.array(result.rebuilt.vertices)[:, 2].max()
+    assert height == pytest.approx(0.36, abs=0.01)
 
 
 def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, tmp_path):

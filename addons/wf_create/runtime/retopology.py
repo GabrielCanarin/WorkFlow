@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy
 
 from ..core.mirror import Plane, part_quads
-from ..core.quads import Layout, TriangleMesh
+from ..core.quads import Layout, TriangleMesh, input_triangles
 from .files import Cancelled
 from .heat import Heat, run_worker, save_heat
 from .jobs import Report
@@ -28,12 +28,16 @@ _STEPS = {
 }
 # How fast the bar moves inside a step whose program does not say how far it is.
 _STEP_SECONDS = 25.0
+# The share of the triangles asked for that a thinned mesh may lack.
+_ENOUGH = 0.99
 
 
 @dataclass(frozen=True)
 class Quads:
     points: numpy.ndarray
     faces: numpy.ndarray
+    # What the engine made of the mesh before it knew the sizes: the next run can start from it.
+    rebuilt: TriangleMesh
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,8 @@ class Retopology:
     relief: float = 0.0
     # Read from the mesh when the quads change size and it is not there yet.
     heat: Heat | None = None
+    # From an earlier run of the same mesh, planes and number of quads.
+    rebuilt: TriangleMesh | None = None
 
 
 class _Progress:
@@ -91,11 +97,9 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
     planes = planes.reshape(-1, 3)
     numpy.savez(work / "surface.npz", points=task.points, triangles=task.triangles, planes=planes)
-    _blender(task, ["prepare", str(task.target_quads), "surface.npz", "prepared.npz"], progress)
-
-    progress.enter("Preparing the surface")
-    prepared = _triangle_mesh(work / "prepared.npz")
-    surface = engine.rebuild(prepared, target, work / "engine", progress.cancelled)
+    if task.heat is not None:
+        save_heat(work / "heat.npz", task.heat)
+    surface = task.rebuilt or _rebuilt(task, engine, target, progress)
     points, triangles = numpy.array(surface.vertices), numpy.array(surface.triangles)
     numpy.savez(work / "rebuilt.npz", points=points, triangles=triangles)
 
@@ -126,7 +130,21 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     if progress.cancelled():
         raise QuadEngineCancelled("Retopology cancelled.")
     with numpy.load(work / "fitted.npz") as fitted:
-        return Quads(fitted["points"], fitted["quads"])
+        return Quads(fitted["points"], fitted["quads"], surface)
+
+
+def _rebuilt(
+    task: Retopology, engine: QuadEngine, target: int, progress: _Progress
+) -> TriangleMesh:
+    files = ["surface.npz", "prepared.npz"]
+    # Thinning a million triangles is slow, and the map was read from a copy already thinned.
+    needed = _ENOUGH * min(input_triangles(task.target_quads), len(task.triangles))
+    if task.heat is not None and len(task.heat.triangles) >= needed:
+        files.append("heat.npz")
+    _blender(task, ["prepare", str(task.target_quads), *files], progress)
+    progress.enter("Preparing the surface")
+    prepared = _triangle_mesh(task.work / "prepared.npz")
+    return engine.rebuild(prepared, target, task.work / "engine", progress.cancelled)
 
 
 def _heat(task: Retopology, progress: _Progress) -> list[str]:
@@ -134,8 +152,6 @@ def _heat(task: Retopology, progress: _Progress) -> list[str]:
         return []
     if task.heat is None:
         _blender(task, ["heat", "0", "surface.npz", "heat.npz"], progress)
-    else:
-        save_heat(task.work / "heat.npz", task.heat)
     return ["heat.npz", str(task.detail), str(task.relief)]
 
 

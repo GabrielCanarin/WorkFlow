@@ -133,6 +133,11 @@ class _Walkers:
         self._surface = surface
         self._directions = directions
         self._quad = quad
+        # Three rows per triangle, one for each corner and the side that leaves it.
+        self._corners = surface.points[surface.triangles.ravel()]
+        self._sides = surface.points[numpy.roll(surface.triangles, -1, axis=1).ravel()]
+        self._sides -= self._corners
+        self._outward = cross(self._sides, numpy.repeat(surface.normals, 3, axis=0))
         self._beyond = numpy.full((len(surface.triangles), 3), -1)
         self._beyond[edges.left, edges.left_corner] = edges.right
         self._beyond[edges.right, edges.right_corner] = edges.left
@@ -167,39 +172,37 @@ class _Walkers:
 
     def _leave(self, going: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
         # The side each walk leaves its triangle through, and the point on it.
-        surface = self._surface
         here = self._faces[going]
-        corners = surface.points[surface.triangles[here]]
+        place, heading = _rows(self._place, going), _rows(self._heading, going)
         nearest = numpy.full(len(going), numpy.inf)
         side = numpy.full(len(going), -1)
         for corner in range(3):
-            edge = corners[:, (corner + 1) % 3] - corners[:, corner]
-            outward = cross(edge, surface.normals[here])
-            speed = (outward * self._heading[going]).sum(axis=1)
-            gap = ((corners[:, corner] - self._place[going]) * outward).sum(axis=1)
+            outward = _rows(self._outward, 3 * here + corner)
+            speed = _dot(outward, heading)
+            gap = _dot(_rows(self._corners, 3 * here + corner) - place, outward)
             distance = gap / numpy.where(speed > 1e-30, speed, 1.0)
             nearer = (speed > 1e-30) & (self._entered[going] != corner) & (distance < nearest)
             nearest = numpy.where(nearer, numpy.maximum(distance, 0), nearest)
             side = numpy.where(nearer, corner, side)
         leaving = (side >= 0) & (self._beyond[here, side] >= 0)
         going, side, here = going[leaving], side[leaving], here[leaving]
-        landed = self._place[going] + nearest[leaving, None] * self._heading[going]
-        start = surface.points[surface.triangles[here, side]]
-        edge = surface.points[surface.triangles[here, (side + 1) % 3]] - start
+        landed = place[leaving] + nearest[leaving, None] * heading[leaving]
+        start, edge = _rows(self._corners, 3 * here + side), _rows(self._sides, 3 * here + side)
         # Never on a corner, where the next triangle would not be the one across the side.
-        along = ((landed - start) * edge).sum(axis=1) / ((edge * edge).sum(axis=1) + 1e-30)
+        along = _dot(landed - start, edge) / (_dot(edge, edge) + 1e-30)
         return going, side, start + numpy.clip(along, 0.02, 0.98)[:, None] * edge
 
     def _arrivals(
         self, going: numpy.ndarray, landed: numpy.ndarray
     ) -> tuple[numpy.ndarray, numpy.ndarray]:
         # The walks that pass by their own start, going the same way, and by how much they miss it.
-        moved = landed - self._place[going]
+        place = _rows(self._place, going)
+        moved = landed - place
         distance = numpy.linalg.norm(moved, axis=1) + 1e-30
-        back = self._origin[going] - self._place[going]
-        share = (back * moved).sum(axis=1) / distance**2
+        back = _rows(self._origin, going) - place
+        share = _dot(back, moved) / distance**2
         miss = numpy.linalg.norm(back - numpy.clip(share, 0, 1)[:, None] * moved, axis=1)
-        alike = (moved * self._first_heading[going]).sum(axis=1) / distance
+        alike = _dot(moved, _rows(self._first_heading, going)) / distance
         walked = self._length[going]
         near = miss < numpy.minimum(_MISS_SHARE * walked, _MAX_MISS * self._quad)
         passed = (share >= 0) & (share <= 1) & (alike > _SAME_WAY)
@@ -208,22 +211,37 @@ class _Walkers:
     def _enter(self, going: numpy.ndarray, side: numpy.ndarray, landed: numpy.ndarray) -> None:
         previous = self._faces[going]
         following = self._beyond[previous, side]
-        self._length[going] += numpy.linalg.norm(landed - self._place[going], axis=1)
+        self._length[going] += numpy.linalg.norm(landed - _rows(self._place, going), axis=1)
         self._place[going], self._faces[going] = landed, following
-        self._entered[going] = numpy.argmax(self._beyond[following] == previous[:, None], axis=1)
+        self._entered[going] = numpy.argmax(
+            _rows(self._beyond, following) == previous[:, None], axis=1
+        )
         self._heading[going] = _turned(
-            self._heading[going], self._surface.normals[following], self._directions[following]
+            _rows(self._heading, going),
+            _rows(self._surface.normals, following),
+            _rows(self._directions, following),
         )
         self._trail.append(self._place.copy())
+
+
+def _rows(values: numpy.ndarray, chosen: numpy.ndarray) -> numpy.ndarray:
+    # Three times faster than values[chosen].
+    return values.take(chosen, axis=0)
+
+
+def _dot(first: numpy.ndarray, second: numpy.ndarray) -> numpy.ndarray:
+    # Adding up along so short an axis is several times slower.
+    product = first * second
+    return product[:, 0] + product[:, 1] + product[:, 2]
 
 
 def _turned(
     heading: numpy.ndarray, normals: numpy.ndarray, directions: numpy.ndarray
 ) -> numpy.ndarray:
     # Of the four ways the new triangle offers, the one that keeps going straight.
-    flat = heading - normals * (heading * normals).sum(axis=1)[:, None]
+    flat = heading - normals * _dot(heading, normals)[:, None]
     square = cross(normals, directions)
-    ahead, aside = (flat * directions).sum(axis=1), (flat * square).sum(axis=1)
+    ahead, aside = _dot(flat, directions), _dot(flat, square)
     straight = numpy.abs(ahead) > numpy.abs(aside)
     return unit(
         numpy.where(

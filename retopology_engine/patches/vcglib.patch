@@ -43,10 +43,18 @@ index 062404d..609b6f6 100644
      typename MESH::FaceType * GetClosestFaceBase( MESH & mesh,GRID & gr,const typename GRID::CoordType & _p,
                                                    const typename GRID::ScalarType _maxDist,typename GRID::ScalarType & _minDist,
 diff --git a/vcg/complex/algorithms/isotropic_remeshing.h b/vcg/complex/algorithms/isotropic_remeshing.h
-index 64a1cd1..b6ba60c 100644
+index 64a1cd1..1789149 100644
 --- a/vcg/complex/algorithms/isotropic_remeshing.h
 +++ b/vcg/complex/algorithms/isotropic_remeshing.h
-@@ -573,12 +573,38 @@ private:
+@@ -34,6 +34,7 @@
+ #include <vcg/space/index/spatial_hashing.h>
+ #include <vcg/complex/append.h>
+ #include <vcg/complex/allocate.h>
++#include <vcg/wf_parallel.h>
+ #include <wrap/io_trimesh/export.h>
+ 
+ namespace vcg {
+@@ -573,12 +574,38 @@ private:
          return (int)(std::ceil(angleSumRad / (M_PI/3.0f)));
      }
  
@@ -85,6 +93,179 @@ index 64a1cd1..b6ba60c 100644
              const FaceType* fp = GetClosestFaceBase(m, grid, v, maxD, dist, closest);
  
              //you can't use this kind of orientation check, since when you stand on edges it fails
+@@ -841,7 +868,15 @@ private:
+         return params.selectedOnly ? allIncidentFaceSelected : true;
+     }
+ 
++    // WorkFlow: the tests on the shape of the faces are much cheaper than the distance to the original
++    // mesh, so they all run first, and the points shared by the faces are measured once.
+     static bool checkFacesAfterCollapse (const std::vector<FaceType*> & faces, const PosType & p, const Point3<ScalarType> &mp, Params &params, bool relaxed)
++    {
++        return checkShapesAfterCollapse(faces, p, mp, params, relaxed) &&
++               checkDistancesAfterCollapse(faces, p, mp, params);
++    }
++
++    static bool checkShapesAfterCollapse (const std::vector<FaceType*> & faces, const PosType & p, const Point3<ScalarType> &mp, Params &params, bool relaxed)
+     {
+         for (FaceType* f : faces)
+         {
+@@ -873,22 +908,42 @@ private:
+                 const auto newN = Normal(mp, v1->P(), v2->P()).Normalize();
+ 
+                 if (oldN * newN < 0.7f)
+-                 	return false;
++                    return false;
++            }
++        }
++        return true;
++    }
+ 
+-                //check on new face distance from original mesh
+-                if (params.surfDistCheck)
+-                {
+-                    const std::vector<CoordType> points {
+-                        (v1->cP() + mp) / 2.,
+-                        (v2->cP() + mp) / 2.,
+-                        mp,
+-                    };
+-
+-                    if (!testHausdorff(*(params.mProject), params.grid, points, params.maxSurfDist) ||
+-                            !testHausdorff(*(params.mProject), params.grid, {{ (v1->cP() + v2->cP() + mp) / 3. }}, params.maxSurfDist, newN))
+-                        return false;
+-                }
++    //check on new face distance from original mesh
++    static bool checkDistancesAfterCollapse (const std::vector<FaceType*> & faces, const PosType & p, const Point3<ScalarType> &mp, Params &params)
++    {
++        if (!params.surfDistCheck)
++            return true;
++
++        std::vector<const VertexType*> around;
++        for (FaceType* f : faces)
++        {
++            if((*f).IsD() || f == p.F())
++                continue;
++            const PosType pi(f, p.V());
++            const VertexType* v1 = pi.F()->V1(pi.VInd());
++            const VertexType* v2 = pi.F()->V2(pi.VInd());
++            if( v1 == p.VFlip() || v2 == p.VFlip())
++                continue;
++
++            if (around.empty() && !testHausdorff(*(params.mProject), params.grid, {{ mp }}, params.maxSurfDist))
++                return false;
++            for (const VertexType* v : {v1, v2})
++            {
++                if (std::find(around.begin(), around.end(), v) != around.end())
++                    continue;
++                around.push_back(v);
++                if (!testHausdorff(*(params.mProject), params.grid, {{ (v->cP() + mp) / 2. }}, params.maxSurfDist))
++                    return false;
+             }
++            const auto newN = Normal(mp, v1->cP(), v2->cP()).Normalize();
++            if (!testHausdorff(*(params.mProject), params.grid, {{ (v1->cP() + v2->cP() + mp) / 3. }}, params.maxSurfDist, newN))
++                return false;
+         }
+         return true;
+     }
+@@ -919,10 +974,10 @@ private:
+ 
+         mp = (p0.V()->cP() * int(moveable1) + p1.V()->cP() * int(moveable0)) / (int(moveable0) + int(moveable1));
+ 
+-        if (checkFacesAfterCollapse(ff0, p0, mp, params, relaxed))
+-            return checkFacesAfterCollapse(ff1, p1, mp, params, relaxed);
+-
+-        return false;
++        return checkShapesAfterCollapse(ff0, p0, mp, params, relaxed) &&
++               checkShapesAfterCollapse(ff1, p1, mp, params, relaxed) &&
++               checkDistancesAfterCollapse(ff0, p0, mp, params) &&
++               checkDistancesAfterCollapse(ff1, p1, mp, params);
+     }
+ 
+     static bool testCollapse1(const PosType &p, VertexPair & pair, Point3<ScalarType> &mp, ScalarType minQ, ScalarType maxQ, Params &params, bool relaxed = false)
+@@ -1363,18 +1418,15 @@ private:
+     //		crease verts should reproject only on creases.
+     static void ProjectToSurface(MeshType &m, Params & params)
+     {
+-        for(auto vi=m.vert.begin();vi!=m.vert.end();++vi)
+-            if(!(*vi).IsD())
+-            {
+-                Point3<ScalarType> newP, normP, barP;
+-                ScalarType maxDist = params.maxSurfDist * 2.5f, minDist = 0.f;
+-                FaceType* fp = GetClosestFaceBase(*params.mProject, params.grid, vi->cP(), maxDist, minDist, newP/*, normP, barP*/);
+-
+-                if (fp != NULL)
+-                {
+-                    vi->P() = newP;
+-                }
+-            }
++        // WorkFlow: each vertex only moves itself, so the threads share the work.
++        wf::parallelFor<LocalFaceMarks<MeshType>>(m.vert.size(),512,[&](LocalFaceMarks<MeshType> & marks,size_t i)
++        {
++            VertexType & v = m.vert[i];
++            if(v.IsD()) return;
++            CoordType newP;
++            if (GetClosestFaceShared(*params.mProject, params.grid, marks, v.cP(), params.maxSurfDist * 2.5f, newP) != NULL)
++                v.P() = newP;
++        });
+     }
+ };
+ } // end namespace tri
+diff --git a/vcg/complex/algorithms/polygonal_algorithms.h b/vcg/complex/algorithms/polygonal_algorithms.h
+index fbf0a5a..1ee9935 100644
+--- a/vcg/complex/algorithms/polygonal_algorithms.h
++++ b/vcg/complex/algorithms/polygonal_algorithms.h
+@@ -26,6 +26,7 @@
+ #include <vcg/complex/complex.h>
+ #include <vcg/complex/algorithms/update/normal.h>
+ #include <vcg/space/polygon3.h>
++#include <vcg/wf_parallel.h>
+ #include <vcg/complex/algorithms/update/color.h>
+ #include <vcg/complex/algorithms/closest.h>
+ #include <vcg/complex/algorithms/update/quality.h>
+@@ -471,9 +472,9 @@ public:
+     static void UpdateQuality(PolyMeshType &poly_m,
+                               const PolyQualityType &QType)
+     {
+-        for (size_t i=0;i<poly_m.face.size();i++)
++        wf::parallelFor<char>(poly_m.face.size(),64,[&](char &,size_t i)
+         {
+-            if (poly_m.face[i].IsD())continue;
++            if (poly_m.face[i].IsD())return;
+             switch (QType)
+             {
+             case QAngle:
+@@ -488,7 +489,7 @@ public:
+                 poly_m.face[i].Q()=vcg::PolyAspectRatio(poly_m.face[i],true);
+                 break;
+             }
+-        }
++        });
+     }
+ 
+     /*! \brief given a face this function returns the template positions as in "Statics Aware Grid Shells"
+@@ -565,14 +566,19 @@ public:
+             std::vector<CoordType> avgPos(poly_m.vert.size(),CoordType(0,0,0));
+             std::vector<ScalarType> weightSum(poly_m.vert.size(),0);
+             //then compute the templated positions
++            std::vector<std::vector<CoordType> > Templates(poly_m.face.size());
++            wf::parallelFor<char>(poly_m.face.size(),64,[&](char &,size_t i)
++            {
++                if ((IgnoreF!=NULL)&&((*IgnoreF)[i]))return;
++                GetRotatedTemplatePos(poly_m.face[i],Templates[i]);
++                if ((FixS)||(fixB))
++                    DisplaceBySelected(poly_m.face[i],Templates[i],FixS,fixB);
++            });
+ 
+             for (size_t i=0;i<poly_m.face.size();i++)
+             {
+                 if ((IgnoreF!=NULL)&&((*IgnoreF)[i]))continue;
+-                std::vector<typename PolygonType::CoordType> TemplatePos;
+-                GetRotatedTemplatePos(poly_m.face[i],TemplatePos);
+-                if ((FixS)||(fixB))
+-                    DisplaceBySelected(poly_m.face[i],TemplatePos,FixS,fixB);
++                const std::vector<CoordType> &TemplatePos=Templates[i];
+ 
+                 //then cumulate the position per vertex
+                 ScalarType val=vcg::PolyArea(poly_m.face[i]);
 diff --git a/vcg/space/index/grid_closest.h b/vcg/space/index/grid_closest.h
 index 0ef5f86..15cba0e 100644
 --- a/vcg/space/index/grid_closest.h

@@ -80,6 +80,29 @@ def test_check_reads_a_mesh_that_changed_again(flag, painted):
     assert len(painted) == 2
 
 
+@pytest.mark.parametrize(("scale", "readings"), [((3, 3, 3), 1), ((3, 1, 1), 2)])
+def test_check_reads_a_stretched_mesh_again(flag, painted, scale, readings):
+    read()
+
+    flag.scale = scale
+    bpy.context.view_layer.update()
+    read()
+
+    assert len(painted) == readings
+
+
+def test_known_surface_is_kept_for_the_same_mesh_and_purpose(flag):
+    key = heat_reader.mesh_key(flag, flag.data)
+    surface = object()
+
+    heat_reader.keep_surface(key, (12_000, ()), surface)
+
+    assert heat_reader.known_surface(key, (12_000, ())) is surface
+    assert heat_reader.known_surface(key, (6_000, ())) is None
+    heat_reader.forget(flag)
+    assert heat_reader.known_surface(key, (12_000, ())) is None
+
+
 def test_check_paints_the_quads_with_the_map_of_their_original(flag, painted):
     read()
     quads = add_flag("Quads")
@@ -153,7 +176,7 @@ def test_check_without_a_mesh_reads_nothing(flag, painted):
 def test_the_maps_go_away_with_the_add_on(flag, painted):
     read()
     key = heat_reader.mesh_key(flag, flag.data)
-    heat_reader.levels((0, 0, ()))
+    heat_reader.levels((0, 0, (), ()))
 
     heat_reader.unregister()
 

@@ -31,6 +31,7 @@ from .core.model_match import extra_model_paths_yaml
 from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
+from .core.quads import TriangleMesh
 from .core.refine import refine_graph
 from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
@@ -469,6 +470,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     detail: float = 0.0,
     relief: float = 0.0,
     heat: Heat | None = None,
+    rebuilt: TriangleMesh | None = None,
 ) -> Run[Quads]:
     task = Retopology(
         points,
@@ -481,6 +483,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         detail,
         relief,
         heat,
+        rebuilt,
     )
     run: Run[Quads] = Run()
 
@@ -500,8 +503,8 @@ def start_heat(
     known: Heat | None,
 ) -> Run[Painting] | None:
     # None while another map is being read.
-    blender, work = _background_blender(), _work_folder("heat")
-    task = HeatTask(points, triangles, places, facing, blender, work, known)
+    blender, folder = _background_blender(), _work_folder("heat")
+    task = HeatTask(points, triangles, places, facing, blender, folder, known)
     run: Run[Painting] = Run()
 
     def work(_report: Report, cancelled: Cancelled) -> None:

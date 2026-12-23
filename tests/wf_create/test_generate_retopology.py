@@ -297,13 +297,14 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
     flag.wf_create_retopology.detail = 80
     flag.wf_create_retopology.relief = 25
     select(flag)
-    heat = object()
+    heat, surface = object(), object()
     given = {}
     monkeypatch.setattr(heat_reader, "known_heat", lambda *_: heat)
+    monkeypatch.setattr(heat_reader, "known_surface", lambda *_: surface)
     monkeypatch.setattr(
         state, "start_retopology", lambda *_, **how: given.update(how) or state.Run()
     )
 
     bpy.ops.wf_create.generate_retopology()
 
-    assert given == {"detail": pytest.approx(0.8), "relief": 0.25, "heat": heat}
+    assert given == {"detail": pytest.approx(0.8), "relief": 0.25, "heat": heat, "rebuilt": surface}

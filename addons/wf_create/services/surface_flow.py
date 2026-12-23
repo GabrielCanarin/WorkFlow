@@ -52,10 +52,7 @@ def design_flow(
     soft = surface.moved(softened(surface, seam))
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
-    lines = [
-        smoothed(Line(carried(line.points, surface, soft.points), line.closed), _CARRIED_BLUR)
-        for line in creases
-    ]
+    lines = _on_soft(creases, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
     directions = quad_directions(soft, bends, lines, nothing, quad, sizes=sizes)
@@ -67,6 +64,18 @@ def design_flow(
     directions = quad_directions(laid, bends, lines, hard, quad, sizes=sizes)
     asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
     return Flow(laid.points, _sharp_sides(laid, hard), directions, asked)
+
+
+def _on_soft(creases: list[Line], surface: Surface, soft: Surface) -> list[Line]:
+    if not creases:
+        return []
+    # All at once: getting the surface ready to be searched is what takes long.
+    places = carried(numpy.concatenate([line.points for line in creases]), surface, soft.points)
+    ends = numpy.cumsum([len(line.points) for line in creases])[:-1]
+    return [
+        smoothed(Line(moved, line.closed), _CARRIED_BLUR)
+        for line, moved in zip(creases, numpy.split(places, ends), strict=True)
+    ]
 
 
 def _gradual(sizes: numpy.ndarray, surface: Surface, quad: float) -> numpy.ndarray:

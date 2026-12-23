@@ -110,12 +110,15 @@ def _with_room(
     pairs = edges.pairs[around[edges.pairs].any(axis=1)]
     around[fixed] = around[edges.border] = False
     around &= movable
-    moved = points.copy()
+    moved, nothing = points.copy(), 1e-5 * float(numpy.ptp(points, axis=0).max())
     for step in range(1, _ROOM_ROUNDS + 1):
         share = min(1.0, 2 * step / _ROOM_ROUNDS)
         moved[fixed] = start + share * (goal - start)
         eased = 0.5 * (moved[around] + neighbour_mean(moved, pairs)[around])
-        moved[around] = [tree.find_nearest(place)[0] for place in eased.tolist()]
+        # They were on the surface, so it is never farther than they went.
+        reach = 1.01 * numpy.linalg.norm(eased - moved[around], axis=1) + nothing
+        nearest = map(tree.find_nearest, eased.tolist(), reach.tolist())
+        moved[around] = [hit[0] for hit in nearest]
     return moved
 
 

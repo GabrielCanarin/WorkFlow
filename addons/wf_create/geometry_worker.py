@@ -32,13 +32,14 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
     return [plane(int(axis), place, int(side)) for axis, place, side in surface["planes"].tolist()]
 
 
-def prepare(target_quads: int, surface: str, output: str) -> None:
-    prepare_surface = _service("surface_prep").prepare_surface
-    with numpy.load(surface) as given:
-        points, triangles = prepare_surface(
+def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
+    # The lighter copy the heat map was read from is as good a source, when there is one.
+    with numpy.load(source or surface) as given:
+        points, triangles = _service("surface_prep").prepare_surface(
             given["points"], given["triangles"], target_quads, bpy.data.scenes[0]
         )
-        points, triangles = _service("surface_mirror").cut(points, triangles, _planes(given))
+    with numpy.load(surface) as original:
+        points, triangles = _service("surface_mirror").cut(points, triangles, _planes(original))
     numpy.savez(output, points=points, triangles=triangles)
 
 

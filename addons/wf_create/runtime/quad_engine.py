@@ -32,8 +32,9 @@ _LOG_LINES = 3
 # The engine gives up on the number of quads when it comes down slowly, never while it climbs, so
 # its first try has quads this many times too large.
 _FIRST_TRY = 2.6
-_REBUILD = "do_remesh 1\nsharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
-_KEEP = _REBUILD.replace("do_remesh 1", "do_remesh 0")
+_COMMON = "sharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
+_REBUILD = f"do_remesh 1\n{_COMMON}compute_field 0\n"
+_KEEP = f"do_remesh 0\n{_COMMON}"
 _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _SIZES = "layout_rem_p0.sizing"

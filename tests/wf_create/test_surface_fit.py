@@ -53,18 +53,18 @@ def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
 
 
 def test_fit_quads_opens_a_folded_quad_and_leaves_the_rest():
-    points, quads = grid(12)
+    points, quads = grid(24)
     surface = dome_surface()
     straight = fit_quads(points, quads, surface)
     crossed = points.copy()
-    middle = 6 * 13 + 6
+    middle = 12 * 25 + 12
     crossed[[middle, middle + 1]] = crossed[[middle + 1, middle]]
     assert folded_vertices(crossed, quads).any()
 
     fitted = fit_quads(crossed, quads, surface)
 
     assert not folded_vertices(fitted, quads).any()
-    assert fitted[:13] == pytest.approx(straight[:13])
+    assert fitted[:25] == pytest.approx(straight[:25])
 
 
 def test_fit_quads_brings_back_a_vertex_thrown_away():

@@ -77,6 +77,14 @@ def test_quadrangulate_step_without_a_result_names_the_step(
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", never)
 
 
+def test_rebuild_does_not_ask_for_the_flow_the_plugin_draws(scripted_engine, tmp_path):
+    engine = scripted_engine(steps(rebuild=f"{TRIANGLE} > mesh_rem.obj"))
+
+    engine.rebuild(torus(8, 6), 100, tmp_path / "work", never)
+
+    assert "compute_field 0\n" in (tmp_path / "work/rebuild.txt").read_text()
+
+
 def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_engine, tmp_path):
     engine = scripted_engine(steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"))
     mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
