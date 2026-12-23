@@ -5,7 +5,7 @@ import numpy
 import pytest
 from test_heat_view import window
 
-from wf_create import completion, state
+from wf_create import completion, redraw, state
 from wf_create.core.contract import HEAT_PAINT
 from wf_create.core.heat import Brush
 from wf_create.on_screen import brush_in_hand
@@ -88,6 +88,17 @@ def test_erase_heat_paint_removes_everything_painted():
 
     assert HEAT_PAINT not in cube.data.attributes
     assert cube.wf_create_retopology.paint_mark == 0
+
+
+def test_erase_heat_paint_takes_it_off_the_screen(monkeypatch):
+    redraws = []
+    monkeypatch.setattr(redraw, "redraw_views", lambda: redraws.append(True))
+    bpy.ops.mesh.primitive_cube_add()
+    write_paint(bpy.context.object.data, numpy.ones((8, 2)))
+
+    bpy.ops.wf_create.erase_heat_paint()
+
+    assert redraws == [True]
 
 
 def test_erase_heat_paint_needs_a_selected_mesh():

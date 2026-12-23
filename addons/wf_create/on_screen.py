@@ -6,11 +6,16 @@ from .core.heat import Brush
 from .selection import selected_source
 
 TAB = "WorkFlow"
+# In pixels: a click on the open tab folds the sidebar down to the names of the tabs, 26 wide, and
+# Blender never leaves an open one under 90.
+_FOLDED = 60.0
 
 
-def panel_is_open(area: bpy.types.Area) -> bool:
+def panel_is_open(area: bpy.types.Area, scale: float) -> bool:
     return area.spaces.active.show_region_ui and any(
-        region.active_panel_category == TAB for region in area.regions if region.type == "UI"
+        region.width > _FOLDED * scale and region.active_panel_category == TAB
+        for region in area.regions
+        if region.type == "UI"
     )
 
 
@@ -49,7 +54,7 @@ def _tab_is_open(context: bpy.types.Context, tab: str) -> bool:
     return (
         context.window_manager.wf_create.retopology_tab == tab
         and context.space_data.overlay.show_overlays
-        and panel_is_open(context.area)
+        and panel_is_open(context.area, context.preferences.system.ui_scale)
     )
 
 

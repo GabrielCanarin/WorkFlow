@@ -103,12 +103,12 @@ class Views:
     def __init__(self) -> None:
         self._open: dict[int, bool] = {}
 
-    def drawn(self, area: bpy.types.Area) -> None:
-        self._open[area.as_pointer()] = panel_is_open(area)
+    def drawn(self, area: bpy.types.Area, scale: float) -> None:
+        self._open[area.as_pointer()] = panel_is_open(area, scale)
 
-    def refresh(self, areas: list[bpy.types.Area]) -> None:
+    def refresh(self, areas: list[bpy.types.Area], scale: float) -> None:
         for area in areas:
-            if self._open.get(area.as_pointer()) != panel_is_open(area):
+            if self._open.get(area.as_pointer()) != panel_is_open(area, scale):
                 area.tag_redraw()
 
     def clear(self) -> None:
@@ -128,18 +128,19 @@ def mixed(colors: Sequence[Shade]) -> Shade:
 
 
 def follow_the_tab() -> float:
-    _views.refresh(redraw.views())
+    _views.refresh(redraw.views(), bpy.context.preferences.system.ui_scale)
     return _FOLLOW_SECONDS
 
 
 def draw() -> None:
     context = bpy.context
-    _views.drawn(context.area)
+    scale = context.preferences.system.ui_scale
+    _views.drawn(context.area, scale)
     if context.mode != "OBJECT":
         # The mesh may be about to change.
         _surface.forget_mesh()
         return
-    wanted = context.window_manager.wf_create.show_mirror and panel_is_open(context.area)
+    wanted = context.window_manager.wf_create.show_mirror and panel_is_open(context.area, scale)
     if not (wanted and context.space_data.overlay.show_overlays):
         return
     try:

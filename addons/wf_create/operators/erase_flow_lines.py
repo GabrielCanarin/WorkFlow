@@ -1,5 +1,6 @@
 import bpy
 
+from .. import flow_pen, redraw
 from ..selection import selected_source
 from ..services.flow_lines import clear_lines
 from ..services.heat_stroke import can_be_painted
@@ -23,4 +24,7 @@ class WF_CREATE_OT_erase_flow_lines(bpy.types.Operator):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         clear_lines(selected_source(context))
+        # The click is on the sidebar, which would leave the view as it was.
+        flow_pen.put_away()
+        redraw.redraw_views()
         return {"FINISHED"}

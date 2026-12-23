@@ -22,6 +22,7 @@ def window(tab: str = "WorkFlow", overlays: bool = True) -> SimpleNamespace:
         window_manager=bpy.context.window_manager,
         space_data=SimpleNamespace(overlay=SimpleNamespace(show_overlays=overlays)),
         area=viewport(tab),
+        preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=1.0)),
     )
 
 
