@@ -1,9 +1,7 @@
-# Lines, circles, discs and words that the plugin draws over the view.
+# Lines, circles and discs that the plugin draws over the view.
 import math
 from collections.abc import Sequence
 
-import blf
-import bpy
 import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
@@ -15,7 +13,6 @@ _DARK = (0.0, 0.0, 0.0)
 _WIDTH, _EDGE = 3.0, 5.5
 # How far in front of the mesh, so that it does not cut the lines that lie on it.
 _CLOSER = 5.0
-_TEXT_SIZE = 12.0
 # Enough for every colour of the lines and the one under the mouse, in a few views.
 _KEPT = 12
 
@@ -99,23 +96,3 @@ def pieces(lines: Sequence[numpy.ndarray]) -> numpy.ndarray:
     # Both ends of every piece of every line.
     ends = [numpy.stack((line[:-1], line[1:]), axis=1).reshape(-1, 3) for line in lines]
     return numpy.concatenate([numpy.zeros((0, 3)), *ends]).astype(numpy.float32)
-
-
-def middle_of_the_view(context: bpy.types.Context) -> float:
-    # The toolbar and the sidebar lie over the view when they are see-through.
-    left, right = context.region.x, context.region.x + context.region.width
-    for region in context.area.regions:
-        if region.type == "UI":
-            right = min(right, region.x)
-        elif region.type == "TOOLS":
-            left = max(left, region.x + region.width)
-    return (left + right) / 2 - context.region.x
-
-
-def write(text: str, middle: tuple[float, float], scale: float) -> None:
-    font = 0
-    blf.size(font, _TEXT_SIZE * scale)
-    blf.color(font, 1, 1, 1, 0.8)
-    width, _ = blf.dimensions(font, text)
-    blf.position(font, middle[0] - width / 2, middle[1], 0)
-    blf.draw(font, text)

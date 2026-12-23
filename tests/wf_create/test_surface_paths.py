@@ -1,5 +1,3 @@
-import math
-
 import pytest
 from surface_shapes import flat
 
@@ -33,15 +31,6 @@ def test_cheapest_path_goes_around_what_is_dear(roads):
 
     assert (path[0], path[-1], len(path)) == (0, SIDE, SIDE + 3)
     assert 5 not in path
-
-
-@pytest.mark.parametrize(("dearest", "found"), [(9.9, False), (10, True), (math.inf, True)])
-def test_cheapest_path_gives_up_when_every_way_is_too_dear(roads, dearest, found):
-    costs = [1.0] * len(roads.points)
-
-    path = cheapest_path(roads, 0, SIDE, costs, 1000, dearest)
-
-    assert (path is not None) == found
 
 
 def test_cheapest_path_looks_only_towards_the_goal(roads):

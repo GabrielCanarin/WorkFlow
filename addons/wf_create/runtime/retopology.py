@@ -29,8 +29,8 @@ _STEPS = {
 }
 # How fast the bar moves inside a step whose program does not say how far it is.
 _STEP_SECONDS = 25.0
-# How much the border may grow when the flow is traced, and how many times it is traced.
-_SAME_BORDER, _TRACINGS = 1e-3, 3
+# How much the border may grow when the flow is traced, and how often it is traced again.
+_SAME_BORDER, _TRACED_AGAIN = 1e-3, 2
 # The share of the triangles asked for that a thinned mesh may lack.
 _ENOUGH = 0.99
 
@@ -201,8 +201,8 @@ def _traced(
 ) -> TriangleMesh:
     # What the engine leaves out of the surface shows as new borders.
     work, border = task.work, border_length(layout.mesh)
-    for _ in range(_TRACINGS):
-        traced = engine.trace(layout, work / "engine", progress.cancelled)
+    traced = engine.trace(layout, work / "engine", progress.cancelled)
+    for _ in range(_TRACED_AGAIN):
         if border_length(traced) < border + _SAME_BORDER:
             break
         _save_mesh(work / "traced.npz", traced)
@@ -212,6 +212,7 @@ def _traced(
         if len(sharp) == len(layout.sharp):
             break
         layout = replace(layout, sharp=sharp)
+        traced = engine.trace(layout, work / "engine", progress.cancelled)
     return traced
 
 

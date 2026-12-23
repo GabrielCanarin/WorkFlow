@@ -10,7 +10,7 @@ The bumps of the original always stayed on the new mesh (ADR 0010), and it came 
 ## Decision
 
 - **Settings** is a third tab beside Heat Map and Flow. It works by itself: nothing has to be marked on the model, and it draws nothing over it. Both settings are off at first, so whoever never opens the tab loses nothing.
-- **Smooth** is up to 10 rounds of Taubin smoothing on the finished quads, which takes the bumps out without shrinking the mesh, and the vertices on a border stay in place.
+- **Smooth** is up to 10 rounds of Taubin smoothing on the finished quads, which takes the bumps out without shrinking the mesh, and the vertices on a border, and those where the mesh turns sharply, stay in place.
 - **Hard Edges** is one switch, off at first. It marks the corners sharp, for the shading, and creased, for the Subdivision modifier (`services/hard_edges.py`). A line of edges is marked whole when a quarter of it turns more than the **Angle** and the rest at least half as much, and short loose bits are left out.
 - The creases that guide the quads and the tears to close are found by the add-on alone, as in ADR 0010, and have no control here.
 

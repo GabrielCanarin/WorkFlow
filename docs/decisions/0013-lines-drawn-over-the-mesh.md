@@ -15,6 +15,7 @@ The flow follows the creases and corners it finds (ADR 0010). A smooth body has 
 - A line that starts or ends within 24 pixels of another one, of a reflection or of a mirror meets it exactly there, and what went a little past is cut off. A dot shows the place before the press and before the release. A line that goes on farther crosses the other as drawn.
 - The mirror reflects every line, on the screen and in the quads (ADR 0011).
 - The lines are a property of the original, in its own space: undo, copies and the `.blend` keep them, and they show over the result as well, where they can be changed before generating again. With them are saved eight vertices, chosen to span the mesh, and where they were. When a new origin or an applied transform moves all of them by one transform, the lines move by it too; when the mesh is sculpted they stay where they are.
+- The lines on the screen stay on the graphics card from one frame to the next, because sending hundreds of them again slowed the view down: `_guides` in `ui/flow_view.py` is a cache of the drawing, cleared in `unregister`, and holds no datablock.
 - Nothing holds an evaluated mesh between two moves of the mouse. Erasing or keeping a line changes the original, which frees it, so all the lines of a stroke that crossed a gap are laid on the surface before the first one is kept.
 
 ## Alternatives considered

@@ -21,6 +21,7 @@ from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
+from wf_create.runtime import retopology
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import (
@@ -263,3 +264,38 @@ def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
         retopologize(empty, silent, never)
 
     assert not job.work.exists()
+
+
+def test_retopologize_releases_nothing_after_the_last_tracing(tmp_path, monkeypatch):
+    # Every tracing leaves a hole, whatever is let go.
+    steps_done, work_on = [], retopology.run_worker
+    whole = torus()
+
+    def losing(*_):
+        steps_done.append("trace")
+        return TriangleMesh(whole.vertices, whole.triangles[1:])
+
+    def releasing(blender, arguments, work, cancelled):
+        if arguments[0] != "release":
+            work_on(blender, arguments, work, cancelled)
+            return
+        steps_done.append("release")
+        with numpy.load(work / "flow.npz") as flow:
+            designed = dict(flow)
+        numpy.savez(work / "flow.npz", **designed | {"sharp": designed["sharp"][1:]})
+
+    def stopping(*_):
+        raise QuadEngineError("Far enough")
+
+    monkeypatch.setattr(QuadEngine, "trace", losing)
+    monkeypatch.setattr(QuadEngine, "place", stopping)
+    monkeypatch.setattr(retopology, "run_worker", releasing)
+    ring = numpy.array(
+        [(1.4 * math.cos(a), 1.4 * math.sin(a), 0) for a in numpy.linspace(0, math.tau, 100)]
+    )
+    job = replace(task(tmp_path, target=FINE), rebuilt=whole, drawing=Drawing.of([(ring, True)]))
+
+    with pytest.raises(QuadEngineError, match="Far enough"):
+        retopologize(job, silent, never)
+
+    assert steps_done == ["trace", "release", "trace", "release", "trace"]

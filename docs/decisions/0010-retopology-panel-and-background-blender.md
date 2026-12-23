@@ -16,7 +16,7 @@ ADR 0009 brought the engine that turns triangles into quads. This one decides ho
 - It works on one selected mesh at a time and refuses a larger selection.
 - The settings live on the object (`Object.wf_create_retopology`), so each piece keeps its own and they are saved in the `.blend`.
 - The original is only hidden. The new mesh goes to the `Low Poly` collection, marked `wf_stage = "retopology"`, and each points at the other. Generating again, from either of them, starts from the original and replaces the last result. A copy the user made of a result is theirs and stays.
-- `geometry_worker.py` runs in a second Blender, in the background and with factory settings, for the three heavy steps. They exchange `.npz` files in a folder of the run, deleted at the end. The user's Blender only reads the mesh and adds the result.
+- `geometry_worker.py` runs in a second Blender, in the background and with factory settings, for the heavy steps. They exchange `.npz` files in a folder of the run, deleted at the end. The user's Blender only reads the mesh and adds the result.
 - The mesh is measured as it stands in the scene, with modifiers and scale, then centred and brought to one unit, so tiny and huge models behave alike.
 - After the engine, every vertex goes to the nearest point of the original on a wall that faces its way, and folded quads are opened (`services/surface_fit.py`). There every quad pulls its corners to the closest rectangle for 30 rounds, with the vertices of an edge moving only along it (`services/surface_squares.py`): with the first 8 the corners of a shield went from 16 to 13 degrees away from square on average, at the same distance from the original.
 - Two changes to the engine go past the rule of ADR 0009, which accepts a speed change only with identical output. The working surface has exactly the number of triangles asked for, because the engine's own estimate asked for over a million on clothes. It is refined in 5 rounds instead of 15, which halves that step; on four real models the distance to the original and the irregular vertices stayed the same, with no pattern in the folded quads.
@@ -61,7 +61,7 @@ The engine ships in the zip with no way to use it.
 ## Consequences
 
 - **Positive:** Blender stays free; Cancel is immediate; a crash in the geometry never reaches the user's file.
-- **Negative:** each run starts Blender three times, which costs a few seconds and the memory of a second copy of the mesh; a crease shorter than about ten quads is not followed unless the user draws a line there; the edge of a perfectly sharp corner comes out as a narrow chamfer, because the first step of the engine rounds it before the lines are drawn. Telling that step where the sharp edges are fixed a cube and nearly doubled the irregular vertices of the dress.
+- **Negative:** each run starts Blender three times, and once more when the flow is traced again (ADR 0014), which costs a few seconds and the memory of a second copy of the mesh; a crease shorter than about ten quads is not followed unless the user draws a line there; the edge of a perfectly sharp corner comes out as a narrow chamfer, because the first step of the engine rounds it before the lines are drawn. Telling that step where the sharp edges are fixed a cube and nearly doubled the irregular vertices of the dress.
 
 ## How to revert
 

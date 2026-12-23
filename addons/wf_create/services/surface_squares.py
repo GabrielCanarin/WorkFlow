@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import numpy
 
-from .surface_topology import cross, surface_edges, unit, vertex_sum
+from .surface_topology import cross, half_edges, surface_edges, unit, vertex_sum
 
 _ROUNDS, _STEP = 30, 0.5
 # Vertices of an edge that turns more than this (cosine) stay on it.
@@ -24,7 +24,7 @@ def squared_up(
     count = len(points)
     shared = numpy.maximum(numpy.bincount(quads.ravel(), minlength=count), 1)[:, None]
     held, sliding, beside = edge_vertices(points, quads)
-    ends = numpy.stack((quads, numpy.roll(quads, -1, axis=1)), axis=2).reshape(-1, 2)
+    ends = half_edges(quads)
     ends = numpy.concatenate((ends, ends[:, ::-1]))
     ends = ends[numpy.isin(ends[:, 0], sliding)]
     for _ in range(_ROUNDS):
