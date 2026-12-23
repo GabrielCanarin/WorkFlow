@@ -190,11 +190,6 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         "scratches and grain to the normal map",
         50,
     )
-    holes: _share(
-        "Close Holes",
-        "How large a hole or a tear can be and still be closed. At 0% they all stay open",
-        50,
-    )
     smooth: _share(
         "Smooth",
         "Take the bumps out of the new mesh. Raise it for a dented surface, at the cost of the "

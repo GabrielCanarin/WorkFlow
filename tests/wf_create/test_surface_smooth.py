@@ -17,15 +17,17 @@ def test_smoothed_quads_takes_the_bumps_out():
     points, quads = rough_sheet()
     inside = ((points[:, :2] > 2) & (points[:, :2] < 10)).all(axis=1)
 
-    smooth = smoothed_quads(points, quads, 10)
+    smooth = smoothed_quads(points, quads, 1.0)
 
+    halfway = smoothed_quads(points, quads, 0.5)
     assert smooth[inside, 2].std() < 0.5 * points[inside, 2].std()
+    assert smooth[inside, 2].std() < halfway[inside, 2].std() < points[inside, 2].std()
 
 
-def test_smoothed_quads_without_rounds_changes_nothing():
+def test_smoothed_quads_at_zero_changes_nothing():
     points, quads = rough_sheet()
 
-    assert smoothed_quads(points, quads, 0) is points
+    assert smoothed_quads(points, quads, 0.0) is points
 
 
 def test_smoothed_quads_keeps_borders_and_hard_edges():
@@ -33,7 +35,7 @@ def test_smoothed_quads_keeps_borders_and_hard_edges():
     points, quads = sheet(12)
     points[:, 2] = -numpy.abs(points[:, 0] - 6)
 
-    smooth = smoothed_quads(points, quads, 10)
+    smooth = smoothed_quads(points, quads, 1.0)
 
     assert smooth == pytest.approx(points)
 
@@ -48,6 +50,6 @@ def test_smoothed_quads_keeps_the_size_of_a_round_shape():
     corners = index[:, :-1], beside[:, :-1], beside[:, 1:], index[:, 1:]
     quads = numpy.stack([corner.ravel() for corner in corners], axis=1)
 
-    smooth = smoothed_quads(points, quads, 10)
+    smooth = smoothed_quads(points, quads, 1.0)
 
     assert numpy.hypot(smooth[:, 0], smooth[:, 1]).min() > 0.97

@@ -106,9 +106,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         layout.separator(type="LINE")
 
     def _draw_settings(self, settings: bpy.types.PropertyGroup) -> None:
-        column = self.layout.column(align=True)
-        for name in ("holes", "smooth"):
-            column.prop(settings, name, slider=True)
+        self.layout.prop(settings, "smooth", slider=True)
         column = self.layout.column(align=True)
         column.prop(settings, "hard_edges")
         if settings.hard_edges:

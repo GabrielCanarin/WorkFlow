@@ -5,15 +5,14 @@
 
 ## Context
 
-How large a tear is and whether the bumps stay were fixed numbers (ADR 0010). They suit most meshes, not all: a dress kept tunnels that nobody wants. The new mesh also came without any hard edge marked, which was work left for every mesh.
+The bumps of the original always stayed on the new mesh (ADR 0010), and it came without any hard edge marked, which was work left for every mesh.
 
 ## Decision
 
-- **Settings** is a third tab beside Heat Map and Flow. It works by itself: nothing has to be marked on the model, and it draws nothing over it. Half way suits most meshes, so whoever never opens the tab loses nothing.
-- **Close Holes** goes up to 32 quads around, with 8 half way. **Smooth** is up to 10 rounds of Taubin smoothing on the finished quads, which takes the bumps out without shrinking the mesh, and the vertices on a border stay in place.
+- **Settings** is a third tab beside Heat Map and Flow. It works by itself: nothing has to be marked on the model, and it draws nothing over it. Both settings are off at first, so whoever never opens the tab loses nothing.
+- **Smooth** is up to 10 rounds of Taubin smoothing on the finished quads, which takes the bumps out without shrinking the mesh, and the vertices on a border stay in place.
 - **Hard Edges** is one switch, off at first. It marks the corners sharp, for the shading, and creased, for the Subdivision modifier (`services/hard_edges.py`). A line of edges is marked whole when a quarter of it turns more than the **Angle** and the rest at least half as much, and short loose bits are left out.
-- The creases that guide the quads are found by the add-on alone, as in ADR 0010, and have no control here.
-- The numbers of each step live in `core/tuning.py`, and `Tuning` goes with the job.
+- The creases that guide the quads and the tears to close are found by the add-on alone, as in ADR 0010, and have no control here.
 
 The same change made the steps behind the panel sturdier:
 
@@ -30,6 +29,12 @@ The same change made the steps behind the panel sturdier:
 - **Pros:** the user sees what the quads will follow before waiting for them.
 - **Cons:** it was built, tried on real models and taken out. The lines ended where they should not, joined others and went on over flat ground. A model has far more creases than the quads need, and the ones a person means are not the ones a rule finds. Following more of them also made the mesh worse: a helmet had 1.27% of irregular vertices and 7.9% of slanted quads, against 0.75% and 4.1% with only the few long ones.
 - **Why not:** the search finds enough to guide the quads, not enough to be shown. Where a guide is missing, the Flow tab draws one.
+
+### A slider for the largest hole to close
+
+- **Pros:** a dress full of tunnels could close more of them, and a piece with small openings keep them all.
+- **Cons:** it was built and taken out. Nothing on the screen says which holes it is about, so nobody can tell where to put it.
+- **Why not:** a setting without something to look at is a guess. The loop of 8 quads that ADR 0010 closes suits most meshes.
 
 ### A tab to inspect the finished mesh
 
@@ -58,9 +63,9 @@ The weights of the engine, the rounds that square the quads and the softness of 
 - Four real models of 1 million triangles or less take 49 to 66 seconds from the start on 4 cores, for 12,000 quads. A helmet, a shield, a body and a head come out with 0.75%, 1.86%, 1.63% and 2.99% of irregular vertices. A second run of the same mesh skips the first steps.
 - **Negative:** a wing of feathers and a torn dress are still uneven: 10% and 23% of irregular vertices.
 - **Negative:** the result still varies: a few hundred quads more or less can double how many slant, because the engine cuts other patches.
-- **Positive:** a torn surface, a bumpy one and one with corners each have a control that answers for it.
+- **Positive:** a bumpy surface and one with corners each have a control that answers for it.
 - **Negative:** the angle of the hard edges is not live: changing it asks for a new mesh.
 
 ## How to undo
 
-Remove `core/tuning.py`, `services/hard_edges.py`, `services/surface_smooth.py`, `services/surface_gaps.py` with the `release` step, the `SETTINGS` tab and its properties, and the `tuning` parameters.
+Remove `services/hard_edges.py`, `services/surface_smooth.py`, `services/surface_gaps.py` with the `release` step, the `SETTINGS` tab and its properties, and the `smooth` parameters.

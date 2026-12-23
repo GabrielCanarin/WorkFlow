@@ -35,7 +35,6 @@ from .core.quads import TriangleMesh
 from .core.refine import refine_graph
 from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
-from .core.tuning import Tuning
 from .core.updates import (
     engine_pins,
     plan_update,
@@ -474,7 +473,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     rebuilt: TriangleMesh | None = None,
     strokes: Strokes | None = None,
     drawing: Drawing | None = None,
-    tuning: Tuning,
+    smooth: float = 0.0,
 ) -> Run[Quads]:
     task = Retopology(
         points,
@@ -490,7 +489,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         rebuilt,
         strokes,
         drawing,
-        tuning,
+        smooth,
     )
     run: Run[Quads] = Run()
 

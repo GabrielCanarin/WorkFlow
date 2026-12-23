@@ -21,7 +21,6 @@ from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
-from wf_create.core.tuning import Tuning
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import (
@@ -212,9 +211,7 @@ def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
     job = replace(job, points=job.points + noise)
 
     rough = retopologize(job, silent, never)
-    smooth = retopologize(
-        replace(job, rebuilt=rough.rebuilt, tuning=Tuning(smooth=1)), silent, never
-    )
+    smooth = retopologize(replace(job, rebuilt=rough.rebuilt, smooth=1.0), silent, never)
 
     def bumps(quads: Quads) -> float:
         # How far each vertex stands from the ones around it, over the round shape.

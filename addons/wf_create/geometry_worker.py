@@ -31,15 +31,11 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
     return [plane(int(axis), place, int(side)) for axis, place, side in surface["planes"].tolist()]
 
 
-def _tuning(surface: Mapping[str, numpy.ndarray]) -> object:
-    return _module("core.tuning").Tuning(*surface["tuning"].tolist())
-
-
 def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
     # The lighter copy the heat map was read from is as good a source, when there is one.
     quads, mirror = _module("core.quads"), _service("surface_mirror")
     with numpy.load(surface) as original:
-        planes, holes = _planes(original), _tuning(original).holes
+        planes = _planes(original)
     with numpy.load(source or surface) as given:
         whole = given["points"], given["triangles"]
     _, areas = _service("surface_topology").face_normals(*whole)
@@ -50,7 +46,6 @@ def prepare(target_quads: int, surface: str, output: str, source: str = "") -> N
         quad,
         bpy.data.scenes[0],
         limit=round(quads.input_triangles(target_quads) * len(part[1]) / len(whole[1])),
-        largest_hole=_module("core.tuning").largest_hole(holes),
     )
     points, triangles = mirror.cut(points, triangles, planes)
     numpy.savez(output, points=points, triangles=triangles)
@@ -157,8 +152,7 @@ def fit(target_quads: int, given: str, flow: str, quads: str, output: str) -> No
         seam = mirror.Seam.of(surface.points, surface.triangles, planes)
         whole = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))
         points, faces = _service("surface_gaps").filled(points, faces, whole)
-        rounds = _module("core.tuning").smoothing_rounds(_tuning(original).smooth)
-        points = _service("surface_smooth").smoothed_quads(points, faces, rounds)
+        points = _service("surface_smooth").smoothed_quads(points, faces, float(original["smooth"]))
         points, faces = service.without_crumbs(points, faces)
         # What was painted stays on the new mesh, to be seen and changed there too.
         paint = _paint(original, points, service.quad_vertex_normals(points, faces))

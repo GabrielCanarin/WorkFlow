@@ -6,7 +6,6 @@ import pytest
 from quad_doubles import QUAD, RESULT, TRACED, steps
 
 from wf_create import completion, heat_reader, sides_check, state
-from wf_create.core.tuning import Tuning
 from wf_create.operators import generate_retopology
 from wf_create.runtime.jobs import Outcome
 from wf_create.services.flow_lines import add_line
@@ -302,7 +301,6 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
     flag = add_whole_mesh("Flag")
     flag.wf_create_retopology.detail = 80
     flag.wf_create_retopology.relief = 25
-    flag.wf_create_retopology.holes = 75
     flag.wf_create_retopology.smooth = 100
     select(flag)
     heat, surface = object(), object()
@@ -316,9 +314,9 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
     bpy.ops.wf_create.generate_retopology()
 
     assert given == {
-        "tuning": Tuning(holes=0.75, smooth=1.0),
         "detail": pytest.approx(0.8),
         "relief": 0.25,
+        "smooth": 1.0,
         "heat": heat,
         "rebuilt": surface,
         "strokes": None,

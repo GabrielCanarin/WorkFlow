@@ -9,26 +9,22 @@ from .surface_tears import close_tears
 
 # Vertices closer than this share of the mesh's size are the same one, split along a seam.
 _WELD = 1e-7
-# In quads: the outline of a triangle nobody will miss and the distance between searches for holes.
-_EXPENDABLE, _HOLE_SEARCH = 8.0, 0.5
+# The loop around the largest tear to close and the distance between searches, in quads.
+_TEAR, _TEAR_SEARCH = 8.0, 0.5
 
 
-def prepare_surface(  # noqa: PLR0913 - the mesh and how much of it to keep
+def prepare_surface(
     points: numpy.ndarray,
     triangles: numpy.ndarray,
     quad: float,
     scene: bpy.types.Scene,
     *,
     limit: int,
-    largest_hole: float,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # At most `limit` triangles. `quad` is the side of one, and the way around the largest hole to
-    # close is in those.
+    # At most `limit` triangles. `quad` is the side of the quads to come.
     points, triangles = reduced(points, triangles, limit, scene)
-    points, triangles = repaired(points, triangles, _EXPENDABLE * quad)
-    if not largest_hole:
-        return points, triangles
-    return close_tears(points, triangles, largest_hole * quad, _HOLE_SEARCH * quad)
+    points, triangles = repaired(points, triangles, _TEAR * quad)
+    return close_tears(points, triangles, _TEAR * quad, _TEAR_SEARCH * quad)
 
 
 def reduced(

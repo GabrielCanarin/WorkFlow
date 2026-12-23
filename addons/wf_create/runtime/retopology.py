@@ -5,7 +5,7 @@ import math
 import shutil
 import time
 from collections.abc import Sequence
-from dataclasses import astuple, dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
@@ -13,7 +13,6 @@ import numpy
 
 from ..core.mirror import Plane, part_quads
 from ..core.quads import Layout, TriangleMesh, border_length, input_triangles
-from ..core.tuning import Tuning
 from .files import Cancelled
 from .heat import Heat, Strokes, run_worker, save_heat
 from .jobs import Report
@@ -84,7 +83,8 @@ class Retopology:
     rebuilt: TriangleMesh | None = None
     strokes: Strokes | None = None
     drawing: Drawing | None = None
-    tuning: Tuning = field(default_factory=Tuning)
+    # From 0 to 1: how many of the bumps to take out of the quads.
+    smooth: float = 0.0
 
 
 class _Progress:
@@ -155,7 +155,7 @@ def _write_task(task: Retopology, progress: _Progress) -> None:
     planes = numpy.array([(plane.axis, plane.place, plane.side) for plane in task.planes])
     planes = planes.reshape(-1, 3)
     given = {"points": task.points, "triangles": task.triangles, "planes": planes}
-    given["tuning"] = numpy.array(astuple(task.tuning))
+    given["smooth"] = numpy.array(task.smooth)
     if task.strokes is not None:
         given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
     if task.drawing is not None:

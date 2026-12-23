@@ -15,10 +15,10 @@ from ..services.flow_lines import lines_in_engine
 from ..services.hard_edges import mark_hard_edges
 from ..services.retopology import (
     measure_sides,
+    mirror_planes,
     needs_measuring,
     place_quads,
     read_surface,
-    tuning_of,
 )
 
 
@@ -100,16 +100,14 @@ class WF_CREATE_OT_generate_retopology(bpy.types.Operator):
                 measure_sides(source, surface)
             settings = source.wf_create_retopology
             mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
-            purpose = heat_reader.purpose_of(source, surface.to_local)
-            quads, planes, _ = purpose
+            purpose = settings.quads, mirror_planes(source, surface.to_local)
             run = state.start_retopology(
                 surface.points,
                 surface.triangles,
-                quads,
-                planes,
-                tuning=tuning_of(source),
+                *purpose,
                 detail=settings.detail / 100,
                 relief=settings.relief / 100,
+                smooth=settings.smooth / 100,
                 heat=heat_reader.known_heat(source, depsgraph),
                 rebuilt=heat_reader.known_surface(mesh, purpose),
                 drawing=Drawing.of(

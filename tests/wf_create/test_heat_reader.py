@@ -96,13 +96,12 @@ def test_known_surface_is_kept_for_the_same_mesh_and_purpose(flag):
     key = heat_reader.mesh_key(flag, flag.data)
     surface = object()
 
-    heat_reader.keep_surface(key, (12_000, (), 0.5), surface)
+    heat_reader.keep_surface(key, (12_000, ()), surface)
 
-    assert heat_reader.known_surface(key, (12_000, (), 0.5)) is surface
-    assert heat_reader.known_surface(key, (6_000, (), 0.5)) is None
-    assert heat_reader.known_surface(key, (12_000, (), 1.0)) is None
+    assert heat_reader.known_surface(key, (12_000, ())) is surface
+    assert heat_reader.known_surface(key, (6_000, ())) is None
     heat_reader.forget(flag)
-    assert heat_reader.known_surface(key, (12_000, (), 0.5)) is None
+    assert heat_reader.known_surface(key, (12_000, ())) is None
 
 
 def test_check_paints_the_quads_with_the_map_of_their_original(flag, painted):

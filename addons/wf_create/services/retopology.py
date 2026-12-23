@@ -8,7 +8,6 @@ from mathutils import Matrix, Vector
 
 from ..core import contract
 from ..core.mirror import AXES, BELOW_AT_FIRST, Plane, mirrors_itself
-from ..core.tuning import Tuning
 from .heat_paint import read_paint, write_paint
 from .importer import ensure_collection
 from .mesh_data import triangle_corners, vertex_normals, vertex_positions
@@ -111,11 +110,6 @@ def mirror_planes(obj: bpy.types.Object, to_local: Matrix) -> tuple[Plane, ...]:
             above = (to_local[axis][axis] > 0) != settings.mirror_below[axis]
             planes.append(Plane(axis, middle[axis], 1 if above else -1))
     return tuple(planes)
-
-
-def tuning_of(obj: bpy.types.Object) -> Tuning:
-    settings = obj.wf_create_retopology
-    return Tuning(settings.holes / 100, settings.smooth / 100)
 
 
 def place_quads(  # noqa: PLR0913 - the new mesh and where it goes
