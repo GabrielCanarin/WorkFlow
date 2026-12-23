@@ -6,7 +6,7 @@ from collections.abc import Sequence
 import numpy
 
 from ..core.mirror import Plane
-from .polylines import Line, point_tree, resampled, samples, smoothed, tangents
+from .polylines import Line, point_tree, reflected, resampled, samples, smoothed, tangents
 
 # How far a drawn line goes to follow a corner, and how close two drawn lines may run.
 _SNAP, _BESIDE = 1.0, 0.7
@@ -23,7 +23,7 @@ def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
     # Every reflection, as the user sees them, cut at the planes.
     lines = list(lines)
     for plane in planes:
-        lines += [Line(_across(line.points, plane), line.closed) for line in lines]
+        lines += [Line(reflected(line.points, plane), line.closed) for line in lines]
     for plane in planes:
         lines = [part for line in lines for part in _kept(line, plane)]
     return lines
@@ -117,9 +117,3 @@ def _kept(line: Line, plane: Plane) -> list[Line]:
     points = numpy.insert(line.points, crossing + 1, places, axis=0)
     above = numpy.insert(above, crossing + 1, 0.0)
     return _runs(Line(points, line.closed), above >= 0)
-
-
-def _across(points: numpy.ndarray, plane: Plane) -> numpy.ndarray:
-    points = points.copy()
-    points[:, plane.axis] = 2 * plane.place - points[:, plane.axis]
-    return points

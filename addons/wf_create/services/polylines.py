@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import numpy
 from mathutils.kdtree import KDTree
 
+from ..core.mirror import Plane
+
 
 @dataclass(frozen=True)
 class Line:
@@ -23,6 +25,12 @@ def point_tree(points: numpy.ndarray) -> KDTree:
         tree.insert(point, index)
     tree.balance()
     return tree
+
+
+def reflected(points: numpy.ndarray, plane: Plane) -> numpy.ndarray:
+    points = points.copy()
+    points[..., plane.axis] = 2 * plane.place - points[..., plane.axis]
+    return points
 
 
 def resampled(line: Line, spacing: float) -> Line:

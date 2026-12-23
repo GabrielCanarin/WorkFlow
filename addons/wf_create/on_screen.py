@@ -1,7 +1,7 @@
 # What the 3D view shows of the retopology, asked by the shortcuts, the panel and the drawings.
 import bpy
 
-from . import state
+from . import completion, state
 from .core.heat import Brush
 from .selection import selected_source
 
@@ -47,7 +47,8 @@ def _can_draw(context: bpy.types.Context) -> bool:
     view = context.space_data
     if view is None or view.type != "VIEW_3D" or context.mode != "OBJECT":
         return False
-    if state.retopology_running():
+    # Until the new quads are in place, which deletes the last ones.
+    if state.retopology_job() is not None and completion.is_waiting():
         return False
     try:
         selected_source(context)

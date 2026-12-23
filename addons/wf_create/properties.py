@@ -9,6 +9,7 @@ from bpy.props import (
     FloatProperty,
     FloatVectorProperty,
     IntProperty,
+    IntVectorProperty,
     PointerProperty,
     StringProperty,
 )
@@ -193,10 +194,15 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         name="Lines",
         description="Drawn over the mesh for the edges of the quads to follow",
     )
-    line_anchors: FloatVectorProperty(
-        name="Line Anchors",
-        description="Where a few vertices were when the lines were drawn: a new origin or an "
-        "applied transform moves them all, and the lines with them",
+    anchors: IntVectorProperty(
+        name="Anchors",
+        description="A few vertices of the mesh that tell when a new origin or an applied "
+        "transform moved it all, so that the lines go along",
+        size=8,
+    )
+    anchors_at: FloatVectorProperty(
+        name="Anchors At",
+        description="Where the anchors were when the lines were drawn",
         size=24,
     )
     mirror: BoolVectorProperty(

@@ -5,11 +5,15 @@ import bmesh
 import bpy
 import pytest
 from mathutils import Matrix
+from test_heat_stroke import add_quads
 from test_paint_heat import looking_at
 
-from wf_create import flow_pen, state
+from wf_create import completion, flow_pen, state
 from wf_create.flow_pen import Pen, sight
 from wf_create.on_screen import brush_in_hand, pen_in_hand
+from wf_create.operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
+from wf_create.operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
+from wf_create.operators.drop_brush import WF_CREATE_OT_drop_brush
 from wf_create.services.flow_lines import read_lines
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
@@ -94,6 +98,59 @@ def test_drawing_across_a_gap_leaves_a_line_on_each_side(sheet, above, view):
 
     ends = sorted(tuple(line.points[[0, -1], 0]) for line in read_lines(sheet))
     assert ends == [pytest.approx((-0.4, -0.1), abs=0.02), pytest.approx((0.1, 0.4), abs=0.02)]
+
+
+def test_drawing_on_quads_moved_away_keeps_the_line_in_its_place(sheet, above, view):
+    quads = add_quads(sheet)
+    sheet.location = (30, 0, 0)
+    quads.location.x = 0.25
+    bpy.context.view_layer.update()
+    above.selected_objects = [quads]
+
+    assert draw(above, (450, 500), (600, 500))
+
+    ends = read_lines(sheet)[0].points[[0, -1], 0]
+    assert ends == pytest.approx((-0.35, -0.05), abs=0.01)
+
+
+def test_drawing_on_a_stretched_mesh_leaves_one_whole_line(sheet, above, view):
+    # As wide on the screen, but fifty times wider in its own space.
+    sheet.data.transform(Matrix.Diagonal((50, 1, 1, 1)))
+    sheet.scale.x = 1 / 50
+    bpy.context.view_layer.update()
+
+    assert draw(above, (300, 500), (700, 500))
+
+    assert len(read_lines(sheet)) == 1
+
+
+def test_a_mesh_without_size_cannot_be_drawn_on(sheet, above, view):
+    sheet.scale.x = 0
+    bpy.context.view_layer.update()
+
+    with pytest.raises(ValueError, match="scale"):
+        Pen(above)
+
+
+def test_a_ring_over_a_gap_is_not_shown_as_closing(sheet, above, view):
+    edit = bmesh.new()
+    edit.from_mesh(sheet.data)
+    hole = [face for face in edit.faces if face.calc_center_median().x > 0.1]
+    hole = [face for face in hole if abs(face.calc_center_median().y) < 0.06]
+    bmesh.ops.delete(edit, geom=hole, context="FACES")
+    edit.to_mesh(sheet.data)
+    edit.free()
+    turns = [math.pi / 2 + math.tau * share / 40 for share in range(41)]
+    places = [(500 + 150 * math.cos(turn), 500 + 150 * math.sin(turn)) for turn in turns]
+    pen = Pen(above)
+    pen.start(above, places[0])
+    for place in places[1:]:
+        pen.draw(above, place)
+
+    assert not sight().closing
+
+    pen.finish(above, places[-1])
+    assert not any(line.closed for line in read_lines(sheet))
 
 
 def test_a_line_that_goes_a_little_past_another_ends_on_it(sheet, above, view):
@@ -230,7 +287,9 @@ def test_pen_is_put_aside_where_there_is_nothing_to_draw_on(view, away):
 
 
 def test_pen_is_put_aside_while_the_quads_are_made(view, monkeypatch):
-    monkeypatch.setattr(state, "retopology_running", lambda: True)
+    # Also while the finished ones wait to take the place of the last ones.
+    monkeypatch.setattr(state, "retopology_job", lambda: SimpleNamespace(running=False))
+    monkeypatch.setattr(completion, "is_waiting", lambda: True)
 
     assert not pen_in_hand(looking_at())
 
@@ -247,3 +306,87 @@ def test_erase_flow_lines_takes_them_all(sheet, above, view):
 @pytest.mark.parametrize("action", ["aim_flow_pen", "draw_flow_line"])
 def test_pen_shortcuts_are_off_outside_the_view(view, action):
     assert not getattr(bpy.ops.wf_create, action).poll()
+
+
+@pytest.fixture
+def clicking(above) -> SimpleNamespace:
+    above.area = SimpleNamespace(tag_redraw=lambda: None)
+    above.window_manager = SimpleNamespace(modal_handler_add=lambda operator: None)
+    return above
+
+
+def event(place: tuple[int, int], kind: str = "MOUSEMOVE", **more: object) -> SimpleNamespace:
+    x, y = place
+    given = {"value": "PRESS", "shift": False, **more}
+    return SimpleNamespace(mouse_region_x=x, mouse_region_y=y, type=kind, **given)
+
+
+def pressed(context: SimpleNamespace, place: tuple[int, int], shift: bool = False) -> tuple:
+    # The operator without Blender's window: what it does with each event.
+    said = []
+    operator = SimpleNamespace(report=lambda kind, text: said.append(text))
+    operator.cancel = lambda context: WF_CREATE_OT_draw_flow_line.cancel(operator, context)
+    answer = WF_CREATE_OT_draw_flow_line.invoke(operator, context, event(place, shift=shift))
+    return operator, answer, said
+
+
+def test_draw_flow_line_keeps_the_line_when_the_button_goes_up(sheet, clicking, view):
+    operator, answer, _ = pressed(clicking, (300, 500))
+    assert answer == {"RUNNING_MODAL"}
+    modal = WF_CREATE_OT_draw_flow_line.modal
+
+    assert modal(operator, clicking, event((600, 500))) == {"RUNNING_MODAL"}
+    up = event((600, 500), "LEFTMOUSE", value="RELEASE")
+    assert modal(operator, clicking, up) == {"FINISHED"}
+
+    assert len(read_lines(sheet)) == 1
+
+
+def test_draw_flow_line_is_given_up_with_esc(sheet, clicking, view):
+    operator, _, _ = pressed(clicking, (300, 500))
+    WF_CREATE_OT_draw_flow_line.modal(operator, clicking, event((600, 500)))
+
+    answer = WF_CREATE_OT_draw_flow_line.modal(operator, clicking, event((600, 500), "ESC"))
+
+    assert answer == {"CANCELLED"}
+    assert read_lines(sheet) == []
+    assert sight() is None
+
+
+def test_draw_flow_line_with_shift_erases(sheet, clicking, view):
+    draw(clicking, (300, 500), (600, 500))
+
+    operator, _, _ = pressed(clicking, (400, 500), shift=True)
+
+    up = event((400, 500), "LEFTMOUSE", value="RELEASE", shift=True)
+    assert WF_CREATE_OT_draw_flow_line.modal(operator, clicking, up) == {"FINISHED"}
+    assert read_lines(sheet) == []
+
+
+def test_draw_flow_line_leaves_a_click_beside_the_mesh_to_blender(clicking, view):
+    assert pressed(clicking, (100, 500))[1] == {"PASS_THROUGH"}
+
+
+def test_draw_flow_line_says_why_it_cannot_draw(sheet, clicking, view):
+    sheet.scale.x = 0
+    bpy.context.view_layer.update()
+
+    _, answer, said = pressed(clicking, (300, 500))
+
+    assert answer == {"CANCELLED"}
+    assert "scale" in said[0]
+
+
+def test_aim_flow_pen_shows_the_pen_and_lets_the_mouse_through(clicking, view):
+    answer = WF_CREATE_OT_aim_flow_pen.invoke(None, clicking, event((300, 500)))
+
+    assert answer == {"PASS_THROUGH"}
+    assert sight().pen == (300, 500)
+
+
+def test_drop_brush_puts_the_pen_down(view):
+    context = looking_at()
+
+    assert WF_CREATE_OT_drop_brush.execute(None, context) == {"FINISHED"}
+
+    assert not view.flow_pen

@@ -10,7 +10,7 @@ import numpy
 
 from ..core.contract import HEAT_PAINT
 from ..core.mirror import Plane
-from .polylines import point_tree
+from .polylines import point_tree, reflected
 
 # The surroundings of a dab reach this many times its radius and count at this many places.
 _AROUND, _WITNESSES = 1.6, 16
@@ -178,11 +178,5 @@ def _goal(dab: Dab, places: numpy.ndarray) -> numpy.ndarray | float:
 def _reflected(dab: Dab, plane: Plane) -> Dab:
     facing = dab.facing.copy()
     facing[plane.axis] *= -1
-    witnesses = None if dab.witnesses is None else _across(dab.witnesses, plane)
-    return replace(dab, centre=_across(dab.centre, plane), facing=facing, witnesses=witnesses)
-
-
-def _across(places: numpy.ndarray, plane: Plane) -> numpy.ndarray:
-    places = places.copy()
-    places[..., plane.axis] = 2 * plane.place - places[..., plane.axis]
-    return places
+    witnesses = None if dab.witnesses is None else reflected(dab.witnesses, plane)
+    return replace(dab, centre=reflected(dab.centre, plane), facing=facing, witnesses=witnesses)

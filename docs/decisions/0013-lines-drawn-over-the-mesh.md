@@ -14,7 +14,7 @@ The flow follows the creases and corners it finds (ADR 0010). A smooth body has 
 - The pen follows the mouse on a short string and the finished line is smoothed and laid back on the surface, so a shaky hand still gives an even line. A line may start just beside the mesh, to go across an arm. An end near the end of another line continues it, so a ring can be drawn in pieces while the view turns.
 - A line that starts or ends within 24 pixels of another one, of a reflection or of a mirror meets it exactly there, and what went a little past is cut off. A dot shows the place before the press and before the release. A line that goes on farther crosses the other as drawn.
 - The mirror reflects every line, on the screen and in the quads (ADR 0011).
-- The lines are a property of the original, in its own space: undo, copies and the `.blend` keep them, and they show over the result as well, where they can be changed before generating again. With them are saved the places of eight vertices. When a new origin or an applied transform moves all of them by one transform, the lines move by it too; when the mesh is sculpted they stay where they are.
+- The lines are a property of the original, in its own space: undo, copies and the `.blend` keep them, and they show over the result as well, where they can be changed before generating again. With them are saved eight vertices, chosen to span the mesh, and where they were. When a new origin or an applied transform moves all of them by one transform, the lines move by it too; when the mesh is sculpted they stay where they are.
 - Nothing holds an evaluated mesh between two moves of the mouse. Erasing or keeping a line changes the original, which frees it, so all the lines of a stroke that crossed a gap are laid on the surface before the first one is kept.
 
 ## Alternatives considered
@@ -49,8 +49,8 @@ A body of 330,000 triangles with five lines, 8,000 quads asked for and a mirror 
 | Time | 25 s | 23 s |
 
 - **Positive:** the loops go where the animation needs them, at no cost in time.
-- **Negative:** two lines closer than about a quad cannot both have an edge, and the second gives way. Lines that ask for shapes a grid cannot take, such as a small star, add irregular vertices.
+- **Negative:** two lines closer than about a quad cannot both have an edge, and the second gives way. A mesh that is sculpted and only then gets a transform applied leaves its lines behind. Lines that ask for shapes a grid cannot take, such as a small star, add irregular vertices.
 
 ## How to undo
 
-Remove `core/pen.py`, `flow_pen.py`, `services/flow_lines.py`, `services/surface_drawn.py`, `ui/flow_view.py` and the operators `draw_flow_line`, `aim_flow_pen` and `erase_flow_lines` with their shortcuts, the properties `lines`, `line_anchors`, `show_lines` and `flow_pen`, the `FLOW` tab, `Drawing` in `runtime/retopology.py` and the `drawn` parameter of `design_flow`.
+Remove `core/pen.py`, `flow_pen.py`, `services/flow_lines.py`, `services/surface_drawn.py`, `ui/flow_view.py` and the operators `draw_flow_line`, `aim_flow_pen` and `erase_flow_lines` with their shortcuts, the properties `lines`, `anchors`, `anchors_at`, `show_lines` and `flow_pen`, the `FLOW` tab, `Drawing` in `runtime/retopology.py` and the `drawn` parameter of `design_flow`.

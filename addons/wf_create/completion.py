@@ -19,6 +19,10 @@ def watch(follow_up: Callable[[JobState], object] | None = None) -> None:
         bpy.app.timers.register(poll, first_interval=_POLL_SECONDS, persistent=True)
 
 
+def is_waiting() -> bool:
+    return _follow_up is not None
+
+
 def poll() -> float | None:
     # The worker never touches bpy or the live objects: the queue is built here, on the main thread.
     global _follow_up

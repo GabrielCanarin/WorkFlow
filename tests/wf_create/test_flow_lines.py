@@ -4,9 +4,11 @@ import pytest
 from mathutils import Matrix, Vector
 
 from wf_create.services.flow_lines import (
+    Reach,
     add_line,
     calmed,
     clear_lines,
+    landing,
     line_near,
     lines_in_engine,
     read_lines,
@@ -17,7 +19,7 @@ from wf_create.services.polylines import Line
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 
-REACH = 0.05
+REACH = Reach(0.05, numpy.eye(3))
 
 
 @pytest.fixture
@@ -95,6 +97,29 @@ def test_lines_follow_an_applied_transform_and_a_new_origin(sheet):
     assert line.points[-1] == pytest.approx((4.6, 0.4, 1), abs=1e-5)
 
 
+@pytest.mark.parametrize("solid", ["cylinder", "cone", "torus", "uv_sphere"])
+def test_lines_follow_a_new_origin_and_scale_on_any_solid(solid):
+    getattr(bpy.ops.mesh, f"primitive_{solid}_add")()
+    mesh = bpy.context.object
+    add_line(mesh, across((0.1, 0.2, -0.7), (0.3, 0.1, 0.8)), REACH)
+
+    mesh.data.transform(Matrix.Translation((0, 0, 2)) @ Matrix.Diagonal((1, 1, 3, 1)))
+
+    line = read_lines(mesh)[0]
+    assert line.points[0] == pytest.approx((0.1, 0.2, -0.1), abs=1e-4)
+    assert line.points[-1] == pytest.approx((0.3, 0.1, 4.4), abs=1e-4)
+
+
+def test_lines_stay_when_the_mesh_loses_every_vertex(sheet):
+    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
+    sheet.data.clear_geometry()
+
+    assert read_lines(sheet)[0].points[0] == pytest.approx((0.2, 0.4, 0), abs=1e-6)
+
+    add_line(sheet, across((0.2, 0.8, 0), (0.8, 0.8, 0)), REACH)
+    assert len(read_lines(sheet)) == 2
+
+
 def test_lines_stay_when_the_mesh_is_sculpted(sheet):
     add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
 
@@ -118,6 +143,23 @@ def test_line_near_finds_a_line_by_its_reflection(sheet):
 
     assert line_near(sheet, Vector((-0.5, 0.41, 0)), REACH) == 0
     assert line_near(sheet, Vector((-0.5, 0.9, 0)), REACH) is None
+
+
+def test_line_near_finds_a_line_between_two_of_its_points(sheet):
+    add_line(sheet, Line(numpy.array([[-0.8, 0.4, 0], [0.8, 0.4, 0]])), REACH)
+
+    assert line_near(sheet, Vector((0.1, 0.41, 0)), REACH) == 0
+
+
+def test_close_is_measured_as_seen_in_the_scene(sheet):
+    # Ten times wider than it is tall in the scene.
+    stretched = Reach(0.05, numpy.diag((10.0, 1.0, 1.0)))
+    add_line(sheet, across((0.2, -0.5, 0), (0.2, 0.5, 0)), stretched)
+
+    assert line_near(sheet, Vector((0.22, 0, 0)), stretched) is None
+    assert landing(sheet, Vector((0.22, 0, 0)), stretched) is None
+    assert line_near(sheet, Vector((0.204, 0, 0)), stretched) == 0
+    assert landing(sheet, Vector((0.204, 0, 0)), stretched) == pytest.approx((0.2, 0, 0))
 
 
 def test_lines_in_engine_are_in_the_space_of_the_surface(sheet):

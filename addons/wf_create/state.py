@@ -143,11 +143,6 @@ def retopology_job() -> JobState | None:
     return snapshot if snapshot is not None and snapshot.tag == _RETOPOLOGY else None
 
 
-def retopology_running() -> bool:
-    job = retopology_job()
-    return job is not None and job.running
-
-
 def background_running() -> bool:
     return background is not None and background.snapshot().running
 

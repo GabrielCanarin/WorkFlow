@@ -2,12 +2,15 @@
 # its own space, together with where a few of its vertices were: a new origin or an applied
 # transform moves those, and the lines go along.
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import bpy
 import numpy
 from mathutils import Matrix, Vector
 
-from .polylines import Line, point_tree, resampled, smoothed
+from ..core.mirror import Plane
+from .mesh_data import vertex_positions
+from .polylines import Line, reflected, resampled, smoothed
 
 _ANCHORS = 8
 # How far, on a mesh one unit large, the vertices may be from where one transform takes them all.
@@ -15,11 +18,21 @@ _MOVED_TOGETHER = 1e-4
 _CALM = 6
 
 
+@dataclass(frozen=True)
+class Reach:
+    # How close is close, seen in the scene, which may stretch the mesh more one way than another.
+    distance: float
+    to_scene: numpy.ndarray
+
+    def away(self, ways: numpy.ndarray) -> numpy.ndarray:
+        return numpy.linalg.norm(ways @ self.to_scene.T, axis=-1)
+
+
 def read_lines(source: bpy.types.Object) -> list[Line]:
     settings = source.wf_create_retopology
     if not settings.lines:
         return []
-    moved = _movement(settings.line_anchors, source.data)
+    moved = _movement(settings, source.data)
     return [
         Line(_places(line) @ moved[:3, :3].T + moved[:3, 3], line.closed) for line in settings.lines
     ]
@@ -27,14 +40,11 @@ def read_lines(source: bpy.types.Object) -> list[Line]:
 
 def shown_lines(source: bpy.types.Object) -> list[tuple[int, Line]]:
     # With their number, the reflections too: they are the same line.
-    settings = source.wf_create_retopology
     lines = list(enumerate(read_lines(source)))
-    for axis in range(3):
-        if settings.mirror[axis]:
-            lines += [
-                (number, Line(_reflected(line.points, axis, settings.mirror_at[axis]), line.closed))
-                for number, line in lines
-            ]
+    for plane in _mirrors(source):
+        lines += [
+            (number, Line(reflected(line.points, plane), line.closed)) for number, line in lines
+        ]
     return lines
 
 
@@ -46,7 +56,7 @@ def lines_in_engine(source: bpy.types.Object, to_local: Matrix) -> list[Line]:
     ]
 
 
-def add_line(source: bpy.types.Object, line: Line, reach: float) -> None:
+def add_line(source: bpy.types.Object, line: Line, reach: Reach) -> None:
     # An end this close to a mirror reaches it, and one this close to another line continues it.
     line = line if line.closed else _to_the_mirrors(source, line, reach)
     others = read_lines(source)
@@ -68,43 +78,34 @@ def clear_lines(source: bpy.types.Object) -> None:
     _store(source, [])
 
 
-def line_near(source: bpy.types.Object, place: Vector, reach: float) -> int | None:
-    lines = shown_lines(source)
-    if not lines:
-        return None
-    numbers = numpy.repeat([number for number, _ in lines], [len(line.points) for _, line in lines])
-    away = numpy.linalg.norm(
-        numpy.concatenate([line.points for _, line in lines]) - numpy.array(place), axis=1
-    )
-    nearest = int(away.argmin())
-    return int(numbers[nearest]) if away[nearest] <= reach else None
+def line_near(source: bpy.types.Object, place: Vector, reach: Reach) -> int | None:
+    lines, here = shown_lines(source), numpy.array(place)
+    found = _nearest([_foot(line.points, here, reach) for _, line in lines], here, reach)
+    return None if found is None else lines[found][0]
 
 
-def landing(source: bpy.types.Object, place: Vector, reach: float) -> numpy.ndarray | None:
+def landing(source: bpy.types.Object, place: Vector, reach: Reach) -> numpy.ndarray | None:
     # Where a line that starts or ends here meets one already drawn, or a mirror. The open end of a
     # line comes first, because the new one goes on from there.
     here = numpy.array(place)
     lines = [line for _, line in shown_lines(source)]
     ends = [line.points[end] for line in lines if not line.closed for end in (0, -1)]
-    settings = source.wf_create_retopology
-    feet = [_foot(line.points, here) for line in lines]
-    for axis in range(3):
-        if settings.mirror[axis]:
-            foot = here.copy()
-            foot[axis] = settings.mirror_at[axis]
-            feet.append(foot)
-    for found in (ends, feet):
-        if found:
-            away = numpy.linalg.norm(numpy.array(found) - here, axis=1)
-            if away.min() <= reach:
-                return found[int(away.argmin())]
+    feet = [_foot(line.points, here, reach) for line in lines]
+    for plane in _mirrors(source):
+        foot = here.copy()
+        foot[plane.axis] = plane.place
+        feet.append(foot)
+    for places in (ends, feet):
+        found = _nearest(places, here, reach)
+        if found is not None:
+            return places[found]
     return None
 
 
-def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: float) -> numpy.ndarray:
+def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: Reach) -> numpy.ndarray:
     # The line up to where it last came close to the tip and then the tip, without what went past.
-    away = numpy.linalg.norm(points - tip, axis=1)
-    beyond = numpy.flatnonzero(away > reach)
+    away = reach.away(points - tip)
+    beyond = numpy.flatnonzero(away > reach.distance)
     near = int(beyond[-1]) + 1 if len(beyond) else 0
     if near == len(points):
         return numpy.concatenate((points, tip[None]))
@@ -112,11 +113,19 @@ def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: float) -> numpy.nda
     return numpy.concatenate((points[: max(closest, 1)], tip[None]))
 
 
-def _foot(points: numpy.ndarray, place: numpy.ndarray) -> numpy.ndarray:
+def _nearest(places: Sequence[numpy.ndarray], here: numpy.ndarray, reach: Reach) -> int | None:
+    if not places:
+        return None
+    away = reach.away(numpy.array(places) - here)
+    return int(away.argmin()) if away.min() <= reach.distance else None
+
+
+def _foot(points: numpy.ndarray, place: numpy.ndarray, reach: Reach) -> numpy.ndarray:
     starts, ways = points[:-1], numpy.diff(points, axis=0)
-    share = ((place - starts) * ways).sum(axis=1) / numpy.maximum((ways**2).sum(axis=1), 1e-20)
+    seen, there = ways @ reach.to_scene.T, (place - starts) @ reach.to_scene.T
+    share = (there * seen).sum(axis=1) / numpy.maximum((seen**2).sum(axis=1), 1e-20)
     feet = starts + numpy.clip(share, 0, 1)[:, None] * ways
-    return feet[int(((feet - place) ** 2).sum(axis=1).argmin())]
+    return feet[int(reach.away(feet - place).argmin())]
 
 
 def calmed(points: numpy.ndarray, closed: bool, spacing: float, seen: bpy.types.Object) -> Line:
@@ -125,6 +134,11 @@ def calmed(points: numpy.ndarray, closed: bool, spacing: float, seen: bpy.types.
     line = smoothed(resampled(line, spacing), _CALM)
     on_mesh = [seen.closest_point_on_mesh(place)[1][:] for place in line.points.tolist()]
     return Line(numpy.array(on_mesh), closed)
+
+
+def _mirrors(source: bpy.types.Object) -> list[Plane]:
+    settings = source.wf_create_retopology
+    return [Plane(axis, settings.mirror_at[axis]) for axis in range(3) if settings.mirror[axis]]
 
 
 def _store(source: bpy.types.Object, lines: Sequence[Line]) -> None:
@@ -136,7 +150,10 @@ def _store(source: bpy.types.Object, lines: Sequence[Line]) -> None:
         for _ in line.points:
             saved.places.add()
         saved.places.foreach_set("place", line.points.astype(numpy.float32).ravel())
-    settings.line_anchors = _anchors(source.data).ravel()
+    if lines and source.data.vertices:
+        points = vertex_positions(source.data).astype(numpy.float64)
+        settings.anchors = anchors = _apart(points)
+        settings.anchors_at = points[anchors].ravel()
 
 
 def _places(line: bpy.types.PropertyGroup) -> numpy.ndarray:
@@ -145,59 +162,63 @@ def _places(line: bpy.types.PropertyGroup) -> numpy.ndarray:
     return places.astype(numpy.float64)
 
 
-def _anchors(mesh: bpy.types.Mesh) -> numpy.ndarray:
-    count = len(mesh.vertices)
-    return numpy.array([mesh.vertices[share * count // _ANCHORS].co for share in range(_ANCHORS)])
+def _apart(points: numpy.ndarray) -> list[int]:
+    # Four that span the mesh, or all of it that there is when it is flat, and four in between that
+    # tell a transform from an edit.
+    away = points - points.mean(axis=0)
+    chosen = []
+    for _ in range(4):
+        farthest = int((away**2).sum(axis=1).argmax())
+        chosen.append(farthest)
+        if len(chosen) == 1:
+            away = points - points[farthest]
+            continue
+        way = away[farthest] / (numpy.linalg.norm(away[farthest]) or 1.0)
+        away = away - (away @ way)[:, None] * way
+    between = _ANCHORS - len(chosen)
+    return chosen + [share * len(points) // between for share in range(between)]
 
 
-def _movement(saved: Sequence[float], mesh: bpy.types.Mesh) -> numpy.ndarray:
-    # The transform that took all of them from where they were, or none: an edited mesh keeps its
-    # lines where they are.
-    before, after = numpy.array(saved).reshape(-1, 3), _anchors(mesh)
+def _movement(settings: bpy.types.PropertyGroup, mesh: bpy.types.Mesh) -> numpy.ndarray:
+    # The transform that took all the anchors from where they were, or none: an edited mesh keeps
+    # its lines where they are.
     whole = numpy.eye(4)
-    if numpy.allclose(before, after, rtol=0, atol=_MOVED_TOGETHER * float(numpy.ptp(after))):
+    if not settings.is_property_set("anchors") or max(settings.anchors) >= len(mesh.vertices):
+        return whole
+    before = numpy.array(settings.anchors_at).reshape(-1, 3)
+    after = numpy.array([mesh.vertices[anchor].co for anchor in settings.anchors])
+    close = _MOVED_TOGETHER * float(numpy.ptp(after, axis=0).max())
+    if numpy.allclose(before, after, rtol=0, atol=close):
         return whole
     given = numpy.hstack((before, numpy.ones((_ANCHORS, 1))))
-    found = numpy.linalg.lstsq(given, after, rcond=None)[0]
-    if numpy.abs(given @ found - after).max() <= _MOVED_TOGETHER * float(numpy.ptp(after)):
+    found = numpy.linalg.lstsq(given, after, rcond=1e-6)[0]
+    if numpy.abs(given @ found - after).max() <= close:
         whole[:3] = found.T
     return whole
 
 
-def _reflected(points: numpy.ndarray, axis: int, middle: float) -> numpy.ndarray:
-    points = points.copy()
-    points[:, axis] = 2 * middle - points[:, axis]
-    return points
-
-
-def _to_the_mirrors(source: bpy.types.Object, line: Line, reach: float) -> Line:
-    settings, points = source.wf_create_retopology, line.points
-    for axis in range(3):
-        if not settings.mirror[axis]:
-            continue
-        middle = settings.mirror_at[axis]
-        for end, order in ((0, slice(None)), (-1, slice(None, None, -1))):
-            away = abs(points[end, axis] - middle)
-            if 0 < away <= reach:
-                tip = points[end].copy()
-                tip[axis] = middle
+def _to_the_mirrors(source: bpy.types.Object, line: Line, reach: Reach) -> Line:
+    points = line.points
+    for plane in _mirrors(source):
+        for order in (slice(None), slice(None, None, -1)):
+            tip = points[order][0].copy()
+            tip[plane.axis] = plane.place
+            if 0 < reach.away(tip - points[order][0]) <= reach.distance:
                 points = numpy.concatenate((tip[None], points[order]))[order]
     return Line(points)
 
 
-def _continued(first: Line, second: Line, reach: float) -> Line | None:
+def _continued(first: Line, second: Line, reach: Reach) -> Line | None:
     if first.closed or second.closed:
         return None
     one, other = first.points, second.points
-    ends = point_tree(one[[0, -1]])
-    start, finish = (ends.find(place) for place in other[[0, -1]].tolist())
-    if min(start[2], finish[2]) > reach:
+    # From each end of the first to each end of the second.
+    away = reach.away(one[[0, -1], None] - other[None, [0, -1]])
+    if away.min() > reach.distance:
         return None
-    if start[2] > finish[2]:
-        other, start, finish = other[::-1], finish, start
-    if start[1] == 0:
-        one = one[::-1]
+    end, start = numpy.unravel_index(away.argmin(), away.shape)
+    one, other = one if end else one[::-1], other[::-1] if start else other
     together = numpy.concatenate((one, other))
-    # Both ends meet: the ring is whole.
-    closed = finish[2] <= reach and finish[1] != start[1]
+    # The other two ends meet as well: the ring is whole.
+    closed = bool(away[1 - end, 1 - start] <= reach.distance)
     return Line(numpy.concatenate((together, together[:1])) if closed else together, closed)

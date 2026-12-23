@@ -11,6 +11,7 @@ from .core.pen import SHORTEST, STRING, Place, closes, pulled
 from .selection import selected_source, shown_mesh
 from .services.brush_aim import Spot, spot_under
 from .services.flow_lines import (
+    Reach,
     add_line,
     calmed,
     cut_at,
@@ -38,7 +39,7 @@ class Sight:
     erasing: bool = False
     # The line that would be erased.
     chosen: int | None = None
-    # What was drawn so far, in the space of the original, and whether it would close now.
+    # What was drawn so far, in the space of the mesh, and whether it would close now.
     drawn: tuple[numpy.ndarray, ...] = ()
     closing: bool = False
     # Where the line would start or end on another one, or on a mirror.
@@ -67,12 +68,14 @@ class Pen:
             raise ValueError("This mesh belongs to another file and cannot be drawn on.")
         self._shown = target = shown_mesh(context)
         self._scale = context.preferences.system.ui_scale
-        self._to_source = self._source.matrix_world.inverted() @ target.matrix_world
-        self._size = self._source.matrix_world.to_scale()
+        if not target.matrix_world.determinant():
+            raise ValueError("The scale of this mesh is 0, so it cannot be drawn on.")
+        # Both meshes share one space, also when the quads were moved away from the original.
+        self._to_scene = numpy.array(target.matrix_world.to_3x3())
         self._start: Place | None = None
         self._pen: Place = (0.0, 0.0)
         self._travelled = 0.0
-        self._reach = 0.0
+        self._reach = Reach(0.0, self._to_scene)
         # A new piece starts where the pen leaves the mesh or leaps to another part of it.
         self._pieces: list[list[tuple[float, float, float]]] = []
 
@@ -94,8 +97,8 @@ class Pen:
         near = spot or self._spot_beside(context, mouse)
         if near is None:
             return False
-        self._reach = self._length(near.reach)
-        self._pieces = [[self._placed(spot)] if spot else []]
+        self._reach = self._reach_of(near)
+        self._pieces = [[spot.place[:]] if spot else []]
         landed = self._landing(context, mouse)
         if landed is not None:
             self._pieces = [[tuple(landed.tolist())]]
@@ -111,7 +114,7 @@ class Pen:
         # Whether there was enough of a line to keep. One that stays open goes up to the mouse.
         if not self._closing():
             self._follow(context, mouse)
-        whole = self._closing() and len(self._pieces) == 1
+        whole = self._closing()
         landed = self._end(context, mouse)
         seen, lines = self._mesh(context), []
         for points in self._drawn(landed):
@@ -142,10 +145,9 @@ class Pen:
             if self._pieces[-1]:
                 self._pieces.append([])
             return
-        here, piece = self._placed(spot), self._pieces[-1]
-        if piece and numpy.linalg.norm(numpy.subtract(here, piece[-1])) > _LEAP * self._length(
-            spot.reach
-        ):
+        here, piece = spot.place[:], self._pieces[-1]
+        reach = self._reach_of(spot)
+        if piece and reach.away(numpy.subtract(here, piece[-1])) > _LEAP * reach.distance:
             piece = []
             self._pieces.append(piece)
         piece.append(here)
@@ -171,16 +173,19 @@ class Pen:
         spot = self._spot(context, mouse, _JOIN)
         if spot is None:
             return None
-        return landing(self._source, self._placed(spot), self._length(spot.reach))
+        return landing(self._source, spot.place, self._reach_of(spot))
 
     def _closing(self) -> bool:
-        return closes(self._start, self._pen, self._travelled, self._scale)
+        # Not over a gap, which would leave the ring open.
+        return len(self._pieces) == 1 and closes(
+            self._start, self._pen, self._travelled, self._scale
+        )
 
     def _line_under(self, context: bpy.types.Context, mouse: Place) -> int | None:
         spot = self._spot(context, mouse, _PICK)
         if spot is None:
             return None
-        return line_near(self._source, self._placed(spot), self._length(spot.reach))
+        return line_near(self._source, spot.place, self._reach_of(spot))
 
     def _spot(self, context: bpy.types.Context, place: Place, pixels: float) -> Spot | None:
         eye = context.region, context.region_data
@@ -195,9 +200,5 @@ class Pen:
                 return spot
         return None
 
-    def _placed(self, spot: Spot) -> tuple[float, float, float]:
-        return (self._to_source @ spot.place)[:]
-
-    def _length(self, in_scene: float) -> float:
-        # In the space of the original, where the lines are saved.
-        return in_scene / (max(map(abs, self._size)) or 1.0)
+    def _reach_of(self, spot: Spot) -> Reach:
+        return Reach(spot.reach, self._to_scene)
