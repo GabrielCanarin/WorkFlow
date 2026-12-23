@@ -26,9 +26,11 @@ _EVEN_ROUNDS = 40
 _MIN_RING, _MIN_CHAIN = 6, 4
 # The surface around a chain gives way over this many edges and rounds.
 _ROOM, _ROOM_ROUNDS = 3, 12
+# Laying it back on the surface takes most of the time and is not needed in every round.
+_LAID_BACK_EVERY = 3
 # A triangle pulled over a right-angled corner turns this much without being upside down.
 _TURNED, _SLIVER = -0.25, 0.01
-_LOOSENINGS = 8
+_LOOSENINGS = 6
 
 
 @dataclass(frozen=True)
@@ -63,8 +65,7 @@ def lay_lines(surface: Surface, lines: list[Line]) -> tuple[Surface, numpy.ndarr
     pinned, movable = numpy.ones(count, dtype=bool), numpy.ones(count, dtype=bool)
     for attempt in range(_LOOSENINGS):
         moved = surface.moved(_with_room(surface, chains, pinned, movable, tree))
-        spoiled = (moved.normals * surface.normals).sum(axis=1) < _TURNED
-        spoiled = (spoiled | _slivers(moved)) & fine
+        spoiled = _spoiled(moved, surface) & fine
         if not spoiled.any():
             break
         crowded = numpy.zeros(count, dtype=bool)
@@ -74,11 +75,21 @@ def lay_lines(surface: Surface, lines: list[Line]) -> tuple[Surface, numpy.ndarr
         # A surface too crumpled to give way is left alone there.
         if attempt >= _LOOSENINGS // 2:
             movable &= ~crowded
-    else:
-        moved, pinned = surface, numpy.zeros(count, dtype=bool)
+    # Whatever is still spoiled goes back to where it was, and there no line is held.
+    back = numpy.zeros(count, dtype=bool)
+    while spoiled.any():
+        back[surface.triangles[spoiled]] = True
+        moved = surface.moved(numpy.where(back[:, None], surface.points, moved.points))
+        spoiled = _spoiled(moved, surface) & fine
+    pinned &= ~back
     pairs = sorted({pair for chain in chains for pair in chain.edges()})
     hard = numpy.array(pairs, dtype=numpy.int64).reshape(-1, 2)
     return moved, hard[pinned[hard].all(axis=1)]
+
+
+def _spoiled(moved: Surface, surface: Surface) -> numpy.ndarray:
+    turned = (moved.normals * surface.normals).sum(axis=1) < _TURNED
+    return turned | _slivers(moved)
 
 
 def _slivers(surface: Surface) -> numpy.ndarray:
@@ -111,14 +122,18 @@ def _with_room(
     around[fixed] = around[edges.border] = False
     around &= movable
     moved, nothing = points.copy(), 1e-5 * float(numpy.ptp(points, axis=0).max())
+    laid = moved[around]
     for step in range(1, _ROOM_ROUNDS + 1):
         share = min(1.0, 2 * step / _ROOM_ROUNDS)
         moved[fixed] = start + share * (goal - start)
-        eased = 0.5 * (moved[around] + neighbour_mean(moved, pairs)[around])
+        moved[around] = 0.5 * (moved[around] + neighbour_mean(moved, pairs)[around])
+        if step % _LAID_BACK_EVERY:
+            continue
         # They were on the surface, so it is never farther than they went.
-        reach = 1.01 * numpy.linalg.norm(eased - moved[around], axis=1) + nothing
-        nearest = map(tree.find_nearest, eased.tolist(), reach.tolist())
-        moved[around] = [hit[0] for hit in nearest]
+        reach = 1.01 * numpy.linalg.norm(moved[around] - laid, axis=1) + nothing
+        nearest = map(tree.find_nearest, moved[around].tolist(), reach.tolist())
+        laid = numpy.array([hit[0] for hit in nearest]).reshape(-1, 3)
+        moved[around] = laid
     return moved
 
 

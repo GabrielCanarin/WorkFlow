@@ -1,8 +1,8 @@
 import numpy
 import pytest
-from surface_shapes import block_with_hole, ring, tunnels
+from surface_shapes import block_with_hole, flat, ring, tunnels
 
-from wf_create.services.surface_tears import close_tears
+from wf_create.services.surface_tears import _cut, close_tears
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -65,3 +65,14 @@ def test_close_tears_of_a_surface_with_a_single_side_changes_nothing():
     _, kept = close_tears(points, numpy.array(triangles), 1.0, 0.1)
 
     assert len(kept) == len(triangles)
+
+
+def test_cut_leaves_a_loop_that_runs_along_the_end_of_the_surface():
+    points, triangles = flat(2, 2)
+    kept, around = [], [0, 1, 2, 5, 8, 7, 6, 3]
+
+    for loop in (around, around[::-1]):
+        _, cut = _cut(points, triangles, [loop])
+        kept.append(numpy.array_equal(cut, triangles))
+
+    assert kept == [True, False]

@@ -71,9 +71,16 @@ def prepare(target_quads: int, surface: str, output: str) -> None:
     )
 
 
-def design(
-    target_quads: int, surface: str, creases: str, rebuilt: str, output: str, *heat: str
+def design(  # noqa: PLR0913, PLR0917 - the files and how sparse the creases are
+    target_quads: int,
+    room: str,
+    surface: str,
+    creases: str,
+    rebuilt: str,
+    output: str,
+    *heat: str,
 ) -> None:
+    # `room` is how far apart the creases have to be, in quads, or 0 to follow them all.
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
@@ -81,13 +88,16 @@ def design(
     with numpy.load(creases) as found:
         lines, quad = _lines(found, "creases"), float(found["quad"])
     gone = _service("erased_creases").are_erased(lines, erased, planes, quad)
+    lines = [line for line, is_gone in zip(lines, gone, strict=True) if not is_gone]
+    if float(room):
+        lines = _service("surface_lines").sparser(lines, quad, float(room))
     flow = _service("surface_flow").design_flow(
         points,
         triangles,
         target_quads,
         planes,
         sizes,
-        creases=[line for line, is_gone in zip(lines, gone, strict=True) if not is_gone],
+        creases=lines,
         drawn=drawn,
     )
     given = {name: values for name, values in vars(flow).items() if name != "tracks"}

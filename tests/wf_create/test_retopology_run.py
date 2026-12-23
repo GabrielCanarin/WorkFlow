@@ -23,6 +23,7 @@ from test_engine import pid_gone
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
 from wf_create.core.tuning import Tuning
+from wf_create.runtime import retopology
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
 from wf_create.runtime.retopology import (
@@ -143,9 +144,13 @@ def test_retopologize_again_starts_from_the_shape_it_prepared(tmp_path, monkeypa
 
 @needs_engine
 def test_retopologize_traces_again_what_the_engine_left_out(tmp_path, monkeypatch):
-    # The first tracing loses the upper part of the ring, where a line keeps it closed in.
+    # The first tracing loses the top of the ring, which two lines close in.
     turn = numpy.linspace(0, math.tau, 100)
-    top = numpy.stack((numpy.cos(turn), numpy.sin(turn), numpy.full(100, 0.4)), axis=1)
+    across = (math.tau / 6, math.tau / 3)
+    closed_in = [
+        numpy.stack((out * numpy.cos(turn), out * numpy.sin(turn), numpy.full(100, height)), 1)
+        for out, height in ((1 + 0.4 * math.cos(b), 0.4 * math.sin(b)) for b in across)
+    ]
     layouts, trace = [], QuadEngine.trace
 
     def losing(engine, layout, *how):
@@ -154,12 +159,13 @@ def test_retopologize_traces_again_what_the_engine_left_out(tmp_path, monkeypatc
         if len(layouts) > 1:
             return traced
         heights = numpy.array(traced.vertices)[numpy.array(traced.triangles)][:, :, 2].mean(axis=1)
-        kept = numpy.array(traced.triangles)[heights < 0.35]
+        kept = numpy.array(traced.triangles)[heights < 0.4 * math.sin(across[0])]
         return TriangleMesh(traced.vertices, tuple(map(tuple, kept.tolist())))
 
     monkeypatch.setattr(QuadEngine, "trace", losing)
 
-    result = retopologize(replace(task(tmp_path), drawn=Lines.of([(top, True)])), silent, never)
+    job = replace(task(tmp_path), drawn=Lines.of([(line, True) for line in closed_in]))
+    result = retopologize(job, silent, never)
 
     _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
     assert (uses == 2).all()
@@ -184,6 +190,37 @@ def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, 
         "Placing the quads",
         "Laying the quads on the surface",
     ]
+
+
+@pytest.mark.parametrize("step", ["trace", "place"])
+def test_retopologize_follows_fewer_creases_when_the_engine_gives_up(
+    scripted_engine, tmp_path, monkeypatch, step
+):
+    works = {"trace": TRACED, "place": f"{QUAD} > {RESULT}"}
+    once = "[ -f ../failed ] || { touch ../failed; exit 1; }"
+    files = scripted_engine(steps(**works | {step: f"{once}; {works[step]}"})).files
+    asked, reports, worker = [], [], retopology.run_worker
+
+    def watched(blender, arguments, *rest):
+        asked.append(arguments)
+        worker(blender, arguments, *rest)
+
+    monkeypatch.setattr(retopology, "run_worker", watched)
+    job = replace(task(tmp_path, files), detail=0.5)
+
+    result = retopologize(job, lambda *report: reports.append(report[0]), never)
+
+    assert len(result.faces) == 1
+    assert [float(call[2]) for call in asked if call[0] == "design"] == [0, 1.4]
+    assert [call[0] for call in asked].count("heat") == 1
+    assert reports == sorted(reports)
+
+
+def test_retopologize_stops_when_no_creases_are_left_to_leave_out(scripted_engine, tmp_path):
+    files = scripted_engine(steps(trace="echo knot; exit 1")).files
+
+    with pytest.raises(QuadEngineError, match="knot"):
+        retopologize(task(tmp_path, files), silent, never)
 
 
 @pytest.mark.parametrize("cells", [20, 1])

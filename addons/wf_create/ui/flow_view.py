@@ -11,7 +11,7 @@ from ..on_screen import lines_are_wanted, pen_in_hand
 from ..selection import selected_source, shown_mesh
 from ..services.flow_lines import shown_lines
 from .brush_cursor import draw_badge
-from .strokes import circle, fill, guide, nearer, stroke
+from .strokes import Guides, circle, fill, nearer, stroke
 
 _LINE, _NEW = (0.30, 1.0, 0.62), (1.0, 1.0, 1.0)
 _ERASED, _DARK = (1.0, 0.30, 0.26), (0.0, 0.0, 0.0)
@@ -19,6 +19,7 @@ _REFLECTED = 0.5
 # In pixels.
 _PEN, _DOT = 3.5, 6.0
 _handles: list[object] = []
+_guides = Guides()
 
 
 def draw_lines() -> None:
@@ -39,15 +40,15 @@ def draw_lines() -> None:
     with gpu.matrix.push_pop():
         gpu.matrix.load_matrix(nearer(scale) @ gpu.matrix.get_model_view_matrix())
         gpu.matrix.multiply_matrix(shown_mesh(context).matrix_world)
-        # The drawn ones come first in the list and last on the screen, over their reflections.
-        for place in reversed(range(len(lines))):
-            number, line = lines[place]
-            chosen = sight is not None and sight.chosen == number
-            strength = 1.0 if place < drawn or chosen else _REFLECTED
-            guide(line.points, _ERASED if chosen else _LINE, strength, scale)
+        chosen = None if sight is None else sight.chosen
+        # The reflections come last in the list and first on the screen, under the drawn ones.
+        for part, strength in ((lines[drawn:], _REFLECTED), (lines[:drawn], 1.0)):
+            kept = [line.points for number, line in part if number != chosen]
+            _guides.draw(kept, _LINE, strength, scale)
+        aimed = [line.points for number, line in lines if number == chosen]
+        _guides.draw(aimed, _ERASED, 1.0, scale)
         if sight is not None:
-            for piece in sight.drawn:
-                guide(piece, _LINE if sight.closing else _NEW, 1.0, scale)
+            _guides.draw(sight.drawn, _LINE if sight.closing else _NEW, 1.0, scale)
             if sight.landing is not None:
                 _dot(sight.landing, scale)
     gpu.state.depth_mask_set(True)
@@ -107,3 +108,4 @@ def unregister() -> None:
         bpy.types.WindowManager.draw_cursor_remove(pen)
         _handles.clear()
     flow_pen.put_away()
+    _guides.clear()

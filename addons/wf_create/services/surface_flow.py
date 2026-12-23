@@ -71,7 +71,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     softer = softened(surface, seam)
     if sizes is not None:
         softer = numpy.column_stack((softer, _gradual(sizes, surface, quad)))
-    narrows = Narrows(lines, quad)
+    narrows = Narrows(lines, quad, surface)
     surface, softer = narrows.refined(surface, softer)
     seam = Seam.of(surface.points, surface.triangles, planes)
     soft = surface.moved(softer[:, :3])

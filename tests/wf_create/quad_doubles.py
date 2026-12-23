@@ -66,7 +66,8 @@ def never() -> bool:
 REBUILD = "cp mesh.obj mesh_rem.obj"
 TRIANGLE = "printf 'v 0 0 0\\nv 1 0 0\\nv 0 1 0\\nf 1 2 3\\n'"
 QUAD = "printf 'v 0 0 0\\nv 1 0 0\\nv 1 1 0\\nv 0 1 0\\nf 1 2 3 4\\n'"
-PATCH = "printf '1\\n0\\n' > layout_rem_p0.patch"
+CORNERS = "printf '1\\n3\\n0\\n1\\n2\\n' > layout_rem_p0.corners"
+PATCH = f"printf '1\\n0\\n' > layout_rem_p0.patch; {CORNERS}"
 TRACED = f"{TRIANGLE} > layout_rem_p0.obj; {PATCH}"
 RESULT = "layout_rem_p0_0_quadrangulation.obj"
 

@@ -6,6 +6,10 @@ import numpy
 
 from .surface_topology import Surface, half_edges
 
+# Every round halves what is too long. Folded slivers would go on for ever, each one leaving another
+# as long as itself.
+_ROUNDS = 12
+
 # Which new triangles come out of one whose first, first two or three sides are split, as numbers
 # of its corners (0 to 2) and of the middles of its sides (3 to 5).
 _PIECES = {
@@ -30,15 +34,19 @@ def split_edges(
     too_long: Callable[[numpy.ndarray, numpy.ndarray], numpy.ndarray],
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # In half, as many times as it takes. Whatever else the points carry is split with them.
-    while True:
+    # An edge between two old points was short enough the last time.
+    old = 0
+    for _ in range(_ROUNDS):
         ends = numpy.sort(half_edges(triangles), axis=1)
         pairs, edge_of = numpy.unique(ends, axis=0, return_inverse=True)
         edge_of = edge_of.reshape(-1, 3)
         first, second = points[pairs].transpose(1, 0, 2)
-        long = too_long(first, second)
+        long = pairs[:, 1] >= old
+        long[long] = too_long(first[long], second[long])
         if not long.any():
-            return points, triangles
-        middle = numpy.cumsum(long) - 1 + len(points)
+            break
+        old = len(points)
+        middle = numpy.cumsum(long) - 1 + old
         points = numpy.concatenate((points, (first + second)[long] / 2))
         split = long[edge_of]
         amount = split.sum(axis=1)
@@ -56,3 +64,4 @@ def split_edges(
                 for piece in pieces
             ]
         )
+    return points, triangles

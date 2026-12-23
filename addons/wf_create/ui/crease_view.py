@@ -8,7 +8,7 @@ from ..core.heat import Brush
 from ..on_screen import creases_are_wanted, eraser_in_hand
 from ..selection import selected_source, shown_mesh
 from .brush_cursor import draw_badge
-from .strokes import guide, middle_of_the_view, nearer, write
+from .strokes import Guides, middle_of_the_view, nearer, write
 
 _CREASE, _LEAVING = (1.0, 0.72, 0.20), (1.0, 0.30, 0.26)
 _ERASED, _FAINT = (1.0, 1.0, 1.0), 0.3
@@ -16,6 +16,7 @@ _ERASED, _FAINT = (1.0, 1.0, 1.0), 0.3
 _ABOVE = 60.0
 _handles: list[object] = []
 _cursors: list[object] = []
+_guides = Guides()
 
 
 def _source(context: bpy.types.Context) -> bpy.types.Object | None:
@@ -45,16 +46,25 @@ def draw_creases() -> None:
     with gpu.matrix.push_pop():
         gpu.matrix.load_matrix(nearer(scale) @ gpu.matrix.get_model_view_matrix())
         gpu.matrix.multiply_matrix(shown_mesh(context).matrix_world)
-        for crease in creases:
-            if crease.number == aimed:
-                guide(crease.points, _CREASE if crease.erased else _LEAVING, 1.0, scale)
-            elif not crease.erased:
-                guide(crease.points, _CREASE, 1.0, scale)
-            elif erasing:
-                guide(crease.points, _ERASED, _FAINT, scale)
+        near = [crease for crease in creases if crease.number == aimed]
+        others = [crease for crease in creases if crease.number != aimed]
+        if erasing:
+            _draw([crease for crease in others if crease.erased], _ERASED, _FAINT, scale)
+        _draw([crease for crease in others if not crease.erased], _CREASE, 1.0, scale)
+        if near:
+            _draw(near, _CREASE if near[0].erased else _LEAVING, 1.0, scale)
     gpu.state.depth_mask_set(True)
     gpu.state.depth_test_set("NONE")
     gpu.state.blend_set("NONE")
+
+
+def _draw(
+    creases: list[crease_reader.Crease],
+    color: tuple[float, float, float],
+    strength: float,
+    scale: float,
+) -> None:
+    _guides.draw([crease.points for crease in creases], color, strength, scale)
 
 
 def draw_words() -> None:
@@ -102,3 +112,4 @@ def unregister() -> None:
     while _cursors:
         bpy.types.WindowManager.draw_cursor_remove(_cursors.pop())
     crease_eraser.put_away()
+    _guides.clear()

@@ -4,8 +4,10 @@ import math
 import numpy
 import pytest
 from quad_doubles import (
+    CORNERS,
     ENGINE_FILES,
     RESULT,
+    TRACED,
     TRIANGLE,
     needs_engine,
     never,
@@ -62,9 +64,9 @@ def test_quadrangulate_failed_program_reports_its_last_words(scripted_engine, tm
         (steps(rebuild="echo > mesh_rem.obj"), "prepare the surface: the result has no faces"),
         (steps(), "trace the flow"),
         (steps(trace="echo > layout_rem_p0.obj"), "trace the flow: the result has no faces"),
-        (steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"), "place the quads"),
+        (steps(trace=TRACED), "place the quads"),
         (
-            steps(trace=f"{TRIANGLE} > layout_rem_p0.obj", place=f"echo > {RESULT}"),
+            steps(trace=TRACED, place=f"echo > {RESULT}"),
             "place the quads: the result has no faces",
         ),
     ],
@@ -87,7 +89,7 @@ def test_rebuild_does_not_ask_for_the_flow_the_plugin_draws(scripted_engine, tmp
 
 
 def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_engine, tmp_path):
-    engine = scripted_engine(steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"))
+    engine = scripted_engine(steps(trace=TRACED))
     mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
 
     engine.trace(Layout(mesh, ((1, 0, 2),), ((0.6, 0.8, 0.0),)), tmp_path / "work", never)
@@ -99,7 +101,7 @@ def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_
 def test_trace_carries_the_sizes_to_the_triangles_it_leaves(scripted_engine, tmp_path):
     # The engine moved the second vertex and added a fourth one beside the third.
     traced = "printf 'v 0 0 0\\nv 0.9 0 0\\nv 0 1 0\\nv 0.1 1 0\\nf 1 2 3\\nf 2 4 3\\n'"
-    patches = "printf '2\\n0\\n1\\n' > layout_rem_p0.patch"
+    patches = "printf '2\\n0\\n1\\n' > layout_rem_p0.patch; " + CORNERS
     engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj; {patches}"))
     mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
     layout = Layout(mesh, (), ((1.0, 0.0, 0.0),), (1.0, 1.0, 8.0))
@@ -113,10 +115,27 @@ def test_trace_carries_the_sizes_to_the_triangles_it_leaves(scripted_engine, tmp
     assert 0.45 / small**2 + 0.405 / large**2 < 0.5 * (0.45 + 0.405)
 
 
+def test_trace_gives_three_corners_to_a_patch_that_was_left_with_two(scripted_engine, tmp_path):
+    # The first corner is there twice, where the border of the patch starts and ends.
+    corners = "printf '1\\n3\\n0\\n1\\n0\\n' > layout_rem_p0.corners"
+    engine = scripted_engine(steps(trace=f"{TRACED}; {corners}"))
+    mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
+
+    engine.trace(Layout(mesh, (), ((1.0, 0.0, 0.0),)), tmp_path / "work", never)
+
+    assert (tmp_path / "work/layout_rem_p0.corners").read_text().split() == [
+        "1",
+        "3",
+        "0",
+        "1",
+        "2",
+    ]
+
+
 def test_trace_gives_a_patch_the_mean_size_of_its_area(scripted_engine, tmp_path):
     # Two triangles in one patch, the one with the large quads nine times the area of the other.
     traced = "printf 'v 0 0 0\\nv 1 0 0\\nv 0 1 0\\nv -9 0 0\\nf 1 2 3\\nf 1 3 4\\n'"
-    patches = "printf '2\\n0\\n0\\n' > layout_rem_p0.patch"
+    patches = "printf '2\\n0\\n0\\n' > layout_rem_p0.patch; " + CORNERS
     engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj; {patches}"))
     corners = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (-9.0, 0.0, 0.0))
     mesh = TriangleMesh(corners, ((0, 1, 2), (0, 2, 3)))
@@ -133,7 +152,7 @@ def test_trace_gives_a_patch_the_mean_size_of_its_area(scripted_engine, tmp_path
 
 
 def test_trace_without_sizes_leaves_none_of_an_earlier_run(scripted_engine, tmp_path):
-    engine = scripted_engine(steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"))
+    engine = scripted_engine(steps(trace=TRACED))
     mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
     (tmp_path / "layout_rem_p0.sizing").write_text("1\n")
 
@@ -143,7 +162,7 @@ def test_trace_without_sizes_leaves_none_of_an_earlier_run(scripted_engine, tmp_
 
 
 def test_quadrangulate_ignores_the_result_of_an_earlier_run(scripted_engine, tmp_path):
-    engine = scripted_engine(steps(trace=f"{TRIANGLE} > layout_rem_p0.obj"))
+    engine = scripted_engine(steps(trace=TRACED))
     work = tmp_path / "work"
     work.mkdir()
     (work / RESULT).write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")

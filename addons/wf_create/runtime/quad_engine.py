@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy
 from mathutils.kdtree import KDTree
 
+from ..core.patches import with_enough_corners
 from ..core.quads import (
     Layout,
     QuadMesh,
@@ -38,12 +39,18 @@ _KEEP = f"do_remesh 0\n{_COMMON}"
 _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _PATCH_OF_EACH = "layout_rem_p0.patch"
+_CORNERS_OF_EACH = "layout_rem_p0.corners"
 _SIZES = "layout_rem_p0.sizing"
 # Not the smoothed one: smoothing pulls what is between two close lines across them.
 _RESULT = "layout_rem_p0_0_quadrangulation.obj"
 
 
 class QuadEngineError(RuntimeError):
+    pass
+
+
+class QuadEngineStoppedError(QuadEngineError):
+    # A program gave up on what it was given. Something simpler may work.
     pass
 
 
@@ -94,9 +101,12 @@ class QuadEngine:
             )
         surface = _read_obj(found, "The engine could not trace the flow")
         traced = TriangleMesh(surface.vertices, surface.faces)
+        patches = numpy.loadtxt(work / _PATCH_OF_EACH, dtype=int, skiprows=1, ndmin=1)
+        corners = _read_corners(work / _CORNERS_OF_EACH)
+        enough = with_enough_corners(traced, patches.tolist(), corners)
+        _write_corners(work / _CORNERS_OF_EACH, enough)
         (work / _SIZES).unlink(missing_ok=True)
         if layout.sizes:
-            patches = numpy.loadtxt(work / _PATCH_OF_EACH, dtype=int, skiprows=1, ndmin=1)
             numpy.savetxt(work / _SIZES, _traced_sizes(layout, traced, patches), fmt="%.4f")
         return traced
 
@@ -177,7 +187,7 @@ def run_step(
     if process.returncode != 0:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         ending = " ".join(lines[-_LOG_LINES:])
-        raise QuadEngineError(f"The engine stopped (code {process.returncode}): {ending}")
+        raise QuadEngineStoppedError(f"The engine stopped (code {process.returncode}): {ending}")
 
 
 def _write_obj(path: Path, mesh: TriangleMesh) -> None:
@@ -217,6 +227,22 @@ def _traced_sizes(layout: Layout, traced: TriangleMesh, patches: numpy.ndarray) 
     sizes = numpy.exp((numpy.bincount(patches, areas * sizes) / whole)[patches])
     too_many = (areas / sizes**2).sum() / max(areas.sum(), 1e-30)
     return sizes * too_many**0.5 * _FIRST_TRY
+
+
+def _read_corners(path: Path) -> list[tuple[int, ...]]:
+    # How many patches, then each one: how many corners and which.
+    count, *numbers = map(int, path.read_text(encoding="ascii").split())
+    corners, start = [], 0
+    for _ in range(count):
+        end = start + 1 + numbers[start]
+        corners.append(tuple(numbers[start + 1 : end]))
+        start = end
+    return corners
+
+
+def _write_corners(path: Path, corners: Sequence[tuple[int, ...]]) -> None:
+    lines = [str(len(corners)), *(" ".join(map(str, (len(each), *each))) for each in corners)]
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
 def _read_obj(path: Path, failure: str) -> QuadMesh:

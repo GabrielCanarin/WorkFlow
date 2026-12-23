@@ -7,6 +7,7 @@ from surface_shapes import block_with_hole, cube, cylinder, flat, ring
 
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import quad_size
+from wf_create.services import surface_chains
 from wf_create.services.polylines import Line
 from wf_create.services.surface_bends import crease_curvature, surface_curvature
 from wf_create.services.surface_chains import lay_lines
@@ -18,7 +19,7 @@ from wf_create.services.surface_flow import (
     part_creases,
     softened,
 )
-from wf_create.services.surface_lines import crease_lines
+from wf_create.services.surface_lines import crease_lines, sparser
 from wf_create.services.surface_mirror import Seam, cut
 from wf_create.services.surface_rings import closed_rings
 from wf_create.services.surface_topology import Surface
@@ -95,6 +96,30 @@ def test_crease_lines_of_two_close_corners_run_along_each_of_them():
 
     places = sorted(numpy.median(line.points[:, 0]) for line in lines)
     assert places == pytest.approx([28, 32], abs=0.4)
+
+
+def test_crease_lines_give_each_other_more_room_where_there_are_many():
+    # Pairs of close corners all over the sheet.
+    points, triangles = flat(60, 60)
+    x = points[:, 0]
+    points[:, 2] = sum(numpy.clip(x - start, 0, 3) for start in (8, 28, 48))
+
+    lines = creases(Surface.of(points, triangles), 4.0)
+
+    places = sorted(float(numpy.median(line.points[:, 0])) for line in lines)
+    gaps = numpy.diff(places)
+    assert (gaps < 5).sum() <= 1
+    assert all(any(abs(place - pair) < 5 for place in places) for pair in (10, 30, 50))
+
+
+def test_sparser_keeps_the_most_important_of_two_close_lines():
+    first, close, far = (
+        Line(numpy.array([(x, 0.0, 0), (x, 5, 0), (x, 10, 0), (x, 15, 0)])) for x in (0.0, 1, 9)
+    )
+
+    kept = sparser([first, close, far], 1.0, 1.4)
+
+    assert [line.points[0, 0] for line in kept] == [0, 9]
 
 
 def test_crease_lines_leave_the_grain_of_a_surface():
@@ -245,6 +270,17 @@ def test_lay_lines_holds_nothing_where_there_is_no_room():
 
     assert len(hard)
     assert ((laid.normals * pipe.normals).sum(axis=1) > -0.25).all()
+
+
+def test_lay_lines_holds_the_other_lines_when_one_place_stays_spoiled(monkeypatch):
+    pipe = cylinder()
+    at_the_first = numpy.abs(pipe.middles()[:, 2] - 1) < 0.1
+    looks = iter([True] * surface_chains._LOOSENINGS)
+    monkeypatch.setattr(surface_chains, "_spoiled", lambda *_: at_the_first & next(looks, False))
+
+    _, hard = lay_lines(pipe, [circle(1.0, 1.03), circle(1.0, 3.03)])
+
+    assert set(numpy.round(pipe.points[numpy.unique(hard), 2], 1).tolist()) == {3.0}
 
 
 def test_lay_lines_without_lines_changes_nothing():

@@ -11,19 +11,21 @@ from .surface_topology import Surface
 # In quads: how close two lines are to need them.
 _NARROW = 1.5
 _STEP = 0.25
-# Lines side by side run the same way (the cosine), and what is between them is across.
-_SAME_WAY, _ACROSS = 0.8, 0.5
+# Lines side by side run the same way (the cosine), and what is between them is across. On the two
+# faces of a thin sheet they are close but nothing lies between them.
+_SAME_WAY, _ACROSS, _OTHER_FACE = 0.8, 0.5, -0.5
 # How many triangles go from one line to the other and how fast they grow away from there.
-_TRIANGLES_ACROSS, _GROWTH = 2.0, 0.5
+_TRIANGLES_ACROSS, _GROWTH = 1.3, 1.0
 # In quads.
-_SMALLEST_EDGE, _BESIDE = 0.15, 4.0
+_SMALLEST_EDGE, _BESIDE = 0.2, 4.0
 
 
 class Narrows:
-    def __init__(self, lines: Sequence[Line], quad: float) -> None:
+    def __init__(self, lines: Sequence[Line], quad: float, surface: Surface) -> None:
         self._quad = quad
         places, along = samples(lines, _STEP * quad)
-        tree = point_tree(places)
+        tree, around = point_tree(places), surface.tree()
+        facing = numpy.array([around.find_nearest(place)[1][:] for place in places.tolist()])
         found, widths = [], []
         for index, place in enumerate(places.tolist()):
             near = [(other, away) for _, other, away in tree.find_range(place, _NARROW * quad)]
@@ -32,6 +34,7 @@ class Narrows:
             across = numpy.abs((places[others] - places[index]) @ along[index])
             beside = (away > 0) & (across < _ACROSS * away)
             beside &= numpy.abs(along[others] @ along[index]) > _SAME_WAY
+            beside &= facing[others] @ facing[index] > _OTHER_FACE
             if beside.any():
                 found.append(index)
                 widths.append(away[beside].min())

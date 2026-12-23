@@ -2,7 +2,7 @@ import numpy
 import pytest
 from surface_shapes import cube, flat
 
-from wf_create.services.surface_split import split_long_edges
+from wf_create.services.surface_split import split_edges, split_long_edges
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -46,3 +46,12 @@ def test_split_long_edges_leaves_a_fine_surface_as_it_is():
     box = cube(20)
 
     assert split_long_edges(box, 1) is box
+
+
+def test_split_edges_gives_up_on_what_never_gets_short_enough():
+    points, triangles = flat(1, 1)
+
+    split, _ = split_edges(points, triangles, lambda first, second: (first + second)[:, 0] == 0)
+
+    assert (split[:, 0] == 0).sum() > 1000
+    assert (split[:, 0] == 1).sum() == 2

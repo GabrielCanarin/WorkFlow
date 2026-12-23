@@ -299,14 +299,17 @@ def _cut(
     copies: list[int] = []
     sides, changes = [], []
     for loop in loops:
-        copied = []
-        for before, vertex, after in zip(
-            loop[-1:] + loop[:-1], loop, loop[1:] + loop[:1], strict=True
-        ):
-            copied.append(len(points) + len(copies))
-            copies.append(vertex)
-            left = _faces_between(corners, faces_at[vertex], vertex, after, before)
-            changes += [(face, corners[face].index(vertex), copied[-1]) for face in left]
+        turns = zip(loop[-1:] + loop[:-1], loop, loop[1:] + loop[:1], strict=True)
+        left = [
+            _faces_between(corners, faces_at[vertex], vertex, after, before)
+            for before, vertex, after in turns
+        ]
+        if None in left:
+            continue
+        copied = [len(points) + len(copies) + step for step in range(len(loop))]
+        copies += loop
+        for vertex, copy, faces in zip(loop, copied, left, strict=True):
+            changes += [(face, corners[face].index(vertex), copy) for face in faces]
         sides += [copied[::-1], loop]
     triangles = triangles.copy()
     for face, corner, copy in changes:
@@ -316,7 +319,8 @@ def _cut(
 
 def _faces_between(
     corners: dict[int, list[int]], faces: list[int], vertex: int, start: int, end: int
-) -> list[int]:
+) -> list[int] | None:
+    # None when the surface ends in between, where a cut would not have two sides.
     following = {}
     for face in faces:
         at = corners[face].index(vertex)
@@ -324,6 +328,8 @@ def _faces_between(
     between = []
     here = start
     while here != end:
+        if here not in following:
+            return None
         face, here = following.pop(here)
         between.append(face)
     return between

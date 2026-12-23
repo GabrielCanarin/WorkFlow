@@ -51,6 +51,16 @@ def test_released_sides_holds_the_open_border():
     assert kept.tolist() == border.tolist()
 
 
+def test_released_sides_holds_the_lines_that_only_end_at_a_gap():
+    # Tracing again without them would leave the same gap.
+    sheet = Surface.of(*flat(30, 30))
+    sharp = sides_along(sheet, 14)[:4]
+
+    kept = released_sides(sheet, sharp, without(sheet, 14, 16))
+
+    assert kept.tolist() == sharp.tolist()
+
+
 def squares(side: int) -> tuple[numpy.ndarray, numpy.ndarray]:
     x, y = numpy.meshgrid(numpy.arange(side + 1.0), numpy.arange(side + 1.0))
     points = numpy.stack((x, y, numpy.zeros_like(x)), axis=-1).reshape(-1, 3)

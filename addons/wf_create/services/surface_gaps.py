@@ -11,6 +11,9 @@ from .surface_topology import Surface
 
 # Tracing moves an edge by less than this share of the mean one.
 _NEAR = 0.5
+# Tracing again takes as long as the first time, so the held edges must run along this share of the
+# gaps: other gaps come from elsewhere and would open again.
+_AT_FAULT = 0.5
 # Around the smallest gap a quad fits in.
 _FEWEST = 4
 
@@ -29,12 +32,14 @@ def released_sides(surface: Surface, sharp: numpy.ndarray, traced: Surface) -> n
     ends = numpy.stack(
         (surface.triangles[faces, corners], surface.triangles[faces, (corners + 1) % 3]), axis=1
     )
-    around = numpy.array(
-        [gaps.find(place)[2] <= near for place in _middles(surface, ends).tolist()]
-    )
+    middles = _middles(surface, ends)
+    held = numpy.array([gaps.find(place)[2] <= near for place in middles.tolist()])
+    edges = len(numpy.unique(numpy.sort(ends[held], axis=1), axis=0))
+    if edges < _AT_FAULT * len(around):
+        return sharp
     # Of the two corners of a step the one that stands out shows the most, so it goes last.
-    hollow = around & (convex == 0)
-    return sharp[~(hollow if hollow.any() else around)]
+    hollow = held & (convex == 0)
+    return sharp[~(hollow if hollow.any() else held)]
 
 
 def _sides(surface: Surface, ends: numpy.ndarray) -> numpy.ndarray:

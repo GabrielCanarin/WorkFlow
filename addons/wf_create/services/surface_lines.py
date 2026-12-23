@@ -37,8 +37,10 @@ _BRIDGE_BEND = 0.13
 _LONGEST_BRIDGE = 1.6
 # A longer bridge has to bend at least this much all the way: over flat ground there is no crease.
 _SHORT_BRIDGE, _BRIDGED_BEND = 0.7, 0.1
-# Closer than this two lines are the same corner found twice.
-_APART = 0.4
+# Closer than this two lines are the same corner found twice. Once the lines take this share of the
+# quads the rest is feathers or folds: what is less important needs more room, or no quads would be
+# left to turn and grow in.
+_APART, _APART_WHEN_CROWDED, _CROWDED = 0.4, 1.4, 0.15
 # A line pointing at the seam by more than this (the cosine) crosses it instead of running beside.
 _ALONG_SEAM = 0.7
 _MIN_RING, _MIN_OPEN = 6.0, 5.0
@@ -82,7 +84,13 @@ def crease_lines(
     for lines, kept, bend in zip(pieces, (convex, concave), bends, strict=True):
         found += _joined(grid, list(compress(lines, kept)), bend, quad)
     found = [part for line in found for part in _off_the_seam(line, beside, quad)]
-    return _spaced_out(found, grid.nearest, strongest, quad)
+    quads = float(surface.areas.sum()) / quad**2
+    return _spaced_out(_ranked(found, grid.nearest, strongest, quad), quad, _CROWDED * quads)
+
+
+def sparser(lines: Sequence[Line], quad: float, room: float) -> list[Line]:
+    # The most important come first, and the others stay where they have the room, in quads.
+    return _spaced_out([(line, numpy.ones(len(line.points))) for line in lines], quad, 0.0, room)
 
 
 def _off_the_seam(line: Line, seam: KDTree | None, quad: float) -> list[Line]:
@@ -170,10 +178,45 @@ def _walked(places: numpy.ndarray, links: numpy.ndarray) -> list[Line]:
     return lines
 
 
-def _joined(grid: _Grid, pieces: list[Line], bend: numpy.ndarray, quad: float) -> list[Line]:
+class _Bridges:
     # The bridge over a gap follows the strongest bend left there.
-    costs = (1 + 3 * numpy.exp(-numpy.maximum(bend, 0) / _BRIDGE_BEND)).tolist()
-    roads = Roads(grid.points.tolist(), grid.neighbours)
+    def __init__(self, grid: _Grid, bend: numpy.ndarray, quad: float) -> None:
+        self._grid, self._bend, self._quad = grid, bend, quad
+        self._roads = Roads(grid.points.tolist(), grid.neighbours)
+        self._costs = _bridge_costs(bend).tolist()
+        # The gaps with none, which every round would try again.
+        self._none: set[frozenset[tuple[float, ...]]] = set()
+
+    def over(self, one: numpy.ndarray, other: numpy.ndarray) -> numpy.ndarray | None:
+        gap = frozenset((tuple(one.tolist()), tuple(other.tolist())))
+        if gap in self._none:
+            return None
+        bridge = self._found(one, other)
+        if bridge is None:
+            self._none.add(gap)
+        return bridge
+
+    def _found(self, one: numpy.ndarray, other: numpy.ndarray) -> numpy.ndarray | None:
+        start, goal = (self._grid.nearest.find(place)[1] for place in (one, other))
+        longest = _LONGEST_BRIDGE * max(float(numpy.linalg.norm(one - other)), self._quad)
+        # One that costs more is too long or runs over flat ground.
+        dearest = longest * float(_bridge_costs(numpy.array(_BRIDGED_BEND)))
+        path = cheapest_path(self._roads, start, goal, self._costs, _BRIDGE_VISITS, dearest)
+        if path is None:
+            return None
+        bridge = Line(self._grid.points[path])
+        flat = self._bend[path].min() < _BRIDGED_BEND
+        if bridge.length > longest or (flat and bridge.length > _SHORT_BRIDGE * self._quad):
+            return None
+        return bridge.points[1:-1]
+
+
+def _bridge_costs(bend: numpy.ndarray) -> numpy.ndarray:
+    return 1 + 3 * numpy.exp(-numpy.maximum(bend, 0) / _BRIDGE_BEND)
+
+
+def _joined(grid: _Grid, pieces: list[Line], bend: numpy.ndarray, quad: float) -> list[Line]:
+    bridges = _Bridges(grid, bend, quad)
     rings = [line for line in pieces if line.closed]
     open_lines = [line for line in pieces if not line.closed]
     while open_lines:
@@ -185,23 +228,14 @@ def _joined(grid: _Grid, pieces: list[Line], bend: numpy.ndarray, quad: float) -
             first, second = open_lines[one].points, open_lines[other].points
             first = first if one_end else first[::-1]
             second = second[::-1] if other_end else second
-            start, goal = (grid.nearest.find(place)[1] for place in (first[-1], second[0]))
-            path = cheapest_path(roads, start, goal, costs, _BRIDGE_VISITS)
-            if path is None:
-                continue
-            bridge = Line(grid.points[path])
-            straight = max(float(numpy.linalg.norm(first[-1] - second[0])), quad)
-            if bridge.length > _LONGEST_BRIDGE * straight:
-                continue
-            if bridge.length > _SHORT_BRIDGE * quad and bend[path].min() < _BRIDGED_BEND:
+            bridge = bridges.over(first[-1], second[0])
+            if bridge is None:
                 continue
             used |= {one, other}
             if one == other:
-                rings.append(
-                    Line(numpy.concatenate((first, grid.points[path[1:-1]], first[:1])), True)
-                )
+                rings.append(Line(numpy.concatenate((first, bridge, first[:1])), True))
             else:
-                created.append(Line(numpy.concatenate((first, grid.points[path[1:-1]], second))))
+                created.append(Line(numpy.concatenate((first, bridge, second))))
         if not used:
             break
         open_lines = [line for index, line in enumerate(open_lines) if index not in used] + created
@@ -240,9 +274,10 @@ def _facing_ends(lines: list[Line], quad: float) -> list[tuple[tuple[int, int], 
     return [(names[one], names[other]) for _, one, other in sorted(matches)]
 
 
-def _spaced_out(
+def _ranked(
     lines: Sequence[Line], vertices: KDTree, bend: numpy.ndarray, quad: float
-) -> list[Line]:
+) -> list[tuple[Line, numpy.ndarray]]:
+    # The most important first, and how much each one bends along its way.
     ranked = []
     for line in lines:
         even = smoothed(resampled(line, quad / 3), _LINE_BLUR)
@@ -253,16 +288,29 @@ def _spaced_out(
         weight = float(numpy.median(bends)) * min(line.length / quad, 40)
         ranked.append((weight * (1.5 if line.closed else 1), even, bends))
     ranked.sort(key=lambda entry: -entry[0])
+    return [(even, bends) for _, even, bends in ranked]
 
+
+def _spaced_out(
+    ranked: Sequence[tuple[Line, numpy.ndarray]],
+    quad: float,
+    plenty: float,
+    room: float = _APART_WHEN_CROWDED,
+) -> list[Line]:
+    # `plenty` is the length, in quads, from which the lines need more room.
     kept: list[Line] = []
-    for _, whole, bends in ranked:
-        kept += [
+    taken = 0.0
+    for whole, bends in ranked:
+        apart = _APART if taken < plenty else room
+        found = [
             line
-            for line, bent in _with_room(whole, bends, kept, quad)
+            for line, bent in _with_room(whole, bends, kept, apart * quad)
             if len(line.points) >= 4
             and line.length >= (_MIN_RING if line.closed else _MIN_OPEN) * quad
             and numpy.median(bent) >= 1
         ]
+        kept += found
+        taken += sum(line.length for line in found) / quad
     return kept
 
 
@@ -302,14 +350,14 @@ def _bend_around(line: Line, vertices: KDTree, bend: numpy.ndarray, quad: float)
 
 
 def _with_room(
-    line: Line, bends: numpy.ndarray, others: list[Line], quad: float
+    line: Line, bends: numpy.ndarray, others: list[Line], room: float
 ) -> list[tuple[Line, numpy.ndarray]]:
     # The stretches of the line that run away from the others, and how much they bend.
     if not others:
         return [(line, bends)]
     taken = point_tree(numpy.concatenate([other.points for other in others]))
     gaps = [taken.find(place)[2] for place in line.points.tolist()]
-    free, points = numpy.array(gaps) > _APART * quad, line.points
+    free, points = numpy.array(gaps) > room, line.points
     if free.all() or (line.closed and free.mean() >= _WHOLE_RING):
         return [(line, bends)]
     if line.closed:
