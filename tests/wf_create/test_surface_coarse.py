@@ -6,7 +6,7 @@ import pytest
 from wf_create.core.mirror import Plane
 from wf_create.services.surface_coarse import coarsened
 from wf_create.services.surface_mirror import Seam, joined
-from wf_create.services.surface_topology import counted_edges
+from wf_create.services.surface_topology import counted_edges, triangle_tree
 
 pytestmark = pytest.mark.blender
 
@@ -52,7 +52,11 @@ def wound_ring(around: int, across: int, climb: int) -> tuple[numpy.ndarray, num
 
 def without_seam(points, quads, target, sizes=None):
     seam = Seam.of(points, quads, NO_SEAM)
-    return coarsened(points, quads, target, seam, sizes)[:2]
+    return coarsened(points, quads, target, seam, surface=walls(points, quads), sizes=sizes)[:2]
+
+
+def walls(points, quads):
+    return triangle_tree(points, numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]])))
 
 
 def test_coarsened_leaves_a_whole_mesh_of_quads_on_the_shape():
@@ -123,7 +127,7 @@ def test_coarsened_keeps_the_seam_on_its_plane():
     points, half = points[used], half.reshape(-1, 4)
     seam = Seam.of(points, half, (Plane(0, 0.0),))
 
-    points, half, seam = coarsened(points, half, 350, seam)
+    points, half, seam = coarsened(points, half, 350, seam, surface=walls(points, half))
     points, quads = joined(points, half, seam)
 
     _, uses = counted_edges(quads)
@@ -137,7 +141,7 @@ def test_coarsened_rows_go_straight_on_past_the_seam():
     points[:, 1] += 0.4 * points[:, 0] * numpy.sin(math.pi * points[:, 1])
     seam = Seam.of(points, quads, (Plane(0, 0.0),))
 
-    points, quads, seam = coarsened(points, quads, 400, seam)
+    points, quads, seam = coarsened(points, quads, 400, seam, surface=walls(points, quads))
 
     pairs, _ = counted_edges(quads)
     across = seam.on[pairs[:, 0], 0] != seam.on[pairs[:, 1], 0]

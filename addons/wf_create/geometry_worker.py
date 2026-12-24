@@ -67,11 +67,14 @@ def design(
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
+        seam = _service("surface_mirror").Seam.of(points, triangles, planes)
         drawn = _drawn(original)
+    needed = _service("surface_needs").quads_needed
+    target = int(target_quads) or needed(points, triangles, dense_quads, seam)
     flow = _service("surface_flow").design_flow(
-        points, triangles, dense_quads, int(target_quads), planes, sizes=sizes, drawn=drawn
+        points, triangles, dense_quads, target, planes, sizes=sizes, drawn=drawn
     )
-    numpy.savez(output, **vars(flow))
+    numpy.savez(output, target_quads=target, **vars(flow))
 
 
 def release(_target_quads: int, traced: str, flow: str) -> None:
@@ -147,8 +150,8 @@ def show(_target_quads: int, heat_map: str, places: str, output: str) -> None:
     numpy.save(output, shown.astype(numpy.float32))
 
 
-def fit(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
-    dense_quads: int, target_quads: str, given: str, clean: str, flow: str, quads: str, output: str
+def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
+    dense_quads: int, given: str, clean: str, flow: str, quads: str, output: str
 ) -> None:
     service, carrier = _service("surface_fit"), _service("surface_flow")
     mirror, topology = _service("surface_mirror"), _service("surface_topology")
@@ -162,7 +165,7 @@ def fit(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
     points = service.fit_quads(points, placed["quads"], tree, seam.hold)
     sizes = carrier.sizes_at(points, facing, surface, base["sizes"], dense_quads)
     points, faces, seam = _service("surface_coarse").coarsened(
-        points, placed["quads"], int(target_quads), seam, sizes
+        points, placed["quads"], int(base["target_quads"]), seam, surface=tree, sizes=sizes
     )
     faces = service.split_like(points, faces, tree)
     points, faces = mirror.joined(points, faces, seam)

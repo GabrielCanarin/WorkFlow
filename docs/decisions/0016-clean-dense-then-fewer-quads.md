@@ -23,7 +23,8 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 - The heat map still counts: its sizes are the weight of the shape at each vertex.
 - Between rounds the vertices move between their neighbours along the surface and never into it, and a move that folds a quad is taken back.
 - It stops early when the next quad would cost too much shape. A torn dress asked for 2,500 quads keeps about 7,300, instead of falling apart. It also stops within 5% of the number asked for.
-- Quads is 2,500 by default.
+- **Reweave** (`services/surface_reweave.py`), once the quads are few. The ones around some irregular vertices are replaced, inside the same outline, by the filling with the fewest: none in a rectangle, one in a triangle or a pentagon, two in what a single cut makes of those (`core/quad_fillings.py`). It is the cavity remeshing of [Reberol et al.](https://arxiv.org/abs/2103.04652) with patterns found by counting. A filling is refused when it leaves the surface by more than a quarter of a quad, cuts off a point, or slants the quads.
+- **Auto** is how many quads there are by default (`services/surface_needs.py`). A curved surface needs quads as it bends, so the number is 150 times the bend, summed over the area and divided by the root of the area, between 1,000 and 6,000. Bumps under four of the dense quads do not count: they are for the normal map. A helmet comes to 2,300 and a lantern to 5,600. The number is typed instead when Auto is off.
 - The heat map is read from the clean mesh, beside the engine. The background Blender uses one thread for its vectors, which made the flow twice as fast: they are too short to share.
 
 ## Alternatives considered
@@ -52,31 +53,41 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 - **Cons:** at three times the reach a dress still had 38 of its 72 tunnels, and locks of hair stuck together.
 - **Why not:** a hole that large is missing cloth, not a tear.
 
+### One number of quads for every mesh
+
+- **Pros:** nothing to measure.
+- **Cons:** 2,500 are enough for a helmet, and on a lantern or an engraved belt they leave no straight row between two details.
+- **Why not:** it is what made the complex meshes look poor.
+
 ## Measured
 
-The reference is a body made by an artist, the base mesh of MakeHuman (13,378 quads). The others are generated meshes, 2,500 quads asked for, two or three at a time on 4 cores. A row bends by the angle between one edge and the next along it; the share is of the bends above 25 degrees.
+The reference is a body made by an artist, the base mesh of MakeHuman. The others are generated meshes, three at a time on 4 cores. A sharp bend is one of more than 25 degrees between an edge and the next along a row.
 
-| Piece | Quads | Irregular vertices | Mean corner off 90° | Sharp bends | Time |
+| Piece | Quads | Irregular vertices | Mean corner off 90° | Sharp bends | With 2,500 quads and no reweave |
 |---|---|---|---|---|---|
 | Body made by an artist | 13,378 | 2.4% | 12° | 6.0% | |
-| Boot before the flow was softened | 2,479 | 10.9% | 16.0° | 15.6% | |
-| Boot | 2,505 | 6.4% | 10.3° | 5.8% | 74 s |
-| Lantern before | 2,488 | 10.7% | 15.6° | 12.1% | |
-| Lantern | 2,384 | 7.8% | 11.5° | 7.4% | 45 s |
-| Helmet | 2,448 | 2.0% | 8.1° | 1.8% | 39 s |
-| Animal | 2,424 | 2.6% | 6.0° | 0.7% | 57 s |
-| Car | 2,450 | 4.2% | 8.6° | 2.6% | 55 s |
+| Helmet | 2,354 | 1.2% | 7.5° | 1.5% | 2.0% irregular |
+| Head | 2,048 | 2.3% | 6.7° | 1.8% | 3.6% |
+| Shield | 2,912 | 1.1% | 4.7° | 0.5% | 1.6% |
+| Car | 3,188 | 3.1% | 6.7° | 2.1% | 4.2% |
+| Hat | 3,233 | 3.8% | 13.8° | 3.4% | 6.5% |
+| Body | 3,732 | 2.7% | 5.7° | 0.6% | 4.1% |
+| Boot | 3,785 | 4.4% | 9.4° | 4.1% | 6.4% |
+| Sword | 3,815 | 1.6% | 4.1° | 0.6% | 3.4% |
+| Lantern | 5,266 | 3.9% | 10.3° | 3.6% | 7.8% |
+| Belt | 5,787 | 5.4% | 9.7° | 3.9% | 10.9% |
+| Staff | 5,902 | 3.2% | 9.6° | 1.4% | 8.0% |
 
-The animal and the car are simple shapes made for the test.
+The car is a simple shape made for the test. At the same number of quads the reweave takes out about one irregular vertex in six: 5.2% to 4.4% on the boot, 6.9% to 5.4% on the belt. It takes 7 seconds on the boot and 14 on the belt.
 
 ## Consequences
 
-- **Positive:** the rows of whole pieces run about as straight, and the quads are about as square, as in the mesh of the artist.
-- **Positive:** both edges of each metal sheet stay, and the number asked for is respected on every whole piece.
-- **Negative:** at 2,500 quads a boot, a lantern, a staff and a hat have 6% to 8% of irregular vertices and an engraved belt 11%. The boot goes down to about 3% with 4,000.
+- **Positive:** the rows of every whole piece bend less than those of the artist, and both edges of each metal sheet stay.
+- **Positive:** a plain mesh gets few quads and a complex one the ones it needs, with nothing to set.
+- **Negative:** a thin wire bends everywhere, so a necklace gets the most there are, 6,000.
 - **Negative:** relief finer than three quads does not guide the rows, only the places of the vertices.
-- **Negative:** hair in thin locks, feathers and cloth torn by the AI still come out uneven, with more quads than asked for.
+- **Negative:** a dress and a bust torn by the AI still come out uneven, with 15% to 17% of irregular vertices and open borders. The engine leaves a few edges shared by more than two quads there. Hair in thin locks and feathers are also uneven.
 
 ## How to undo
 
-Remove the `clean` step and the `coarsened` call from `geometry_worker.py`, pass the quads asked for in place of `dense_quads`, and set the default back to 12,000.
+Remove the `clean` step and the `coarsened` call from `geometry_worker.py`, turn `auto_quads` off by default, pass the quads asked for in place of `dense_quads`, and set the default back to 12,000.

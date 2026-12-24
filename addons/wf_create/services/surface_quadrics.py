@@ -74,6 +74,24 @@ class Quadrics:
         numpy.add.at(self.forms, kept, self.forms[gone])
         numpy.add.at(self.areas, kept, self.areas[gone])
 
+    def hand_over(self, gone: numpy.ndarray, places: numpy.ndarray, new: numpy.ndarray) -> None:
+        # What vertices that go knew is shared among the `new` ones, added at the end: each gives
+        # to the nearest, and one left without takes from the nearest.
+        first = len(self.areas)
+        self.forms = numpy.concatenate((self.forms, numpy.zeros((len(new), 4, 4))))
+        self.areas = numpy.concatenate((self.areas, numpy.zeros(len(new))))
+        if not len(gone) or not len(new):
+            return
+        apart = numpy.linalg.norm(places[:, None] - new[None], axis=2)
+        links = numpy.zeros(apart.shape, dtype=bool)
+        links[numpy.arange(len(gone)), apart.argmin(axis=1)] = True
+        without = numpy.flatnonzero(~links.any(axis=0))
+        links[apart[:, without].argmin(axis=0), without] = True
+        giver, taker = numpy.nonzero(links)
+        share = 1 / links.sum(axis=1)[giver]
+        numpy.add.at(self.forms, first + taker, self.forms[gone[giver]] * share[:, None, None])
+        numpy.add.at(self.areas, first + taker, self.areas[gone[giver]] * share)
+
 
 def _sharpness(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
     # From 0 on a flat place: how far the faces around each vertex turn away from the way it faces.

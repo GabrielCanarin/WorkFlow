@@ -110,6 +110,7 @@ def test_generate_retopology_asks_for_the_quads_of_the_selected_mesh(scene, scri
     )
     flag = add_whole_mesh("Flag")
     # More than the engine starts with anyway.
+    flag.wf_create_retopology.auto_quads = False
     flag.wf_create_retopology.quads = 30_000
     select(flag)
 

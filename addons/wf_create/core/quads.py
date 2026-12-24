@@ -12,6 +12,9 @@ _MAX_SURFACE = 160_000
 # The engine makes quads alike and sees no detail smaller than one, so a mesh starts with twice the
 # quads asked for, within these limits, and loses the ones its shape does not need.
 _DENSE, _DENSEST = 12_000, 40_000
+# What a mesh needs when nobody says how many, for each unit its surface bends beside its size: a
+# helmet comes to about 2,300 and a lantern to 5,600.
+_PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
 
 
 @dataclass(frozen=True)
@@ -52,9 +55,20 @@ def surface_faces(target_quads: int) -> int:
     return min(max(target_quads * _TRIANGLES_PER_QUAD, _MIN_SURFACE), _MAX_SURFACE)
 
 
-def dense_quads(target_quads: int) -> int:
+def dense_quads(target_quads: int | None) -> int:
+    # None leaves the number to the shape, which never needs more than the least there are.
+    if target_quads is None:
+        return _DENSE
     _require_quads(target_quads)
     return max(target_quads, _DENSE, min(2 * target_quads, _DENSEST))
+
+
+def needed_quads(bend: float, area: float, parts: int = 1) -> int:
+    # For one of `parts` alike. `bend` is how much its surface turns, summed over its area.
+    if area <= 0:
+        raise ValueError(f"The mesh has no area, got {area}.")
+    whole = _PER_BEND * bend * parts / math.sqrt(area * parts)
+    return round(min(max(whole, _FEWEST), _MOST) / parts)
 
 
 def quad_size(area: float, target_quads: int) -> float:

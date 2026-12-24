@@ -51,11 +51,12 @@ def start_quads(
     settings = source.wf_create_retopology
     mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
     planes = mirror_planes(source, surface.to_local)
-    purpose = dense_quads(settings.quads), planes
+    target = None if settings.auto_quads else settings.quads
+    purpose = dense_quads(target), planes
     run = state.start_retopology(
         surface.points,
         surface.triangles,
-        settings.quads,
+        target,
         planes,
         detail=settings.detail / 100,
         relief=settings.relief / 100,

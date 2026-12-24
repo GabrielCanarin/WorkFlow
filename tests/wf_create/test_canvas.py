@@ -435,8 +435,14 @@ def test_retopology_card_draws_its_settings_and_its_own_generate(canvas_file, mo
     monkeypatch.setattr(cards.state, "job", None)
     layout = LayoutDouble()
 
-    tree.nodes.new("WF_CreateNodeRetopology").draw_buttons(bpy.context, layout)
+    card = tree.nodes.new("WF_CreateNodeRetopology")
+    card.draw_buttons(bpy.context, layout)
 
     props = [name for kind, name in layout.calls if kind == "prop"]
-    assert props == ["quads", "detail", "smooth", "auto_mirror", "hard_edges"]
+    assert props == ["auto_quads", "detail", "smooth", "auto_mirror", "hard_edges"]
     assert ("operator", "wf_create.generate_low_poly") in layout.calls
+
+    card.low_poly.auto_quads = False
+    card.draw_buttons(bpy.context, layout)
+
+    assert ("prop", "quads") in layout.calls

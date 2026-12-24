@@ -74,7 +74,8 @@ class Drawing:
 class Retopology:
     points: numpy.ndarray
     triangles: numpy.ndarray
-    target_quads: int
+    # None for as many as the shape needs.
+    target_quads: int | None
     # A Blender that runs the script and the arguments that come after.
     blender: tuple[str, ...]
     engine_files: Path
@@ -150,9 +151,8 @@ def _retopologize(task: Retopology, progress: _Progress) -> Quads:
     progress.enter("Laying the quads on the surface")
     points, quads = numpy.array(placed.vertices), numpy.array(placed.faces)
     numpy.savez(work / "quads.npz", points=points, quads=quads)
-    final = part_quads(task.target_quads, task.planes)
     files = ("surface.npz", "clean.npz", "flow.npz", "quads.npz", "fitted.npz")
-    _blender(task, ["fit", str(target), str(final), *files], progress)
+    _blender(task, ["fit", str(target), *files], progress)
     # A cancel that arrives with the last file still means nothing is added.
     if progress.cancelled():
         raise QuadEngineCancelled("Retopology cancelled.")
@@ -223,7 +223,8 @@ def _designed(task: Retopology, target: int, progress: _Progress) -> Layout:
     files = ["surface.npz", "rebuilt.npz", "flow.npz"]
     if task.detail:
         files += ["heat.npz", str(task.detail), str(task.relief)]
-    final = part_quads(task.target_quads, task.planes)
+    # The worker takes 0 for as many as the shape needs.
+    final = part_quads(task.target_quads, task.planes) if task.target_quads else 0
     _blender(task, ["design", str(target), str(final), *files], progress)
     with numpy.load(task.work / "flow.npz") as flow:
         return Layout(

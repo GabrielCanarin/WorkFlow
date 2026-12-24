@@ -3,10 +3,12 @@
 from dataclasses import replace
 
 import numpy
+from mathutils.bvhtree import BVHTree
 
 from .surface_grid import Grid
 from .surface_mirror import Seam
 from .surface_quadrics import Quadrics
+from .surface_reweave import Cloth
 from .surface_rows import (
     HOLD,
     Change,
@@ -38,11 +40,13 @@ _UNFOLD_ROUNDS = 5
 _NEXT, _LAST = [1, 2, 3, 0], [3, 0, 1, 2]
 
 
-def coarsened(
+def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     points: numpy.ndarray,
     quads: numpy.ndarray,
     target_quads: int,
     seam: Seam,
+    *,
+    surface: BVHTree,
     sizes: numpy.ndarray | None = None,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # `sizes` is the side wanted at each vertex, where the mean one is 1.
@@ -55,6 +59,7 @@ def coarsened(
         sheet.thin(worth, target_quads)
         if before - len(sheet.quads) < _WORTHWHILE * before:
             worth *= _GROWTH
+    sheet.reweave(surface)
     return sheet.result()
 
 
@@ -89,6 +94,23 @@ class _Sheet:
         planes = [replace(plane, place=plane.place * self._unit) for plane in self.seam.planes]
         seam = Seam(planes, self.seam.on[used])
         return seam.hold(self.points[used] * self._unit), quads.reshape(-1, 4), seam
+
+    def reweave(self, surface: BVHTree) -> None:
+        unit = self._unit
+
+        def on_surface(places: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+            hits = [surface.find_nearest(place)[:2] for place in (places * unit).tolist()]
+            found, along = numpy.array(hits).reshape(-1, 2, 3).transpose(1, 0, 2)
+            return found / unit, along
+
+        cloth = Cloth(self.points, self.quads, self.quadrics, on_surface)
+        cloth.reweave()
+        added = len(cloth.points) - len(self.points)
+        self.points = numpy.array(cloth.points)
+        self.quads = numpy.array(list(cloth.quads.values()))
+        away = numpy.zeros((added, self.seam.on.shape[1]), dtype=bool)
+        self.seam = replace(self.seam, on=numpy.concatenate((self.seam.on, away)))
+        self._names = numpy.arange(len(self.points))
 
     def thin(self, worth: float, target_quads: int) -> None:
         # Makes the changes worth their cost, the best first, each away from the others.

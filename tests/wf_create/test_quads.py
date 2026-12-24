@@ -7,6 +7,7 @@ from wf_create.core.quads import (
     dense_quads,
     edge_scale,
     input_triangles,
+    needed_quads,
     quad_size,
     setup_text,
     surface_faces,
@@ -28,6 +29,29 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
 )
 def test_dense_quads_give_enough_to_choose_from_between_the_limits(target, dense):
     assert dense_quads(target) == dense
+
+
+def test_dense_quads_without_a_target_are_the_fewest():
+    assert dense_quads(None) == 12_000
+
+
+@pytest.mark.parametrize(
+    ("bend", "area", "parts", "needed"),
+    [
+        (20, 1, 1, 3_000),
+        (40, 4, 1, 3_000),
+        (10, 0.5, 2, 1_500),
+        (1, 1, 1, 1_000),
+        (90, 1, 1, 6_000),
+    ],
+)
+def test_needed_quads_follow_the_bends_between_the_limits(bend, area, parts, needed):
+    assert needed_quads(bend, area, parts) == needed
+
+
+def test_needed_quads_without_area_raises():
+    with pytest.raises(ValueError, match="0"):
+        needed_quads(1.0, 0.0)
 
 
 @pytest.mark.parametrize("target", [0, -5])

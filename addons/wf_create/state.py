@@ -466,7 +466,7 @@ def _background_blender() -> tuple[str, ...]:
 def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     points: numpy.ndarray,
     triangles: numpy.ndarray,
-    target_quads: int,
+    target_quads: int | None,
     planes: tuple[Plane, ...] = (),
     *,
     detail: float = 0.0,

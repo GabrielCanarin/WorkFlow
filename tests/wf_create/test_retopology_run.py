@@ -134,6 +134,17 @@ def test_retopologize_takes_out_the_quads_the_shape_does_not_need(tmp_path, monk
 
 
 @needs_engine
+def test_retopologize_without_a_target_makes_what_the_shape_needs(tmp_path, monkeypatch):
+    monkeypatch.setattr(quad_numbers, "_DENSE", FINE)
+
+    result = retopologize(task(tmp_path, target=None), silent, never)
+
+    assert result.faces.shape[1] == 4
+    # The tube of the ring bends by 1 / 0.4 everywhere: 150 times that times the root of its area.
+    assert len(result.faces) == pytest.approx(1_490, rel=0.06)
+
+
+@needs_engine
 def test_retopologize_closes_a_tear_of_the_mesh(tmp_path):
     job = task(tmp_path)
     torn = replace(job, triangles=numpy.delete(job.triangles, [100, 101], axis=0))
