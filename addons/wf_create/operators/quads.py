@@ -6,6 +6,7 @@ import bpy
 from mathutils import Matrix
 
 from .. import heat_reader, state
+from ..core.quads import dense_quads
 from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Drawing, Quads
@@ -49,16 +50,18 @@ def start_quads(
         follow_choices(source, choices)
     settings = source.wf_create_retopology
     mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
-    purpose = settings.quads, mirror_planes(source, surface.to_local)
+    planes = mirror_planes(source, surface.to_local)
+    purpose = dense_quads(settings.quads), planes
     run = state.start_retopology(
         surface.points,
         surface.triangles,
-        *purpose,
+        settings.quads,
+        planes,
         detail=settings.detail / 100,
         relief=settings.relief / 100,
         smooth=settings.smooth / 100,
         heat=heat_reader.known_heat(source, depsgraph),
-        rebuilt=heat_reader.known_surface(mesh, purpose),
+        prepared=heat_reader.known_surface(mesh, purpose),
         drawing=Drawing.of(
             [(line.points, line.closed) for line in lines_in_engine(source, surface.to_local)]
         ),
@@ -81,7 +84,7 @@ def finish_quads(pending: Pending, finished: JobState) -> None:
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     quads = pending.run.result
-    heat_reader.keep_surface(pending.mesh, pending.purpose, quads.rebuilt)
+    heat_reader.keep_surface(pending.mesh, pending.purpose, quads.prepared)
     result = place_quads(
         source,
         quads.points,

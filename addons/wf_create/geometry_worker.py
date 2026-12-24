@@ -31,15 +31,25 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
     return [plane(int(axis), place, int(side)) for axis, place, side in surface["planes"].tolist()]
 
 
-def prepare(target_quads: int, surface: str, output: str, source: str = "") -> None:
-    # The lighter copy the heat map was read from is as good a source, when there is one.
-    quads, mirror = _module("core.quads"), _service("surface_mirror")
+def clean(target_quads: int, surface: str, output: str) -> None:
     with numpy.load(surface) as original:
-        planes = _planes(original)
-    with numpy.load(source or surface) as given:
-        whole = given["points"], given["triangles"]
+        whole, planes = (original["points"], original["triangles"]), original["planes"]
+    points, triangles = _service("surface_clean").cleaned(
+        *whole, _quad_size(whole, target_quads), bpy.data.scenes[0]
+    )
+    numpy.savez(output, points=points, triangles=triangles, planes=planes)
+
+
+def _quad_size(whole: tuple[numpy.ndarray, numpy.ndarray], target_quads: int) -> float:
     _, areas = _service("surface_topology").face_normals(*whole)
-    quad = quads.quad_size(float(areas.sum()), target_quads)
+    return _module("core.quads").quad_size(float(areas.sum()), target_quads)
+
+
+def prepare(target_quads: int, surface: str, output: str) -> None:
+    quads, mirror = _module("core.quads"), _service("surface_mirror")
+    with numpy.load(surface) as given:
+        whole, planes = (given["points"], given["triangles"]), _planes(given)
+    quad = _quad_size(whole, target_quads)
     part = mirror.cut(*whole, [plane.with_spare(_SPARE * quad) for plane in planes])
     points, triangles = _service("surface_prep").prepare_surface(
         *part,
@@ -135,32 +145,43 @@ def show(_target_quads: int, heat_map: str, places: str, output: str) -> None:
     numpy.save(output, shown.astype(numpy.float32))
 
 
-def fit(target_quads: int, given: str, flow: str, quads: str, output: str) -> None:
+def fit(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
+    dense_quads: int, target_quads: str, given: str, clean: str, flow: str, quads: str, output: str
+) -> None:
     service, carrier = _service("surface_fit"), _service("surface_flow")
     mirror, topology = _service("surface_mirror"), _service("surface_topology")
-    with numpy.load(given) as original, numpy.load(flow) as base, numpy.load(quads) as placed:
-        planes = _planes(original)
-        surface = topology.Surface.of(base["firm"], base["triangles"])
-        facing = service.quad_vertex_normals(placed["points"], placed["quads"])
-        points = carrier.carried_back(placed["points"], facing, surface, base["soft"], target_quads)
-        part = mirror.cut(original["points"], original["triangles"], planes)
-        seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
-        tree = topology.triangle_tree(*part)
-        points = service.fit_quads(points, placed["quads"], tree, seam.hold)
-        faces = service.split_like(points, placed["quads"], tree)
-        points, faces = mirror.joined(points, faces, seam)
-        seam = mirror.Seam.of(surface.points, surface.triangles, planes)
-        whole = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))
-        points, faces = _service("surface_gaps").filled(points, faces, whole)
-        points = _service("surface_smooth").smoothed_quads(points, faces, float(original["smooth"]))
-        points, faces = service.without_crumbs(points, faces)
-        # What was painted stays on the new mesh, to be seen and changed there too.
-        paint = _paint(original, points, service.quad_vertex_normals(points, faces))
+    original, whole, base, placed = map(_loaded, (given, clean, flow, quads))
+    planes = _planes(original)
+    surface = topology.Surface.of(base["firm"], base["triangles"])
+    facing = topology.quad_vertex_normals(placed["points"], placed["quads"])
+    points = carrier.carried_back(placed["points"], facing, surface, base["soft"], dense_quads)
+    tree = topology.triangle_tree(*mirror.cut(whole["points"], whole["triangles"], planes))
+    seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
+    points = service.fit_quads(points, placed["quads"], tree, seam.hold)
+    sizes = carrier.sizes_at(points, facing, surface, base["wanted"], dense_quads)
+    points, faces, seam = _service("surface_coarse").coarsened(
+        points, placed["quads"], int(target_quads), seam, sizes
+    )
+    faces = service.split_like(points, faces, tree)
+    points, faces = mirror.joined(points, faces, seam)
+    seam = mirror.Seam.of(surface.points, surface.triangles, planes)
+    walls = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))
+    points, faces = _service("surface_gaps").filled(points, faces, walls)
+    points = _service("surface_smooth").smoothed_quads(points, faces, float(original["smooth"]))
+    points, faces = service.without_crumbs(points, faces)
+    # What was painted stays on the new mesh, to be seen and changed there too.
+    paint = _paint(original, points, topology.quad_vertex_normals(points, faces))
     painted = {} if paint is None else {"paint": paint}
     numpy.savez(output, points=points, quads=faces, **painted)
 
 
+def _loaded(path: str) -> dict[str, numpy.ndarray]:
+    with numpy.load(path) as saved:
+        return dict(saved)
+
+
 STEPS = {
+    "clean": clean,
     "prepare": prepare,
     "design": design,
     "release": release,

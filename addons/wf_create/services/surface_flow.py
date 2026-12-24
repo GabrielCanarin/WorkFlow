@@ -19,7 +19,8 @@ from .surface_rings import closed_rings
 from .surface_streams import held_rows
 from .surface_topology import Surface, neighbour_mean
 
-_SOFTENING = 8
+# Every round of easing is followed by a push back, a little stronger, or thin walls would shrink.
+_SOFTENING, _PUSH_BACK = 8, 1.06
 _CARRIED_BLUR = 3
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
@@ -39,7 +40,9 @@ class Flow:
     triangles: numpy.ndarray
     sharp: numpy.ndarray
     directions: numpy.ndarray
-    # The side to ask for at each vertex, where the mean one is 1. Empty when all are alike.
+    # The side of the quads at each vertex, where the mean one is 1, and the one to ask the engine
+    # for. Empty when all are alike.
+    wanted: numpy.ndarray
     sizes: numpy.ndarray
     # The points on the surface before it was softened and after, with no lines laid on it.
     firm: numpy.ndarray
@@ -77,13 +80,14 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
     directions = quad_directions(laid, bends, drawn + held, hard, quad, sizes=sizes)
-    asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
+    wanted = numpy.zeros(0) if sizes is None else sizes
     return Flow(
         laid.points,
         surface.triangles,
         _sharp_sides(laid, hard),
         directions,
-        asked,
+        wanted,
+        wanted**_SIZE_PUSH,
         surface.points,
         soft.points,
     )
@@ -131,11 +135,26 @@ def carried_back(
     return carried(vertices, surface.moved(soft), surface.points, facing, _WALL_REACH * quad)
 
 
+def sizes_at(
+    places: numpy.ndarray,
+    facing: numpy.ndarray,
+    surface: Surface,
+    sizes: numpy.ndarray,
+    target_quads: int,
+) -> numpy.ndarray | None:
+    # None when they are all alike.
+    if not len(sizes):
+        return None
+    quad = quad_size(float(surface.areas.sum()), target_quads)
+    return carried(places, surface, sizes[:, None], facing, _WALL_REACH * quad)[:, 0]
+
+
 def softened(surface: Surface, seam: Seam | None = None) -> numpy.ndarray:
     count, surface = len(surface.points), _whole(surface, seam)
     soft, border = surface.points, surface.edges.border
     for _ in range(_SOFTENING):
         eased = 0.5 * (soft + neighbour_mean(soft, surface.edges.pairs))
+        eased += 0.5 * _PUSH_BACK * (eased - neighbour_mean(eased, surface.edges.pairs))
         eased[border] = surface.points[border]
         soft = eased
     return soft[:count]

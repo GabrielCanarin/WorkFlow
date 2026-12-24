@@ -9,12 +9,10 @@ from .surface_flow import nearest_facing
 from .surface_squares import squared_up
 from .surface_topology import (
     connected_labels,
-    cross,
     grown,
     neighbour_mean,
     quad_edges,
-    unit,
-    vertex_sum,
+    quad_vertex_normals,
 )
 
 # Rounds spent opening folds along the surface, then letting go of it: in a tight crease the
@@ -95,12 +93,6 @@ def without_crumbs(
     kept = numpy.linalg.norm(high[part] - low[part], axis=1) > quad
     renamed = numpy.cumsum(kept) - 1
     return points[kept], renamed[quads[kept[quads[:, 0]]]]
-
-
-def quad_vertex_normals(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
-    corners = points[quads]
-    normals = cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
-    return unit(vertex_sum(len(points), quads.ravel(), numpy.repeat(normals, 4, axis=0)))
 
 
 def folded_vertices(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:

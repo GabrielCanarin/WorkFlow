@@ -70,7 +70,9 @@ def paint(task: HeatTask, cancelled: Cancelled) -> Painting:
 def run_worker(
     blender: Sequence[str], arguments: Sequence[str], work: Path, cancelled: Cancelled
 ) -> None:
-    run_step([*blender, str(_WORKER), "--", *arguments], work, cancelled)
+    # The vectors are short: sharing them between threads takes longer than the sums.
+    one_thread = {"OPENBLAS_NUM_THREADS": "1"}
+    run_step([*blender, str(_WORKER), "--", *arguments], work, cancelled, one_thread)
 
 
 def save_heat(path: Path, heat: Heat) -> None:

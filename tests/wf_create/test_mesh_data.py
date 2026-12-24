@@ -7,7 +7,13 @@ from blend_builders import box_geometry
 from mathutils import Matrix
 
 from wf_create.core.refine import capped, tore
-from wf_create.services.mesh_data import away_share, patch, tunnels, vertex_normals
+from wf_create.services.mesh_data import (
+    away_share,
+    fill_triangles,
+    patch,
+    tunnels,
+    vertex_normals,
+)
 
 pytestmark = pytest.mark.blender
 
@@ -219,6 +225,19 @@ def test_patch_puts_the_filling_where_the_object_is_placed():
 @pytest.mark.parametrize(("share", "covered"), [(0.0, False), (0.01, False), (0.03, True)])
 def test_capped_needs_more_than_a_sliver_of_new_surface(share, covered):
     assert capped(share) is covered
+
+
+def test_fill_triangles_makes_the_same_mesh_as_from_pydata():
+    points = numpy.array([(0.0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 1)])
+    triangles = numpy.array([(0, 1, 2), (0, 2, 3)])
+    mesh = bpy.data.meshes.new("filled")
+
+    fill_triangles(mesh, points, triangles)
+
+    assert not mesh.validate()
+    assert [tuple(vertex.co) for vertex in mesh.vertices] == [tuple(p) for p in points.tolist()]
+    assert [tuple(face.vertices) for face in mesh.polygons] == [(0, 1, 2), (0, 2, 3)]
+    assert len(mesh.edges) == 5
 
 
 def test_vertex_normals_point_out_of_each_vertex():

@@ -173,8 +173,8 @@ class _Choices:
     # What the Retopology card and the panel both let the user choose.
     quads: IntProperty(
         name="Quads",
-        description="About how many quads the new mesh has",
-        default=12_000,
+        description="About how many quads the new mesh has. It has more when the shape needs them",
+        default=2_500,
         min=100,
         max=50_000,
         soft_min=500,

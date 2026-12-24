@@ -19,3 +19,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0013-lines-drawn-over-the-mesh.md` | Lines drawn over the mesh guide the edges | Accepted |
 | `0014-retopology-settings.md` | Settings that fine-tune the retopology before it is made | Accepted |
 | `0015-retopology-card-and-one-texture.md` | A Retopology card, and one texture for both meshes | Accepted |
+| `0016-clean-dense-then-fewer-quads.md` | Clean the mesh, start with many quads and take out the ones the shape does not need | Accepted |

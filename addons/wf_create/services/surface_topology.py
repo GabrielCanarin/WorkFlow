@@ -140,5 +140,20 @@ def connected_labels(count: int, first: numpy.ndarray, second: numpy.ndarray) ->
             label = shorter
 
 
+def counted_edges(faces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Every edge once, and how many faces it has. One number for each edge sorts faster than two.
+    first, second = half_edges(faces).T.astype(numpy.int64)
+    count = int(faces.max()) + 1 if len(faces) else 1
+    keys = numpy.minimum(first, second) * count + numpy.maximum(first, second)
+    keys, uses = numpy.unique(keys, return_counts=True)
+    return numpy.stack(numpy.divmod(keys, count), axis=1), uses
+
+
 def quad_edges(quads: numpy.ndarray) -> numpy.ndarray:
-    return numpy.unique(numpy.sort(half_edges(quads), axis=1), axis=0)
+    return counted_edges(quads)[0]
+
+
+def quad_vertex_normals(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
+    corners = points[quads]
+    normals = cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
+    return unit(vertex_sum(len(points), quads.ravel(), numpy.repeat(normals, 4, axis=0)))

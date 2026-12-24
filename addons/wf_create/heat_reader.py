@@ -10,9 +10,9 @@ from mathutils import Matrix
 
 from . import redraw, state
 from .core.mirror import Plane
-from .core.quads import TriangleMesh
 from .runtime.heat import Heat, Painting
 from .runtime.jobs import Outcome
+from .runtime.retopology import Prepared
 from .selection import selected_source, shown_mesh
 from .services.heat_paint import Ground, read_paint, unpainted
 from .services.retopology import few_places, in_the_engine, read_surface
@@ -25,7 +25,7 @@ _SCALE_DIGITS = 5
 # Which mesh it is and what tells that it changed: how often it was edited, its vertices or how it
 # is stretched.
 Key = tuple[int, int, int, tuple[float, ...], tuple[float, ...]]
-# What a surface was rebuilt for: the number of quads and the mirror planes.
+# What a surface was prepared for: the number of dense quads and the mirror planes.
 Purpose = tuple[int, tuple[Plane, ...]]
 
 
@@ -59,7 +59,7 @@ class Shown:
 class _Reader:
     maps: dict[Key, Heat] = field(default_factory=dict)
     shown: dict[Key, Shown] = field(default_factory=dict)
-    surfaces: dict[Key, tuple[Purpose, TriangleMesh]] = field(default_factory=dict)
+    surfaces: dict[Key, tuple[Purpose, Prepared]] = field(default_factory=dict)
     failed: set[Key] = field(default_factory=set)
     # Edited or sculpted, a mesh may keep the count and the places its key is made of. What was
     # read from it before is then kept under a key nobody asks for.
@@ -122,12 +122,12 @@ def known_heat(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> Heat
     return _reader.maps.get(mesh_key(source, source.evaluated_get(depsgraph).data))
 
 
-def known_surface(key: Key, purpose: Purpose) -> TriangleMesh | None:
+def known_surface(key: Key, purpose: Purpose) -> Prepared | None:
     made_for, surface = _reader.surfaces.get(key, (None, None))
     return surface if made_for == purpose else None
 
 
-def keep_surface(key: Key, purpose: Purpose, surface: TriangleMesh) -> None:
+def keep_surface(key: Key, purpose: Purpose, surface: Prepared) -> None:
     # Only the last one: moving a slider and generating again is what it is for.
     _reader.surfaces = {key: (purpose, surface)}
 

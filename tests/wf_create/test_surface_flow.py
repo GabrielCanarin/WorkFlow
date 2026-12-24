@@ -272,7 +272,7 @@ def test_carried_back_returns_a_softened_surface_to_its_own_place():
     box = cube()
     soft = softened(box)
     corner = int(numpy.argmax(box.points.sum(axis=1)))
-    assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.05
+    assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.04
 
     back = carried_back(soft, box.points, box, soft, 1_000)
 
@@ -289,8 +289,33 @@ def test_softened_part_goes_on_past_the_seam():
     soft = softened(part, seam)
 
     middle = soft[seam.on[:, 0]]
+    whole = softened(box)[numpy.abs(box.points[:, 0]) < 1e-9]
     assert middle[:, 0] == pytest.approx(0, abs=1e-12)
-    assert numpy.abs(middle[:, 1:]).min(axis=1).max() < 1 - 0.03
+    corner, eased = (numpy.abs(at[:, 1:]).min(axis=1).max() for at in (middle, whole))
+    # The diagonals of the reflected side run the other way, so not to the last digit.
+    assert corner == pytest.approx(eased, abs=0.005)
+    assert corner < 0.99
+
+
+def test_softened_thin_ring_keeps_its_size():
+    turn, tilt = numpy.meshgrid(
+        numpy.arange(24) * math.tau / 24, numpy.arange(12) * math.tau / 12, indexing="ij"
+    )
+    out = 1 + 0.2 * numpy.cos(tilt)
+    points = numpy.stack((out * numpy.cos(turn), out * numpy.sin(turn), 0.2 * numpy.sin(tilt)), 2)
+    vertex = numpy.arange(24 * 12).reshape(24, 12)
+    beside, above = numpy.roll(vertex, -1, axis=0), numpy.roll(vertex, -1, axis=1)
+    corner = numpy.roll(beside, -1, axis=1)
+    triangles = numpy.concatenate(
+        [
+            numpy.stack(ends, axis=2).reshape(-1, 3)
+            for ends in ((vertex, beside, corner), (vertex, corner, above))
+        ]
+    )
+
+    x, y, z = softened(Surface.of(points.reshape(-1, 3), triangles)).T
+
+    assert numpy.hypot(numpy.hypot(x, y) - 1, z).mean() == pytest.approx(0.2, rel=0.05)
 
 
 def test_design_flow_of_a_part_has_no_line_beside_the_seam():

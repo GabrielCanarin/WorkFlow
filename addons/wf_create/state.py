@@ -31,7 +31,6 @@ from .core.model_match import extra_model_paths_yaml
 from .core.part_prompts import Suggestion
 from .core.parts_graph import PartsRequest, suggest_graph
 from .core.profiles import Profile
-from .core.quads import TriangleMesh
 from .core.refine import refine_graph
 from .core.sides import View
 from .core.texture_graph import TextureRequest, texture_graph
@@ -58,7 +57,7 @@ from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
-from .runtime.retopology import Drawing, Quads, Retopology, retopologize
+from .runtime.retopology import Drawing, Prepared, Quads, Retopology, retopologize
 from .runtime.texture_copy import CopiedMaps, TextureCopy, copy_maps
 from .runtime.views import run_views
 
@@ -473,7 +472,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     detail: float = 0.0,
     relief: float = 0.0,
     heat: Heat | None = None,
-    rebuilt: TriangleMesh | None = None,
+    prepared: Prepared | None = None,
     strokes: Strokes | None = None,
     drawing: Drawing | None = None,
     smooth: float = 0.0,
@@ -490,7 +489,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         detail,
         relief,
         heat,
-        rebuilt,
+        prepared,
         strokes,
         drawing,
         smooth,

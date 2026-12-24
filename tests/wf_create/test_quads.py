@@ -4,6 +4,7 @@ from wf_create.core.quads import (
     TriangleMesh,
     border_length,
     border_sides,
+    dense_quads,
     edge_scale,
     input_triangles,
     quad_size,
@@ -19,6 +20,11 @@ SQUARE = TriangleMesh(((0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)), ((0, 1, 2), 
 )
 def test_surface_faces_follow_the_target_between_the_limits(target, faces):
     assert surface_faces(target) == faces
+
+
+@pytest.mark.parametrize(("target", "dense"), [(500, 12_000), (2_500, 12_000), (30_000, 30_000)])
+def test_dense_quads_start_a_light_mesh_with_enough_to_choose_from(target, dense):
+    assert dense_quads(target) == dense
 
 
 @pytest.mark.parametrize("target", [0, -5])
