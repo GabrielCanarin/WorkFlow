@@ -1,10 +1,8 @@
 import collections
 import math
 
-import numpy
 import pytest
 from quad_doubles import (
-    CORNERS,
     ENGINE_FILES,
     RESULT,
     TRACED,
@@ -98,23 +96,6 @@ def test_trace_gives_the_engine_the_lines_and_directions_of_the_layout(scripted_
     assert (tmp_path / "work/layout.rosy").read_text() == "1\n4\n0.600000 0.800000 0.000000\n"
 
 
-def test_trace_carries_the_sizes_to_the_triangles_it_leaves(scripted_engine, tmp_path):
-    # The engine moved the second vertex and added a fourth one beside the third.
-    traced = "printf 'v 0 0 0\\nv 0.9 0 0\\nv 0 1 0\\nv 0.1 1 0\\nf 1 2 3\\nf 2 4 3\\n'"
-    patches = "printf '2\\n0\\n1\\n' > layout_rem_p0.patch; " + CORNERS
-    engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj; {patches}"))
-    mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
-    layout = Layout(mesh, (), ((1.0, 0.0, 0.0),), (1.0, 1.0, 8.0))
-
-    engine.trace(layout, tmp_path / "work", never)
-
-    sizes = (tmp_path / "work/layout_rem_p0.sizing").read_text().split()
-    small, large = (float(size) for size in sizes)
-    assert large / small == pytest.approx(2, rel=1e-3)
-    # The engine starts from too few quads: triangles of the areas 0.45 and 0.405.
-    assert 0.45 / small**2 + 0.405 / large**2 < 0.5 * (0.45 + 0.405)
-
-
 def test_trace_gives_three_corners_to_a_patch_that_was_left_with_two(scripted_engine, tmp_path):
     # The first corner is there twice, where the border of the patch starts and ends.
     corners = "printf '1\\n3\\n0\\n1\\n0\\n' > layout_rem_p0.corners"
@@ -130,35 +111,6 @@ def test_trace_gives_three_corners_to_a_patch_that_was_left_with_two(scripted_en
         "1",
         "2",
     ]
-
-
-def test_trace_gives_a_patch_the_mean_size_of_its_area(scripted_engine, tmp_path):
-    # Two triangles in one patch, the one with the large quads nine times the area of the other.
-    traced = "printf 'v 0 0 0\\nv 1 0 0\\nv 0 1 0\\nv -9 0 0\\nf 1 2 3\\nf 1 3 4\\n'"
-    patches = "printf '2\\n0\\n0\\n' > layout_rem_p0.patch; " + CORNERS
-    engine = scripted_engine(steps(trace=f"{traced} > layout_rem_p0.obj; {patches}"))
-    corners = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (-9.0, 0.0, 0.0))
-    mesh = TriangleMesh(corners, ((0, 1, 2), (0, 2, 3)))
-    given = []
-
-    for sizes in ((1.0, 1.0, 1.0, 8.0), (1.0, 8.0, 1.0, 1.0)):
-        layout = Layout(mesh, (), ((1.0, 0.0, 0.0),) * 2, sizes)
-        engine.trace(layout, tmp_path / "work", never)
-        given.append(numpy.loadtxt(tmp_path / "work/layout_rem_p0.sizing"))
-
-    # The same for both triangles and, after the total is evened out, for both ways around.
-    assert given[0][0] == given[0][1]
-    assert given[0] == pytest.approx(given[1])
-
-
-def test_trace_without_sizes_leaves_none_of_an_earlier_run(scripted_engine, tmp_path):
-    engine = scripted_engine(steps(trace=TRACED))
-    mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
-    (tmp_path / "layout_rem_p0.sizing").write_text("1\n")
-
-    engine.trace(Layout(mesh, (), ((1.0, 0.0, 0.0),)), tmp_path, never)
-
-    assert not (tmp_path / "layout_rem_p0.sizing").exists()
 
 
 def test_quadrangulate_ignores_the_result_of_an_earlier_run(scripted_engine, tmp_path):

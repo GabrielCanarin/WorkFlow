@@ -10,7 +10,6 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy
-from mathutils.kdtree import KDTree
 
 from ..core.patches import with_enough_corners
 from ..core.quads import (
@@ -30,9 +29,6 @@ PROGRAMS = ("quadwild", "quad_from_patches")
 
 _POLL_SECONDS = 0.05
 _LOG_LINES = 3
-# The engine gives up on the number of quads when it comes down slowly, never while it climbs, so
-# its first try has quads this many times too large.
-_FIRST_TRY = 2.6
 _COMMON = "sharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
 _REBUILD = f"do_remesh 1\n{_COMMON}compute_field 0\n"
 _KEEP = f"do_remesh 0\n{_COMMON}"
@@ -40,7 +36,6 @@ _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _PATCH_OF_EACH = "layout_rem_p0.patch"
 _CORNERS_OF_EACH = "layout_rem_p0.corners"
-_SIZES = "layout_rem_p0.sizing"
 # Not the smoothed one: smoothing pulls what is between two close lines across them.
 _RESULT = "layout_rem_p0_0_quadrangulation.obj"
 
@@ -100,9 +95,6 @@ class QuadEngine:
         corners = _read_corners(work / _CORNERS_OF_EACH)
         enough = with_enough_corners(traced, patches.tolist(), corners)
         _write_corners(work / _CORNERS_OF_EACH, enough)
-        (work / _SIZES).unlink(missing_ok=True)
-        if layout.sizes:
-            numpy.savetxt(work / _SIZES, _traced_sizes(layout, traced, patches), fmt="%.4f")
         return traced
 
     def place(
@@ -203,25 +195,6 @@ def _write_layout(work: Path, layout: Layout) -> None:
     with (work / "layout.rosy").open("w", encoding="ascii", newline="\n") as stream:
         stream.write(f"{len(layout.directions)}\n4\n")
         stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)
-
-
-def _traced_sizes(layout: Layout, traced: TriangleMesh, patches: numpy.ndarray) -> numpy.ndarray:
-    # One for each triangle. Tracing numbers the vertices again, moves them a little and adds some.
-    tree = KDTree(len(layout.mesh.vertices))
-    for index, place in enumerate(layout.mesh.vertices):
-        tree.insert(place, index)
-    tree.balance()
-    match = [tree.find(place)[1] for place in traced.vertices]
-    places = numpy.array(traced.vertices)
-    corners = numpy.array(traced.triangles)
-    sizes = numpy.log(numpy.array(layout.sizes))[match][corners].mean(axis=1)
-    first, second, third = places[corners].transpose(1, 0, 2)
-    areas = numpy.linalg.norm(numpy.cross(second - first, third - first), axis=1)
-    # The engine takes the mean of each patch, where many small triangles would count too much.
-    whole = numpy.maximum(numpy.bincount(patches, areas), 1e-30)
-    sizes = numpy.exp((numpy.bincount(patches, areas * sizes) / whole)[patches])
-    too_many = (areas / sizes**2).sum() / max(areas.sum(), 1e-30)
-    return sizes * too_many**0.5 * _FIRST_TRY
 
 
 def _read_corners(path: Path) -> list[tuple[int, ...]]:

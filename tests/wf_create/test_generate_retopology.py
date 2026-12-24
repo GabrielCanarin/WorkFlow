@@ -115,7 +115,8 @@ def test_generate_retopology_asks_for_the_quads_of_the_selected_mesh(scene, scri
 
     generate()
 
-    assert asked.read_text().strip() == "30000"
+    # The engine starts with more than the 30,000 asked for, up to its limit.
+    assert asked.read_text().strip() == "40000"
 
 
 def test_generate_retopology_with_several_meshes_selected_refuses(scene):

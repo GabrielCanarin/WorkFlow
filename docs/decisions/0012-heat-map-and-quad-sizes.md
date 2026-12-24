@@ -1,6 +1,6 @@
 # ADR 0012: A heat map decides the size of the quads
 
-- **Status:** Accepted
+- **Status:** Accepted, except that the sizes no longer enter the flow or the engine: they choose which quads are taken out (ADR 0016)
 - **Date:** 2026-12-22
 
 ## Context

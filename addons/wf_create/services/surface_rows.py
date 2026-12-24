@@ -14,7 +14,7 @@ from .surface_topology import connected_labels
 # How firmly a vertex stays between the ones it stands for when the shape does not hold it.
 HOLD = 2e-3
 # How much a long edge costs beside a lost shape: it keeps flat places from going empty.
-_LENGTH = 3e-3
+_LENGTH = 1.5e-2
 # What one more irregular vertex costs, and what one less is worth to a single quad, in quads.
 _IRREGULAR, _REGULAR = 20.0, 10.0
 # What an end costs by the edges its vertex has, in irregular vertices: it loses one of them.

@@ -54,6 +54,7 @@ def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) 
 def few_dense_quads(monkeypatch):
     # The ring needs no more, and the steps take seconds instead of a minute.
     monkeypatch.setattr(quad_numbers, "_DENSE", 1_000)
+    monkeypatch.setattr(quad_numbers, "_DENSEST", 1_000)
 
 
 def edges(faces: numpy.ndarray) -> numpy.ndarray:
@@ -146,7 +147,9 @@ def test_retopologize_closes_a_tear_of_the_mesh(tmp_path):
 
 
 @needs_engine
-def test_retopologize_with_detail_makes_small_quads_where_the_map_is_hot(tmp_path):
+def test_retopologize_with_detail_makes_small_quads_where_the_map_is_hot(tmp_path, monkeypatch):
+    monkeypatch.setattr(quad_numbers, "_DENSE", FINE)
+    monkeypatch.setattr(quad_numbers, "_DENSEST", FINE)
     job = task(tmp_path)
     hot = numpy.clip(0.5 + 2 * job.points[:, :1], 0, 1)
     heat = Heat(job.points, job.triangles, numpy.repeat(hot, 5, axis=1))

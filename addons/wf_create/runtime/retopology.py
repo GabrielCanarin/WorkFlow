@@ -223,13 +223,13 @@ def _designed(task: Retopology, target: int, progress: _Progress) -> Layout:
     files = ["surface.npz", "rebuilt.npz", "flow.npz"]
     if task.detail:
         files += ["heat.npz", str(task.detail), str(task.relief)]
-    _blender(task, ["design", str(target), *files], progress)
+    final = part_quads(task.target_quads, task.planes)
+    _blender(task, ["design", str(target), str(final), *files], progress)
     with numpy.load(task.work / "flow.npz") as flow:
         return Layout(
             TriangleMesh(_tuples(flow["points"]), _tuples(flow["triangles"])),
             _tuples(flow["sharp"]),
             _tuples(flow["directions"]),
-            tuple(flow["sizes"].tolist()),
         )
 
 

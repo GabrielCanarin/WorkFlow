@@ -5,10 +5,13 @@ from typing import Self
 
 import numpy
 
-from .surface_topology import cross, surface_edges, unit
+from .surface_topology import cross, quad_vertex_normals, surface_edges, unit
 
 # A border counts as a wall across the surface, this much heavier than the surface itself.
 _BORDER = 3.0
+# How much heavier the corners of the shape are than its walls. The two of a thin sheet are so close
+# that they would be one for the price of a single row, and nobody would draw them so.
+_SHARP_HOLD = 12.0
 
 
 @dataclass
@@ -37,7 +40,8 @@ class Quadrics:
         walls = _planes(unit(cross(along, normals)), first, _BORDER * (along**2).sum(axis=1))
         for end in range(2):
             numpy.add.at(forms, edges.border[:, end], walls)
-        return cls(forms * weights[:, None, None], areas * weights)
+        held = weights * (1 + _SHARP_HOLD * _sharpness(points, quads) ** 2)
+        return cls(forms * held[:, None, None], areas * weights)
 
     def gathered(self, groups: tuple[numpy.ndarray, ...]) -> Self:
         # The first vertices of each group as one, then the second ones and so on.
@@ -69,6 +73,17 @@ class Quadrics:
     def join(self, kept: numpy.ndarray, gone: numpy.ndarray) -> None:
         numpy.add.at(self.forms, kept, self.forms[gone])
         numpy.add.at(self.areas, kept, self.areas[gone])
+
+
+def _sharpness(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
+    # From 0 on a flat place: how far the faces around each vertex turn away from the way it faces.
+    corners = points[quads]
+    normals = unit(cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1]))
+    facing = quad_vertex_normals(points, quads)
+    turned = 1 - (facing[quads] * normals[:, None]).sum(axis=2)
+    sharpness = numpy.zeros(len(points))
+    numpy.maximum.at(sharpness, quads.ravel(), turned.ravel())
+    return sharpness
 
 
 def _planes(normals: numpy.ndarray, places: numpy.ndarray, weights: numpy.ndarray) -> numpy.ndarray:

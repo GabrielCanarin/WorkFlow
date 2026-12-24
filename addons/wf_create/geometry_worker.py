@@ -61,13 +61,15 @@ def prepare(target_quads: int, surface: str, output: str) -> None:
     numpy.savez(output, points=points, triangles=triangles)
 
 
-def design(target_quads: int, surface: str, rebuilt: str, output: str, *heat: str) -> None:
+def design(
+    dense_quads: int, target_quads: str, surface: str, rebuilt: str, output: str, *heat: str
+) -> None:
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
         drawn = _drawn(original)
     flow = _service("surface_flow").design_flow(
-        points, triangles, target_quads, planes, sizes, drawn=drawn
+        points, triangles, dense_quads, int(target_quads), planes, sizes=sizes, drawn=drawn
     )
     numpy.savez(output, **vars(flow))
 
@@ -158,7 +160,7 @@ def fit(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
     tree = topology.triangle_tree(*mirror.cut(whole["points"], whole["triangles"], planes))
     seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
     points = service.fit_quads(points, placed["quads"], tree, seam.hold)
-    sizes = carrier.sizes_at(points, facing, surface, base["wanted"], dense_quads)
+    sizes = carrier.sizes_at(points, facing, surface, base["sizes"], dense_quads)
     points, faces, seam = _service("surface_coarse").coarsened(
         points, placed["quads"], int(target_quads), seam, sizes
     )

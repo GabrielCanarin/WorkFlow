@@ -16,12 +16,14 @@ from .surface_rows import (
     narrowed_rows,
     turned_edges,
 )
-from .surface_topology import counted_edges, cross, unit
+from .surface_topology import counted_edges, cross, quad_vertex_normals, unit
 
 # What a quad less is worth goes up from the first to the last, against the shape lost for it, on
 # a mesh whose quads end up one unit wide. Past the last the shape falls apart, so a mesh that
 # needs more quads than asked for keeps them.
-_FIRST_WORTH, _LAST_WORTH, _GROWTH = 2e-4, 0.07, 1.6
+_FIRST_WORTH, _LAST_WORTH, _GROWTH = 2e-4, 0.4, 1.6
+# This close to the number asked for, a row less would do more harm than good.
+_CLOSE = 1.05
 # The share of the quads a round must take out for another one to be made at the same worth.
 _WORTHWHILE = 0.03
 # When the best place folds a quad, places closer to where the vertices were are tried.
@@ -31,7 +33,7 @@ _LONGEST = 5.0
 _MOST_EDGES = 5
 # How far a quad may turn, and the sine of the sharpest corner it may be left with.
 _TURN, _SHARP, _SHARPER = 0.2, 0.15, 0.8
-_EVEN_ROUNDS, _LAST_ROUNDS, _EVEN_HOLD, _EVEN_STEP = 2, 5, 0.1, 0.5
+_EVEN_ROUNDS, _LAST_ROUNDS, _EVEN_HOLD, _EVEN_STEP = 2, 5, 1.0, 0.5
 _UNFOLD_ROUNDS = 5
 _NEXT, _LAST = [1, 2, 3, 0], [3, 0, 1, 2]
 
@@ -44,7 +46,7 @@ def coarsened(
     sizes: numpy.ndarray | None = None,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # `sizes` is the side wanted at each vertex, where the mean one is 1.
-    if len(quads) <= target_quads:
+    if len(quads) <= _CLOSE * target_quads:
         return points, quads, seam
     sheet = _Sheet(points, quads, target_quads, seam, sizes)
     worth = _FIRST_WORTH
@@ -191,8 +193,9 @@ class _Sheet:
         return len(change.kept) > 0 or bool((facing > 1 - _TURN).all())
 
     def _even_out(self, rounds: int) -> None:
-        # Every vertex between its neighbours, as far as the shape lets it. Those on the seam slide
-        # along it, so that a row goes straight on into its reflection.
+        # Every vertex between its neighbours, as far as the shape lets it, and never into the
+        # surface, or it would shrink. Those on the seam slide along it, so that a row goes straight
+        # on into its reflection.
         quads, count, on = self.quads, len(self.points), self.seam.on
         fixed = self.grid.border & ~on.any(axis=1)
         free = numpy.flatnonzero((self.grid.valence > 0) & ~fixed)
@@ -208,10 +211,12 @@ class _Sheet:
                 ],
                 axis=1,
             )
+            here, facing = self.points[free], quad_vertex_normals(self.points, quads)[free]
             middle = total[free] / (2 * degree)
+            middle -= ((middle - here) * facing).sum(axis=1)[:, None] * facing
             places, _ = held.best_places(middle, _EVEN_HOLD)
             before = self.points.copy()
-            places = self.points[free] + _EVEN_STEP * (places - self.points[free])
+            places = here + _EVEN_STEP * (places - here)
             self.points[free] = self._on_seam(places, on[free])
             self._unfold(before)
 

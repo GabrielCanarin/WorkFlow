@@ -1,6 +1,5 @@
 # The direction the quads run in at every triangle: along the creases and rings, following the
-# bends of the surface elsewhere, and turning as little as possible in between. Where the quads
-# change size, rows run straight on a surface stretched until all the quads on it are alike.
+# bends of the surface elsewhere, and turning as little as possible in between.
 from dataclasses import dataclass
 
 import numpy
@@ -15,9 +14,6 @@ _FAINT_BEND = 0.12
 _LINE_PULL = 4.0
 _HARD = 1e3
 _MAX_STRETCH = 5.0
-# The most a row turns from one triangle to the next (radians) to make room for larger quads, and
-# the growth per quad from which the bends give way to it.
-_MAX_TURN, _GIVING_WAY = 0.5, 0.05
 _ROUNDS, _CHECK_EVERY, _ENOUGH = 1_500, 10, 3e-5
 
 
@@ -42,24 +38,17 @@ def _frames(surface: Surface) -> _Frames:
     return _Frames(surface.areas, across, cross(surface.normals, across))
 
 
-def quad_directions(  # noqa: PLR0913 - the surface, what guides the quads and their size
+def quad_directions(
     surface: Surface,
     curvature: Curvature,
     lines: list[Line],
     hard: numpy.ndarray,
     quad: float,
-    *,
-    sizes: numpy.ndarray | None = None,
 ) -> numpy.ndarray:
     # `hard` are edges the quads must follow; `lines` only pull on the triangles around them.
-    # `sizes` are the side of the quads at each vertex, where `quad` is 1.
     points, edges = surface.points, surface.edges
     frames = _frames(surface)
     wanted, hold = _bends(surface.triangles, frames, curvature, quad)
-    if sizes is not None:
-        growth = numpy.log(sizes)
-        firmness = 1 / (1 + (_slope(surface, growth) * quad / _GIVING_WAY) ** 2)
-        wanted, hold = wanted * firmness, hold * firmness
     near, direction = _lines(surface, lines, quad)
     pull = _LINE_PULL * near * frames.areas / (_LINE_REACH * quad) ** 2
     left_over = 1 - numpy.minimum(1, 2 * near)
@@ -69,8 +58,6 @@ def quad_directions(  # noqa: PLR0913 - the surface, what guides the quads and t
     step = points[edges.pairs[:, 1]] - points[edges.pairs[:, 0]]
     turn = frames.number(step, edges.left) * frames.number(step, edges.right).conj()
     link = _links(surface, step)
-    if sizes is not None:
-        turn = turn * numpy.exp(4j * _spreading(surface, growth, link))
     firm = _HARD * float(link.mean())
     followed = _among(edges.pairs, hard, len(points))
     for faces, chosen in ((edges.left, followed), (edges.right, followed)):
@@ -158,24 +145,6 @@ def _links(surface: Surface, step: numpy.ndarray) -> numpy.ndarray:
     apart += numpy.linalg.norm(middles[edges.right] - centre, axis=1)
     length = numpy.linalg.norm(step, axis=1)
     return numpy.minimum(length / numpy.maximum(apart, 1e-30), _MAX_STRETCH)
-
-
-def _slope(surface: Surface, values: numpy.ndarray) -> numpy.ndarray:
-    corners = surface.points[surface.triangles]
-    total = numpy.zeros((len(corners), 3))
-    for corner in range(3):
-        opposite = corners[:, (corner + 2) % 3] - corners[:, (corner + 1) % 3]
-        total += cross(surface.normals, opposite) * values[surface.triangles[:, corner], None]
-    return numpy.linalg.norm(total, axis=1) / numpy.maximum(2 * surface.areas, 1e-30)
-
-
-def _spreading(surface: Surface, growth: numpy.ndarray, link: numpy.ndarray) -> numpy.ndarray:
-    # How much a straight row turns across each edge once every quad is stretched to the same size.
-    edges = surface.edges
-    first, second = edges.pairs.T
-    forward = surface.triangles[edges.left, edges.left_corner] == first
-    turned = (growth[second] - growth[first]) / numpy.maximum(link, 1e-30)
-    return numpy.clip(turned, -_MAX_TURN, _MAX_TURN) * numpy.where(forward, 1, -1)
 
 
 def _smoothest(

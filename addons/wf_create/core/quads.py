@@ -9,9 +9,9 @@ Vector3 = tuple[float, float, float]
 _TRIANGLES_PER_QUAD = 6
 _MIN_SURFACE = 20_000
 _MAX_SURFACE = 160_000
-# The engine makes quads alike and sees no detail smaller than one, so a light mesh starts with
-# this many and loses the ones its shape does not need.
-_DENSE = 12_000
+# The engine makes quads alike and sees no detail smaller than one, so a mesh starts with twice the
+# quads asked for, within these limits, and loses the ones its shape does not need.
+_DENSE, _DENSEST = 12_000, 40_000
 
 
 @dataclass(frozen=True)
@@ -34,8 +34,6 @@ class Layout:
     sharp: tuple[Side, ...]
     # The way the quads run on each triangle.
     directions: tuple[Vector3, ...]
-    # The side of the quads at each vertex, where the mean one is 1. Empty when all are alike.
-    sizes: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,7 +54,7 @@ def surface_faces(target_quads: int) -> int:
 
 def dense_quads(target_quads: int) -> int:
     _require_quads(target_quads)
-    return max(target_quads, _DENSE)
+    return max(target_quads, _DENSE, min(2 * target_quads, _DENSEST))
 
 
 def quad_size(area: float, target_quads: int) -> float:

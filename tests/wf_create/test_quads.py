@@ -22,8 +22,11 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
     assert surface_faces(target) == faces
 
 
-@pytest.mark.parametrize(("target", "dense"), [(500, 12_000), (2_500, 12_000), (30_000, 30_000)])
-def test_dense_quads_start_a_light_mesh_with_enough_to_choose_from(target, dense):
+@pytest.mark.parametrize(
+    ("target", "dense"),
+    [(500, 12_000), (2_500, 12_000), (10_000, 20_000), (30_000, 40_000), (50_000, 50_000)],
+)
+def test_dense_quads_give_enough_to_choose_from_between_the_limits(target, dense):
     assert dense_quads(target) == dense
 
 
