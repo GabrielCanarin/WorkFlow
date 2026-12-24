@@ -281,7 +281,7 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
     makes_low_poly: BoolProperty(
         name="Low Poly",
         description="Put a Retopology card after the 3D card of every new part",
-        default=False,
+        default=True,
     )
     low_poly: PointerProperty(type=WF_CREATE_PG_low_poly)
 

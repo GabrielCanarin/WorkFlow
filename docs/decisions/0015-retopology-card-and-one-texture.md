@@ -19,7 +19,7 @@ A low poly also needs a texture. Painting it with the engine would double the sl
 - Baking and unwrapping exist only as operators. `bpy.ops` stays forbidden in `services/`; the worker is not one: it runs alone, in a Blender with no user.
 - The rays start as far from the low poly as the two meshes are apart, measured on each pair, so thin walls do not catch the colour of the other side.
 - On the canvas the stage comes between 3D and Texture, and Play runs it. Its number is 4, because saved canvases carry the numbers of the others.
-- The Parts card has a **Low Poly** tick that puts a Retopology card in the flow of every new part.
+- The Parts card has a **Low Poly** tick that puts a Retopology card in the flow of every new part. It is on by default, because taking the card out is one key: X and Delete run Blender's own Delete with Reconnect on the canvas, so the 3D card is wired straight to the Texture card.
 
 ## Alternatives considered
 

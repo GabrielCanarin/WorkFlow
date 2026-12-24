@@ -131,7 +131,7 @@ def flow_after(card: bpy.types.Node) -> list[str]:
     return chain
 
 
-def test_generate_parts_wires_each_new_part_into_views_3d_and_texture(canvas, engine, fake_comfy):
+def test_generate_parts_wires_each_new_part_into_a_whole_flow(canvas, engine, fake_comfy):
     tree, parts = canvas
     for name in ("hat", "boots"):
         parts.add_part(name)
@@ -144,6 +144,7 @@ def test_generate_parts_wires_each_new_part_into_views_3d_and_texture(canvas, en
         assert flow_after(card) == [
             "WF_CreateNodeViews",
             "WF_CreateNodeMesh",
+            "WF_CreateNodeRetopology",
             "WF_CreateNodeTexture",
         ]
         views = card.outputs[0].links[0].to_node
@@ -152,11 +153,25 @@ def test_generate_parts_wires_each_new_part_into_views_3d_and_texture(canvas, en
         assert views.wanted() == []
 
 
-def test_a_parts_card_with_low_poly_puts_a_retopology_card_in_each_flow(canvas, engine, fake_comfy):
+def test_the_retopology_card_of_a_new_part_has_the_choices_of_the_parts_card(
+    canvas, engine, fake_comfy
+):
     tree, parts = canvas
     parts.add_part("hat")
-    parts.makes_low_poly = True
     parts.low_poly.smooth = 40
+    serve_parts(fake_comfy, [1])
+
+    bpy.ops.wf_create.generate_parts(node_name=parts.name)
+    finish_job()
+
+    retopology = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeRetopology")
+    assert retopology.low_poly.smooth == 40
+
+
+def test_a_parts_card_without_low_poly_goes_from_3d_to_texture(canvas, engine, fake_comfy):
+    tree, parts = canvas
+    parts.add_part("hat")
+    parts.makes_low_poly = False
     serve_parts(fake_comfy, [1])
 
     bpy.ops.wf_create.generate_parts(node_name=parts.name)
@@ -166,11 +181,8 @@ def test_a_parts_card_with_low_poly_puts_a_retopology_card_in_each_flow(canvas, 
     assert flow_after(card) == [
         "WF_CreateNodeViews",
         "WF_CreateNodeMesh",
-        "WF_CreateNodeRetopology",
         "WF_CreateNodeTexture",
     ]
-    retopology = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeRetopology")
-    assert retopology.low_poly.smooth == 40
 
 
 def test_generating_a_part_again_keeps_its_flow(canvas, engine, fake_comfy):

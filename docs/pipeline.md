@@ -21,7 +21,7 @@ Image ──► Parts ──► Part ──► Views ──► 3D ──► Reto
 | Retopology | The 3D card | A low poly of clean quads in the place of the mesh, which is only hidden |
 | Texture | The 3D or the Retopology card | UVs and a material with color, metal, roughness and AO maps, up to 4K. A low poly gets a copy of them and a normal map with the detail of the high poly, so the AI paints once |
 
-Every card runs from its own Generate button. Play, on the canvas header, runs all of them in order. The Retopology card is optional, and has only the settings that need nothing to look at (ADR 0015); the Low Poly tick of the Parts card puts one in the flow of each part.
+Every card runs from its own Generate button. Play, on the canvas header, runs all of them in order. The Retopology card is optional, and has only the settings that need nothing to look at (ADR 0015); the Low Poly tick of the Parts card, on by default, puts one in the flow of each part. Deleting a card with X or Delete wires the card before it to the one after, when one takes what the other gives.
 
 ## Retopology
 

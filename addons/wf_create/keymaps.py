@@ -1,10 +1,11 @@
-# Ctrl+V on the canvas pastes a copied image on the Image card, and dragging from a card socket
-# draws a wire that can add the next card. Over the model, the brushes of the heat map paint and the
-# pen draws. Each polls where it belongs, so Blender's own shortcuts keep working elsewhere.
+# On the canvas Ctrl+V pastes a copied image on the Image card, X and Delete keep the flow wired
+# around a deleted card, and a drag from a socket draws a wire that can add a card. Over the model
+# the brushes and the pen draw. Each polls where it belongs, so Blender's shortcuts work elsewhere.
 import bpy
 
 from .operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
 from .operators.aim_heat_brush import WF_CREATE_OT_aim_heat_brush
+from .operators.delete_cards import WF_CREATE_OT_delete_cards
 from .operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
 from .operators.drop_brush import WF_CREATE_OT_drop_brush
 from .operators.link_drag import WF_CREATE_OT_link_drag
@@ -24,6 +25,9 @@ def register() -> None:
     paste = keymap.keymap_items.new(WF_CREATE_OT_paste_image.bl_idname, "V", "PRESS", ctrl=True)
     drag = keymap.keymap_items.new(WF_CREATE_OT_link_drag.bl_idname, "LEFTMOUSE", "CLICK_DRAG")
     _items.extend(((keymap, paste), (keymap, drag)))
+    for key in ("X", "DEL"):
+        item = keymap.keymap_items.new(WF_CREATE_OT_delete_cards.bl_idname, key, "PRESS")
+        _items.append((keymap, item))
     # Before the tools of Blender, but only while a brush or the pen is in hand.
     keymap = keyconfig.keymaps.new(name="3D View", space_type="VIEW_3D")
     for action, key, shift in (

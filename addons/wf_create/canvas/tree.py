@@ -51,6 +51,14 @@ def find_card(
     return node if isinstance(node, kind) else None
 
 
+def open_tree(context: bpy.types.Context) -> bpy.types.NodeTree | None:
+    # The canvas in the editor under the mouse.
+    space = context.space_data
+    if space is None or space.type != "NODE_EDITOR" or space.tree_type != TREE_ID:
+        return None
+    return space.node_tree
+
+
 def paste_card(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
     # The active Image card, else the first selected one, else the first one.
     active = tree.nodes.active
