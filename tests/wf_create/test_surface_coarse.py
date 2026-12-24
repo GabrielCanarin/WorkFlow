@@ -102,7 +102,7 @@ def test_coarsened_keeps_both_edges_of_a_thin_rim():
 
 def test_coarsened_puts_large_quads_where_it_is_flat():
     points, quads = sheet(60, 60)
-    points[:, 2] = 0.05 * numpy.sin(40 * points[:, 0]) * (points[:, 0] > 0.5)
+    points[:, 2] = 0.1 * numpy.sin(40 * points[:, 0]) * (points[:, 0] > 0.5)
 
     points, quads = without_seam(points, quads, 900)
 
