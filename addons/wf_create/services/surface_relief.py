@@ -7,7 +7,7 @@ from mathutils.interpolate import poly_3d_calc
 from .surface_topology import Surface, triangle_tree, unit
 
 # In quads: the width of what goes, and how far a place may drift from where it was.
-_WIDTH, _DRIFT = 1.6, 6.0
+_WIDTH, _DRIFT = 1.2, 6.0
 # How many widths away a place still counts.
 _REACH = 1.7
 # How different two directions are across a corner, and how many times the corners are looked for.

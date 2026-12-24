@@ -14,7 +14,7 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 - **Clean** (`services/surface_clean.py`). The mesh goes through voxels: grown by half a quad and shrunk again, which closes the tears and joins what overlaps. Every place is then pulled back to the original wherever both face the same way, so scratches and corners stay. The voxel is a quarter of a quad. Growing always comes first: shrinking first opens holes in thin metal. A sheet, with long open borders, has no inside to fill and is left as it is.
 - **Mend what came out in shreds** (`services/surface_seal.py`). The AI makes thin cloth as two walls full of holes. A mesh with more than 100 tunnels is taken for torn: a dress has 902 and a bust 753, and no whole piece measured has more than 62. Its gaps are filled at three widths, up to ten quads across, and a filling is kept only where it is a thin plug through the wall, so sleeves, necklines and visors stay open.
 - **Fill the grooves no quad fits in**, beside a lace or an engraving. A gap with no bottom goes through, like the one between two legs, and stays.
-- **Lay the quads out on the plain shape** (`services/surface_relief.py`), as an artist does: laces, wires, stitches and engraving narrower than about a quad and a half go, steps and corners stay. It is the rolling guidance filter of [Zhang et al.](https://doi.org/10.1007/978-3-319-10578-9_53) on the way the triangles face, and the points that fit it best. The finished quads are laid back on the shape with its relief, which the heat map also reads, and the rest is for the normal map. Relief like that used to twist the whole flow and take the quads of the plain walls.
+- **Lay the quads out on the plain shape** (`services/surface_relief.py`), as an artist does: laces, wires, stitches and engraving narrower than about a quad go, steps and corners stay. Half a quad more also took the frame around the visor of a helmet, and bit into its edge. It is the rolling guidance filter of [Zhang et al.](https://doi.org/10.1007/978-3-319-10578-9_53) on the way the triangles face, and the points that fit it best. The finished quads are laid back on the shape with its relief, which the heat map also reads, and the rest is for the normal map. Relief like that used to twist the whole flow and take the quads of the plain walls.
 - **Draw the flow only for what stays**. The flow is designed on a copy softened until no bump closer to the next than three of the final quads is left (`services/surface_soften.py`), as an artist ignores what the mesh will not show. The heat map has no say in it: letting small quads keep more bumps slanted the rows of a helmet. Every bump that turned it before cost irregular vertices: a boot had 441 in its directions and now has at most 230. The quads are carried back to the real surface afterwards.
 - **Sizes only choose what to take out**. The flow and the engine make quads that are all alike. Sizes inside the flow, as in ADR 0012, put irregular vertices and slanted rows where the sizes change.
 - **Start dense**. The engine gets twice the quads asked for, never less than 12,000 and never more than 40,000 unless more were asked for (`dense_quads` in `core/quads.py`). Moving the Quads slider and generating again starts from the same prepared surface.
@@ -69,17 +69,17 @@ The reference is a body made by an artist, the base mesh of MakeHuman. The other
 | Piece | Quads | Irregular vertices | Mean corner off 90° | Sharp bends | Without mending, grooves and relief |
 |---|---|---|---|---|---|
 | Body made by an artist | 13,378 | 2.4% | 12° | 6.0% | |
-| Helmet | 1,942 | 1.4% | 5.4° | 2.7% | 2,354, 1.2% |
-| Bust | 2,270 | 3.4% | 10.6° | 3.7% | 5,050, 11.5% |
-| Boot | 2,526 | 3.4% | 7.5° | 3.2% | 3,785, 4.4% |
-| Hat | 2,586 | 3.6% | 9.4° | 3.9% | 3,233, 3.8% |
-| Car | 2,888 | 3.2% | 6.2° | 1.0% | 3,188, 3.1% |
-| Sword | 3,357 | 1.6% | 3.3° | 0.5% | 3,815, 1.6% |
-| Body | 3,544 | 2.5% | 6.1° | 0.5% | 3,732, 2.7% |
-| Belt | 3,988 | 2.4% | 6.0° | 1.3% | 5,787, 5.4% |
-| Lantern | 4,498 | 3.6% | 8.7° | 1.7% | 5,266, 3.9% |
-| Staff | 5,024 | 3.1% | 8.6° | 1.3% | 5,902, 3.2% |
-| Dress | 5,980 | 7.8% | 11.7° | 8.4% | 7,954, 15.0% |
+| Helmet | 1,998 | 1.4% | 6.2° | 2.6% | 2,354, 1.2% |
+| Bust | 2,266 | 2.6% | 8.8° | 3.0% | 5,050, 11.5% |
+| Boot | 2,586 | 3.2% | 7.2° | 3.9% | 3,785, 4.4% |
+| Hat | 2,595 | 3.7% | 11.8° | 4.7% | 3,233, 3.8% |
+| Car | 2,882 | 3.2% | 7.0° | 1.1% | 3,188, 3.1% |
+| Sword | 3,540 | 1.6% | 5.1° | 0.7% | 3,815, 1.6% |
+| Body | 3,774 | 2.1% | 5.1° | 0.8% | 3,732, 2.7% |
+| Belt | 4,197 | 2.3% | 5.8° | 0.8% | 5,787, 5.4% |
+| Lantern | 4,606 | 3.6% | 11.0° | 2.7% | 5,266, 3.9% |
+| Staff | 5,287 | 3.0% | 9.0° | 1.3% | 5,902, 3.2% |
+| Dress | 5,972 | 7.5% | 14.9° | 8.8% | 7,954, 15.0% |
 
 The car is a simple shape made for the test. The engine is chaotic: a small change moves a piece by half a point either way. At the same number of quads the reweave takes out about one irregular vertex in six: 5.2% to 4.4% on the boot, 6.9% to 5.4% on the belt. It takes 7 seconds on the boot and 14 on the belt.
 
@@ -88,7 +88,7 @@ The car is a simple shape made for the test. The engine is chaotic: a small chan
 - **Positive:** the rows of every whole piece bend less than those of the artist, and both edges of each metal sheet stay.
 - **Positive:** a plain mesh gets few quads and a complex one the ones it needs, with nothing to set.
 - **Negative:** a thin wire bends everywhere, so a necklace gets the most there are, 6,000.
-- **Negative:** relief finer than a quad and a half does not guide the rows. The eyes and the mouth of a face with few quads are only hinted at unless lines are drawn around them (ADR 0013).
+- **Negative:** relief finer than about a quad does not guide the rows. The eyes and the mouth of a face with few quads are only hinted at unless lines are drawn around them (ADR 0013).
 - **Negative:** a torn dress still comes out uneven, with holes in the skirt, about 100 folded quads and a few open edges. Hair in thin locks and feathers are also uneven.
 - **Negative:** a net or chain mail has as many tunnels as a torn cloth, and is mended into a plain wall.
 - **Negative:** an open sheet with one very dense corner keeps its relief, because comparing its triangles would not fit in memory.

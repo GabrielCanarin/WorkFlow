@@ -15,7 +15,7 @@ def ridged(tmp_path):
     points = box.points + top[:, None] * (0, 0, 0.03)
     given = tmp_path / "surface.npz"
     numpy.savez(given, points=points, triangles=box.triangles, planes=numpy.empty((0, 3)))
-    clean(12_000, str(given), str(tmp_path / "clean.npz"))
+    clean(6_000, str(given), str(tmp_path / "clean.npz"))
     with numpy.load(tmp_path / "clean.npz") as cleaned:
         return dict(cleaned)
 

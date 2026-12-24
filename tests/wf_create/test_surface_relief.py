@@ -7,7 +7,7 @@ from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
 
-QUAD = 4.0
+QUAD = 5.0
 
 
 def ground(height):

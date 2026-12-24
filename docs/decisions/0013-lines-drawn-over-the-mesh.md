@@ -77,10 +77,10 @@ The body and the head of a character, with the rings of an animator around the b
 |---|---|---|---|---|
 | Head, before | 1,608 | 3.5% | 2.2% | 47 s |
 | Head, first version | 2,290 | 2.8% | 1.4% | 44 s |
-| Head, now | 1,710 | 2.1% | 1.4% | |
+| Head, now | 1,740 | 2.8% | 2.7% | |
 | Body, before | 3,952 | 4.2% | 3.1% | 44 s |
 | Body, first version | 4,880 | 3.2% | 2.0% | 39 s |
-| Body, now | 3,622 | 3.4% | 3.0% | |
+| Body, now | 3,580 | 3.8% | 2.7% | |
 
 Of 285 circles placed at random over eight meshes, three in four became loops. The others were mostly as wide as the limb they were on.
 
