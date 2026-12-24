@@ -10,16 +10,16 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
-from .polylines import Line, smoothed
+from .polylines import Line, point_tree, samples, smoothed
 from .surface_chains import lay_lines
-from .surface_drawn import drawn_on_part, guides
+from .surface_drawn import beside_guides, drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
 from .surface_soften import softened
 from .surface_streams import held_rows
-from .surface_topology import Surface, neighbour_mean
+from .surface_topology import Surface, neighbour_mean, quad_edges
 
 # In the quads that stay: bumps closer to each other than this do not turn the flow. Where small
 # quads are wanted closer ones do, by this power of their size.
@@ -31,6 +31,9 @@ _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
 _EVEN = 1.0
 # Two walls of a thin sheet are told apart by the way they face.
 _SAME_SIDE, _WALL_REACH = 0.2, 0.8
+# In quads: how closely a row is saved, and how far an edge of the finished quads may be from it.
+# As a cosine, how much the edge runs its way.
+_ROW_STEP, _ON_ROW, _ALONG_ROW = 0.25, 0.35, 0.85
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,9 @@ class Flow:
     # The points on the surface before it was softened and after, with no lines laid on it.
     firm: numpy.ndarray
     soft: numpy.ndarray
+    # The rows the user asked for, as points close together and the way each one runs there.
+    rows: numpy.ndarray
+    row_ways: numpy.ndarray
 
 
 def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
@@ -67,6 +73,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
     drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
+    creases = beside_guides(creases, drawn, quad)
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
     waves = numpy.full(len(surface.points), _WAVE * quad_size(area, target_quads))
     if len(sizes):
@@ -78,7 +85,9 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     directions = quad_directions(soft, bends, creases + drawn, nothing, quad)
     irregular = irregular_vertices(soft, directions)
     # A crease becomes an edge. A drawn line only says which way the quads beside it run.
-    held = creases + held_rows(soft, directions, drawn, creases, quad)
+    # Both, where there is room, and first the one the user asked for.
+    rows = held_rows(soft, directions, drawn, quad)
+    held = rows + beside_guides(creases, rows, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
@@ -91,6 +100,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         sizes,
         surface.points,
         soft.points,
+        *samples(rows, _ROW_STEP * quad),
     )
 
 
@@ -148,6 +158,25 @@ def sizes_at(
         return None
     quad = quad_size(float(surface.areas.sum()), dense_quads)
     return carried(places, surface, sizes[:, None], facing, _WALL_REACH * quad)[:, 0]
+
+
+def row_edges(
+    points: numpy.ndarray,
+    quads: numpy.ndarray,
+    rows: numpy.ndarray,
+    ways: numpy.ndarray,
+) -> numpy.ndarray:
+    # The edges of the engine's quads that lie along the rows the user asked for.
+    edges = quad_edges(quads)
+    if not len(rows):
+        return edges[:0]
+    along = points[edges[:, 1]] - points[edges[:, 0]]
+    lengths = numpy.linalg.norm(along, axis=1)
+    tree = point_tree(rows)
+    found = [tree.find(place) for place in points[edges].mean(axis=1).tolist()]
+    near = numpy.array([distance for *_, distance in found]) < _ON_ROW * numpy.median(lengths)
+    same = (along * ways[[index for _, index, _ in found]]).sum(axis=1)
+    return edges[near & (numpy.abs(same) > _ALONG_ROW * lengths)]
 
 
 def _whole(surface: Surface, seam: Seam | None) -> Surface:

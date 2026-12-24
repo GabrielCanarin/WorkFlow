@@ -12,6 +12,8 @@ _BORDER = 3.0
 # How much heavier the corners of the shape are than its walls. The two of a thin sheet are so close
 # that they would be one for the price of a single row, and nobody would draw them so.
 _SHARP_HOLD = 12.0
+# A row the user asked for holds as a wall too.
+_ROW = 10.0
 
 
 @dataclass
@@ -21,8 +23,15 @@ class Quadrics:
     areas: numpy.ndarray
 
     @classmethod
-    def of(cls, points: numpy.ndarray, quads: numpy.ndarray, weights: numpy.ndarray) -> Self:
-        # `weights` is how much the shape matters at each vertex.
+    def of(
+        cls,
+        points: numpy.ndarray,
+        quads: numpy.ndarray,
+        weights: numpy.ndarray,
+        rows: numpy.ndarray | None = None,
+    ) -> Self:
+        # `weights` is how much the shape matters at each vertex, and `rows` are edges to keep in
+        # their line.
         forms, areas = numpy.zeros((len(points), 4, 4)), numpy.zeros(len(points))
         for corner in range(4):
             here = points[quads[:, corner]]
@@ -40,6 +49,14 @@ class Quadrics:
         walls = _planes(unit(cross(along, normals)), first, _BORDER * (along**2).sum(axis=1))
         for end in range(2):
             numpy.add.at(forms, edges.border[:, end], walls)
+        if rows is not None and len(rows):
+            along = points[rows[:, 1]] - points[rows[:, 0]]
+            facing = quad_vertex_normals(points, quads)[rows].sum(axis=1)
+            walls = _planes(
+                unit(cross(along, facing)), points[rows[:, 0]], _ROW * (along**2).sum(axis=1)
+            )
+            for end in range(2):
+                numpy.add.at(forms, rows[:, end], walls)
         held = weights * (1 + _SHARP_HOLD * _sharpness(points, quads) ** 2)
         return cls(forms * held[:, None, None], areas * weights)
 

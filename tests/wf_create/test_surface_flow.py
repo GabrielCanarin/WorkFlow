@@ -13,6 +13,7 @@ from wf_create.services.surface_field import irregular_vertices, quad_directions
 from wf_create.services.surface_flow import (
     carried_back,
     design_flow,
+    row_edges,
 )
 from wf_create.services.surface_lines import crease_lines, surface_curvature
 from wf_create.services.surface_mirror import Seam, cut, joined
@@ -338,3 +339,18 @@ def test_design_flow_of_a_part_has_no_line_beside_the_seam():
     along = numpy.abs(flow.points[ends[0]] - flow.points[ends[1]])[:, 0] < 0.5
     assert (seam[ends[0]] & seam[ends[1]])[near & along].all()
     assert (flow.points[seam, 0] == 0).all()
+
+
+def test_row_edges_are_those_that_run_along_a_row_and_lie_on_it():
+    # Unit quads, and a row along x a little beside the vertices at y = 1.
+    x, y = numpy.meshgrid(numpy.arange(5.0), numpy.arange(4.0), indexing="ij")
+    points = numpy.stack((x, y, numpy.zeros_like(x)), axis=2).reshape(-1, 3)
+    corner = (numpy.arange(4)[:, None] * 4 + numpy.arange(3)).reshape(-1)
+    quads = numpy.stack((corner, corner + 4, corner + 5, corner + 1), axis=1)
+    row = numpy.stack((numpy.linspace(0, 4, 17), numpy.full(17, 1.2), numpy.zeros(17)), axis=1)
+    ways = numpy.tile((1.0, 0, 0), (len(row), 1))
+
+    held = row_edges(points, quads, row, ways)
+
+    assert sorted(held.tolist()) == [[1, 5], [5, 9], [9, 13], [13, 17]]
+    assert len(row_edges(points, quads, row[:0], ways[:0])) == 0

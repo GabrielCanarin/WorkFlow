@@ -83,6 +83,11 @@ class Seam:
             on[border[(distance < reach) & closest], column] = True
         return cls(planes, on)
 
+    def reaching(self, count: int) -> Self:
+        # With vertices added after the others, all of them away from the planes.
+        added = numpy.zeros((count - len(self.on), len(self.planes)), dtype=bool)
+        return type(self)(self.planes, numpy.concatenate((self.on, added)))
+
     def hold(self, points: numpy.ndarray) -> numpy.ndarray:
         held = points.copy()
         for column, plane in enumerate(self.planes):

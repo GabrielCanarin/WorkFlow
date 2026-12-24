@@ -9,7 +9,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.quad_fillings import Filling, filled, fillings
 from .surface_quadrics import Quadrics
-from .surface_topology import cross, quad_edges, quad_vertex_normals, unit
+from .surface_topology import cross, outline_of, quad_edges, quad_vertex_normals, unit
 
 # The most quads replaced at once, and past how many no larger patch is tried once one was good.
 _LARGEST, _LARGE = 50, 30
@@ -136,7 +136,7 @@ class Cloth:
     def _patch(self, chosen: frozenset[int]) -> _Patch | None:
         # With the quads that fill the notches of its outline.
         while len(chosen) <= _LARGEST:
-            outline = self._outline(chosen)
+            outline = outline_of(self.quads[name] for name in chosen)
             if outline is None:
                 return None
             uses = [len(self._around[vertex] & chosen) for vertex in outline]
@@ -147,24 +147,6 @@ class Cloth:
                 return None
             chosen = chosen.union(*(self._around[vertex] for vertex in notches))
         return None
-
-    def _outline(self, chosen: frozenset[int]) -> list[int] | None:
-        sides = {
-            side
-            for name in chosen
-            for quad in (self.quads[name],)
-            for side in zip(quad, quad[1:] + quad[:1], strict=True)
-        }
-        rim = [(start, end) for start, end in sides if (end, start) not in sides]
-        following = dict(rim)
-        # Quads that face the other way, or more than two at an edge, leave no whole outline.
-        whole = len(sides) == 4 * len(chosen) and len(following) == len(rim)
-        if not rim or not whole or set(following) != set(following.values()):
-            return None
-        outline = [next(iter(following))]
-        while (after := following[outline[-1]]) != outline[0]:
-            outline.append(after)
-        return outline if len(outline) == len(following) else None
 
     def _closed(self, chosen: frozenset[int], outline: list[int], uses: list[int]) -> _Patch | None:
         vertices = {vertex for name in chosen for vertex in self.quads[name]}

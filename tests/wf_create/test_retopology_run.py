@@ -91,6 +91,28 @@ def test_retopologize_runs_along_a_drawn_line(tmp_path):
     assert _slant(guided, wave) < 0.6 * _slant(alone, wave)
 
 
+@needs_engine
+def test_retopologize_makes_loops_inside_a_circle_drawn_on_a_wall(tmp_path):
+    # On top of the ring at one side of the mirror, so that the other side gets one as well.
+    turn = numpy.linspace(0, math.tau, 60)
+    circle = numpy.stack((0.7 + 0.2 * numpy.cos(turn), 0.7 + 0.2 * numpy.sin(turn), 0 * turn), 1)
+    circle[:, 2] = numpy.sqrt(0.4**2 - (numpy.hypot(circle[:, 0], circle[:, 1]) - 1) ** 2)
+    job = replace(task(tmp_path), planes=(Plane(0, 0.0),), drawing=Drawing.of([(circle, True)]))
+
+    result = retopologize(job, silent, never)
+
+    x, y, z = result.points.T
+    away = numpy.hypot(numpy.abs(x) - 0.7, y - 0.7)
+    on_line = (numpy.abs(away - 0.2) < 0.006) & (z > 0)
+    pairs = numpy.unique(edges(result.faces), axis=0)
+    ring = pairs[on_line[pairs].all(axis=1)]
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    # Every vertex of the two rings has one edge to each side of it along the line.
+    assert len(ring) >= 12
+    assert (numpy.bincount(ring.ravel())[on_line[: ring.max() + 1]] == 2).all()
+    assert (uses == 2).all()
+
+
 def _slant(result: Quads, line: numpy.ndarray) -> float:
     # In degrees, between the line and the sides of the quads around it that run most like it.
     starts, ends = result.points[edges(result.faces)].transpose(1, 0, 2)

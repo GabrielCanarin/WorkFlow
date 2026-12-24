@@ -20,13 +20,10 @@ def held_rows(
     surface: Surface,
     directions: numpy.ndarray,
     guides: Sequence[Line],
-    lines: Sequence[Line],
     quad: float,
 ) -> list[Line]:
-    # Only the new ones, with room between them and the lines.
+    # With room between them.
     kept, held = Kept(), []
-    for line in lines:
-        kept.add(resampled(line, _STEP * quad), is_ring=False)
     for stream in _streams(surface, directions, guides, quad):
         if kept.leaves_room_for(stream, _APART * quad, quad):
             kept.add(stream, is_ring=False)

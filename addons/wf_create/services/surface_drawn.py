@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 import numpy
+from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from .polylines import Line, point_tree, reflected, resampled, samples, smoothed, tangents
@@ -14,6 +15,88 @@ _SAME_WAY = 0.8
 _STEP, _BLUR = 1 / 3, 3
 _SHORTEST = 1.0
 _SEAM_ROOM = 1.0
+# The room a drawn line takes from the ones the mesh has: more from those that run the same way,
+# some from those that cross it at a slant, and none from those that cross it straight.
+_ROOM, _CROSSING_ROOM, _SLANTED, _SHORTEST_LEFT = 2.6, 1.6, 0.35, 4.0
+# The least a wall faces the way a closed line on it does, as a cosine. One around a limb is seen
+# from its side.
+_ON_A_WALL, _LOOKS, _AROUND = 0.45, 48, 0.1
+# Two closed lines are one when they are this close, beside how large they are.
+_SAME_LINE = 0.25
+
+
+def wall_lines(lines: Sequence[Line], surface: BVHTree) -> tuple[list[Line], list[Line]]:
+    # The closed lines that go around a place of a wall, like an elbow or an eye, and the others.
+    walls, others = [], []
+    for line in lines:
+        (walls if line.closed and _on_a_wall(line, surface) else others).append(line)
+    return walls, others
+
+
+def _on_a_wall(line: Line, surface: BVHTree) -> bool:
+    points = resampled(line, line.length / _LOOKS).points[:-1]
+    middle = points.mean(axis=0)
+    around = numpy.cross(points - middle, numpy.roll(points, -1, axis=0) - middle).sum(axis=0)
+    around /= numpy.linalg.norm(around) + 1e-20
+    normals = numpy.array([surface.find_nearest(place)[1] for place in points.tolist()])
+    facing = float((normals @ around).mean())
+    if abs(facing) <= _ON_A_WALL:
+        return False
+    # The wall goes on inside it. A line around a neck or the rim of a hole has none there.
+    up = around * numpy.sign(facing)
+    radius = float(numpy.linalg.norm(points - middle, axis=1).max())
+    # Three places around the middle, because a ray that meets a vertex may go through.
+    starts = middle + radius * up + _AROUND * (points[:: _LOOKS // 3] - middle)
+    hits = [surface.ray_cast(start, -up, 2 * radius)[1] for start in starts.tolist()]
+    return any(normal is not None and normal.dot(up) > 0 for normal in hits)
+
+
+def on_the_side(lines: Sequence[Line], planes: Sequence[Plane]) -> tuple[list[Line], list[Line]]:
+    # Closed lines, once each: those all on the side that is made, and those that cross a mirror,
+    # made alike on both sides of it.
+    inside = _once([part for line in lines if (part := _alike(line, planes))])
+    whole = [all((_above(line, plane) > 0).all() for plane in planes) for line in inside]
+    crossing = [line for line, apart in zip(inside, whole, strict=True) if not apart]
+    return [line for line, apart in zip(inside, whole, strict=True) if apart], crossing
+
+
+def with_reflections(line: Line, planes: Sequence[Plane]) -> list[Line]:
+    lines = [line]
+    for plane in planes:
+        lines += [Line(reflected(line.points, plane), line.closed) for line in lines]
+    return _once(lines)
+
+
+def _alike(line: Line, planes: Sequence[Plane]) -> Line | None:
+    for plane in planes:
+        if _above(line, plane).mean() < 0:
+            line = Line(reflected(line.points, plane), True)
+        if (_above(line, plane) < 0).any():
+            half = max(_kept(line, plane), key=lambda part: part.length, default=None)
+            if half is None:
+                return None
+            other = reflected(half.points[::-1], plane)
+            line = Line(numpy.concatenate((half.points, other[1:-1], half.points[:1])), True)
+    return line
+
+
+def _once(lines: Sequence[Line]) -> list[Line]:
+    kept: list[tuple[numpy.ndarray, float]] = []
+    found = []
+    for line in lines:
+        middle, size = line.points[:-1].mean(axis=0), line.length / (2 * numpy.pi)
+        room = _SAME_LINE * size
+        if all(
+            numpy.linalg.norm(middle - other) > room or abs(size - other_size) > room
+            for other, other_size in kept
+        ):
+            kept.append((middle, size))
+            found.append(line)
+    return found
+
+
+def _above(line: Line, plane: Plane) -> numpy.ndarray:
+    return plane.side * (line.points[:, plane.axis] - plane.place)
 
 
 def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
@@ -41,6 +124,28 @@ def guides(
             if part.length >= _SHORTEST * quad
         ]
     return kept
+
+
+def beside_guides(lines: Sequence[Line], drawn: Sequence[Line], quad: float) -> list[Line]:
+    # What is left of the lines found on the mesh where the user drew nothing: a drawn line says
+    # where the row goes, and there is no room for two.
+    others = samples(drawn, _STEP * quad)
+    if not len(others[0]):
+        return list(lines)
+    tree, left = point_tree(others[0]), []
+    for line in lines:
+        even = resampled(line, _STEP * quad)
+        found = [tree.find(place) for place in even.points.tolist()]
+        nearest = numpy.array([index for _, index, _ in found])
+        away = numpy.array([distance for *_, distance in found]) / quad
+        alike = numpy.abs((others[1][nearest] * tangents(even)).sum(axis=1))
+        taken = (alike > _SAME_WAY) & (away < _ROOM)
+        taken |= (alike > _SLANTED) & (away < _CROSSING_ROOM)
+        if not taken.any():
+            left.append(line)
+            continue
+        left += [part for part in _runs(even, ~taken) if part.length >= _SHORTEST_LEFT * quad]
+    return left
 
 
 def _snapped(line: Line, corners: tuple[numpy.ndarray, numpy.ndarray], quad: float) -> Line:
@@ -95,7 +200,7 @@ def _runs(line: Line, chosen: numpy.ndarray) -> list[Line]:
 
 
 def _kept(line: Line, plane: Plane) -> list[Line]:
-    above = plane.side * (line.points[:, plane.axis] - plane.place)
+    above = _above(line, plane)
     if (above >= 0).all():
         return [line]
     # The places where it crosses go in between, exactly on the plane.

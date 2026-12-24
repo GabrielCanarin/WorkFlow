@@ -18,7 +18,7 @@ from .surface_rows import (
     narrowed_rows,
     turned_edges,
 )
-from .surface_topology import counted_edges, cross, quad_vertex_normals, unit
+from .surface_topology import corner_shape, counted_edges, quad_across, quad_vertex_normals
 
 # What a quad less is worth goes up from the first to the last, against the shape lost for it, on
 # a mesh whose quads end up one unit wide. Past the last the shape falls apart, so a mesh that
@@ -48,11 +48,13 @@ def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     *,
     surface: BVHTree,
     sizes: numpy.ndarray | None = None,
+    rows: numpy.ndarray | None = None,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
-    # `sizes` is the side wanted at each vertex, where the mean one is 1.
+    # `sizes` is the side wanted at each vertex, where the mean one is 1. `rows` are the edges the
+    # user asked for.
     if len(quads) <= _CLOSE * target_quads:
         return points, quads, seam
-    sheet = _Sheet(points, quads, target_quads, seam, sizes)
+    sheet = _Sheet(points, quads, target_quads, seam, sizes, rows)
     worth = _FIRST_WORTH
     while len(sheet.quads) > target_quads and worth < _LAST_WORTH:
         before = len(sheet.quads)
@@ -64,16 +66,17 @@ def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
 
 
 class _Sheet:
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917 - what `coarsened` was given
         self,
         points: numpy.ndarray,
         quads: numpy.ndarray,
         target_quads: int,
         seam: Seam,
         sizes: numpy.ndarray | None,
+        rows: numpy.ndarray | None,
     ) -> None:
         corners = points[quads]
-        area = numpy.linalg.norm(_across(corners), axis=1).sum() / 2
+        area = numpy.linalg.norm(quad_across(corners), axis=1).sum() / 2
         self._unit = float(numpy.sqrt(area / target_quads))
         self.points = points / self._unit
         self.quads = quads.astype(numpy.int64)
@@ -84,7 +87,7 @@ class _Sheet:
         )
         # An edge costs its length to the fourth: that is how sizes become weights.
         weights = numpy.ones(len(points)) if sizes is None else sizes**-4.0
-        self.quadrics = Quadrics.of(self.points, self.quads, weights)
+        self.quadrics = Quadrics.of(self.points, self.quads, weights, rows)
         self._names = numpy.arange(len(points))
 
     def result(self) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
@@ -105,18 +108,16 @@ class _Sheet:
 
         cloth = Cloth(self.points, self.quads, self.quadrics, on_surface)
         cloth.reweave()
-        added = len(cloth.points) - len(self.points)
         self.points = numpy.array(cloth.points)
         self.quads = numpy.array(list(cloth.quads.values()))
-        away = numpy.zeros((added, self.seam.on.shape[1]), dtype=bool)
-        self.seam = replace(self.seam, on=numpy.concatenate((self.seam.on, away)))
+        self.seam = self.seam.reaching(len(self.points))
         self._names = numpy.arange(len(self.points))
 
     def thin(self, worth: float, target_quads: int) -> None:
         # Makes the changes worth their cost, the best first, each away from the others.
         self.grid = Grid.of(self.quads, len(self.points))
         self._even_out(_EVEN_ROUNDS)
-        self._normals, sines = _shape(self.points[self.quads])
+        self._normals, sines = corner_shape(self.points[self.quads])
         self._corners = sines.min(axis=1)
         given = self.points, self.grid, self.quadrics, worth
         changes = [
@@ -203,7 +204,7 @@ class _Sheet:
         corners = self.points[after]
         if numpy.linalg.norm(corners - corners[:, _LAST], axis=2).max() > _LONGEST:
             return False
-        normals, sines = _shape(corners)
+        normals, sines = corner_shape(corners)
         old = len(staying)
         # What was sharp already may stay so.
         allowed = numpy.minimum(_SHARP, _SHARPER * self._corners[staying])[:, None]
@@ -244,25 +245,11 @@ class _Sheet:
 
     def _unfold(self, before: numpy.ndarray) -> None:
         # Puts the corners of the quads that a move made too sharp back where they were.
-        allowed = numpy.minimum(_SHARP, _shape(before[self.quads])[1].min(axis=1))
+        allowed = numpy.minimum(_SHARP, corner_shape(before[self.quads])[1].min(axis=1))
         for _ in range(_UNFOLD_ROUNDS):
-            sharp = _shape(self.points[self.quads])[1].min(axis=1) < allowed
+            sharp = corner_shape(self.points[self.quads])[1].min(axis=1) < allowed
             if not sharp.any():
                 return
             corners = self.quads[sharp]
             self.points[corners] = before[corners]
         self.points = before
-
-
-def _across(corners: numpy.ndarray) -> numpy.ndarray:
-    return cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
-
-
-def _shape(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # The normal of each quad and the sine of its corners, below zero where one is folded.
-    normals = unit(_across(corners))
-    ahead = corners[:, _NEXT] - corners
-    length = numpy.sqrt(numpy.einsum("nij,nij->ni", ahead, ahead))
-    turns = [cross(ahead[:, corner - 1], ahead[:, corner]) for corner in range(4)]
-    turns = numpy.einsum("inj,nj->ni", numpy.stack(turns), normals)
-    return normals, turns / numpy.maximum(length * length[:, _LAST], 1e-20)

@@ -165,3 +165,26 @@ def test_coarsened_leaves_a_mesh_with_few_quads_as_it_is():
 
     assert after is points
     assert same is quads
+
+
+def test_coarsened_keeps_a_row_the_user_asked_for_in_its_line():
+    # A row that wavers across a flat sheet, where nothing else holds it.
+    points, quads = sheet(40, 40)
+    points[:, 1] += 0.05 * numpy.sin(math.tau * points[:, 0]) * numpy.sin(math.pi * points[:, 1])
+    row = numpy.arange(41) * 41 + 20
+    rows = numpy.stack((row[:-1], row[1:]), axis=1)
+    line = points[row]
+    seam = Seam.of(points, quads, ())
+
+    def off(rows: numpy.ndarray | None) -> float:
+        after, faces, _ = coarsened(
+            points, quads, 300, seam, surface=walls(points, quads), rows=rows
+        )
+        middles = line[4:-4]
+        used = after[numpy.unique(faces)]
+        apart = numpy.linalg.norm(middles[:, None] - used, axis=2)
+        nearest = used[apart.argmin(axis=1)]
+        wanted = numpy.interp(nearest[:, 0], line[:, 0], line[:, 1])
+        return float(numpy.abs(nearest[:, 1] - wanted).mean())
+
+    assert off(rows) < 0.5 * off(None)
