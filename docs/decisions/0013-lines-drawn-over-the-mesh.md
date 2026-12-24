@@ -10,8 +10,9 @@ The flow follows the creases and corners it finds (ADR 0010). A smooth body has 
 ## Decision
 
 - **Flow** is a tab beside the heat map with one tool: drag over the model and a line stays there. It goes across, along or around anything, and one that comes back to its start closes into a ring. Shift erases the line under the mouse, the bin erases them all, Esc puts the pen down and the eye hides the lines. There is no other tool and no line is suggested.
-- When the quads are made, a drawn line is a guide (`services/surface_drawn.py`, called by `design_flow`), and one drawn along a crease moves onto the crease. What runs along the cut of a mirror is left out, because the cut is an edge already. It says which way the quads around it run, and no row of edges has to lie on it. The engine still needs something to hold, or its patches grow long and the quads in them slant: from the middle of each line a row follows the flow for as long as the line, and that row is held, unless another one is closer than 2.5 quads (`surface_streams.py`). A crease of the mesh gives way to it (`beside_guides`), and the row weighs as much as a wall when quads are taken out (ADR 0016), so that it is still there at the end. An edge exactly on every drawn line was tried first: it copied every waver of the hand, and the irregular vertices went where the lines met.
-- A ring that lies on a wall, like one around an elbow, a kneecap, an eye or a mouth, is not a guide: it asks for loops there. It does not enter the flow, because it may be less than two of the final quads wide, and all it did was to bend the rows beside it. Once the quads are few, the ones inside it are inset, as an artist does (`services/surface_loops.py`): one ring of edges on the line, another inside it, and the rest in the middle. The irregular vertices stay around the ring, and the rows of the limb go on unchanged. A ring that goes around a limb still guides the flow. The two are told apart by the way the wall faces: along the line, or away from its middle. The wall also has to go on inside the ring, which it does not under a neck or over a hole.
+- When the quads are made, a drawn line is a row of edges (`services/surface_drawn.py`, called by `design_flow`), not exactly on the drawing but on its place with the shake of the hand evened out. The flow is made around it: the rows beside it run along, and the irregular vertices go where the shape leaves room for them, between one ring and the next. One drawn along a crease moves onto the crease, a crease beside a line gives way to it (`beside_guides`), and what runs along the cut of a mirror is left out, because the cut is an edge already. The quads that stay are smaller beside a line, and with the number of quads on Auto there are more of them (`quads_beside`), because rings that are taken out again are of no use. The row weighs as much as a wall when quads are taken out (ADR 0016).
+- A small ring on a wall, like one around an elbow or a kneecap, is made at the end. Less than five of the first, small quads from its middle to its edge, it has no room for the flow to go around inside it, and held there it only bent the rows beside it. Once the quads are few, the ones inside it are inset, as an artist does (`services/surface_loops.py`): one ring of edges on the line, another inside it, and the rest in the middle. The rows of the limb go on unchanged. A ring that goes around a limb, a neck or a hole is not one of these: the wall has to face away from its middle and go on inside it. Nor is a small ring that runs beside other lines for a third of its way, like a mouth inside the line around the chin: their rows have to agree, so all of them are in the flow.
+- With a mirror on, a line with both ends on the mirror is a ring together with its reflection.
 - A ring that crosses a mirror is made the same on both sides, once the sides are joined. One with no room for loops, against an open border or as wide as the limb, changes nothing.
 - The pen follows the mouse on a short string and the finished line is smoothed and laid back on the surface, so a shaky hand still gives an even line. A line may start just beside the mesh, to go across an arm. An end near the end of another line continues it, so a ring can be drawn in pieces while the view turns.
 - A line that starts or ends within 24 pixels of another one, of a reflection or of a mirror meets it exactly there, and what went a little past is cut off. A dot shows the place before the press and before the release. A line that goes on farther crosses the other as drawn.
@@ -27,6 +28,12 @@ The flow follows the creases and corners it finds (ADR 0010). A smooth body has 
 - **Pros:** one gesture for a joint.
 - **Cons:** another button, and a guess about what is behind the stroke.
 - **Why not:** a line drawn freely already does it. The loops of a limb close around it anyway (ADR 0010), so a stroke over the visible side sets where one of them lies.
+
+### Lines that only say which way the rows run
+
+- **Pros:** no waver of the hand reaches the mesh.
+- **Cons:** the rows are free to end anywhere, and most were gone once the quads were few.
+- **Why not:** it was the first version. A face with a ring around the eyes, the nose and the mouth came out with almost none of them.
 
 ### Hold a small ring in the flow, with smaller quads around it
 
@@ -64,11 +71,20 @@ The same body with a mirror on X and the number of quads on Auto, before and aft
 | Mean angle between the final quads and a ring drawn around the arm | 13° | 7° |
 | Irregular vertices with all of them | 2.7% | 3.8% |
 
+The body and the head of a character, with the rings of an animator around the buttocks, the eyes, the nose, the folds beside it, the mouth and the chin, and the number of quads on Auto. The lines only turned the flow before and are held now:
+
+| | Quads | Irregular vertices | Bends over 25° | Time |
+|---|---|---|---|---|
+| Head, before | 1,608 | 3.5% | 2.2% | 47 s |
+| Head, after | 2,290 | 2.8% | 1.4% | 44 s |
+| Body, before | 3,952 | 4.2% | 3.1% | 44 s |
+| Body, after | 4,880 | 3.2% | 2.0% | 39 s |
+
 Of 285 circles placed at random over eight meshes, three in four became loops. The others were mostly as wide as the limb they were on.
 
-- **Positive:** the loops go where the animation needs them, at no cost in time.
-- **Negative:** a line says which way the rows run, not where each one lies. A mesh that is sculpted and only then gets a transform applied leaves its lines behind. A circle adds eight or so irregular vertices around it, as every inset does. Lines that ask for shapes a grid cannot take, such as a small star, add irregular vertices.
+- **Positive:** the loops go where the animation needs them, at no cost in time. A mesh with nothing drawn on it comes out as before.
+- **Negative:** two lines closer than about two of the first quads cannot both have a row. Where rings meet at a tight corner, as at the ends of a mouth, the rows are pressed together. A mesh that is sculpted and only then gets a transform applied leaves its lines behind. A circle adds eight or so irregular vertices around it, as every inset does. Lines that ask for shapes a grid cannot take, such as a small star, add irregular vertices.
 
 ## How to undo
 
-Remove `core/pen.py`, `flow_pen.py`, `services/flow_lines.py`, `services/surface_drawn.py`, `services/surface_loops.py` with the two calls of `with_loops` in `geometry_worker.py`, `ui/flow_view.py` and the operators `draw_flow_line`, `aim_flow_pen` and `erase_flow_lines` with their shortcuts, the properties `lines`, `anchors`, `anchors_at`, `show_lines` and `flow_pen`, the `FLOW` tab, `Drawing` in `runtime/retopology.py`, the `drawn` parameter of `design_flow` and the `rows` parameter of `coarsened`.
+Remove `quads_beside`, `kept_quads`, `near` in `Flow`, `core/pen.py`, `flow_pen.py`, `services/flow_lines.py`, `services/surface_drawn.py`, `services/surface_loops.py` with the two calls of `with_loops` in `geometry_worker.py`, `ui/flow_view.py` and the operators `draw_flow_line`, `aim_flow_pen` and `erase_flow_lines` with their shortcuts, the properties `lines`, `anchors`, `anchors_at`, `show_lines` and `flow_pen`, the `FLOW` tab, `Drawing` in `runtime/retopology.py`, the `drawn` parameter of `design_flow` and the `rows` parameter of `coarsened`.

@@ -68,14 +68,17 @@ def design(
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
         sizes = _sizes(base, original, *heat) if heat else None
         seam = _service("surface_mirror").Seam.of(points, triangles, planes)
-        # A line around a place of a wall says where the loops go, once the quads are few: held in
-        # the flow, a ring two quads wide would only turn the rows around it.
-        _, drawn = _lines(original)
+        # A ring a few quads wide becomes loops at the end: held in the flow, it would only turn the
+        # rows around it.
+        _, drawn = _lines(original, planes, _quad_size((points, triangles), dense_quads))
     needed = _service("surface_needs").quads_needed
     target = int(target_quads) or needed(points, triangles, dense_quads, seam)
     flow = _service("surface_flow").design_flow(
         points, triangles, dense_quads, target, planes, sizes=sizes, drawn=drawn
     )
+    if not int(target_quads):
+        beside = _service("surface_needs").quads_beside
+        target = beside(flow.points, triangles, flow.near, dense_quads, target)
     numpy.savez(output, target_quads=target, **vars(flow))
 
 
@@ -94,8 +97,8 @@ def release(_target_quads: int, traced: str, flow: str) -> None:
     numpy.savez(flow, **designed)
 
 
-def _lines(original: Mapping[str, numpy.ndarray]) -> tuple[list, list]:
-    # The lines the user drew: the ones around a place of a wall, and the others.
+def _lines(original: Mapping[str, numpy.ndarray], planes: list, quad: float) -> tuple[list, list]:
+    # The lines the user drew: the small rings around a place of a wall, and the others.
     if "line_ends" not in original:
         return [], []
     line = _service("polylines").Line
@@ -104,10 +107,8 @@ def _lines(original: Mapping[str, numpy.ndarray]) -> tuple[list, list]:
         line(points, bool(closed))
         for points, closed in zip(parts, original["line_closed"], strict=True)
     ]
-    if not any(line.closed for line in drawn):
-        return [], drawn
     tree = _service("surface_topology").triangle_tree(original["points"], original["triangles"])
-    return _service("surface_drawn").wall_lines(drawn, tree)
+    return _service("surface_drawn").small_rings(drawn, planes, tree, quad)
 
 
 def _sizes(
@@ -183,7 +184,9 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     )
     faces = service.split_like(points, faces, tree)
     loops, drawing = _service("surface_loops"), _service("surface_drawn")
-    apart, crossing = drawing.on_the_side(_lines(original)[0], planes)
+    quad = _quad_size((surface.points, surface.triangles), dense_quads)
+    small, _ = _lines(original, planes, quad)
+    apart, crossing = drawing.on_the_side(small, planes)
     points, faces, missed = loops.with_loops(points, faces, apart, tree)
     points, faces = mirror.joined(points, faces, seam.reaching(len(points)))
     if planes and (missed or crossing):

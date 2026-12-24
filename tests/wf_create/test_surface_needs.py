@@ -5,7 +5,7 @@ import pytest
 
 from wf_create.core.mirror import Plane
 from wf_create.services.surface_mirror import Seam
-from wf_create.services.surface_needs import quads_needed
+from wf_create.services.surface_needs import quads_beside, quads_needed
 
 pytestmark = pytest.mark.blender
 
@@ -49,3 +49,15 @@ def test_quads_needed_for_one_side_are_half_of_the_whole():
     planes = (Plane(1, 0.0, 1),)
 
     assert needed(*ring(0.1, planes), planes) == pytest.approx(needed(*ring(0.1)) / 2, rel=0.05)
+
+
+def test_quads_beside_adds_quads_for_the_part_near_a_line():
+    points, triangles = ring(0.3)
+
+    nothing = quads_beside(points, triangles, numpy.zeros(0), DENSE, 500)
+    half = quads_beside(points, triangles, (points[:, 0] > 0).astype(float), DENSE, 500)
+    whole = quads_beside(points, triangles, numpy.ones(len(points)), DENSE, 500)
+
+    assert nothing == 500
+    assert 500 < half < whole < DENSE
+    assert half == pytest.approx((nothing + whole) / 2, rel=0.03)

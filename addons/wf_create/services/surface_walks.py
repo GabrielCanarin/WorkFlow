@@ -42,20 +42,6 @@ class Walkers:
         self._length = numpy.zeros(len(starts))
         self._trail = [self._place.copy()]
 
-    def as_far_as(self, reach: numpy.ndarray) -> list[numpy.ndarray]:
-        # The places each walk goes through until it is that long.
-        going = numpy.arange(len(self._faces))
-        steps = numpy.zeros(len(going), dtype=int)
-        for _ in range(int(_LONGEST * _STEPS_PER_QUAD)):
-            going, side, landed = self._leave(going)
-            if not len(going):
-                break
-            self._enter(going, side, landed)
-            steps[going] += 1
-            going = going[self._length[going] < reach[going]]
-        path = numpy.array(self._trail)
-        return [path[: count + 1, walk] for walk, count in enumerate(steps)]
-
     def closing(self) -> list[tuple[float, Line]]:
         going = numpy.arange(len(self._faces))
         closed = []

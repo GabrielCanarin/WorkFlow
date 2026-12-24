@@ -242,7 +242,7 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     assert len(flow.directions) == len(box.triangles)
 
 
-def test_design_flow_runs_along_a_drawn_line_without_an_edge_on_it():
+def test_design_flow_holds_a_drawn_line_as_edges():
     box = cube(40)
     turn = numpy.linspace(0, math.tau, 80)
     x, y = 0.5 * numpy.cos(turn), 0.5 * numpy.sin(turn)
@@ -259,8 +259,36 @@ def test_design_flow_runs_along_a_drawn_line_without_an_edge_on_it():
     assert numpy.median(numpy.maximum(share, numpy.sqrt(1 - share**2))) > 0.98
     _, faces, corners = flow.sharp.T
     starts = flow.points[box.triangles[faces, corners]]
-    on_line = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.005
-    assert (on_line & (starts[:, 2] > 0.9)).sum() < 40
+    on_line = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.03
+    # Both sides of every edge around the ring.
+    assert (on_line & (starts[:, 2] > 0.9)).sum() > 100
+
+
+def test_design_flow_evens_out_the_shake_of_the_hand():
+    points, triangles = flat(40, 40)
+    x = numpy.linspace(5, 35, 200)
+    shaken = Line(numpy.stack((x, 20 + 0.6 * numpy.sin(4 * x), 0 * x), axis=1))
+
+    flow = design_flow(points, triangles, 400, 400, drawn=[shaken])
+
+    # The ends stay where the user put them.
+    inside = numpy.abs(flow.rows[:, 0] - 20) < 12
+    assert numpy.abs(flow.rows[inside, 1] - 20).max() < 0.2
+
+
+def test_design_flow_asks_for_smaller_quads_beside_a_drawn_line():
+    points, triangles = flat(40, 40)
+    line = Line(
+        numpy.stack((numpy.full(30, 5.0), numpy.linspace(5, 35, 30), 0 * points[:30, 0]), 1)
+    )
+
+    flow = design_flow(points, triangles, 1_600, 400, drawn=[line])
+
+    on_line, far = numpy.abs(points[:, 0] - 5) < 1, points[:, 0] > 30
+    inside = numpy.abs(points[:, 1] - 20) < 10
+    assert flow.near[on_line & inside].min() == 1
+    assert flow.near[far].max() == 0
+    assert (flow.sizes[on_line & inside] < 0.6 * flow.sizes[far].min()).all()
 
 
 def test_design_flow_twice_gives_the_same_flow():

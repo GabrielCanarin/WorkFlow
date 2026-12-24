@@ -1,7 +1,7 @@
 # How many quads a surface needs, for the ones who do not want to say: the more it bends, the more.
 import numpy
 
-from ..core.quads import needed_quads, quad_size
+from ..core.quads import kept_quads, needed_quads, quad_size
 from .surface_lines import surface_curvature
 from .surface_mirror import Seam
 from .surface_soften import softened
@@ -26,3 +26,19 @@ def quads_needed(
     # A corner turns within one quad, however sharp it is.
     turned = float((around[:, 0] * numpy.minimum(bend, 1 / quad)).sum())
     return needed_quads(turned, area, 2 ** len(seam.planes))
+
+
+def quads_beside(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    near: numpy.ndarray,
+    dense_quads: int,
+    needed: int,
+) -> int:
+    # With the ones for the rings beside the lines the user drew. `near` is how near each vertex is
+    # to one, or nothing.
+    if not len(near):
+        return needed
+    areas = Surface.of(points, triangles).areas
+    share = float((areas * near[triangles].mean(axis=1)).sum() / areas.sum())
+    return kept_quads(share, dense_quads, needed)

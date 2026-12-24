@@ -7,6 +7,7 @@ from wf_create.core.quads import (
     dense_quads,
     edge_scale,
     input_triangles,
+    kept_quads,
     needed_quads,
     quad_size,
     setup_text,
@@ -102,3 +103,12 @@ def test_edge_scale_flat_mesh_without_area_raises():
 
 def test_setup_text_fills_the_scale():
     assert setup_text("alpha 1\nscaleFact {scale}\n", 0.5) == "alpha 1\nscaleFact 0.500000\n"
+
+
+def test_kept_quads_grow_with_the_share_that_has_lines():
+    assert kept_quads(0.0, 12_000, 2_000) == 2_000
+    assert 2_000 < kept_quads(0.2, 12_000, 2_000) < kept_quads(1.0, 12_000, 2_000) < 12_000
+
+
+def test_kept_quads_are_never_fewer_than_needed():
+    assert kept_quads(0.5, 1_000, 5_000) == 5_000

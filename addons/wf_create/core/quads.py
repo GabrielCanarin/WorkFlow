@@ -16,6 +16,9 @@ _DENSE, _DENSEST = 12_000, 40_000
 # helmet comes to about 2,300 and a lantern to 5,600.
 _PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
 
+# Of the quads the engine makes beside a drawn line, how many stay.
+_KEPT = 0.55
+
 
 @dataclass(frozen=True)
 class TriangleMesh:
@@ -69,6 +72,11 @@ def needed_quads(bend: float, area: float, parts: int = 1) -> int:
         raise ValueError(f"The mesh has no area, got {area}.")
     whole = _PER_BEND * bend * parts / math.sqrt(area * parts)
     return round(min(max(whole, _FEWEST), _MOST) / parts)
+
+
+def kept_quads(share: float, dense_quads: int, needed: int) -> int:
+    # Where the user drew lines, over this share of the surface, more of the dense quads stay.
+    return max(needed, round(needed * (1 - share) + _KEPT * dense_quads * share))
 
 
 def quad_size(area: float, target_quads: int) -> float:

@@ -1,5 +1,6 @@
 # The direction the quads run in at every triangle: along the creases and rings, following the
 # bends of the surface elsewhere, and turning as little as possible in between.
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
@@ -8,8 +9,9 @@ from .polylines import Line, point_tree, samples
 from .surface_lines import Curvature
 from .surface_topology import Edges, Surface, cross, unit
 
-# How far, in quads, the bends and the lines hold the direction against its neighbours.
-_BEND_REACH, _LINE_REACH = 3.0, 0.7
+# How far, in quads, the bends and the lines hold the direction against its neighbours. A line the
+# user drew also turns the rows beside it, which is what makes rings of them.
+_BEND_REACH, _LINE_REACH, _DRAWN_REACH = 3.0, 0.7, 1.5
 _FAINT_BEND = 0.12
 _LINE_PULL = 4.0
 _HARD = 1e3
@@ -38,22 +40,26 @@ def _frames(surface: Surface) -> _Frames:
     return _Frames(surface.areas, across, cross(surface.normals, across))
 
 
-def quad_directions(
+def quad_directions(  # noqa: PLR0913 - the surface and all that turns the quads on it
     surface: Surface,
     curvature: Curvature,
     lines: list[Line],
     hard: numpy.ndarray,
     quad: float,
+    *,
+    drawn: Sequence[Line] = (),
 ) -> numpy.ndarray:
-    # `hard` are edges the quads must follow; `lines` only pull on the triangles around them.
+    # `hard` are edges the quads must follow; `lines` and `drawn`, the ones of the user, only pull
+    # on the triangles around them.
     points, edges = surface.points, surface.edges
     frames = _frames(surface)
     wanted, hold = _bends(surface.triangles, frames, curvature, quad)
-    near, direction = _lines(surface, lines, quad)
-    pull = _LINE_PULL * near * frames.areas / (_LINE_REACH * quad) ** 2
-    left_over = 1 - numpy.minimum(1, 2 * near)
-    wanted = wanted * left_over + pull * frames.number(direction)
-    hold = hold * left_over + pull
+    for group, reach in ((lines, _LINE_REACH * quad), (drawn, _DRAWN_REACH * quad)):
+        near, direction = _lines(surface, group, reach, quad)
+        pull = _LINE_PULL * near * frames.areas / reach**2
+        left_over = 1 - numpy.minimum(1, 2 * near)
+        wanted = wanted * left_over + pull * frames.number(direction)
+        hold = hold * left_over + pull
 
     step = points[edges.pairs[:, 1]] - points[edges.pairs[:, 0]]
     turn = frames.number(step, edges.left) * frames.number(step, edges.right).conj()
@@ -121,7 +127,9 @@ def _bends(
     return wanted, numpy.abs(wanted)
 
 
-def _lines(surface: Surface, lines: list[Line], quad: float) -> tuple[numpy.ndarray, numpy.ndarray]:
+def _lines(
+    surface: Surface, lines: Sequence[Line], reach: float, quad: float
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     # How close each triangle is to a line, from 0 to 1, and the way that line runs.
     near = numpy.zeros(len(surface.triangles))
     direction = numpy.zeros((len(surface.triangles), 3))
@@ -129,7 +137,6 @@ def _lines(surface: Surface, lines: list[Line], quad: float) -> tuple[numpy.ndar
     if not len(places):
         return near, direction
     tree = point_tree(places)
-    reach = _LINE_REACH * quad
     for face, middle in enumerate(surface.middles().tolist()):
         _, index, distance = tree.find(middle)
         if distance < reach:

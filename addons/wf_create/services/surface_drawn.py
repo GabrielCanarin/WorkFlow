@@ -6,7 +6,15 @@ import numpy
 from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
-from .polylines import Line, point_tree, reflected, resampled, samples, smoothed, tangents
+from .polylines import (
+    Line,
+    point_tree,
+    reflected,
+    resampled,
+    samples,
+    smoothed,
+    tangents,
+)
 
 # How far a drawn line goes to follow a corner, and how close two drawn lines may run.
 _SNAP, _BESIDE = 1.0, 0.7
@@ -21,16 +29,52 @@ _ROOM, _CROSSING_ROOM, _SLANTED, _SHORTEST_LEFT = 2.6, 1.6, 0.35, 4.0
 # The least a wall faces the way a closed line on it does, as a cosine. One around a limb is seen
 # from its side.
 _ON_A_WALL, _LOOKS, _AROUND = 0.45, 48, 0.1
+# A ring with a smaller radius than this has no room for the flow to go around inside it. One with
+# more than this share of it so close to other lines stays in the flow, because their rows have to
+# agree. The last is how near a mirror an end meets it.
+_SMALL, _SHARED, _CLOSE, _MEETS = 5.0, 1 / 3, 2.5, 0.1
 # Two closed lines are one when they are this close, beside how large they are.
 _SAME_LINE = 0.25
 
 
-def wall_lines(lines: Sequence[Line], surface: BVHTree) -> tuple[list[Line], list[Line]]:
-    # The closed lines that go around a place of a wall, like an elbow or an eye, and the others.
-    walls, others = [], []
-    for line in lines:
-        (walls if line.closed and _on_a_wall(line, surface) else others).append(line)
-    return walls, others
+def small_rings(
+    lines: Sequence[Line], planes: Sequence[Plane], surface: BVHTree, quad: float
+) -> tuple[list[Line], list[Line]]:
+    # The rings around a place of a wall, like an elbow or an eye, that are only a few quads wide
+    # and do not run beside other lines, and the lines that are left.
+    small, others = [], []
+    for number, line in enumerate(lines):
+        ring = _whole_ring(line, planes, quad)
+        beside = [*lines[:number], *lines[number + 1 :]]
+        alone = (
+            ring is not None
+            and ring.length < 2 * numpy.pi * _SMALL * quad
+            and _alone(ring, _mirrored_too(beside, planes), _CLOSE * quad)
+            and _on_a_wall(ring, surface)
+        )
+        (small if alone else others).append(ring if alone else line)
+    return small, others
+
+
+def _whole_ring(line: Line, planes: Sequence[Plane], quad: float) -> Line | None:
+    # A line with both ends on a mirror is a ring together with its reflection.
+    if line.closed:
+        return line
+    for plane in planes:
+        away = numpy.abs(line.points[:, plane.axis] - plane.place)
+        if away[[0, -1]].max() < _MEETS * quad and away.max() > _SEAM_ROOM * quad:
+            other = reflected(line.points[::-1], plane)
+            return Line(numpy.concatenate((line.points, other[1:-1], line.points[:1])), True)
+    return None
+
+
+def _alone(ring: Line, others: Sequence[Line], room: float) -> bool:
+    places, _ = samples(others, room / 4)
+    if not len(places):
+        return True
+    tree = point_tree(places)
+    around = resampled(ring, room / 4).points.tolist()
+    return sum(tree.find(place)[2] < room for place in around) < _SHARED * len(around)
 
 
 def _on_a_wall(line: Line, surface: BVHTree) -> bool:
@@ -61,10 +105,14 @@ def on_the_side(lines: Sequence[Line], planes: Sequence[Plane]) -> tuple[list[Li
 
 
 def with_reflections(line: Line, planes: Sequence[Plane]) -> list[Line]:
-    lines = [line]
+    return _once(_mirrored_too([line], planes))
+
+
+def _mirrored_too(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
+    lines = list(lines)
     for plane in planes:
         lines += [Line(reflected(line.points, plane), line.closed) for line in lines]
-    return _once(lines)
+    return lines
 
 
 def _alike(line: Line, planes: Sequence[Plane]) -> Line | None:
@@ -101,9 +149,7 @@ def _above(line: Line, plane: Plane) -> numpy.ndarray:
 
 def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
     # Every reflection, as the user sees them, cut at the planes.
-    lines = list(lines)
-    for plane in planes:
-        lines += [Line(reflected(line.points, plane), line.closed) for line in lines]
+    lines = _mirrored_too(lines, planes)
     for plane in planes:
         lines = [part for line in lines for part in _kept(line, plane)]
     return lines
