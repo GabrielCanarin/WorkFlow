@@ -9,6 +9,7 @@ from wf_create.core.quads import (
     input_triangles,
     kept_quads,
     needed_quads,
+    plain_triangles,
     quad_size,
     setup_text,
     surface_faces,
@@ -112,3 +113,10 @@ def test_kept_quads_grow_with_the_share_that_has_lines():
 
 def test_kept_quads_are_never_fewer_than_needed():
     assert kept_quads(0.5, 1_000, 5_000) == 5_000
+
+
+@pytest.mark.parametrize(
+    ("dense", "triangles"), [(1_000, 80_000), (18_000, 120_000), (100_000, 266_666)]
+)
+def test_plain_triangles_follow_the_quads_up_to_the_limit_of_the_engine(dense, triangles):
+    assert plain_triangles(dense) == triangles

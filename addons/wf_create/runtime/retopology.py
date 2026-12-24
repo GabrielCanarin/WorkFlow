@@ -36,10 +36,12 @@ _SAME_BORDER, _TRACED_AGAIN = 1e-3, 2
 
 @dataclass(frozen=True)
 class Prepared:
-    # The mesh without its tears, and what the engine made of it before it knew the sizes. The next
-    # run of the same mesh can start from here.
+    # The mesh without its tears and its small relief, where its points were with the relief, and
+    # what the engine made of it before it knew the sizes. The next run of the same mesh can start
+    # from here.
     points: numpy.ndarray
     triangles: numpy.ndarray
+    detailed: numpy.ndarray
     rebuilt: TriangleMesh
 
 
@@ -188,7 +190,8 @@ def _ready(task: Retopology, engine: QuadEngine, target: int, progress: _Progres
     if task.prepared is None:
         _blender(task, ["clean", dense, "surface.npz", "clean.npz"], progress)
     else:
-        clean = {"points": task.prepared.points, "triangles": task.prepared.triangles}
+        names = ("points", "triangles", "detailed")
+        clean = {name: getattr(task.prepared, name) for name in names}
         numpy.savez(work / "clean.npz", planes=_planes(task), **clean)
     progress.enter("Preparing the surface")
     with ThreadPoolExecutor(1) as beside:
@@ -206,7 +209,7 @@ def _rebuilt(task: Retopology, engine: QuadEngine, target: int, progress: _Progr
     mesh = _triangle_mesh(task.work / "prepared.npz")
     rebuilt = engine.rebuild(mesh, target, task.work / "engine", progress.cancelled)
     with numpy.load(task.work / "clean.npz") as clean:
-        return Prepared(clean["points"], clean["triangles"], rebuilt)
+        return Prepared(clean["points"], clean["triangles"], clean["detailed"], rebuilt)
 
 
 def _read_heat(task: Retopology, progress: _Progress) -> None:

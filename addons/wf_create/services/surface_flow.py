@@ -20,9 +20,8 @@ from .surface_rings import closed_rings
 from .surface_soften import softened
 from .surface_topology import Surface, neighbour_mean, quad_edges
 
-# In the quads that stay: bumps closer to each other than this do not turn the flow. Where small
-# quads are wanted closer ones do, by this power of their size.
-_WAVE, _WAVE_BY_SIZE = 3.0, 0.5
+# In the quads that stay: bumps closer to each other than this do not turn the flow.
+_WAVE = 3.0
 _CARRIED_BLUR = 3
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
@@ -35,7 +34,7 @@ _SAME_SIDE, _WALL_REACH = 0.2, 0.8
 _SHORTEST_ROW, _DRAWN_STEP, _DRAWN_BLUR = 4.0, 0.5, 8
 # Beside a drawn line the quads that stay are this much smaller, so that the rings around it are
 # there, up to so many quads away and less and less until twice as far.
-_BESIDE_LINES, _BESIDE_REACH = 0.5, 4.0
+_BESIDE_LINES, _BESIDE_REACH = 0.7, 3.0
 # In quads: how closely a row is saved, and how far an edge of the finished quads may be from it.
 # As a cosine, how much the edge runs its way.
 _ROW_STEP, _ON_ROW, _ALONG_ROW = 0.25, 0.35, 0.85
@@ -83,8 +82,6 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     creases = beside_guides(creases, drawn, quad)
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
     waves = numpy.full(len(surface.points), _WAVE * quad_size(area, target_quads))
-    if len(sizes):
-        waves *= sizes**_WAVE_BY_SIZE
     soft = surface.moved(softened(surface, waves, seam))
     creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)

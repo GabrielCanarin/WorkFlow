@@ -60,3 +60,8 @@ def test_cleaned_leaves_an_open_sheet_alone_and_nothing_behind(clean_scene):
     assert not bpy.data.objects
     assert not bpy.data.meshes
     assert not bpy.data.node_groups
+
+
+def test_cleaned_says_when_there_is_no_surface(clean_scene):
+    with pytest.raises(ValueError, match="no surface"):
+        cleaned(numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 0.0, clean_scene)

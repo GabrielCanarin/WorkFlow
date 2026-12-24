@@ -71,18 +71,20 @@ The same body with a mirror on X and the number of quads on Auto, before and aft
 | Mean angle between the final quads and a ring drawn around the arm | 13° | 7° |
 | Irregular vertices with all of them | 2.7% | 3.8% |
 
-The body and the head of a character, with the rings of an animator around the buttocks, the eyes, the nose, the folds beside it, the mouth and the chin, and the number of quads on Auto. The lines only turned the flow before and are held now:
+The body and the head of a character, with the rings of an animator around the buttocks, the eyes, the nose, the folds beside it, the mouth and the chin, and the number of quads on Auto. The lines only turned the flow before and are held now. The first version of that kept twice as many extra quads beside them, which only made the mesh heavier:
 
 | | Quads | Irregular vertices | Bends over 25° | Time |
 |---|---|---|---|---|
 | Head, before | 1,608 | 3.5% | 2.2% | 47 s |
-| Head, after | 2,290 | 2.8% | 1.4% | 44 s |
+| Head, first version | 2,290 | 2.8% | 1.4% | 44 s |
+| Head, now | 1,710 | 2.1% | 1.4% | |
 | Body, before | 3,952 | 4.2% | 3.1% | 44 s |
-| Body, after | 4,880 | 3.2% | 2.0% | 39 s |
+| Body, first version | 4,880 | 3.2% | 2.0% | 39 s |
+| Body, now | 3,622 | 3.4% | 3.0% | |
 
 Of 285 circles placed at random over eight meshes, three in four became loops. The others were mostly as wide as the limb they were on.
 
-- **Positive:** the loops go where the animation needs them, at no cost in time. A mesh with nothing drawn on it comes out as before.
+- **Positive:** the loops go where the animation needs them, at no cost in time.
 - **Negative:** two lines closer than about two of the first quads cannot both have a row. Where rings meet at a tight corner, as at the ends of a mouth, the rows are pressed together. A mesh that is sculpted and only then gets a transform applied leaves its lines behind. A circle adds eight or so irregular vertices around it, as every inset does. Lines that ask for shapes a grid cannot take, such as a small star, add irregular vertices.
 
 ## How to undo

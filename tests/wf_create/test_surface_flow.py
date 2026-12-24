@@ -288,7 +288,7 @@ def test_design_flow_asks_for_smaller_quads_beside_a_drawn_line():
     inside = numpy.abs(points[:, 1] - 20) < 10
     assert flow.near[on_line & inside].min() == 1
     assert flow.near[far].max() == 0
-    assert (flow.sizes[on_line & inside] < 0.6 * flow.sizes[far].min()).all()
+    assert (flow.sizes[on_line & inside] < 0.8 * flow.sizes[far].min()).all()
 
 
 def test_design_flow_twice_gives_the_same_flow():

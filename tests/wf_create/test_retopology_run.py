@@ -187,13 +187,19 @@ def test_retopologize_with_detail_makes_small_quads_where_the_map_is_hot(tmp_pat
     hot = numpy.clip(0.5 + 2 * job.points[:, :1], 0, 1)
     heat = Heat(job.points, job.triangles, numpy.repeat(hot, 5, axis=1))
 
-    result = retopologize(replace(job, detail=1.0, heat=heat), silent, never)
+    # One number of quads more or less moves the sizes of a single run by a fifth.
+    contrasts = []
+    for target in (950, 1_000, 1_050):
+        warm = replace(job, target_quads=target, detail=1.0, heat=heat)
+        result = retopologize(warm, silent, never)
+        corners = result.points[result.faces]
+        sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2).mean(axis=1)
+        place = corners.mean(axis=1)[:, 0]
+        cold_side, hot_side = sides[place < -0.5], sides[place > 0.5]
+        contrasts.append(numpy.median(cold_side) / numpy.median(hot_side))
+        assert len(result.faces) == pytest.approx(target, rel=0.06)
 
-    corners = result.points[result.faces]
-    sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2).mean(axis=1)
-    place = corners.mean(axis=1)[:, 0]
-    assert numpy.median(sides[place < -0.5]) > 1.8 * numpy.median(sides[place > 0.5])
-    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+    assert numpy.mean(contrasts) > 1.8
 
 
 @needs_engine
@@ -354,7 +360,7 @@ def test_retopologize_releases_nothing_after_the_last_tracing(tmp_path, monkeypa
         [(1.4 * math.cos(a), 1.4 * math.sin(a), 0) for a in numpy.linspace(0, math.tau, 100)]
     )
     job = replace(task(tmp_path, target=FINE), drawing=Drawing.of([(ring, True)]))
-    job = replace(job, prepared=Prepared(job.points, job.triangles, whole))
+    job = replace(job, prepared=Prepared(job.points, job.triangles, job.points, whole))
 
     with pytest.raises(QuadEngineError, match="Far enough"):
         retopologize(job, silent, never)

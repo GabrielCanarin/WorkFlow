@@ -34,10 +34,13 @@ def _planes(surface: Mapping[str, numpy.ndarray]) -> list:
 def clean(target_quads: int, surface: str, output: str) -> None:
     with numpy.load(surface) as original:
         whole, planes = (original["points"], original["triangles"]), original["planes"]
-    points, triangles = _service("surface_clean").cleaned(
-        *whole, _quad_size(whole, target_quads), bpy.data.scenes[0]
-    )
-    numpy.savez(output, points=points, triangles=triangles, planes=planes)
+    quad, scene = _quad_size(whole, target_quads), bpy.data.scenes[0]
+    points, triangles = _service("surface_clean").cleaned(*whole, quad, scene)
+    limit = _module("core.quads").plain_triangles(target_quads)
+    points, triangles = _service("surface_prep").reduced(points, triangles, limit, scene)
+    surface_of = _service("surface_topology").Surface.of
+    plain = _service("surface_relief").without_relief(surface_of(points, triangles), quad).points
+    numpy.savez(output, points=plain, triangles=triangles, detailed=points, planes=planes)
 
 
 def _quad_size(whole: tuple[numpy.ndarray, numpy.ndarray], target_quads: int) -> float:
@@ -144,9 +147,9 @@ def _heat_map(path: str) -> object:
 
 def heat(_target_quads: int, surface: str, output: str) -> None:
     with numpy.load(surface) as given:
-        found = _service("surface_heat").heat_map(
-            given["points"], given["triangles"], bpy.data.scenes[0]
-        )
+        # The relief counts here: it is what the user asks quads for.
+        points = given["detailed" if "detailed" in given else "points"]
+        found = _service("surface_heat").heat_map(points, given["triangles"], bpy.data.scenes[0])
     numpy.savez(output, points=found.points, triangles=found.triangles, levels=found.levels)
 
 
@@ -188,10 +191,14 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     small, _ = _lines(original, planes, quad)
     apart, crossing = drawing.on_the_side(small, planes)
     points, faces, missed = loops.with_loops(points, faces, apart, tree)
-    points, faces = mirror.joined(points, faces, seam.reaching(len(points)))
+    # The quads were laid out on the plain shape. The ones that are left follow the real one.
+    seam = seam.reaching(len(points))
+    detailed = whole["points"], whole["triangles"], whole["detailed"]
+    points = seam.hold(_service("surface_relief").with_relief(points, *detailed))
+    points, faces = mirror.joined(points, faces, seam)
     if planes and (missed or crossing):
         # Those that need the quads on both sides of the mirror.
-        both = topology.triangle_tree(whole["points"], whole["triangles"])
+        both = topology.triangle_tree(whole["detailed"], whole["triangles"])
         points, faces = loops.with_mirrored_loops(points, faces, missed + crossing, planes, both)
     seam = mirror.Seam.of(surface.points, surface.triangles, planes)
     walls = topology.Surface.of(*mirror.joined(surface.points, surface.triangles, seam))

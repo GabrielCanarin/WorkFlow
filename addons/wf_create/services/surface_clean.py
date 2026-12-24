@@ -4,7 +4,7 @@ import bpy
 import numpy
 from mathutils.bvhtree import BVHTree
 
-from .mesh_data import fill_triangles, vertex_positions
+from .surface_seal import is_shredded, sealed, without_grooves
 from .surface_topology import (
     connected_labels,
     counted_edges,
@@ -13,15 +13,15 @@ from .surface_topology import (
     quad_vertex_normals,
     triangle_tree,
 )
+from .surface_voxels import grown_and_shrunk
 
 # In quads: the voxel, and half the width of the widest gap to close.
-_VOXEL, _REACH = 0.22, 0.45
+_VOXEL, _REACH = 0.25, 0.45
 # With longer borders than this it is a sheet, which has no inside to fill with voxels.
 _OPEN = 8.0
 # In voxels. Cloth thinner than a voxel would be gone, so the skin stays this far out until it is
 # pulled back.
 _SPARE = 0.6
-_BAND = 4
 # A place goes back to the original only where both face the same way: over a tear they do not.
 _SAME_SIDE = 0.6
 _UNSURE = 0.3
@@ -34,10 +34,15 @@ def cleaned(
     points: numpy.ndarray, triangles: numpy.ndarray, quad: float, scene: bpy.types.Scene
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # `quad` is the side of the quads to come.
+    if quad <= 0:
+        raise ValueError("The mesh has no surface, only loose points or lines.")
     if _open_length(points, triangles) > _OPEN * quad:
         return points, triangles
+    if is_shredded(points, triangles):
+        points, triangles = sealed(points, triangles, quad, scene)
+    points, triangles = without_grooves(points, triangles, quad, scene)
     voxel, reach = _VOXEL * quad, _REACH * quad
-    skin, quads = _skin(points, triangles, voxel, reach, scene)
+    skin, quads = grown_and_shrunk(points, triangles, voxel, (reach, _SPARE * voxel - reach), scene)
     if not len(quads):
         return points, triangles
     edges = quad_edges(quads)
@@ -50,52 +55,6 @@ def _open_length(points: numpy.ndarray, triangles: numpy.ndarray) -> float:
     pairs, uses = counted_edges(triangles)
     ends = points[pairs[uses == 1]]
     return float(numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).sum())
-
-
-def _skin(
-    points: numpy.ndarray,
-    triangles: numpy.ndarray,
-    voxel: float,
-    reach: float,
-    scene: bpy.types.Scene,
-) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # Grown and shrunk again: what grew together stays together.
-    mesh = bpy.data.meshes.new("surface")
-    obj = bpy.data.objects.new("surface", mesh)
-    nodes = bpy.data.node_groups.new("surface", "GeometryNodeTree")
-    scene.collection.objects.link(obj)
-    try:
-        fill_triangles(mesh, points, triangles)
-        _wire(nodes, voxel, (reach, _SPARE * voxel - reach))
-        obj.modifiers.new("skin", "NODES").node_group = nodes
-        layer = scene.view_layers[0]
-        layer.update()
-        skin = obj.evaluated_get(layer.depsgraph).data
-        corners = numpy.empty(len(skin.loops), dtype=numpy.int32)
-        skin.loops.foreach_get("vertex_index", corners)
-        return vertex_positions(skin), corners.reshape(-1, 4).astype(numpy.int64)
-    finally:
-        bpy.data.objects.remove(obj)
-        bpy.data.meshes.remove(mesh)
-        bpy.data.node_groups.remove(nodes)
-
-
-def _wire(tree: bpy.types.NodeTree, voxel: float, offsets: tuple[float, ...]) -> None:
-    for side in ("INPUT", "OUTPUT"):
-        tree.interface.new_socket("Mesh", in_out=side, socket_type="NodeSocketGeometry")
-    grid = tree.nodes.new("GeometryNodeMeshToSDFGrid")
-    grid.inputs["Voxel Size"].default_value = voxel
-    grid.inputs["Band Width"].default_value = _BAND
-    tree.links.new(tree.nodes.new("NodeGroupInput").outputs[0], grid.inputs["Mesh"])
-    for offset in offsets:
-        moved = tree.nodes.new("GeometryNodeSDFGridOffset")
-        moved.inputs["Distance"].default_value = offset
-        tree.links.new(grid.outputs[0], moved.inputs["Grid"])
-        grid = moved
-    skin = tree.nodes.new("GeometryNodeGridToMesh")
-    skin.inputs["Threshold"].default_value = 0.0
-    tree.links.new(grid.outputs[0], skin.inputs["Grid"])
-    tree.links.new(skin.outputs[0], tree.nodes.new("NodeGroupOutput").inputs[0])
 
 
 def _pulled_back(

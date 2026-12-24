@@ -17,7 +17,9 @@ _DENSE, _DENSEST = 12_000, 40_000
 _PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
 
 # Of the quads the engine makes beside a drawn line, how many stay.
-_KEPT = 0.55
+_KEPT = 0.25
+# The fewest triangles that still show the shape between two quads.
+_PLAIN = 80_000
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,11 @@ def kept_quads(share: float, dense_quads: int, needed: int) -> int:
 def quad_size(area: float, target_quads: int) -> float:
     _require_quads(target_quads)
     return math.sqrt(area / target_quads)
+
+
+def plain_triangles(target_quads: int) -> int:
+    # For the shape without its small relief: fewer triangles make every later step faster.
+    return max(_PLAIN, min(target_quads * 20 // 3, input_triangles(target_quads)))
 
 
 def input_triangles(target_quads: int) -> int:

@@ -11,8 +11,11 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 
 ## Decision
 
-- **Clean** (`services/surface_clean.py`). The mesh goes through voxels: grown by half a quad and shrunk again, which closes the tears and joins what overlaps. Every place is then pulled back to the original wherever both face the same way, so scratches and corners stay. The voxel is a fifth of a quad. Growing always comes first: shrinking first opens holes in thin metal. A sheet, with long open borders, has no inside to fill and is left as it is.
-- **Draw the flow only for what stays**. The flow is designed on a copy softened until no bump closer to the next than three of the final quads is left (`services/surface_soften.py`), as an artist ignores what the mesh will not show. Where the heat map asks for small quads the limit goes down, so eyes and noses still turn the flow. Every bump that turned it before cost irregular vertices: a boot had 441 in its directions and now has at most 230. The quads are carried back to the real surface afterwards.
+- **Clean** (`services/surface_clean.py`). The mesh goes through voxels: grown by half a quad and shrunk again, which closes the tears and joins what overlaps. Every place is then pulled back to the original wherever both face the same way, so scratches and corners stay. The voxel is a quarter of a quad. Growing always comes first: shrinking first opens holes in thin metal. A sheet, with long open borders, has no inside to fill and is left as it is.
+- **Mend what came out in shreds** (`services/surface_seal.py`). The AI makes thin cloth as two walls full of holes. A mesh with more than 100 tunnels is taken for torn: a dress has 902 and a bust 753, and no whole piece measured has more than 62. Its gaps are filled at three widths, up to ten quads across, and a filling is kept only where it is a thin plug through the wall, so sleeves, necklines and visors stay open.
+- **Fill the grooves no quad fits in**, beside a lace or an engraving. A gap with no bottom goes through, like the one between two legs, and stays.
+- **Lay the quads out on the plain shape** (`services/surface_relief.py`), as an artist does: laces, wires, stitches and engraving narrower than about a quad and a half go, steps and corners stay. It is the rolling guidance filter of [Zhang et al.](https://doi.org/10.1007/978-3-319-10578-9_53) on the way the triangles face, and the points that fit it best. The finished quads are laid back on the shape with its relief, which the heat map also reads, and the rest is for the normal map. Relief like that used to twist the whole flow and take the quads of the plain walls.
+- **Draw the flow only for what stays**. The flow is designed on a copy softened until no bump closer to the next than three of the final quads is left (`services/surface_soften.py`), as an artist ignores what the mesh will not show. The heat map has no say in it: letting small quads keep more bumps slanted the rows of a helmet. Every bump that turned it before cost irregular vertices: a boot had 441 in its directions and now has at most 230. The quads are carried back to the real surface afterwards.
 - **Sizes only choose what to take out**. The flow and the engine make quads that are all alike. Sizes inside the flow, as in ADR 0012, put irregular vertices and slanted rows where the sizes change.
 - **Start dense**. The engine gets twice the quads asked for, never less than 12,000 and never more than 40,000 unless more were asked for (`dense_quads` in `core/quads.py`). Moving the Quads slider and generating again starts from the same prepared surface.
 - **Take quads out** (`services/surface_coarse.py`) until the number asked for is left, the cheapest first. What a change costs is the shape it loses, measured by the planes each vertex stands for (quadric error), plus a price for long edges. The corners of the shape weigh up to 13 times more than its walls, so the two edges of a thin sheet do not become one. Every way leaves only quads (`services/surface_rows.py`):
@@ -49,9 +52,9 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 
 ### Wider voxels, to fill the holes of a torn cloth
 
-- **Pros:** fewer tunnels.
-- **Cons:** at three times the reach a dress still had 38 of its 72 tunnels, and locks of hair stuck together.
-- **Why not:** a hole that large is missing cloth, not a tear.
+- **Pros:** no step of its own.
+- **Cons:** at three times the reach a dress still had 38 of its 72 tunnels, locks of hair stuck together and so did the legs of a body.
+- **Why not:** a gap that wide is a tear only where the filling is a thin plug.
 
 ### One number of quads for every mesh
 
@@ -63,31 +66,34 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 
 The reference is a body made by an artist, the base mesh of MakeHuman. The others are generated meshes, three at a time on 4 cores. A sharp bend is one of more than 25 degrees between an edge and the next along a row.
 
-| Piece | Quads | Irregular vertices | Mean corner off 90° | Sharp bends | With 2,500 quads and no reweave |
+| Piece | Quads | Irregular vertices | Mean corner off 90° | Sharp bends | Without mending, grooves and relief |
 |---|---|---|---|---|---|
 | Body made by an artist | 13,378 | 2.4% | 12° | 6.0% | |
-| Helmet | 2,354 | 1.2% | 7.5° | 1.5% | 2.0% irregular |
-| Head | 2,048 | 2.3% | 6.7° | 1.8% | 3.6% |
-| Shield | 2,912 | 1.1% | 4.7° | 0.5% | 1.6% |
-| Car | 3,188 | 3.1% | 6.7° | 2.1% | 4.2% |
-| Hat | 3,233 | 3.8% | 13.8° | 3.4% | 6.5% |
-| Body | 3,732 | 2.7% | 5.7° | 0.6% | 4.1% |
-| Boot | 3,785 | 4.4% | 9.4° | 4.1% | 6.4% |
-| Sword | 3,815 | 1.6% | 4.1° | 0.6% | 3.4% |
-| Lantern | 5,266 | 3.9% | 10.3° | 3.6% | 7.8% |
-| Belt | 5,787 | 5.4% | 9.7° | 3.9% | 10.9% |
-| Staff | 5,902 | 3.2% | 9.6° | 1.4% | 8.0% |
+| Helmet | 1,942 | 1.4% | 5.4° | 2.7% | 2,354, 1.2% |
+| Bust | 2,270 | 3.4% | 10.6° | 3.7% | 5,050, 11.5% |
+| Boot | 2,526 | 3.4% | 7.5° | 3.2% | 3,785, 4.4% |
+| Hat | 2,586 | 3.6% | 9.4° | 3.9% | 3,233, 3.8% |
+| Car | 2,888 | 3.2% | 6.2° | 1.0% | 3,188, 3.1% |
+| Sword | 3,357 | 1.6% | 3.3° | 0.5% | 3,815, 1.6% |
+| Body | 3,544 | 2.5% | 6.1° | 0.5% | 3,732, 2.7% |
+| Belt | 3,988 | 2.4% | 6.0° | 1.3% | 5,787, 5.4% |
+| Lantern | 4,498 | 3.6% | 8.7° | 1.7% | 5,266, 3.9% |
+| Staff | 5,024 | 3.1% | 8.6° | 1.3% | 5,902, 3.2% |
+| Dress | 5,980 | 7.8% | 11.7° | 8.4% | 7,954, 15.0% |
 
-The car is a simple shape made for the test. At the same number of quads the reweave takes out about one irregular vertex in six: 5.2% to 4.4% on the boot, 6.9% to 5.4% on the belt. It takes 7 seconds on the boot and 14 on the belt.
+The car is a simple shape made for the test. The engine is chaotic: a small change moves a piece by half a point either way. At the same number of quads the reweave takes out about one irregular vertex in six: 5.2% to 4.4% on the boot, 6.9% to 5.4% on the belt. It takes 7 seconds on the boot and 14 on the belt.
 
 ## Consequences
 
 - **Positive:** the rows of every whole piece bend less than those of the artist, and both edges of each metal sheet stay.
 - **Positive:** a plain mesh gets few quads and a complex one the ones it needs, with nothing to set.
 - **Negative:** a thin wire bends everywhere, so a necklace gets the most there are, 6,000.
-- **Negative:** relief finer than three quads does not guide the rows, only the places of the vertices.
-- **Negative:** a dress and a bust torn by the AI still come out uneven, with 15% to 17% of irregular vertices and open borders. The engine leaves a few edges shared by more than two quads there. Hair in thin locks and feathers are also uneven.
+- **Negative:** relief finer than a quad and a half does not guide the rows. The eyes and the mouth of a face with few quads are only hinted at unless lines are drawn around them (ADR 0013).
+- **Negative:** a torn dress still comes out uneven, with holes in the skirt, about 100 folded quads and a few open edges. Hair in thin locks and feathers are also uneven.
+- **Negative:** a net or chain mail has as many tunnels as a torn cloth, and is mended into a plain wall.
+- **Negative:** an open sheet with one very dense corner keeps its relief, because comparing its triangles would not fit in memory.
+- **Negative:** cleaning takes longer, by half a minute more for a torn mesh.
 
 ## How to undo
 
-Remove the `clean` step and the `coarsened` call from `geometry_worker.py`, turn `auto_quads` off by default, pass the quads asked for in place of `dense_quads`, and set the default back to 12,000.
+Remove `surface_seal.py` and `surface_relief.py` with their calls in `surface_clean.py` and `geometry_worker.py`, and `detailed` in `Prepared`, for the relief to guide the quads again. For all of it, remove the `clean` step and the `coarsened` call from `geometry_worker.py`, turn `auto_quads` off by default, pass the quads asked for in place of `dense_quads`, and set the default back to 12,000.
