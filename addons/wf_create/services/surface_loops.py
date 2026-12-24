@@ -38,8 +38,9 @@ _INNER = 0.42
 _ROUNDS, _STEP, _LAY_EVERY = 24, 0.5, 4
 # How freely the vertices outside the line move, from the ones beside it on.
 _BESIDE = (1.0, 0.7, 0.35)
-# How freely the ring leaves the line: not at all, or enough to even out one drawn over a bump.
-_SLACK = (0.0, 0.7)
+# How freely the ring leaves the line: not at all, a little, or enough to even out one drawn over a
+# bump.
+_SLACK = (0.0, 0.3, 0.7)
 # Vertices where the shape has an edge stay on it. As the cosine between two quads.
 _EDGE = 0.7
 # The sine of the sharpest corner wanted, and of the sharpest there may be.
