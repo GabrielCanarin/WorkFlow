@@ -428,3 +428,15 @@ def test_texture_card_draws_progress_and_cancel_for_its_own_run(canvas_file, run
     texture.draw_buttons(bpy.context, layout)
 
     assert ("operator", "wf_create.cancel_generation") in layout.calls
+
+
+def test_retopology_card_draws_its_settings_and_its_own_generate(canvas_file, monkeypatch):
+    tree = ensure_canvas(canvas_file)
+    monkeypatch.setattr(cards.state, "job", None)
+    layout = LayoutDouble()
+
+    tree.nodes.new("WF_CreateNodeRetopology").draw_buttons(bpy.context, layout)
+
+    props = [name for kind, name in layout.calls if kind == "prop"]
+    assert props == ["quads", "detail", "smooth", "auto_mirror", "hard_edges"]
+    assert ("operator", "wf_create.generate_low_poly") in layout.calls

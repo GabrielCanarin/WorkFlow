@@ -100,6 +100,15 @@ def measure_sides(obj: bpy.types.Object, surface: SourceSurface) -> None:
     settings.measured_places = few_places(obj.data)
 
 
+def follow_choices(obj: bpy.types.Object, choices: bpy.types.PropertyGroup) -> None:
+    # What a card asks for goes to the mesh, once measured, so the panel shows it and goes on from
+    # there.
+    settings = obj.wf_create_retopology
+    for name in ("quads", "detail", "smooth", "hard_edges"):
+        setattr(settings, name, getattr(choices, name))
+    settings.mirror = [choices.auto_mirror and mirrors_itself(share) for share in settings.alike]
+
+
 def mirror_planes(obj: bpy.types.Object, to_local: Matrix) -> tuple[Plane, ...]:
     settings = obj.wf_create_retopology
     middle = to_local.inverted() @ Vector(settings.mirror_at)

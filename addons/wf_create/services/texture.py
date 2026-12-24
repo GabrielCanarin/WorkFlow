@@ -1,6 +1,7 @@
 # Puts a generated texture on a mesh object: a centred copy of the mesh for export, the swap to the
 # engine's UV-unwrapped mesh, the map images beside the .blend (packed when it was never saved),
-# and one PBR material. The object keeps its name, transform, collections and contract keys;
+# and one PBR material. What was painted on a high poly is copied to its low poly in a file of the
+# two (texture_worker.py). The object keeps its name, transform, collections and contract keys;
 # maps and material are found by a paint id stored on it, never by name.
 import hashlib
 import shutil
@@ -21,7 +22,10 @@ GLTF_OUTPUT_GROUP = "glTF Material Output"
 OCCLUSION_SOCKET = "Occlusion"
 OWNER_KEY = "wf_texture"
 PAINT_ID_KEY = "wf_paint_id"
-_NON_COLOR = frozenset({MapKind.METAL, MapKind.ROUGHNESS, MapKind.AO})
+# Which of the two an object is, in the file they are copied in.
+ROLE_KEY = "wf_role"
+HIGH, LOW = "high", "low"
+NON_COLOR = frozenset(MapKind) - {MapKind.COLOR}
 _BSDF_INPUTS = {
     MapKind.COLOR: "Base Color",
     MapKind.METAL: "Metallic",
@@ -95,6 +99,38 @@ def apply_texture(  # noqa: PLR0913, PLR0917 - one finished run and where it goe
     build_material(obj, images)
 
 
+def write_pair(high: bpy.types.Object, low: bpy.types.Object, path: Path) -> None:
+    # Both in their own space, which is the same one: either may have been moved since.
+    pair = []
+    try:
+        for role, obj in ((HIGH, high), (LOW, low)):
+            twin = bpy.data.objects.new(role, obj.data)
+            pair.append(twin)
+            twin[ROLE_KEY] = role
+            twin[PAINT_ID_KEY] = paint_id(obj)
+        bpy.data.libraries.write(str(path), set(pair), path_remap="ABSOLUTE")
+    finally:
+        for twin in pair:
+            bpy.data.objects.remove(twin)
+
+
+def apply_copy(
+    low: bpy.types.Object,
+    maps: dict[MapKind, Path],
+    places: numpy.ndarray | None,
+    fingerprint: str,
+    blend_path: str,
+) -> None:
+    # `places` is where each corner of the mesh lies on the maps, when it had no UV of its own.
+    if mesh_fingerprint(low.data) != fingerprint:
+        raise RuntimeError(f"{low.name} changed while it was painted; generate again.")
+    images = store_maps(maps, low, blend_path)
+    if places is not None:
+        layer = low.data.uv_layers.new(name="UVMap")
+        layer.uv.foreach_set("vector", places.astype(numpy.float32).ravel())
+    build_material(low, images)
+
+
 def _fingerprint(points: numpy.ndarray, mesh: bpy.types.Mesh) -> str:
     digest = hashlib.sha1(points.tobytes())
     digest.update(f"{len(mesh.polygons)}|{len(mesh.uv_layers)}".encode())
@@ -141,7 +177,7 @@ def store_maps(
             path = folder / name
             shutil.copyfile(source, path)
         images[kind] = _loaded(_owner(owner_id, kind), name, path, blend_path)
-        if kind in _NON_COLOR:
+        if kind in NON_COLOR:
             images[kind].colorspace_settings.name = "Non-Color"
     return images
 
@@ -172,6 +208,11 @@ def build_material(
             group.node_tree = _gltf_output_group()
             group.location = (0.0, -400.0)
             links.new(texture.outputs["Color"], group.inputs[OCCLUSION_SOCKET])
+        elif kind is MapKind.NORMAL:
+            bend = nodes.new("ShaderNodeNormalMap")
+            bend.location = (-200.0, 300.0 - row * 300.0)
+            links.new(texture.outputs["Color"], bend.inputs["Color"])
+            links.new(bend.outputs["Normal"], bsdf.inputs["Normal"])
         else:
             links.new(texture.outputs["Color"], bsdf.inputs[_BSDF_INPUTS[kind]])
     obj.data.materials.clear()

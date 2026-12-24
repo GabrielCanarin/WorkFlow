@@ -1,7 +1,7 @@
 # Puts the images of a generated part on its Part card: one card per Parts row, created and wired
-# from the Parts card the first time, with the rest of the flow after it (Views, 3D, Texture),
-# refreshed in place afterwards. Play also adds the Parts card itself, or drops it when the image
-# has nothing to take apart.
+# from the Parts card the first time, with the rest of the flow after it (Views, 3D,
+# Retopology when asked for, Texture), refreshed in place afterwards. Play also adds the Parts card
+# itself, or drops it when the image has nothing to take apart.
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -11,10 +11,9 @@ PART_CARD_ID = "WF_CreateNodePart"
 IMAGE_CARD_ID = "WF_CreateNodeImage"
 PARTS_CARD_ID = "WF_CreateNodeParts"
 MESH_CARD_ID = "WF_CreateNodeMesh"
+RETOPOLOGY_CARD_ID = "WF_CreateNodeRetopology"
 TEXTURE_CARD_ID = "WF_CreateNodeTexture"
 VIEWS_CARD_ID = "WF_CreateNodeViews"
-# The cards each new part flows into, left to right.
-FLOW_CARD_IDS = (VIEWS_CARD_ID, MESH_CARD_ID, TEXTURE_CARD_ID)
 _GAP = 60.0
 _STACK_GAP = 40.0
 # A card not drawn yet has no size; this is about the height of a Part card with its big preview.
@@ -31,7 +30,7 @@ def show_part(
         card = tree.nodes.new(PART_CARD_ID)
         card.location = (parts.location.x + parts.width + _GAP, top)
         item.card = card.uid
-        add_flow(tree, card)
+        add_flow(tree, card, parts.low_poly if parts.makes_low_poly else None)
     if not card.inputs[0].links:
         tree.links.new(parts.outputs[0], card.inputs[0])
     card.part = item.name.strip()
@@ -39,16 +38,30 @@ def show_part(
     return card
 
 
-def add_flow(tree: bpy.types.NodeTree, source: bpy.types.Node) -> list[bpy.types.Node]:
-    # Views, 3D and Texture cards in a row to the right of the source card, wired in order.
+def add_flow(
+    tree: bpy.types.NodeTree,
+    source: bpy.types.Node,
+    low_poly: bpy.types.PropertyGroup | None = None,
+) -> list[bpy.types.Node]:
+    # Views, 3D and Texture cards in a row to the right of the source card, wired in order, with a
+    # Retopology card that has those choices when there are any.
     made = []
-    for idname in FLOW_CARD_IDS:
+    retopology = () if low_poly is None else (RETOPOLOGY_CARD_ID,)
+    for idname in (VIEWS_CARD_ID, MESH_CARD_ID, *retopology, TEXTURE_CARD_ID):
         card = tree.nodes.new(idname)
+        if idname == RETOPOLOGY_CARD_ID:
+            _copy_choices(low_poly, card.low_poly)
         card.location = (source.location.x + source.width + _GAP, source.location.y)
         tree.links.new(source.outputs[0], card.inputs[0])
         made.append(card)
         source = card
     return made
+
+
+def _copy_choices(given: bpy.types.PropertyGroup, taken: bpy.types.PropertyGroup) -> None:
+    for choice in given.bl_rna.properties:
+        if not choice.is_readonly:
+            setattr(taken, choice.identifier, getattr(given, choice.identifier))
 
 
 def take_apart(tree: bpy.types.NodeTree) -> list[bpy.types.Node]:
@@ -63,9 +76,12 @@ def take_apart(tree: bpy.types.NodeTree) -> list[bpy.types.Node]:
             location = tuple(flow[0].location)
         else:
             location = (image.location.x + image.width + _GAP, image.location.y)
-        for card in flow:
-            tree.nodes.remove(card)
         parts = tree.nodes.new(PARTS_CARD_ID)
+        for card in flow:
+            if card.bl_idname == RETOPOLOGY_CARD_ID:
+                parts.makes_low_poly = True
+                _copy_choices(card.low_poly, parts.low_poly)
+            tree.nodes.remove(card)
         parts.location = location
         # A flow Play starts draws one version of each part; the user's own cards keep theirs.
         parts.variations = 1
@@ -78,9 +94,11 @@ def keep_whole(tree: bpy.types.NodeTree, parts: bpy.types.Node) -> None:
     # Nothing to take apart: the Parts card goes and the image flows whole into Views, 3D, Texture.
     links = parts.inputs[0].links
     image = links[0].from_node if links else None
-    tree.nodes.remove(parts)
+    if links:
+        tree.links.remove(links[0])
     if image is not None and image.bl_idname == IMAGE_CARD_ID and not image.outputs[0].links:
-        add_flow(tree, image)
+        add_flow(tree, image, parts.low_poly if parts.makes_low_poly else None)
+    tree.nodes.remove(parts)
 
 
 def needs_parts(image: bpy.types.Node) -> bool:
@@ -91,17 +109,23 @@ def needs_parts(image: bpy.types.Node) -> bool:
 
 
 def _untouched_flow(image: bpy.types.Node) -> list[bpy.types.Node]:
-    # The image's 3D card with nothing made yet and its Texture card, when they are all it feeds.
+    # The image's 3D card with nothing made yet and the Retopology and Texture cards after it, when
+    # they are all it feeds.
     links = image.outputs[0].links
     if len(links) != 1 or links[0].to_node.bl_idname != MESH_CARD_ID:
         return []
     mesh = links[0].to_node
     if mesh.last_mesh is not None:
         return []
-    after = [link.to_node for link in mesh.outputs[0].links]
-    if any(card.bl_idname != TEXTURE_CARD_ID for card in after):
+    after = _fed_by(mesh)
+    after += [card for low in after if low.bl_idname == RETOPOLOGY_CARD_ID for card in _fed_by(low)]
+    if any(card.bl_idname not in {RETOPOLOGY_CARD_ID, TEXTURE_CARD_ID} for card in after):
         return []
     return [mesh, *after]
+
+
+def _fed_by(card: bpy.types.Node) -> list[bpy.types.Node]:
+    return [link.to_node for link in card.outputs[0].links]
 
 
 def set_images(card: bpy.types.Node, images: Sequence[Path]) -> None:

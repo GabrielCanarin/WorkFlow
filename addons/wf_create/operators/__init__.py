@@ -20,6 +20,7 @@ from .erase_flow_lines import WF_CREATE_OT_erase_flow_lines
 from .erase_heat_paint import WF_CREATE_OT_erase_heat_paint
 from .flip_mirror import WF_CREATE_OT_flip_mirror
 from .generate import WF_CREATE_OT_generate
+from .generate_low_poly import WF_CREATE_OT_generate_low_poly
 from .generate_retopology import WF_CREATE_OT_generate_retopology
 from .generate_texture import WF_CREATE_OT_generate_texture
 from .install_engine import WF_CREATE_OT_install_engine
@@ -51,6 +52,7 @@ classes = (
     WF_CREATE_OT_select_mesh,
     WF_CREATE_OT_open_canvas,
     WF_CREATE_OT_generate,
+    WF_CREATE_OT_generate_low_poly,
     WF_CREATE_OT_generate_texture,
     WF_CREATE_OT_cancel_generation,
     WF_CREATE_OT_generate_retopology,

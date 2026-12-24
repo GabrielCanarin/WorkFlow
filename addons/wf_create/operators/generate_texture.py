@@ -1,5 +1,6 @@
 # Generate on the Texture card: export the newest mesh of the wired 3D card, let the worker paint
-# it on the engine, and when the job ends hand the result to the texture service.
+# it on the engine, and when the job ends hand the result to the texture service. With a Retopology
+# card in between, the low poly gets a copy.
 import functools
 import random
 import shutil
@@ -13,12 +14,13 @@ from bpy.props import StringProperty
 from .. import completion, state
 from ..canvas.cards import (
     GENERATE_TEXTURE_ID,
-    WF_CreateNodeMesh,
     WF_CreateNodeTexture,
     card_mesh,
     image_source,
+    low_poly,
+    mesh_card,
+    only_copies,
     texture_blocked,
-    upstream,
     wired_image,
 )
 from ..canvas.tree import find_card, mark_stage
@@ -32,6 +34,7 @@ from ..runtime.jobs import JobState, Outcome
 from ..services.importer import discard_imported
 from ..services.texture import ExportCopy, apply_texture, export_copy, unwrapped_mesh
 from .gltf import export_glb, import_glb
+from .texture_copy import start_copy
 
 
 @dataclass(frozen=True)
@@ -49,10 +52,10 @@ def _painting_image(obj: bpy.types.Object, card: bpy.types.Node) -> Path:
     source = obj.get(contract.SOURCE_IMAGE_KEY)
     if isinstance(source, str) and source and Path(bpy.path.abspath(source)).is_file():
         return Path(bpy.path.abspath(source))
-    mesh_card = upstream(card, WF_CreateNodeMesh)
-    if mesh_card is None:
+    source = mesh_card(card)
+    if source is None:
         raise ValueError("Wire the Texture card after a 3D card.")
-    return image_source(wired_image(mesh_card))
+    return image_source(wired_image(source))
 
 
 def _export(context: bpy.types.Context, obj: bpy.types.Object, path: Path) -> ExportCopy:
@@ -62,6 +65,28 @@ def _export(context: bpy.types.Context, obj: bpy.types.Object, path: Path) -> Ex
     finally:
         discard_imported([exported.obj])
     return exported
+
+
+def _start(
+    context: bpy.types.Context, card: WF_CreateNodeTexture, obj: bpy.types.Object, token: str
+) -> str | None:
+    request = TextureRequest(
+        maps=card.maps(),
+        size=int(card.size),
+        seed=random.randrange(SEED_LIMIT),
+        prefix=state.run_folder(token),
+        unwrap=not obj.data.uv_layers,
+    )
+    image = _painting_image(obj, card) if request.needs_image else None
+    profile = Profile(context.window_manager.wf_create.profile)
+    # Each run uploads its mesh under its own name, so the engine never reuses a cached one.
+    mesh_file = state.export_folder(token) / f"{token}.glb"
+    exported = _export(context, obj, mesh_file)
+    run, note = state.start_texture(request, mesh_file, image, profile, token)
+    card.run_token = token
+    pending = _Pending(token, card.id_data.name, card.name, obj.name, exported, run)
+    completion.watch(functools.partial(finish_texture, pending))
+    return note
 
 
 def _apply(context: bpy.types.Context, obj: bpy.types.Object, pending: _Pending) -> None:
@@ -98,6 +123,11 @@ def finish_texture(pending: _Pending, finished: JobState) -> None:
     finally:
         # The run folder holds the exported mesh and the engine's maps, copied or packed by now.
         shutil.rmtree(state.export_folder(pending.token), ignore_errors=True)
+    if finished.outcome is Outcome.DONE and not card.error and low_poly(card) is not None:
+        try:
+            start_copy(card, pending.token)
+        except (RuntimeError, OSError) as error:
+            card.error = str(error)
 
 
 def _outcome(context: bpy.types.Context, pending: _Pending, finished: JobState) -> str:
@@ -121,7 +151,8 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
     bl_idname = GENERATE_TEXTURE_ID
     bl_label = "Generate"
     bl_description = (
-        "Paint the newest mesh of the wired 3D card with the ticked maps on the local engine"
+        "Paint the newest mesh of the wired 3D card with the ticked maps on the local engine. "
+        "A low poly gets a copy, with the detail it lost in a normal map"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -139,35 +170,24 @@ class WF_CREATE_OT_generate_texture(bpy.types.Operator):
             return {"CANCELLED"}
         obj = card_mesh(card)
         token = uuid.uuid4().hex
+        note = None
         try:
             reason = texture_blocked(card, obj)
             if reason is not None:
                 raise ValueError(reason)
-            request = TextureRequest(
-                maps=card.maps(),
-                size=int(card.size),
-                seed=random.randrange(SEED_LIMIT),
-                prefix=state.run_folder(token),
-                unwrap=not obj.data.uv_layers,
-            )
-            image = _painting_image(obj, card) if request.needs_image else None
-            profile = Profile(context.window_manager.wf_create.profile)
             if state.job_running():
                 raise RuntimeError("Another engine task is already running.")
-            # Each run uploads its mesh under its own name, so the engine never reuses a cached one.
-            mesh_file = state.export_folder(token) / f"{token}.glb"
-            exported = _export(context, obj, mesh_file)
-            run, note = state.start_texture(request, mesh_file, image, profile, token)
+            if only_copies(card):
+                start_copy(card, token)
+            else:
+                note = _start(context, card, obj, token)
         except (RuntimeError, ValueError, OSError) as error:
             shutil.rmtree(state.export_folder(token), ignore_errors=True)
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        card.run_token = token
         mark_stage(card.id_data, Stage.TEXTURE)
         card.error = ""
-        pending = _Pending(token, card.id_data.name, card.name, obj.name, exported, run)
-        completion.watch(functools.partial(finish_texture, pending))
         if note is not None:
             self.report({"WARNING"}, note)
         self.report({"INFO"}, f"Painting {obj.name}")

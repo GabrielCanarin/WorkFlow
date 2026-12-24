@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 
 from wf_create.core.graphs import check_graph
-from wf_create.core.texture_graph import MapKind, TextureRequest, texture_graph
+from wf_create.core.texture_graph import ENGINE_MAPS, MapKind, TextureRequest, texture_graph
 
 OBJECT_INFO = json.loads((Path(__file__).parent / "data" / "object_info.json").read_text())
-ALL_MAPS = frozenset(MapKind)
+ALL_MAPS = ENGINE_MAPS
 SUBSETS = [
     frozenset(subset)
-    for size in range(1, len(MapKind) + 1)
-    for subset in itertools.combinations(MapKind, size)
+    for size in range(1, len(ENGINE_MAPS) + 1)
+    for subset in itertools.combinations(sorted(ENGINE_MAPS), size)
 ]
 
 
@@ -107,3 +107,8 @@ def test_a_mesh_that_keeps_its_uv_is_not_unwrapped_or_saved():
     assert nodes_of(graph.nodes, "UnwrapMesh") == []
     assert nodes_of(graph.nodes, "SaveGLB") == []
     assert graph.mesh_node is None
+
+
+def test_request_with_a_normal_map_is_refused():
+    with pytest.raises(ValueError, match="normal map"):
+        TextureRequest(frozenset({MapKind.COLOR, MapKind.NORMAL}), 1024, 1, "run/")

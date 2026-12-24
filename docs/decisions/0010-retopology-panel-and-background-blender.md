@@ -12,7 +12,7 @@ ADR 0009 brought the engine that turns triangles into quads. This one decides ho
 
 ## Decision
 
-- Retopology is a panel in the `WorkFlow` tab of the 3D view, not a card. ADR 0008 expected new steps to be cards; this one is the exception. A card may open the panel later.
+- Retopology is a panel in the `WorkFlow` tab of the 3D view, not a card. ADR 0008 expected new steps to be cards; this one is the exception. ADR 0015 adds a card for whoever has nothing to paint or draw.
 - It works on one selected mesh at a time and refuses a larger selection.
 - The settings live on the object (`Object.wf_create_retopology`), so each piece keeps its own and they are saved in the `.blend`.
 - The original is only hidden. The new mesh goes to the `Low Poly` collection, marked `wf_stage = "retopology"`, and each points at the other. Generating again, from either of them, starts from the original and replaces the last result. A copy the user made of a result is theirs and stays.

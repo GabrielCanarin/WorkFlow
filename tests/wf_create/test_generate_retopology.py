@@ -6,7 +6,7 @@ import pytest
 from quad_doubles import QUAD, RESULT, TRACED, steps
 
 from wf_create import completion, heat_reader, sides_check, state
-from wf_create.operators import generate_retopology
+from wf_create.operators import quads
 from wf_create.runtime.jobs import Outcome
 from wf_create.services.flow_lines import add_line
 from wf_create.services.heat_paint import read_paint, write_paint
@@ -321,6 +321,7 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
         "rebuilt": surface,
         "strokes": None,
         "drawing": None,
+        "tag": state.RETOPOLOGY,
     }
 
 
@@ -347,9 +348,7 @@ def test_generate_retopology_marks_the_hard_edges_asked_for(scene, script, monke
     flag.wf_create_retopology.hard_angle = 1
     select(flag)
     asked = []
-    monkeypatch.setattr(
-        generate_retopology, "mark_hard_edges", lambda mesh, angle: asked.append((mesh, angle))
-    )
+    monkeypatch.setattr(quads, "mark_hard_edges", lambda mesh, angle: asked.append((mesh, angle)))
 
     assert bpy.ops.wf_create.generate_retopology() == {"FINISHED"}
     flag.wf_create_retopology.hard_edges = False

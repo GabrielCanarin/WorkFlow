@@ -19,6 +19,7 @@ _SUFFIXES = {
     MapKind.METAL: "Metallic",
     MapKind.ROUGHNESS: "Roughness",
     MapKind.AO: "AO",
+    MapKind.NORMAL: "Normal",
 }
 
 

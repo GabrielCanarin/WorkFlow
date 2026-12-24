@@ -1,5 +1,6 @@
-# The canvas runs in stages, one card type at a time: Parts, then Views, 3D and Texture. Play runs
-# them all; Next Step runs the stage after the last one that ran, by Play or by hand.
+# The canvas runs in stages, one card type at a time: Parts, then Views, 3D, Retopology
+# and Texture. Play runs them all; Next Step runs the stage after the last one that ran, by Play or
+# by hand.
 from enum import IntEnum
 
 
@@ -8,28 +9,36 @@ class Stage(IntEnum):
     VIEWS = 1
     MESH = 2
     TEXTURE = 3
+    # Saved canvases carry these numbers, so a new stage takes the next one, wherever it runs.
+    RETOPOLOGY = 4
 
     @property
     def label(self) -> str:
         return _LABELS[self]
 
 
-_LABELS = {Stage.PARTS: "Parts", Stage.VIEWS: "Views", Stage.MESH: "3D", Stage.TEXTURE: "Texture"}
+_LABELS = {
+    Stage.PARTS: "Parts",
+    Stage.VIEWS: "Views",
+    Stage.MESH: "3D",
+    Stage.RETOPOLOGY: "Retopology",
+    Stage.TEXTURE: "Texture",
+}
 
-
-STAGES = tuple(Stage)
+# In the order they run.
+STAGES = tuple(_LABELS)
 
 
 def next_stage(last: Stage | None) -> Stage:
     # After the Texture stage the flow starts over.
     if last is None or last is Stage.TEXTURE:
         return Stage.PARTS
-    return Stage(last + 1)
+    return STAGES[STAGES.index(last) + 1]
 
 
 def stages_after(last: Stage | None) -> tuple[Stage, ...]:
     # Every stage once, the next one first: Next Step tries them in this order until one has cards.
-    first = next_stage(last)
+    first = STAGES.index(next_stage(last))
     return STAGES[first:] + STAGES[:first]
 
 
