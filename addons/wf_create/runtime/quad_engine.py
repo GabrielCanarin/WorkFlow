@@ -18,7 +18,6 @@ from ..core.quads import (
     border_sides,
     edge_scale,
     setup_text,
-    surface_faces,
 )
 from .files import Cancelled
 from .programs import ProgramError, run_program
@@ -32,6 +31,7 @@ _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _PATCH_OF_EACH = "layout_rem_p0.patch"
 _CORNERS_OF_EACH = "layout_rem_p0.corners"
+_BORDER = "border.txt"
 _RESULT = "layout_rem_p0_0_quadrangulation.obj"
 
 
@@ -44,9 +44,9 @@ class QuadEngine:
         self.files = files
 
     def rebuild(
-        self, mesh: TriangleMesh, target_quads: int, work: Path, cancelled: Cancelled
+        self, mesh: TriangleMesh, faces: int, work: Path, cancelled: Cancelled
     ) -> TriangleMesh:
-        # The same surface with even triangles, as many as the quads need.
+        # The same surface with so many even triangles.
         quadwild, _ = self._programs()
         work.mkdir(parents=True, exist_ok=True)
         _write_obj(work / "mesh.obj", mesh)
@@ -58,7 +58,7 @@ class QuadEngine:
                 [quadwild, "mesh.obj", "1", "rebuild.txt", "mesh.sharp"],
                 work,
                 cancelled,
-                {"WF_SURFACE_FACES": str(surface_faces(target_quads))},
+                {"WF_SURFACE_FACES": str(faces)},
             )
         surface = _read_obj(rebuilt, "The engine could not prepare the surface")
         return TriangleMesh(surface.vertices, surface.faces)
@@ -78,29 +78,49 @@ class QuadEngine:
             )
         surface = _read_obj(found, "The engine could not trace the flow")
         traced = TriangleMesh(surface.vertices, surface.faces)
-        patches = numpy.loadtxt(work / _PATCH_OF_EACH, dtype=int, skiprows=1, ndmin=1)
         corners = _read_corners(work / _CORNERS_OF_EACH)
-        enough = with_enough_corners(traced, patches.tolist(), corners)
+        enough = with_enough_corners(traced, _patches(work), corners)
         _write_corners(work / _CORNERS_OF_EACH, enough)
         return traced
 
+    def corners(self, traced: TriangleMesh, work: Path) -> list[int]:
+        # The vertices where the sides of the patches `trace` left in the same folder end.
+        found = {index for each in _read_corners(work / _CORNERS_OF_EACH) for index in each}
+        around: dict[int, set[int]] = {}
+        for triangle, patch in zip(traced.triangles, _patches(work), strict=True):
+            for index in triangle:
+                around.setdefault(index, set()).add(patch)
+        return sorted(found | {index for index, patches in around.items() if len(patches) > 1})
+
     def place(
-        self, traced: TriangleMesh, target_quads: int, work: Path, cancelled: Cancelled
+        self,
+        traced: TriangleMesh,
+        target_quads: int,
+        work: Path,
+        cancelled: Cancelled,
+        border: Sequence[tuple[float, float]] = (),
     ) -> QuadMesh:
-        # Reads the files `trace` left in the same folder.
+        # Reads the files `trace` left in the same folder. `border` fixes how many quads go along
+        # the open borders: for each vertex, how many there are up to it and all the way around.
         _, quad_from_patches = self._programs()
         for name in _SETTINGS:
             shutil.copyfile(self.files / name, work / name)
         template = (self.files / "setup.txt").read_text(encoding="ascii")
         setup = setup_text(template, edge_scale(traced, target_quads))
         (work / "setup.txt").write_text(setup, encoding="ascii")
+        settings = {"WF_TARGET_QUADS": str(target_quads)}
+        if border:
+            # The number of quads follows from the border.
+            settings = {"WF_BORDER": _BORDER}
+            lines = [f"{place:.6f} {whole:.0f}\n" for place, whole in border]
+            (work / _BORDER).write_text("".join(lines), encoding="ascii")
         result = work / _RESULT
         with _expecting(result, "The engine could not place the quads"):
             run_program(
                 [quad_from_patches, _PATCHES, "0", "setup.txt"],
                 work,
                 cancelled,
-                {"WF_TARGET_QUADS": str(target_quads)},
+                settings,
             )
         return _read_obj(result, "The engine could not place the quads")
 
@@ -145,6 +165,11 @@ def _write_layout(work: Path, layout: Layout) -> None:
     with (work / "layout.rosy").open("w", encoding="ascii", newline="\n") as stream:
         stream.write(f"{len(layout.directions)}\n4\n")
         stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)
+
+
+def _patches(work: Path) -> list[int]:
+    # Of each triangle.
+    return numpy.loadtxt(work / _PATCH_OF_EACH, dtype=int, skiprows=1, ndmin=1).tolist()
 
 
 def _read_corners(path: Path) -> list[tuple[int, ...]]:

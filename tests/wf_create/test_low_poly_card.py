@@ -82,7 +82,10 @@ def test_generate_asks_for_what_the_card_says_whatever_is_on_the_mesh(canvas, sc
     node.low_poly.quads = 30_000
     node.low_poly.hard_edges = True
     node.low_poly.auto_mirror = False
-    settings = bpy.data.objects["Flag"].wf_create_retopology
+    flag = bpy.data.objects["Flag"]
+    settings = flag.wf_create_retopology
+    # Slanted, so that no upright mirror fits it and the whole of it goes to the engine.
+    flag.data.vertices.foreach_set("co", (0, 0, 0, 3, 0, 0, 4, 1, 0, 1, 1, 0))
 
     generate(canvas)
     finish_job()

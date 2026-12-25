@@ -30,6 +30,7 @@ The programs land in `addons/wf_create/quad_engine/bin/<platform>/`, which git i
 |---|---|
 | `WF_SURFACE_FACES` | Triangles of the working surface |
 | `WF_TARGET_QUADS` | Number of quads to reach, within 2% when it can |
+| `WF_BORDER` | File with a line per vertex of the traced surface: its place along its open border and how many quads go all the way around it (0 away from the borders). The layout gets exactly those quads there, and their number overrides `WF_TARGET_QUADS` (ADR 0017) |
 | `WF_THREADS` | Number of threads, for comparing results; every core when it is not set |
 | `<mesh>.sizing` | File with one size multiplier per triangle, averaged per patch. The add-on does not write it since ADR 0016 |
 | `compute_field 0` | Last line of the settings of step 1: leaves the directions out |

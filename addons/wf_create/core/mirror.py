@@ -13,7 +13,7 @@ _ALIKE = 0.9
 # and its reflection.
 _DIFFERENT = 0.2
 # So many quads of the shape are worth one irregular vertex more.
-FLAW_WORTH = 2
+FLAW_WORTH = 3
 
 
 @dataclass(frozen=True)

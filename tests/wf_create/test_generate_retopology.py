@@ -31,9 +31,14 @@ def script(scripted_engine, monkeypatch):
     return use
 
 
-def add_mesh(name: str) -> bpy.types.Object:
+SQUARE = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))
+# No upright mirror fits it.
+SLANTED = ((0, 0, 0), (3, 0, 0), (4, 1, 0), (1, 1, 0))
+
+
+def add_mesh(name: str, corners: tuple = SQUARE) -> bpy.types.Object:
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    mesh.from_pydata(corners, [], [(0, 1, 2, 3)])
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     bpy.context.view_layer.update()
@@ -41,8 +46,8 @@ def add_mesh(name: str) -> bpy.types.Object:
 
 
 def add_whole_mesh(name: str) -> bpy.types.Object:
-    # As if the user had turned every mirror off.
-    obj = add_mesh(name)
+    # As if the user had turned every mirror off, on a shape without two sides alike.
+    obj = add_mesh(name, SLANTED)
     measure_sides(obj, read_surface(obj, bpy.context.evaluated_depsgraph_get()))
     obj.wf_create_retopology.mirror = (False, False, False)
     return obj

@@ -1,6 +1,7 @@
 # One retopology from start to finish on the worker thread: a background Blender cleans the mesh,
 # the engine rebuilds it, Blender designs the flow the quads follow, the engine fills it with quads
 # and Blender takes out the ones the shape does not need.
+import contextlib
 import math
 import shutil
 import threading
@@ -8,19 +9,21 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
 import numpy
 
 from ..core.mirror import Plane, part_quads
-from ..core.quads import Layout, QuadMesh, TriangleMesh, border_length, dense_quads
+from ..core.quads import Layout, TriangleMesh, dense_quads
 from .files import Cancelled
 from .heat import Heat, Strokes, save_heat
 from .jobs import Report
 from .programs import GeometryWorker, ProgramCancelled, ProgramError
 from .quad_engine import QuadEngine
+from .retopology_part import PartRun, save_mesh
+from .twin_run import Asked, Twin, TwinRun, found_twin, save_twin
 
 # The part of the bar each step takes.
 _STEPS = {
@@ -33,8 +36,6 @@ _STEPS = {
 }
 # How fast the bar moves inside a step whose program does not say how far it is.
 _STEP_SECONDS = 25.0
-# How much the border may grow when the flow is traced, and how often it is traced again.
-_SAME_BORDER, _TRACED_AGAIN = 1e-3, 2
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,10 @@ class Prepared:
     points: numpy.ndarray
     triangles: numpy.ndarray
     detailed: numpy.ndarray
+    # The whole mesh, the part beside its mirrors or the side of the twin that was made.
     rebuilt: TriangleMesh
+    # Of a mesh without mirrors whose sides are nearly alike.
+    twin: Twin | None = None
 
 
 @dataclass(frozen=True)
@@ -154,13 +158,12 @@ class _Run:
     ) -> None:
         self._task = task
         self._progress = progress
-        self._worker = worker
         # None when the map is known or not wanted.
         self._heat_worker = heat_worker
         # Tells the map that nobody waits for it any more.
         self._failed = threading.Event()
-        self._engine = QuadEngine(task.engine_files)
-        self._engine_work = task.work / "engine"
+        engine = QuadEngine(task.engine_files)
+        self._whole = PartRun(worker, engine, task.work, progress.cancelled)
         # Of the whole mesh, and of the part beside the mirrors.
         self._dense = dense_quads(task.target_quads)
         self._part = part_quads(self._dense, task.planes)
@@ -168,18 +171,51 @@ class _Run:
     def quads(self) -> Quads:
         self._progress.enter("Cleaning the mesh")
         self._write_task()
+        self._write_clean()
+        twin = self._twin()
+        if twin is not None:
+            with contextlib.suppress(ProgramError):
+                return self._finished(self._twin_quads(twin))
+        return self._finished(self._plain_quads())
+
+    def _plain_quads(self) -> Prepared:
         prepared = self._prepared()
         layout = self._designed()
         self._progress.enter("Tracing the flow")
-        traced = self._traced(layout)
+        traced = self._whole.traced(layout)
         self._progress.enter("Placing the quads")
-        placed = self._engine.place(traced, self._part, self._engine_work, self._progress.cancelled)
-        if any(len(face) != 4 for face in placed.faces):
-            raise ProgramError("The engine left faces that are not quads.")
-        return self._laid(placed, prepared)
+        self._whole.place(traced, self._part)
+        self._progress.enter("Laying the quads on the surface")
+        files = ("surface.npz", "clean.npz", "flow.npz", "quads.npz", "fitted.npz")
+        self._whole.step("fit", self._part, *files)
+        return prepared
 
-    def _step(self, name: str, quads: int, *arguments: str) -> None:
-        self._worker.run([name, str(quads), *arguments], self._progress.cancelled)
+    def _twin(self) -> Twin | None:
+        # Asked only of a mesh without a mirror and with nothing drawn on it: what is drawn on one
+        # side is meant for that side.
+        task = self._task
+        if task.planes or task.strokes is not None or task.drawing is not None:
+            return None
+        if task.prepared is None:
+            return found_twin(self._whole, self._dense, task.target_quads or 0)
+        if twin := task.prepared.twin:
+            save_twin(self._whole, twin)
+        return twin
+
+    def _twin_quads(self, twin: Twin) -> Prepared:
+        task = self._task
+        half = (Plane(0, twin.place),)
+        asked = Asked(
+            self._dense,
+            part_quads(self._dense, half),
+            part_quads(task.target_quads, half) if task.target_quads else 0,
+            (str(task.detail), str(task.relief)) if task.detail else (),
+        )
+        known = task.prepared.rebuilt if task.prepared else None
+        with GeometryWorker(task.blender, task.work, "other") as other:
+            run = TwinRun(self._whole, other, asked, self._progress.enter)
+            twin, rebuilt = run.made(twin, known, self._read_heat)
+        return self._kept(rebuilt, twin)
 
     def _write_task(self) -> None:
         task = self._task
@@ -197,47 +233,45 @@ class _Run:
         if task.heat is not None:
             save_heat(task.work / "heat.npz", task.heat)
 
-    def _prepared(self) -> Prepared:
+    def _write_clean(self) -> None:
         task = self._task
         if task.prepared is None:
-            self._step("clean", self._dense, "surface.npz", "clean.npz")
-        else:
-            names = ("points", "triangles", "detailed")
-            clean = {name: getattr(task.prepared, name) for name in names}
-            numpy.savez(task.work / "clean.npz", planes=_planes(task), **clean)
+            self._whole.step("clean", self._dense, "surface.npz", "clean.npz")
+            return
+        names = ("points", "triangles", "detailed")
+        clean = {name: getattr(task.prepared, name) for name in names}
+        numpy.savez(task.work / "clean.npz", planes=_planes(task), **clean)
+
+    def _prepared(self) -> Prepared:
+        task = self._task
         self._progress.enter("Preparing the surface")
         with ThreadPoolExecutor(1) as beside:
             # The map takes as long as the engine does here, and neither waits for the other.
             heat = beside.submit(self._read_heat)
             try:
-                prepared = task.prepared or self._rebuilt()
+                prepared = task.prepared
+                if prepared is None or prepared.twin is not None:
+                    prepared = self._kept(self._whole.rebuilt(self._dense, self._part))
             except BaseException:
                 self._failed.set()
                 raise
             heat.result()
-        _save_mesh(task.work / "rebuilt.npz", prepared.rebuilt)
+        save_mesh(task.work / "rebuilt.npz", prepared.rebuilt)
         return prepared
 
+    def _kept(self, rebuilt: TriangleMesh, twin: Twin | None = None) -> Prepared:
+        with numpy.load(self._task.work / "clean.npz") as clean:
+            names = ("points", "triangles", "detailed")
+            return Prepared(*(clean[name] for name in names), rebuilt, twin)
+
     def _read_heat(self) -> None:
-        if self._heat_worker is not None:
+        if self._heat_worker is not None and not (self._task.work / "heat.npz").is_file():
             arguments = ["heat", "0", "clean.npz", "heat.npz"]
             self._heat_worker.run(arguments, self._unwanted)
 
     def _unwanted(self) -> bool:
         # Asked beside the step shown on the bar.
         return self._failed.is_set() or self._progress.stopped()
-
-    def _rebuilt(self) -> Prepared:
-        work = self._task.work
-        self._step("prepare", self._dense, "clean.npz", "prepared.npz")
-        rebuilt = self._engine.rebuild(
-            _triangle_mesh(work / "prepared.npz"),
-            self._part,
-            self._engine_work,
-            self._progress.cancelled,
-        )
-        with numpy.load(work / "clean.npz") as clean:
-            return Prepared(clean["points"], clean["triangles"], clean["detailed"], rebuilt)
 
     def _designed(self) -> Layout:
         task = self._task
@@ -247,58 +281,17 @@ class _Run:
             files += ["heat.npz", str(task.detail), str(task.relief)]
         # The worker takes 0 for as many as the shape needs.
         final = part_quads(task.target_quads, task.planes) if task.target_quads else 0
-        self._step("design", self._part, str(final), *files)
-        with numpy.load(task.work / "flow.npz") as flow:
-            return Layout(
-                TriangleMesh(_tuples(flow["points"]), _tuples(flow["triangles"])),
-                _tuples(flow["sharp"]),
-                _tuples(flow["directions"]),
-            )
+        self._whole.step("design", self._part, str(final), *files)
+        return self._whole.layout()
 
-    def _traced(self, layout: Layout) -> TriangleMesh:
-        # What the engine leaves out of the surface shows as new borders.
-        work, border = self._task.work, border_length(layout.mesh)
-        traced = self._engine.trace(layout, self._engine_work, self._progress.cancelled)
-        for _ in range(_TRACED_AGAIN):
-            if border_length(traced) < border + _SAME_BORDER:
-                break
-            _save_mesh(work / "traced.npz", traced)
-            self._step("release", 0, "traced.npz", "flow.npz")
-            with numpy.load(work / "flow.npz") as flow:
-                sharp = _tuples(flow["sharp"])
-            if len(sharp) == len(layout.sharp):
-                break
-            layout = replace(layout, sharp=sharp)
-            traced = self._engine.trace(layout, self._engine_work, self._progress.cancelled)
-        return traced
-
-    def _laid(self, placed: QuadMesh, prepared: Prepared) -> Quads:
-        self._progress.enter("Laying the quads on the surface")
-        work = self._task.work
-        points, quads = numpy.array(placed.vertices), numpy.array(placed.faces)
-        numpy.savez(work / "quads.npz", points=points, quads=quads)
-        files = ("surface.npz", "clean.npz", "flow.npz", "quads.npz", "fitted.npz")
-        self._step("fit", self._part, *files)
+    def _finished(self, prepared: Prepared) -> Quads:
         # A cancel that arrives with the last file still means nothing is added.
         if self._progress.cancelled():
             raise ProgramCancelled("Cancelled.")
-        with numpy.load(work / "fitted.npz") as fitted:
+        with numpy.load(self._task.work / "fitted.npz") as fitted:
             return Quads(fitted["points"], fitted["quads"], prepared, fitted.get("paint"))
 
 
 def _planes(task: Retopology) -> numpy.ndarray:
     planes = [(plane.axis, plane.place, plane.side) for plane in task.planes]
     return numpy.array(planes).reshape(-1, 3)
-
-
-def _triangle_mesh(path: Path) -> TriangleMesh:
-    with numpy.load(path) as mesh:
-        return TriangleMesh(_tuples(mesh["points"]), _tuples(mesh["triangles"]))
-
-
-def _save_mesh(path: Path, mesh: TriangleMesh) -> None:
-    numpy.savez(path, points=numpy.array(mesh.vertices), triangles=numpy.array(mesh.triangles))
-
-
-def _tuples(rows: numpy.ndarray) -> tuple[tuple, ...]:
-    return tuple(map(tuple, rows.tolist()))

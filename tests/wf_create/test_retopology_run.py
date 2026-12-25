@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import numpy
 import pytest
+from near_twins import on_the_knob, ring_with_a_knob
 from quad_doubles import (
     ENGINE_FILES,
     QUAD,
@@ -23,6 +24,7 @@ from test_engine import pid_gone
 from wf_create.core import quads as quad_numbers
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
+from wf_create.runtime import retopology
 from wf_create.runtime.heat import Heat
 from wf_create.runtime.programs import GeometryWorker, ProgramCancelled, ProgramError
 from wf_create.runtime.quad_engine import QuadEngine
@@ -139,6 +141,77 @@ def test_retopologize_mirrored_makes_two_sides_that_match(tmp_path):
     assert (uses == 2).all()
     assert {(-x, y, -z) for x, y, z in places} == places
     assert numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4).max() < 0.003
+
+
+@needs_engine
+def test_retopologize_makes_both_sides_alike_but_for_the_knob_on_one_of_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(quad_numbers, "_DENSE", FINE)
+    monkeypatch.setattr(quad_numbers, "_DENSEST", FINE)
+    surface = ring_with_a_knob()
+    job = replace(task(tmp_path, target=2_000), points=surface.points, triangles=surface.triangles)
+
+    result = retopologize(job, silent, never)
+
+    middles = result.points[result.faces].mean(axis=1)
+    twin = result.prepared.twin
+    mirrored = middles * (-1, 1, 1) + (2 * twin.place, 0, 0)
+    away = numpy.linalg.norm(mirrored[:, None] - middles, axis=2).min(axis=1)
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    assert (away[~on_the_knob(middles)] < 0.03).mean() > 0.95
+    assert (uses == 2).all()
+    # The knob stands as far out as before.
+    assert result.points[:, 1].min() == pytest.approx(surface.points[:, 1].min(), abs=0.03)
+    assert len(result.faces) == pytest.approx(2_000, rel=0.1)
+
+
+@needs_engine
+def test_retopologize_a_twin_that_cannot_be_sewn_gets_the_quads_of_any_other(tmp_path, monkeypatch):
+    job = task(tmp_path)
+    work_on, tried = GeometryWorker.run, []
+
+    def failing(worker, arguments, cancelled):
+        if arguments[0] == "divide":
+            tried.append(True)
+            raise ProgramError("No way to sew it.")
+        work_on(worker, arguments, cancelled)
+
+    monkeypatch.setattr(GeometryWorker, "run", failing)
+    result = retopologize(job, silent, never)
+    monkeypatch.setattr(retopology, "found_twin", lambda *_: None)
+    alone = retopologize(replace(job, work=tmp_path / "alone"), silent, never)
+
+    assert tried
+    assert result.prepared.twin is None
+    assert numpy.array_equal(result.points, alone.points)
+    assert numpy.array_equal(result.faces, alone.faces)
+
+
+@needs_engine
+def test_retopologize_a_twin_uses_the_side_the_engine_can_make(tmp_path, monkeypatch):
+    place = QuadEngine.place
+
+    def placed(engine, traced, target, work, *more):
+        if "above" in work.parts:
+            raise ProgramError("Not this one.")
+        return place(engine, traced, target, work, *more)
+
+    monkeypatch.setattr(QuadEngine, "place", placed)
+
+    result = retopologize(task(tmp_path), silent, never)
+
+    assert result.prepared.twin.side == -1
+    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+
+
+@needs_engine
+def test_retopologize_a_drawn_mesh_is_not_made_from_one_side(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(retopology, "found_twin", lambda *_: asked.append(True))
+    line = numpy.array([(1.4, 0, 0), (1.38, 0.2, 0), (1.35, 0.35, 0)])
+
+    retopologize(replace(task(tmp_path), drawing=Drawing.of([(line, False)])), silent, never)
+
+    assert not asked
 
 
 @needs_engine
