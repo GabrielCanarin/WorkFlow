@@ -7,7 +7,7 @@ from mathutils.bvhtree import BVHTree
 
 from .surface_grid import Grid
 from .surface_mirror import Seam
-from .surface_quadrics import Quadrics, Shape
+from .surface_quadrics import Quadrics
 from .surface_reweave import Cloth
 from .surface_rows import (
     HOLD,
@@ -49,13 +49,12 @@ def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     surface: BVHTree,
     sizes: numpy.ndarray | None = None,
     rows: numpy.ndarray | None = None,
-    shape: Shape | None = None,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # `sizes` is the side wanted at each vertex, where the mean one is 1. `rows` are the edges the
-    # user asked for, and `shape` the surface where it has more detail than the quads.
+    # user asked for.
     if len(quads) <= _CLOSE * target_quads:
         return points, quads, seam
-    sheet = _Sheet(points, quads, target_quads, seam, sizes, rows, shape)
+    sheet = _Sheet(points, quads, target_quads, seam, sizes, rows)
     worth = _FIRST_WORTH
     while len(sheet.quads) > target_quads and worth < _LAST_WORTH:
         before = len(sheet.quads)
@@ -75,7 +74,6 @@ class _Sheet:
         seam: Seam,
         sizes: numpy.ndarray | None,
         rows: numpy.ndarray | None,
-        shape: Shape | None,
     ) -> None:
         corners = points[quads]
         area = numpy.linalg.norm(quad_across(corners), axis=1).sum() / 2
@@ -90,8 +88,6 @@ class _Sheet:
         # An edge costs its length to the fourth: that is how sizes become weights.
         weights = numpy.ones(len(points)) if sizes is None else sizes**-4.0
         self.quadrics = Quadrics.of(self.points, self.quads, weights, rows)
-        if shape is not None:
-            self.quadrics.add(shape.scaled(1 / self._unit), weights)
         self._names = numpy.arange(len(points))
 
     def result(self) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:

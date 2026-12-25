@@ -6,7 +6,6 @@ import pytest
 from wf_create.core.mirror import Plane
 from wf_create.services.surface_coarse import coarsened
 from wf_create.services.surface_mirror import Seam, joined
-from wf_create.services.surface_quadrics import Shape
 from wf_create.services.surface_topology import counted_edges, triangle_tree
 
 pytestmark = pytest.mark.blender
@@ -189,35 +188,3 @@ def test_coarsened_keeps_a_row_the_user_asked_for_in_its_line():
         return float(numpy.abs(nearest[:, 1] - wanted).mean())
 
     assert off(rows) < 0.5 * off(None)
-
-
-def test_coarsened_puts_the_quads_on_the_shape_they_stand_for():
-    # The quads are flat, and the surface they stand for has a rim across the middle.
-    points, quads = sheet(40, 40)
-    fine, faces = sheet(160, 160)
-    triangles = numpy.concatenate((faces[:, :3], faces[:, [0, 2, 3]]))
-    rim = numpy.abs(fine[:, 0] - 0.5) < 0.03
-    shown = fine + rim[:, None] * (0, 0, 0.03)
-    up = numpy.tile((0.0, 0.0, 1.0), (len(points), 1))
-    shape = Shape.of(points, up, fine, triangles, shown)
-    seam = Seam.of(points, quads, NO_SEAM)
-
-    places, _, _ = coarsened(points, quads, 400, seam, surface=walls(points, quads), shape=shape)
-
-    on_the_rim = numpy.abs(places[:, 0] - 0.5) < 0.02
-    assert places[on_the_rim, 2].min() > 0.01
-    assert numpy.abs(places[numpy.abs(places[:, 0] - 0.5) > 0.1, 2]).max() < 0.002
-
-
-def test_shape_gives_each_wall_of_a_thin_sheet_its_own_faces():
-    points, quads = sheet(4, 4)
-    count = len(points)
-    both = numpy.concatenate((points, points - (0, 0, 0.01)))
-    facing = numpy.repeat([(0.0, 0.0, 1.0), (0.0, 0.0, -1.0)], count, axis=0)
-    triangles = numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]]))
-    triangles = numpy.concatenate((triangles, triangles[:, ::-1] + count))
-
-    shape = Shape.of(both, facing, both, triangles, both)
-
-    assert len(shape.owner) == len(triangles)
-    assert ((shape.owner < count) == (shape.normals[:, 2] > 0)).all()

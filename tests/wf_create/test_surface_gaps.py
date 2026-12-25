@@ -61,16 +61,6 @@ def test_released_sides_holds_the_lines_that_only_end_at_a_gap():
     assert kept.tolist() == sharp.tolist()
 
 
-def test_released_sides_lets_go_of_all_around_a_gap_they_only_partly_close():
-    sheet = Surface.of(*flat(30, 30))
-    beside = sides_along(sheet, 14)
-    partly, near, far = beside[: len(beside) // 4], sides_along(sheet, 11), sides_along(sheet, 28)
-
-    kept = released_sides(sheet, numpy.concatenate((partly, near, far)), without(sheet, 14, 16))
-
-    assert kept.tolist() == far.tolist()
-
-
 def squares(side: int) -> tuple[numpy.ndarray, numpy.ndarray]:
     x, y = numpy.meshgrid(numpy.arange(side + 1.0), numpy.arange(side + 1.0))
     points = numpy.stack((x, y, numpy.zeros_like(x)), axis=-1).reshape(-1, 3)

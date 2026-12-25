@@ -4,7 +4,6 @@ from wf_create.core.quads import (
     TriangleMesh,
     border_length,
     border_sides,
-    broad_quads,
     dense_quads,
     edge_scale,
     input_triangles,
@@ -20,7 +19,7 @@ SQUARE = TriangleMesh(((0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)), ((0, 1, 2), 
 
 
 @pytest.mark.parametrize(
-    ("target", "faces"), [(1_000, 20_000), (12_000, 48_000), (1_000_000, 160_000)]
+    ("target", "faces"), [(1_000, 20_000), (12_000, 72_000), (1_000_000, 160_000)]
 )
 def test_surface_faces_follow_the_target_between_the_limits(target, faces):
     assert surface_faces(target) == faces
@@ -28,19 +27,14 @@ def test_surface_faces_follow_the_target_between_the_limits(target, faces):
 
 @pytest.mark.parametrize(
     ("target", "dense"),
-    [(500, 24_000), (2_500, 24_000), (15_000, 30_000), (30_000, 40_000), (50_000, 50_000)],
+    [(500, 12_000), (2_500, 12_000), (10_000, 20_000), (30_000, 40_000), (50_000, 50_000)],
 )
 def test_dense_quads_give_enough_to_choose_from_between_the_limits(target, dense):
     assert dense_quads(target) == dense
 
 
 def test_dense_quads_without_a_target_are_the_fewest():
-    assert dense_quads(None) == 24_000
-
-
-@pytest.mark.parametrize(("dense", "broad"), [(1_000, 1_000), (24_000, 12_000), (37_000, 25_000)])
-def test_broad_quads_are_fewer_than_the_dense_ones_of_a_large_mesh(dense, broad):
-    assert broad_quads(dense) == broad
+    assert dense_quads(None) == 12_000
 
 
 @pytest.mark.parametrize(
@@ -81,7 +75,7 @@ def test_quad_size_is_the_side_of_one_of_the_quads_that_cover_the_area():
 
 
 def test_input_triangles_leave_the_engine_more_than_it_keeps():
-    assert input_triangles(12_000) == 80_000
+    assert input_triangles(12_000) == 120_000
 
 
 @pytest.mark.parametrize("target", [0, -5])

@@ -1,12 +1,11 @@
 # How much of the shape is lost when vertices become one: every vertex remembers the planes of the
 # faces it stood for, and the place that suits those of several at once is the least bad for all.
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Self
 
 import numpy
 
-from .polylines import point_tree
-from .surface_topology import cross, face_normals, quad_vertex_normals, surface_edges, unit
+from .surface_topology import cross, quad_vertex_normals, surface_edges, unit
 
 # A border counts as a wall across the surface, this much heavier than the surface itself.
 _BORDER = 3.0
@@ -15,51 +14,6 @@ _BORDER = 3.0
 _SHARP_HOLD = 12.0
 # A row the user asked for holds as a wall too.
 _ROW = 10.0
-# A face belongs to the first of this many vertices that is on its side of a thin wall.
-_NEAREST = 6
-
-
-@dataclass(frozen=True)
-class Shape:
-    # The faces of the surface the quads lie on, which are far smaller than the quads: the vertex
-    # each one belongs to, a place of it, the way it faces and its area.
-    owner: numpy.ndarray
-    places: numpy.ndarray
-    normals: numpy.ndarray
-    areas: numpy.ndarray
-
-    @classmethod
-    def of(
-        cls,
-        vertices: numpy.ndarray,
-        facing: numpy.ndarray,
-        laid: numpy.ndarray,
-        triangles: numpy.ndarray,
-        shown: numpy.ndarray,
-    ) -> Self:
-        # The vertices are on the `laid` points of the surface, and its shape is the `shown` ones.
-        ways, _ = face_normals(laid, triangles)
-        normals, areas = face_normals(shown, triangles)
-        tree = point_tree(vertices)
-        owner = numpy.array(
-            [
-                next(
-                    (
-                        index
-                        for _, index, _ in tree.find_n(place, _NEAREST)
-                        if facing[index] @ way > 0
-                    ),
-                    -1,
-                )
-                for place, way in zip(laid[triangles].mean(axis=1).tolist(), ways, strict=True)
-            ]
-        )
-        kept = owner >= 0
-        places = shown[triangles].mean(axis=1)
-        return cls(owner[kept], places[kept], normals[kept], areas[kept])
-
-    def scaled(self, size: float) -> Self:
-        return replace(self, places=self.places * size, areas=self.areas * size**2)
 
 
 @dataclass
@@ -105,10 +59,6 @@ class Quadrics:
                 numpy.add.at(forms, rows[:, end], walls)
         held = weights * (1 + _SHARP_HOLD * _sharpness(points, quads) ** 2)
         return cls(forms * held[:, None, None], areas * weights)
-
-    def add(self, shape: Shape, weights: numpy.ndarray) -> None:
-        planes = _planes(shape.normals, shape.places, shape.areas * weights[shape.owner])
-        numpy.add.at(self.forms, shape.owner, planes)
 
     def gathered(self, groups: tuple[numpy.ndarray, ...]) -> Self:
         # The first vertices of each group as one, then the second ones and so on.

@@ -19,7 +19,7 @@ from .surface_topology import (
     vertex_sum,
 )
 
-CURVATURE_BLUR = 4
+_CURVATURE_BLUR = 4
 # A line starts where the surface turns this much (radians) per quad, and has a clear stretch. A
 # right-angled corner comes out near 0.4, because the blur spreads it over the quads beside it.
 _WEAK_BEND, _CLEAR_BEND = 0.2, 0.3
@@ -60,7 +60,7 @@ class _Grid:
     nearest: KDTree
 
 
-def surface_curvature(surface: Surface, blur: int = CURVATURE_BLUR) -> Curvature:
+def surface_curvature(surface: Surface, blur: int = _CURVATURE_BLUR) -> Curvature:
     triangles, normals, areas = surface.triangles, surface.normals, surface.areas
     count = len(surface.points)
     corners, weights = triangles.ravel(), numpy.repeat(areas, 3)

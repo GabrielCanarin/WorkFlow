@@ -6,11 +6,8 @@ from mathutils.interpolate import poly_3d_calc
 
 from .surface_topology import Surface, triangle_tree, unit
 
-# In quads: the width of what goes before the rows are laid out, and from the shape the quads that
-# stay are judged by. A rim or the step of a plate would turn the rows, but has to be there at last.
-PLAIN, SHOWN = 1.2, 0.8
-# In widths: how far a place may drift from where it was.
-_DRIFT = 5.0
+# In quads: the width of what goes, and how far a place may drift from where it was.
+_WIDTH, _DRIFT = 1.2, 6.0
 # How many widths away a place still counts.
 _REACH = 1.7
 # How different two directions are across a corner, and how many times the corners are looked for.
@@ -23,10 +20,9 @@ _MOST = 1_000
 _STEPS, _ENOUGH = 400, 1e-7
 
 
-def without_relief(surface: Surface, width: float) -> Surface:
-    # Without what is narrower than `width`.
-    calm = _calm_normals(surface, width)
-    return surface if calm is None else surface.moved(_laid_on(surface, calm, _DRIFT * width))
+def without_relief(surface: Surface, quad: float) -> Surface:
+    calm = _calm_normals(surface, _WIDTH * quad)
+    return surface if calm is None else surface.moved(_laid_on(surface, calm, _DRIFT * quad))
 
 
 def with_relief(

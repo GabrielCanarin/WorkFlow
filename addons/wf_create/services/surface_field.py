@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from .polylines import Line, point_tree, samples
 from .surface_lines import Curvature
@@ -17,12 +16,6 @@ _FAINT_BEND = 0.12
 _LINE_PULL = 4.0
 _HARD = 1e3
 _MAX_STRETCH = 5.0
-# From this share of the surface alike on, the quads of its two sides run alike, though no mirror is
-# asked for. How far apart, in quads, two places alike may be.
-_TWINS, _TWIN_REACH = 0.7, 2.0
-# As cosines: two places that face ways closer than the first are alike, and past the second not.
-_FACING, _TURNED = 0.95, 0.8
-_TWIN_PULL, _TWIN_ROUNDS, _SAMPLES = 0.3, 2, 3_000
 _ROUNDS, _CHECK_EVERY, _ENOUGH = 1_500, 10, 3e-5
 
 
@@ -40,58 +33,6 @@ class _Frames:
         y = (vectors * self.along[chosen]).sum(axis=1)
         return numpy.exp(4j * numpy.arctan2(y, x))
 
-    def directions(self, numbers: numpy.ndarray) -> numpy.ndarray:
-        angle = numpy.angle(numbers)[:, None] / 4
-        return numpy.cos(angle) * self.across + numpy.sin(angle) * self.along
-
-
-@dataclass(frozen=True)
-class Twin:
-    # For a mesh that is nearly its own reflection across an axis: the triangle on the other side
-    # of each one, and from 0 to 1 how much the two are alike.
-    axis: int
-    other: numpy.ndarray
-    alike: numpy.ndarray
-
-    def reflected(self, directions: numpy.ndarray) -> numpy.ndarray:
-        turned = directions[self.other]
-        turned[:, self.axis] *= -1
-        return turned
-
-
-def twin_of(surface: Surface, quad: float) -> Twin | None:
-    # None for a mesh with no side like another.
-    some = numpy.arange(0, len(surface.triangles), max(1, len(surface.triangles) // _SAMPLES))
-    tree = surface.tree()
-    shares = [
-        float(
-            numpy.average(
-                _twins(surface, tree, axis, some, quad).alike, weights=surface.areas[some]
-            )
-        )
-        for axis in range(3)
-    ]
-    axis = int(numpy.argmax(shares))
-    if shares[axis] < _TWINS:
-        return None
-    return _twins(surface, tree, axis, numpy.arange(len(surface.triangles)), quad)
-
-
-def _twins(surface: Surface, tree: BVHTree, axis: int, faces: numpy.ndarray, quad: float) -> Twin:
-    across = surface.points[:, axis]
-    there, facing = surface.middles()[faces], surface.normals[faces]
-    there[:, axis] = across.min() + across.max() - there[:, axis]
-    facing[:, axis] *= -1
-    hits = [tree.find_nearest(place) for place in there.tolist()]
-    other = numpy.array([face for _, _, face, _ in hits])
-    away = numpy.array([distance for *_, distance in hits]) / (_TWIN_REACH * quad)
-    same = (surface.normals[other] * facing).sum(axis=1)
-    return Twin(
-        axis,
-        other,
-        numpy.clip(2 - away, 0, 1) * numpy.clip((same - _TURNED) / (_FACING - _TURNED), 0, 1),
-    )
-
 
 def _frames(surface: Surface) -> _Frames:
     first, second = surface.points[surface.triangles[:, :2]].transpose(1, 0, 2)
@@ -107,10 +48,9 @@ def quad_directions(  # noqa: PLR0913 - the surface and all that turns the quads
     quad: float,
     *,
     drawn: Sequence[Line] = (),
-    twin: Twin | None = None,
 ) -> numpy.ndarray:
     # `hard` are edges the quads must follow; `lines` and `drawn`, the ones of the user, only pull
-    # on the triangles around them. `twin` makes the two sides of a mesh run alike.
+    # on the triangles around them.
     points, edges = surface.points, surface.edges
     frames = _frames(surface)
     wanted, hold = _bends(surface.triangles, frames, curvature, quad)
@@ -134,14 +74,8 @@ def quad_directions(  # noqa: PLR0913 - the surface and all that turns the quads
     wanted[edges.border_face] = firm * frames.number(rim, edges.border_face)
     hold[edges.border_face] = firm
 
-    directions = frames.directions(_smoothest(edges, link, turn, wanted, hold))
-    if twin is None:
-        return directions
-    pull = _TWIN_PULL * twin.alike * frames.areas / quad**2
-    for _ in range(_TWIN_ROUNDS):
-        both = wanted + pull * frames.number(twin.reflected(directions))
-        directions = frames.directions(_smoothest(edges, link, turn, both, hold + pull))
-    return directions
+    angle = numpy.angle(_smoothest(edges, link, turn, wanted, hold)) / 4
+    return numpy.cos(angle)[:, None] * frames.across + numpy.sin(angle)[:, None] * frames.along
 
 
 def irregular_vertices(surface: Surface, directions: numpy.ndarray) -> numpy.ndarray:

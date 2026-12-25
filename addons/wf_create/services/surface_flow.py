@@ -13,8 +13,8 @@ from ..core.quads import quad_size
 from .polylines import Line, point_tree, resampled, samples, smoothed
 from .surface_chains import lay_lines
 from .surface_drawn import beside_guides, drawn_on_part, guides
-from .surface_field import irregular_vertices, quad_directions, twin_of
-from .surface_lines import CURVATURE_BLUR, Curvature, crease_lines, surface_curvature
+from .surface_field import irregular_vertices, quad_directions
+from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
 from .surface_soften import softened
@@ -23,8 +23,6 @@ from .surface_topology import Surface, neighbour_mean, quad_edges
 # In the quads that stay: bumps closer to each other than this do not turn the flow.
 _WAVE = 3.0
 _CARRIED_BLUR = 3
-# More would make one crease of the two edges of a rim.
-_CREASE_BLUR = 1
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
 # How far the sizes are evened out, in quads.
@@ -72,18 +70,14 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     *,
     sizes: numpy.ndarray | None = None,
     drawn: Sequence[Line] = (),
-    shown: numpy.ndarray | None = None,
 ) -> Flow:
     # The flow is for `dense_quads`, of which `target_quads` stay. `drawn` are lines of the user,
-    # anywhere beside the whole mesh, and `shown` is where the points are on the shape that stays.
+    # anywhere beside the whole mesh.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     area = float(surface.areas.sum())
     quad = quad_size(area, dense_quads)
     beside = numpy.flatnonzero(seam.on.any(axis=1))
-    if shown is None:
-        creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
-    else:
-        creases = _shown_creases(surface, surface.moved(shown), seam, quad, beside)
+    creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
     drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
     creases = beside_guides(creases, drawn, quad)
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
@@ -92,8 +86,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
-    twin = None if planes else twin_of(soft, quad)
-    directions = quad_directions(soft, bends, creases, nothing, quad, drawn=drawn, twin=twin)
+    directions = quad_directions(soft, bends, creases, nothing, quad, drawn=drawn)
     irregular = irregular_vertices(soft, directions)
     # Lines become edges where there is room, and first the ones the user asked for.
     rows = [
@@ -105,7 +98,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
-    directions = quad_directions(laid, bends, held, hard, quad, drawn=drawn, twin=twin)
+    directions = quad_directions(laid, bends, held, hard, quad, drawn=drawn)
     near = _near(soft.points, rows, quad)
     return Flow(
         laid.points,
@@ -118,14 +111,6 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         *samples(rows, _ROW_STEP * quad),
         near,
     )
-
-
-def _shown_creases(
-    surface: Surface, shown: Surface, seam: Seam, quad: float, beside: numpy.ndarray
-) -> list[Line]:
-    # The creases of the shape the quads end up with, as lines on the one they are laid out on.
-    creases = crease_lines(shown, _curvature(shown, seam, _CREASE_BLUR), quad, beside)
-    return _moved(creases, shown, surface)
 
 
 def _smaller_beside(sizes: numpy.ndarray, near: numpy.ndarray) -> numpy.ndarray:
@@ -144,17 +129,13 @@ def _near(points: numpy.ndarray, rows: Sequence[Line], quad: float) -> numpy.nda
 
 
 def _on_soft(lines: list[Line], surface: Surface, soft: Surface) -> list[Line]:
-    return [smoothed(line, _CARRIED_BLUR) for line in _moved(lines, surface, soft)]
-
-
-def _moved(lines: list[Line], source: Surface, target: Surface) -> list[Line]:
     if not lines:
         return []
     # All at once: getting the surface ready to be searched is what takes long.
-    places = carried(numpy.concatenate([line.points for line in lines]), source, target.points)
+    places = carried(numpy.concatenate([line.points for line in lines]), surface, soft.points)
     ends = numpy.cumsum([len(line.points) for line in lines])[:-1]
     return [
-        Line(moved, line.closed)
+        smoothed(Line(moved, line.closed), _CARRIED_BLUR)
         for line, moved in zip(lines, numpy.split(places, ends), strict=True)
     ]
 
@@ -229,8 +210,8 @@ def _whole(surface: Surface, seam: Seam | None) -> Surface:
     return Surface.of(*joined(surface.points, surface.triangles, seam))
 
 
-def _curvature(surface: Surface, seam: Seam, blur: int = CURVATURE_BLUR) -> Curvature:
-    count, whole = len(surface.points), surface_curvature(_whole(surface, seam), blur)
+def _curvature(surface: Surface, seam: Seam) -> Curvature:
+    count, whole = len(surface.points), surface_curvature(_whole(surface, seam))
     return Curvature(whole.bends[:count], whole.directions[:count])
 
 
