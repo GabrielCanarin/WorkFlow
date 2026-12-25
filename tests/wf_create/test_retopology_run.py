@@ -176,7 +176,7 @@ def test_retopologize_closes_a_tear_of_the_mesh(tmp_path):
 
     _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
     assert (uses == 2).all()
-    _, uses = numpy.unique(edges(result.prepared.triangles), axis=0, return_counts=True)
+    _, uses = numpy.unique(edges(result.prepared.clean["triangles"]), axis=0, return_counts=True)
     assert (uses == 2).all()
 
 
@@ -383,7 +383,9 @@ def test_retopologize_releases_nothing_after_the_last_tracing(tmp_path, monkeypa
         [(1.4 * math.cos(a), 1.4 * math.sin(a), 0) for a in numpy.linspace(0, math.tau, 100)]
     )
     job = replace(task(tmp_path, target=FINE), drawing=Drawing.of([(ring, True)]))
-    job = replace(job, prepared=Prepared(job.points, job.triangles, job.points, whole))
+    planes = numpy.empty((0, 3))
+    clean = {"points": job.points, "triangles": job.triangles, "detailed": job.points}
+    job = replace(job, prepared=Prepared(clean | {"planes": planes}, whole))
 
     with pytest.raises(ProgramError, match="Far enough"):
         retopologize(job, silent, never)

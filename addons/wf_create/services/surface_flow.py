@@ -89,11 +89,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     directions = quad_directions(soft, bends, creases, nothing, quad, drawn=drawn)
     irregular = irregular_vertices(soft, directions)
     # Lines become edges where there is room, and first the ones the user asked for.
-    rows = [
-        smoothed(resampled(line, _DRAWN_STEP * quad), _DRAWN_BLUR)
-        for line in drawn
-        if line.length > _SHORTEST_ROW * quad
-    ]
+    rows = drawn_rows(drawn, quad)
     held = rows + beside_guides(creases, rows, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
@@ -111,6 +107,15 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         *samples(rows, _ROW_STEP * quad),
         near,
     )
+
+
+def drawn_rows(lines: Sequence[Line], quad: float) -> list[Line]:
+    # Where the edges along the lines the user drew go, without the shake of the hand.
+    return [
+        smoothed(resampled(line, _DRAWN_STEP * quad), _DRAWN_BLUR)
+        for line in lines
+        if line.length > _SHORTEST_ROW * quad
+    ]
 
 
 def _smaller_beside(sizes: numpy.ndarray, near: numpy.ndarray) -> numpy.ndarray:

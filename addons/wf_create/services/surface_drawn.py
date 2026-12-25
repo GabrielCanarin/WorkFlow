@@ -172,6 +172,13 @@ def guides(
     return kept
 
 
+def on_part(lines: Sequence[Line], planes: Sequence[Plane], quad: float) -> list[Line]:
+    # What of the lines is on the part that is made, but for what runs beside its cuts.
+    for plane in planes:
+        lines = [part for line in lines for part in _kept(line, plane)]
+    return [part for line in lines for part in _off_the_planes(line, planes, quad)]
+
+
 def beside_guides(lines: Sequence[Line], drawn: Sequence[Line], quad: float) -> list[Line]:
     # What is left of the lines found on the mesh where the user drew nothing: a drawn line says
     # where the row goes, and there is no room for two.
