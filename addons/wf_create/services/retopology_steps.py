@@ -1,7 +1,7 @@
 # The steps of a retopology that need the geometry of Blender. Each reads its files, does its work
 # and writes a file for the next one. With mirror planes only the part beside them is made, and
 # `fit` adds its reflections.
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import bpy
 import numpy
@@ -9,8 +9,8 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import input_triangles, plain_triangles, quad_size
-from .heat_paint import sampled_paint
 from .polylines import Line
+from .step_files import Saved, loaded, paint_on
 from .surface_clean import cleaned
 from .surface_coarse import coarsened
 from .surface_drawn import on_the_side, small_rings
@@ -25,9 +25,8 @@ from .surface_prep import prepare_surface, reduced
 from .surface_relief import with_relief, without_relief
 from .surface_smooth import smoothed_quads
 from .surface_topology import Surface, face_normals, quad_vertex_normals, triangle_tree
+from .twin_steps import TWIN_STEPS
 
-# What a file holds, by name.
-Saved = Mapping[str, numpy.ndarray]
 # The points of a mesh and its faces.
 Mesh = tuple[numpy.ndarray, numpy.ndarray]
 
@@ -36,7 +35,7 @@ _SPARE = 4.0
 
 
 def clean(dense_quads: int, surface: str, output: str) -> None:
-    original, scene = _loaded(surface), bpy.data.scenes[0]
+    original, scene = loaded(surface), bpy.data.scenes[0]
     whole = original["points"], original["triangles"]
     quad = _side_of(whole, dense_quads)
     points, triangles = cleaned(*whole, quad, scene)
@@ -48,7 +47,7 @@ def clean(dense_quads: int, surface: str, output: str) -> None:
 
 
 def prepare(dense_quads: int, surface: str, output: str) -> None:
-    given = _loaded(surface)
+    given = loaded(surface)
     whole, planes = (given["points"], given["triangles"]), _planes(given)
     quad = _side_of(whole, dense_quads)
     part = cut(*whole, [plane.with_spare(_SPARE * quad) for plane in planes])
@@ -59,7 +58,7 @@ def prepare(dense_quads: int, surface: str, output: str) -> None:
 
 
 def heat(_dense_quads: int, surface: str, output: str) -> None:
-    given = _loaded(surface)
+    given = loaded(surface)
     # The relief counts here: it is what the user asks quads for.
     points = given["detailed" if "detailed" in given else "points"]
     found = heat_map(points, given["triangles"], bpy.data.scenes[0])
@@ -67,7 +66,7 @@ def heat(_dense_quads: int, surface: str, output: str) -> None:
 
 
 def show(_dense_quads: int, heat_file: str, places: str, output: str) -> None:
-    given = _loaded(places)
+    given = loaded(places)
     shown = on_places(_heat_map(heat_file), given["places"], given["facing"])
     numpy.save(output, shown.astype(numpy.float32))
 
@@ -75,7 +74,7 @@ def show(_dense_quads: int, heat_file: str, places: str, output: str) -> None:
 def design(
     dense_quads: int, target_quads: str, surface: str, rebuilt: str, output: str, *heat: str
 ) -> None:
-    original, base = _loaded(surface), _loaded(rebuilt)
+    original, base = loaded(surface), loaded(rebuilt)
     points, triangles, planes = base["points"], base["triangles"], _planes(original)
     # A ring a few quads wide becomes loops at the end: held in the flow, it would only turn the
     # rows around it.
@@ -94,7 +93,7 @@ def design(
 
 def release(_dense_quads: int, traced: str, flow: str) -> None:
     # Writes over the flow.
-    designed, mesh = _loaded(flow), _loaded(traced)
+    designed, mesh = loaded(flow), loaded(traced)
     designed["sharp"] = released_sides(
         Surface.of(designed["points"], designed["triangles"]),
         designed["sharp"],
@@ -106,7 +105,7 @@ def release(_dense_quads: int, traced: str, flow: str) -> None:
 def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     dense_quads: int, given: str, clean: str, flow: str, quads: str, output: str
 ) -> None:
-    original, whole, base, placed = map(_loaded, (given, clean, flow, quads))
+    original, whole, base, placed = map(loaded, (given, clean, flow, quads))
     planes = _planes(original)
     walls = triangle_tree(*cut(whole["points"], whole["triangles"], planes))
     points, faces, seam = _fewer_quads(dense_quads, base, placed, planes, walls)
@@ -117,13 +116,13 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     points = smoothed_quads(points, faces, float(original["smooth"]))
     points, faces = without_crumbs(points, faces)
     # What was painted stays on the new mesh, to be seen and changed there too.
-    paint = _paint(original, points, quad_vertex_normals(points, faces))
+    paint = paint_on(original, points, quad_vertex_normals(points, faces))
     painted = {} if paint is None else {"paint": paint}
     numpy.savez(output, points=points, quads=faces, **painted)
 
 
 STEPS: dict[str, Callable[..., None]] = {
-    step.__name__: step for step in (clean, prepare, heat, show, design, release, fit)
+    step.__name__: step for step in (clean, prepare, heat, show, design, release, fit, *TWIN_STEPS)
 }
 
 
@@ -200,21 +199,9 @@ def _sizes(base: Saved, original: Saved, heat: str, detail: str, relief: str) ->
     points = base["points"]
     facing = facing_of(Surface.of(points, base["triangles"]))
     levels = on_places(_heat_map(heat), points, facing)
-    return quad_sizes(levels, float(detail), float(relief), _paint(original, points, facing))
-
-
-def _paint(original: Saved, places: numpy.ndarray, facing: numpy.ndarray) -> numpy.ndarray | None:
-    if "paint" not in original:
-        return None
-    painted = (original[name] for name in ("points", "facing", "paint"))
-    return sampled_paint(*painted, places, facing)
+    return quad_sizes(levels, float(detail), float(relief), paint_on(original, points, facing))
 
 
 def _heat_map(path: str) -> HeatMap:
-    saved = _loaded(path)
+    saved = loaded(path)
     return HeatMap(saved["points"], saved["triangles"], saved["levels"])
-
-
-def _loaded(path: str) -> dict[str, numpy.ndarray]:
-    with numpy.load(path) as saved:
-        return dict(saved)

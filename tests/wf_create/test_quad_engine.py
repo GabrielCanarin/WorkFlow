@@ -1,6 +1,7 @@
 import collections
 import math
 
+import numpy
 import pytest
 from quad_doubles import (
     ENGINE_FILES,
@@ -13,11 +14,13 @@ from quad_doubles import (
     steps,
     torus,
 )
+from surface_shapes import flat
 from test_engine import pid_gone
 
 from wf_create.core.quads import Layout, TriangleMesh
 from wf_create.runtime.programs import ProgramCancelled, ProgramError
 from wf_create.runtime.quad_engine import QuadEngine, programs_folder
+from wf_create.services.surface_gaps import border_loops
 
 
 @needs_engine
@@ -77,7 +80,7 @@ def test_quadrangulate_step_without_a_result_names_the_step(
 def test_rebuild_does_not_ask_for_the_flow_the_plugin_draws(scripted_engine, tmp_path):
     engine = scripted_engine(steps(rebuild=f"{TRIANGLE} > mesh_rem.obj"))
 
-    engine.rebuild(torus(8, 6), 100, tmp_path / "work", never)
+    engine.rebuild(torus(8, 6), 1_000, tmp_path / "work", never)
 
     assert "compute_field 0\n" in (tmp_path / "work/rebuild.txt").read_text()
 
@@ -154,3 +157,40 @@ def test_quadrangulate_restores_the_permission_lost_in_the_zip(scripted_engine, 
 def test_quadrangulate_without_programs_says_so(tmp_path):
     with pytest.raises(ProgramError, match="not part of this build"):
         quadrangulate(QuadEngine(tmp_path), torus(8, 6), 100, tmp_path / "work", never)
+
+
+@needs_engine
+def test_place_lays_as_many_quads_along_the_border_as_it_is_told(tmp_path):
+    # A flat square with nine edges on each side, and ten quads where three would do.
+    points, triangles = flat(9, 9)
+    mesh = TriangleMesh(tuple(map(tuple, points.tolist())), tuple(map(tuple, triangles.tolist())))
+    engine = QuadEngine(ENGINE_FILES)
+    layout = Layout(mesh, (), ((1.0, 0.0, 0.0),) * len(triangles))
+    traced = engine.trace(layout, tmp_path, never)
+    places = numpy.array(traced.vertices)
+    border = numpy.zeros((len(places), 2))
+    (outline,) = border_loops(numpy.array(traced.triangles))
+    border[outline[::-1], 0] = numpy.arange(36) * 40 / 36
+    border[outline, 1] = 40
+    # The corners of the square are where a quad starts.
+    start = outline[::-1].index(int(numpy.abs(places).sum(axis=1).argmin()))
+    border[outline, 0] = (border[outline, 0] - border[outline[::-1][start], 0]) % 40
+
+    placed = engine.place(traced, 9, tmp_path, never, tuple(map(tuple, border.tolist())))
+
+    (around,) = border_loops(numpy.array(placed.faces))
+    assert len(around) == 40
+    assert not (tmp_path / "border.txt").read_text().count("nan")
+
+
+def test_corners_are_those_of_the_patches_and_where_two_of_them_meet(scripted_engine, tmp_path):
+    square = "printf 'v 0 0 0\\nv 1 0 0\\nv 1 1 0\\nv 0 1 0\\nf 1 2 3\\nf 1 3 4\\n'"
+    patches = "printf '2\\n0\\n1\\n' > layout_rem_p0.patch"
+    corners = "printf '2\\n3\\n0\\n1\\n2\\n3\\n0\\n2\\n2\\n' > layout_rem_p0.corners"
+    engine = scripted_engine(steps(trace=f"{square} > layout_rem_p0.obj; {patches}; {corners}"))
+    mesh = TriangleMesh(((0, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 1, 2),))
+    traced = engine.trace(Layout(mesh, (), ((1.0, 0.0, 0.0),)), tmp_path / "work", never)
+
+    corners = engine.corners(traced, tmp_path / "work")
+
+    assert set(corners) >= {0, 1, 2}

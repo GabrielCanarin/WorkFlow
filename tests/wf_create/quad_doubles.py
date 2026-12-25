@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import wf_create
-from wf_create.core.quads import Layout, QuadMesh, TriangleMesh
+from wf_create.core.quads import Layout, QuadMesh, TriangleMesh, surface_faces
 from wf_create.runtime.files import Cancelled
 from wf_create.runtime.quad_engine import QuadEngine, programs_folder
 
@@ -50,7 +50,7 @@ def around_the_ring(mesh: TriangleMesh) -> Layout:
 def quadrangulate(
     engine: QuadEngine, mesh: TriangleMesh, target: int, work: Path, cancelled: Cancelled
 ) -> QuadMesh:
-    rebuilt = engine.rebuild(mesh, target, work, cancelled)
+    rebuilt = engine.rebuild(mesh, surface_faces(target), work, cancelled)
     traced = engine.trace(around_the_ring(rebuilt), work, cancelled)
     return engine.place(traced, target, work, cancelled)
 

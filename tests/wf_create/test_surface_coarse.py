@@ -188,3 +188,25 @@ def test_coarsened_keeps_a_row_the_user_asked_for_in_its_line():
         return float(numpy.abs(nearest[:, 1] - wanted).mean())
 
     assert off(rows) < 0.5 * off(None)
+
+
+def test_coarsened_keeps_the_held_border_as_it_was():
+    points, quads = sheet(20, 20)
+    held = points[:, 0] == 0
+
+    placed, fewer, _ = coarsened(
+        points, quads, 200, Seam.of(points, quads, NO_SEAM), surface=walls(points, quads), held=held
+    )
+
+    left = {tuple(point) for point in placed[numpy.unique(fewer)].tolist()}
+    assert len(fewer) < 300
+    assert {tuple(point) for point in points[held].tolist()} <= left
+
+
+def test_coarsened_goes_on_past_quads_without_any_area():
+    points, quads = sheet(20, 20)
+    points[numpy.unique(quads[(quads == 210).any(axis=1)])] = points[210]
+
+    _, fewer = without_seam(points, quads, 200)
+
+    assert len(fewer) < 300

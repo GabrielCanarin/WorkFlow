@@ -181,6 +181,117 @@ index a7b7220..8c631b3 100644
  #ifdef SMOOTH_OUTPUT
  
      sw_smooth.resume();
+diff --git a/components/quad_from_patches/quad_from_patches.cpp b/components/quad_from_patches/quad_from_patches.cpp
+index 85262eb..637cb10 100644
+--- a/components/quad_from_patches/quad_from_patches.cpp
++++ b/components/quad_from_patches/quad_from_patches.cpp
+@@ -27,6 +27,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <quadretopology/quadretopology.h>
+ #include <quadretopology/qr_eval_quantization.h>
+ #include <random>
++#include <cmath>
++#include <cstdlib>
++#include <fstream>
+ 
+ #ifdef SAVE_MESHES_FOR_DEBUG
+ #include <igl/writeOBJ.h>
+@@ -36,6 +39,41 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
+ namespace qfp {
+ 
++// WorkFlow: how many quads go along each side of a patch that lies on an open border, so that the
++// result fits an opening of another mesh. The file has a line for each vertex: how many quads there
++// are along the border up to it, and all the way around. 0 leaves a side free.
++static std::vector<int> fixedBorder(
++    const QuadRetopology::ChartData& chartData, const char* path, const size_t vertexCount)
++{
++    std::vector<double> place, around;
++    std::ifstream file(path);
++    for (double here, whole; file >> here >> whole;) {
++        place.push_back(here);
++        around.push_back(whole);
++    }
++    std::vector<int> counts(chartData.subsides.size(), 0);
++    if (place.size() != vertexCount) {
++        std::cerr << "ignoring border file: " << place.size() << " values for " << vertexCount
++                  << " vertices" << std::endl;
++        return counts;
++    }
++    for (size_t id = 0; id < chartData.subsides.size(); ++id) {
++        const auto& subside = chartData.subsides[id];
++        if (!subside.isOnBorder) continue;
++        double along = 0.0;
++        for (size_t i = 0; i + 1 < subside.vertices.size(); ++i) {
++            const size_t from = subside.vertices[i], to = subside.vertices[i + 1];
++            const double whole = around[from];
++            double step = place[to] - place[from];
++            if (step > whole / 2) step -= whole;
++            if (step < -whole / 2) step += whole;
++            along += step;
++        }
++        counts[id] = int(std::lround(std::abs(along)));
++    }
++    return counts;
++}
++
+ template<class PolyMesh, class TriangleMesh>
+ QuadrangulationResult
+ quadrangulationFromPatches(
+@@ -43,7 +81,7 @@ quadrangulationFromPatches(
+     const std::vector<std::vector<size_t>>& trimeshPartitions,
+     const std::vector<std::vector<size_t>>& trimeshCorners,
+     const std::vector<double>& chartEdgeLength,
+-    const QuadRetopology::Parameters& parameters,
++    const QuadRetopology::Parameters& givenParameters,
+     const int fixedChartClusters,
+     PolyMesh& quadmesh,
+     std::vector<std::vector<size_t>>& quadmeshPartitions,
+@@ -74,6 +112,10 @@ quadrangulationFromPatches(
+     sw_compute_chart_data.stop();
+ 
+ 
++    QuadRetopology::Parameters parameters = givenParameters;
++    if (const char* path = std::getenv("WF_BORDER")) {
++        parameters.fixedBorder = fixedBorder(chartData, path, trimesh.vert.size());
++    }
+     //Initialize ilp results
+     ilpResult.clear();
+     ilpResult.resize(chartData.subsides.size(), ILP_FIND_SUBDIVISION);
+diff --git a/libs/quadretopology/quadretopology/includes/qr_parameters.h b/libs/quadretopology/quadretopology/includes/qr_parameters.h
+index 3d56c0c..98669ea 100644
+--- a/libs/quadretopology/quadretopology/includes/qr_parameters.h
++++ b/libs/quadretopology/quadretopology/includes/qr_parameters.h
+@@ -70,6 +70,9 @@ namespace QuadRetopology {
+ enum ILPMethod { LEASTSQUARES, ABS };
+ 
+ struct Parameters {
++    // WorkFlow: quads along each subside, 0 where the solver decides.
++    std::vector<int> fixedBorder;
++
+ #if QUADRETOPOLOGY_WITH_GUROBI
+     bool useFlowSolver = false;
+ #else
+diff --git a/libs/quadretopology/quadretopology/qr_flow.cpp b/libs/quadretopology/quadretopology/qr_flow.cpp
+index b857251..be596ae 100644
+--- a/libs/quadretopology/quadretopology/qr_flow.cpp
++++ b/libs/quadretopology/quadretopology/qr_flow.cpp
+@@ -488,7 +488,15 @@ static FlowProblem make_bimdf(
+                 edges[1] = add_subside_edge(left_pair[1], true, boundary, true, .5 * target, paired_subside_weight);
+ #endif
+             } else {
+-                edges[0] = add_subside_edge(left_single, true, boundary, true, left_target, left_iso_weight);
++                const int fixed = subside_id < parameters.fixedBorder.size() ? parameters.fixedBorder[subside_id] : 0;
++                if (fixed > 0) {
++                    // WorkFlow: one more or less keeps the problem solvable, at a price nothing else is worth.
++                    edges[0] = bimdf.add_edge({.u = left_single, .v = boundary, .u_head = true, .v_head = true,
++                        .cost_function = Satsuma::CostFunction::QuadDeviation{.target = double(fixed), .weight = 1e4},
++                        .lower = std::max(1, fixed - 1), .upper = fixed + 1});
++                } else {
++                    edges[0] = add_subside_edge(left_single, true, boundary, true, left_target, left_iso_weight);
++                }
+                 bnd_target += left_target;
+                 problem.unpaired_edges.push_back(edges[0]);
+             }
 diff --git a/libs/quadretopology/quadretopology/quadretopology_impl.h b/libs/quadretopology/quadretopology/quadretopology_impl.h
 index 6ad74d4..ef49ca0 100644
 --- a/libs/quadretopology/quadretopology/quadretopology_impl.h
