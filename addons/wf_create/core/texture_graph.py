@@ -25,9 +25,12 @@ class MapKind(StrEnum):
     METAL = "METAL"
     ROUGHNESS = "ROUGHNESS"
     AO = "AO"
+    # Copied from the high poly to a low one, never made by the engine.
+    NORMAL = "NORMAL"
 
 
 PAINTED_MAPS = frozenset({MapKind.COLOR, MapKind.METAL, MapKind.ROUGHNESS})
+ENGINE_MAPS = PAINTED_MAPS | {MapKind.AO}
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,8 @@ class TextureRequest:
     def __post_init__(self) -> None:
         if not self.maps:
             raise ValueError("Pick at least one map to make.")
+        if not self.maps <= ENGINE_MAPS:
+            raise ValueError("The engine does not make a normal map.")
         if self.size not in TEXTURE_SIZES:
             raise ValueError(f"Texture size must be one of {TEXTURE_SIZES}, got {self.size}.")
 

@@ -1,15 +1,20 @@
 import threading
 
 import bpy
+import numpy
 import pytest
 from blend_builders import export_glb, save_image
 from engine_doubles import FakeSession, install_fake_engine
 from fake_comfy import PROMPT_ID, event
+from mathutils import Matrix
 
 from wf_create import completion, state
 from wf_create.canvas.tree import ensure_canvas
-from wf_create.core.texture_graph import MapKind, TextureRequest, texture_graph
+from wf_create.core.texture_graph import ENGINE_MAPS, MapKind, TextureRequest, texture_graph
 from wf_create.runtime.jobs import Outcome
+from wf_create.runtime.texture_copy import CopiedMaps
+from wf_create.services.retopology import place_quads
+from wf_create.services.texture import earlier_maps, painted
 
 pytestmark = pytest.mark.blender
 
@@ -48,7 +53,18 @@ def engine(registered, monkeypatch, fake_comfy):
     return session
 
 
-def serve_texture(fake_comfy, maps=frozenset(MapKind), unwrap=True) -> None:
+@pytest.fixture
+def low(canvas, engine, target):
+    # What a Retopology card between the 3D card and the Texture card made of the mesh.
+    tree = canvas.id_data
+    retopology = tree.nodes.new("WF_CreateNodeRetopology")
+    tree.links.new(canvas.inputs[0].links[0].from_socket, retopology.inputs[0])
+    tree.links.new(retopology.outputs[0], canvas.inputs[0])
+    corners = numpy.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], dtype=float)
+    return place_quads(target, corners, numpy.array([(0, 1, 2, 3)]), Matrix(), bpy.context.scene)
+
+
+def serve_texture(fake_comfy, maps=ENGINE_MAPS, unwrap=True) -> None:
     request = TextureRequest(frozenset(maps), 1024, 1, "wf_create/run/", unwrap)
     graph = texture_graph(request)
     folder = fake_comfy.output_root / "wf_create" / "run"
@@ -315,3 +331,26 @@ def test_the_run_folder_is_removed_once_the_texture_is_on(canvas, engine, fake_c
 
     assert not state.export_folder(canvas_token(fake_comfy)).exists()
     assert [material.name for material in target.data.materials] == ["M_Car"]
+
+
+def test_a_low_poly_gets_its_copy_once_the_high_poly_is_painted(
+    canvas, fake_comfy, low, monkeypatch, tmp_path
+):
+    serve_texture(fake_comfy)
+    bend = save_image(tmp_path / "bend.png", 8, 8)
+    copied = CopiedMaps({MapKind.NORMAL: bend}, numpy.zeros((4, 2)))
+    monkeypatch.setattr(state, "copy_maps", lambda *_: copied)
+
+    bpy.ops.wf_create.generate_texture(node_name=canvas.name)
+    token = canvas.run_token
+    state.job.join(10)
+    interval = completion.poll()
+
+    # The timer goes on for the copy, and so does the card.
+    assert interval == completion._POLL_SECONDS
+    assert canvas.run_token == token
+    assert painted(bpy.data.objects["Car"])
+    assert not painted(low)
+    finish_job()
+    assert (canvas.run_token, canvas.error) == ("", "")
+    assert set(earlier_maps(low, frozenset())) == {MapKind.NORMAL}

@@ -10,6 +10,7 @@ import bpy
 from .. import redraw, state
 from ..canvas.cards import (
     GENERATE_ID,
+    GENERATE_LOW_POLY_ID,
     GENERATE_PARTS_ID,
     GENERATE_TEXTURE_ID,
     GENERATE_VIEWS_ID,
@@ -17,10 +18,13 @@ from ..canvas.cards import (
     TREE_ID,
     WF_CreateNodeMesh,
     WF_CreateNodeParts,
+    WF_CreateNodeRetopology,
     WF_CreateNodeTexture,
     WF_CreateNodeViews,
     card_mesh,
     image_source,
+    low_poly,
+    retopology_blocked,
     texture_blocked,
     view_source,
     wired_image,
@@ -43,6 +47,7 @@ _STAGE_CARDS = {
     Stage.PARTS: WF_CreateNodeParts,
     Stage.VIEWS: WF_CreateNodeViews,
     Stage.MESH: WF_CreateNodeMesh,
+    Stage.RETOPOLOGY: WF_CreateNodeRetopology,
     Stage.TEXTURE: WF_CreateNodeTexture,
 }
 
@@ -112,6 +117,8 @@ def can_run(card: bpy.types.Node, stage: Stage) -> bool:
             image_source(source)
         elif stage is Stage.MESH:
             image_source(wired_image(card))
+        elif stage is Stage.RETOPOLOGY:
+            return retopology_blocked(card) is None
         else:
             return texture_blocked(card, card_mesh(card)) is None
     except ValueError:
@@ -134,8 +141,11 @@ def pending(card: bpy.types.Node, stage: Stage) -> bool:
     if stage is Stage.MESH:
         obj = card.last_mesh
         return obj is None or not obj.users_scene
+    low = low_poly(card)
+    if stage is Stage.RETOPOLOGY:
+        return low is None
     obj = card_mesh(card)
-    return obj is None or not painted(obj)
+    return obj is None or not painted(obj) or (low is not None and not painted(low))
 
 
 def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:
@@ -354,6 +364,8 @@ def _button(card: bpy.types.Node, step: _Step) -> tuple[str, dict]:
         return GENERATE_VIEWS_ID, {}
     if isinstance(card, WF_CreateNodeMesh):
         return GENERATE_ID, {"step": "REFINE" if action is Action.REFINE else "SHAPE"}
+    if isinstance(card, WF_CreateNodeRetopology):
+        return GENERATE_LOW_POLY_ID, {}
     return GENERATE_TEXTURE_ID, {}
 
 
@@ -406,7 +418,7 @@ class WF_CREATE_OT_play(_Starter, bpy.types.Operator):
     bl_label = "Play"
     bl_description = (
         "Run every card that has not made its result yet, in flow order: parts, views, 3D, "
-        "texture; after a pause, carry on where it stopped"
+        "retopology, texture; after a pause, carry on where it stopped"
     )
 
     def begin(self, tree: bpy.types.NodeTree) -> set[str]:

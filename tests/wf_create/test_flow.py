@@ -1,6 +1,6 @@
 import pytest
 
-from wf_create.core.flow import Stage, flow_progress, next_stage, read_stage, stages_after
+from wf_create.core.flow import STAGES, Stage, flow_progress, next_stage, read_stage, stages_after
 
 
 @pytest.mark.parametrize(
@@ -9,7 +9,8 @@ from wf_create.core.flow import Stage, flow_progress, next_stage, read_stage, st
         (None, Stage.PARTS),
         (Stage.PARTS, Stage.VIEWS),
         (Stage.VIEWS, Stage.MESH),
-        (Stage.MESH, Stage.TEXTURE),
+        (Stage.MESH, Stage.RETOPOLOGY),
+        (Stage.RETOPOLOGY, Stage.TEXTURE),
         (Stage.TEXTURE, Stage.PARTS),
     ],
 )
@@ -18,11 +19,19 @@ def test_next_stage_follows_the_flow_and_starts_over_after_texture(last, expecte
 
 
 def test_stages_after_tries_every_stage_once_from_the_next():
-    assert stages_after(Stage.VIEWS) == (Stage.MESH, Stage.TEXTURE, Stage.PARTS, Stage.VIEWS)
-    assert stages_after(None) == (Stage.PARTS, Stage.VIEWS, Stage.MESH, Stage.TEXTURE)
+    assert stages_after(Stage.RETOPOLOGY) == (
+        Stage.TEXTURE,
+        Stage.PARTS,
+        Stage.VIEWS,
+        Stage.MESH,
+        Stage.RETOPOLOGY,
+    )
+    assert stages_after(None) == STAGES
 
 
-@pytest.mark.parametrize(("value", "expected"), [(2, Stage.MESH), ("1", Stage.VIEWS)])
+@pytest.mark.parametrize(
+    ("value", "expected"), [(2, Stage.MESH), ("1", Stage.VIEWS), (3, Stage.TEXTURE)]
+)
 def test_read_stage_reads_a_stored_stage(value, expected):
     assert read_stage(value) is expected
 
@@ -48,4 +57,4 @@ def test_progress_never_leaves_the_bar():
 
 
 def test_each_stage_has_a_short_label():
-    assert [stage.label for stage in Stage] == ["Parts", "Views", "3D", "Texture"]
+    assert [stage.label for stage in STAGES] == ["Parts", "Views", "3D", "Retopology", "Texture"]

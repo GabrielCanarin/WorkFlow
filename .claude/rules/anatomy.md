@@ -18,6 +18,7 @@ addons/wf_create/
 ├── preferences.py              # settings kept per user (properties.md)
 ├── state.py                    # the engine session and the background jobs (ADR 0007, ADR 0012)
 ├── geometry_worker.py          # heavy geometry, run by a background Blender (ADR 0010)
+├── texture_worker.py           # copies maps to a low poly, run by the same Blender (ADR 0015)
 ├── sides_check.py              # timer that compares the sides of the mesh in the panel (ADR 0011)
 ├── heat_reader.py              # timer that reads the heat map of the mesh on screen (ADR 0012)
 ├── heat_brush.py               # the brush of the heat map: its aim and its stroke (ADR 0012)

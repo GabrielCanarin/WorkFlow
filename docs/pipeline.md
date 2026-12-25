@@ -3,8 +3,9 @@
 The plugin works on a canvas, a node editor of its own. Each card is one step.
 
 ```text
-Image ──► Parts ──► Part ──► Views ──► 3D ──► Texture
-  │                            ▲
+Image ──► Parts ──► Part ──► Views ──► 3D ──► Retopology ──► Texture
+  │                            ▲              │                  ▲
+  │                            │              └──────────────────┘   without a low poly
   └────────────────────────────┘   an image that is not taken apart goes in whole
 ```
 
@@ -17,9 +18,10 @@ Image ──► Parts ──► Part ──► Views ──► 3D ──► Text
 | Part | A row of the Parts card | The part alone and complete on white, in 1 to 8 variations to choose from |
 | Views | An Image or a Part card | Drawings of the other sides, so the back is not guessed |
 | 3D | An Image, a Part or a Views card | A mesh at the typed height, refined with Hi3D up to 1,000,000 faces |
-| Texture | The 3D card | UVs and a material with color, metal, roughness and AO maps, up to 4K |
+| Retopology | The 3D card | A low poly of clean quads in the place of the mesh, which is only hidden |
+| Texture | The 3D or the Retopology card | UVs and a material with color, metal, roughness and AO maps, up to 4K. A low poly gets a copy of them and a normal map with the detail of the high poly, so the AI paints once |
 
-Every card runs from its own Generate button. Play, on the canvas header, runs all of them in order.
+Every card runs from its own Generate button. Play, on the canvas header, runs all of them in order. The Retopology card is optional, and has only the settings that need nothing to look at (ADR 0015); the Low Poly tick of the Parts card, on by default, puts one in the flow of each part. Deleting a card with X or Delete wires the card before it to the one after, when one takes what the other gives.
 
 ## Retopology
 
@@ -35,7 +37,7 @@ Generated meshes go to the `High Poly` collection, standing on the ground, and c
 | `wf_source_image` | The image the mesh was made from | `SOURCE_IMAGE_KEY` |
 | `wf_card` | The 3D card that made it | `CARD_KEY` |
 
-Meshes made by the Retopology panel go to the `Low Poly` collection, in the place of the original:
+Meshes made by the Retopology panel or card go to the `Low Poly` collection, in the place of the original:
 
 | Mark | Value | In the code |
 |---|---|---|

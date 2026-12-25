@@ -7,13 +7,13 @@ from blend_builders import save_image
 
 from wf_create import state
 from wf_create.canvas.tree import ensure_canvas, last_stage, mark_stage
-from wf_create.core.flow import Stage
+from wf_create.core.flow import STAGES, Stage
 from wf_create.core.sides import View
 from wf_create.operators import run_flow
 from wf_create.operators.generate import shape_stamp
 from wf_create.operators.suggest_parts import NOTHING_TO_TAKE_APART
 from wf_create.services.keep_files import keep_references
-from wf_create.services.part_cards import set_images, take_apart
+from wf_create.services.part_cards import keep_whole, set_images, take_apart
 
 pytestmark = pytest.mark.blender
 
@@ -125,7 +125,7 @@ def test_cards_run_top_to_bottom(canvas):
 def test_play_suggests_parts_then_draws_one_variation_and_goes_on_to_views(canvas, tmp_path):
     tree, _, buttons = canvas
 
-    run_flow.start(tree, list(Stage), from_image=True)
+    run_flow.start(tree, list(STAGES), from_image=True)
     run_flow.tick()
     assert [press[0] for press in buttons.pressed] == ["wf_create.suggest_parts"]
 
@@ -155,7 +155,7 @@ def nothing_found(card) -> None:
 def test_a_picture_with_nothing_to_take_apart_goes_whole_into_views_3d_and_texture(canvas):
     tree, image, buttons = canvas
 
-    run_flow.start(tree, list(Stage), from_image=True)
+    run_flow.start(tree, list(STAGES), from_image=True)
     run_flow.tick()
     buttons.finish(nothing_found)
 
@@ -499,3 +499,73 @@ def test_opening_another_file_forgets_the_run(canvas):
 
     assert run_flow.current_plan() is None
     assert run_flow.before_load in bpy.app.handlers.load_pre
+
+
+def add_retopology(tree: bpy.types.NodeTree) -> tuple[bpy.types.Node, bpy.types.Node]:
+    # Between the 3D card and the Texture card.
+    mesh_card = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeMesh")
+    texture = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeTexture")
+    card = tree.nodes.new("WF_CreateNodeRetopology")
+    tree.links.new(mesh_card.outputs[0], card.inputs[0])
+    tree.links.new(card.outputs[0], texture.inputs[0])
+    return mesh_card, card
+
+
+def test_play_makes_the_low_poly_before_the_texture(canvas):
+    tree, _, buttons = canvas
+    mesh_card, _ = add_retopology(tree)
+    high = in_scene("Made")
+    mesh_card.last_mesh = high
+
+    def low_poly(_card) -> None:
+        low = in_scene("Made Retopology")
+        low.wf_create_retopology.source = high
+        high.wf_create_retopology.result = low
+
+    run_flow.start(tree, list(STAGES))
+    run_flow.tick()
+    buttons.finish(low_poly)
+
+    assert [press[0] for press in buttons.pressed] == [
+        "wf_create.generate_low_poly",
+        "wf_create.generate_texture",
+    ]
+    assert run_flow.stage_steps(tree, Stage.RETOPOLOGY) == []
+
+
+def test_a_new_low_poly_of_a_painted_mesh_still_needs_its_texture(canvas):
+    tree, _, _ = canvas
+    mesh_card, _ = add_retopology(tree)
+    high, low = in_scene("Made"), in_scene("Made Retopology")
+    mesh_card.last_mesh = high
+    low.wf_create_retopology.source = high
+    high.wf_create_retopology.result = low
+    material = bpy.data.materials.new("M_Made")
+    material["wf_texture"] = "owner"
+    high.data.materials.append(material)
+
+    assert run_flow.stage_steps(tree, Stage.TEXTURE)
+    low.data.materials.append(material)
+    assert run_flow.stage_steps(tree, Stage.TEXTURE) == []
+
+
+def test_play_keeps_the_low_poly_when_it_takes_the_image_apart(canvas):
+    tree, image, _ = canvas
+    _, card = add_retopology(tree)
+    card.low_poly.quads = 3_000
+
+    (parts,) = take_apart(tree)
+    kept = parts.makes_low_poly, parts.low_poly.quads
+    keep_whole(tree, parts)
+
+    assert kept == (True, 3_000)
+    assert kinds(tree) == [
+        "WF_CreateNodeImage",
+        "WF_CreateNodeMesh",
+        "WF_CreateNodeRetopology",
+        "WF_CreateNodeTexture",
+        "WF_CreateNodeViews",
+    ]
+    again = next(node for node in tree.nodes if node.bl_idname == "WF_CreateNodeRetopology")
+    assert again.low_poly.quads == 3_000
+    assert image.outputs[0].links

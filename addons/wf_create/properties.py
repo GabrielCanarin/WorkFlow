@@ -1,5 +1,6 @@
 # Machine detection lives on the WindowManager so it is never saved into the .blend file. The
-# retopology settings live on the mesh they are for, so each piece keeps its own.
+# retopology settings live on the mesh they are for, so each piece keeps its own; a card writes its
+# choices there when it runs.
 import math
 
 import bpy
@@ -168,7 +169,8 @@ def _share(name: str, description: str, default: float) -> object:
     )
 
 
-class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
+class _Choices:
+    # What the Retopology card and the panel both let the user choose.
     quads: IntProperty(
         name="Quads",
         description="About how many quads the new mesh has",
@@ -184,12 +186,6 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         "At 0% they are all alike, at 100% less than half the side",
         75,
     )
-    relief: _share(
-        "Relief",
-        "How high a detail stands before it gets small quads. Raise it to leave "
-        "scratches and grain to the normal map",
-        50,
-    )
     smooth: _share(
         "Smooth",
         "Take the bumps out of the new mesh. Raise it for a dented surface, at the cost of the "
@@ -201,6 +197,23 @@ class WF_CREATE_PG_retopology(bpy.types.PropertyGroup):
         description="The corners of the new mesh stay crisp, both in the shading (Mark Sharp) and "
         "under a Subdivision modifier (Edge Crease)",
         default=False,
+    )
+
+
+class WF_CREATE_PG_low_poly(_Choices, bpy.types.PropertyGroup):
+    auto_mirror: BoolProperty(
+        name="Auto Mirror",
+        description="Make only one side of a mesh that mirrors itself and reflect it to the other",
+        default=True,
+    )
+
+
+class WF_CREATE_PG_retopology(_Choices, bpy.types.PropertyGroup):
+    relief: _share(
+        "Relief",
+        "How high a detail stands before it gets small quads. Raise it to leave "
+        "scratches and grain to the normal map",
+        50,
     )
     hard_angle: FloatProperty(
         name="Angle",
@@ -311,6 +324,7 @@ classes = (
     WF_CREATE_PG_settings,
     WF_CREATE_PG_place,
     WF_CREATE_PG_line,
+    WF_CREATE_PG_low_poly,
     WF_CREATE_PG_retopology,
 )
 _register_classes, _unregister_classes = bpy.utils.register_classes_factory(classes)

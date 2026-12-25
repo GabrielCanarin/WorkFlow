@@ -59,10 +59,12 @@ from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
 from .runtime.retopology import Drawing, Quads, Retopology, retopologize
+from .runtime.texture_copy import CopiedMaps, TextureCopy, copy_maps
 from .runtime.views import run_views
 
 RETOPOLOGY_ENGINE = Path(__file__).parent / "quad_engine"
-_RETOPOLOGY = "retopology"
+# What the tag of every retopology starts with, whether a card or the panel asked for it.
+RETOPOLOGY = "retopology"
 
 session: EngineSession | None = None
 job: Job | None = None
@@ -140,7 +142,8 @@ def generation_running(token: str) -> bool:
 def retopology_job() -> JobState | None:
     # The running or last job, only when it is a retopology.
     snapshot = job.snapshot() if job is not None else None
-    return snapshot if snapshot is not None and snapshot.tag == _RETOPOLOGY else None
+    is_one = snapshot is not None and (snapshot.tag or "").startswith(RETOPOLOGY)
+    return snapshot if is_one else None
 
 
 def background_running() -> bool:
@@ -474,6 +477,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     strokes: Strokes | None = None,
     drawing: Drawing | None = None,
     smooth: float = 0.0,
+    tag: str = RETOPOLOGY,
 ) -> Run[Quads]:
     task = Retopology(
         points,
@@ -496,7 +500,19 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     def work(report: Report, cancelled: Cancelled) -> None:
         run.result = retopologize(task, report, cancelled)
 
-    if not job.start(work, tag=_RETOPOLOGY):
+    if not job.start(work, tag=tag):
+        raise RuntimeError(_BUSY)
+    return run
+
+
+def start_texture_copy(blend: Path, size: int, token: str) -> Run[CopiedMaps]:
+    task = TextureCopy(blend, size, _background_blender())
+    run: Run[CopiedMaps] = Run()
+
+    def work(report: Report, cancelled: Cancelled) -> None:
+        run.result = copy_maps(task, report, cancelled)
+
+    if not job.start(work, tag=token):
         raise RuntimeError(_BUSY)
     return run
 

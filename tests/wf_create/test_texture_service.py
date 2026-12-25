@@ -107,11 +107,12 @@ def test_store_maps_writes_beside_a_saved_blend_and_reloads_on_a_second_run(scen
         "T_Car_AO.png",
         "T_Car_BaseColor.png",
         "T_Car_Metallic.png",
+        "T_Car_Normal.png",
         "T_Car_Roughness.png",
     ]
     assert images[MapKind.METAL].filepath == "//textures/Car/T_Car_Metallic.png"
     assert images[MapKind.METAL].packed_file is None
-    assert len(bpy.data.images) == 4
+    assert len(bpy.data.images) == 5
 
 
 def test_build_material_links_only_the_given_maps(scene, maps):
@@ -139,8 +140,20 @@ def test_build_material_sends_ao_to_the_gltf_occlusion_not_the_shading(scene, ma
     group = next(node for node in nodes if node.bl_idname == "ShaderNodeGroup")
     assert group.node_tree.name == GLTF_OUTPUT_GROUP
     assert group.inputs["Occlusion"].links[0].from_node.image == images[MapKind.AO]
-    assert len([node for node in nodes if node.bl_idname == "ShaderNodeTexImage"]) == 4
+    assert len([node for node in nodes if node.bl_idname == "ShaderNodeTexImage"]) == 5
     assert len(bpy.data.materials) == 1
+
+
+def test_build_material_bends_the_light_with_the_normal_map(scene, maps):
+    obj = box(scene, "Car", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    images = store_maps(maps, obj, "")
+
+    material = build_material(obj, images)
+
+    bend = material.node_tree.nodes["Principled BSDF"].inputs["Normal"].links[0].from_node
+    assert bend.bl_idname == "ShaderNodeNormalMap"
+    assert bend.inputs["Color"].links[0].from_node.image == images[MapKind.NORMAL]
+    assert images[MapKind.NORMAL].colorspace_settings.name == "Non-Color"
 
 
 def test_export_copy_takes_the_mesh_before_its_modifiers(scene):

@@ -37,7 +37,8 @@ def poll() -> float | None:
     detection.refresh_engine(bpy.context)
     if follow_up is not None:
         follow_up(snapshot)
-    return None
+    # The follow-up may have started another job.
+    return None if _follow_up is None else _POLL_SECONDS
 
 
 def unregister() -> None:

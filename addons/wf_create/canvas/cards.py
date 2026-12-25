@@ -1,5 +1,5 @@
-# The Image, Parts, Part, Views, 3D and Texture cards. Drawing only reads values; the operators
-# change them.
+# The Image, Parts, Part, Views, 3D, Retopology and Texture cards. Drawing only reads values; the
+# operators change them.
 import uuid
 from pathlib import Path
 
@@ -22,10 +22,14 @@ from ..core.parts_graph import MAX_VARIATIONS
 from ..core.sides import VIEW_ORDER, View
 from ..core.text import wrap_lines
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
+from ..properties import WF_CREATE_PG_low_poly
+from ..services.retopology import own_result
+from ..services.texture import painted
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh, WF_CreateSocketParts
 
 TREE_ID = "WF_CreateTree"
 GENERATE_ID = "wf_create.generate"
+GENERATE_LOW_POLY_ID = "wf_create.generate_low_poly"
 GENERATE_TEXTURE_ID = "wf_create.generate_texture"
 CANCEL_ID = "wf_create.cancel_generation"
 LOAD_IMAGE_ID = "wf_create.load_image"
@@ -274,6 +278,12 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
         min=1,
         max=MAX_VARIATIONS,
     )
+    makes_low_poly: BoolProperty(
+        name="Low Poly",
+        description="Put a Retopology card after the 3D card of every new part",
+        default=True,
+    )
+    low_poly: PointerProperty(type=WF_CREATE_PG_low_poly)
 
     def init(self, context: bpy.types.Context) -> None:
         self.add_sockets()
@@ -321,6 +331,7 @@ class WF_CreateNodeParts(RunningCard, bpy.types.Node):
             self._draw_row(column, index, item, busy or source is None, names)
         _operator(layout, ADD_PART_ID, "Add Part", "ADD", **names)
         layout.prop(self, "variations")
+        layout.prop(self, "makes_low_poly")
         count = len(self.chosen_rows())
         blocked = "Connect an Image card." if source is None else None
         if blocked is None and not count:
@@ -635,6 +646,32 @@ class WF_CreateNodeMesh(RunningCard, bpy.types.Node):
         self.draw_run(layout, GENERATE_ID)
 
 
+class WF_CreateNodeRetopology(RunningCard, bpy.types.Node):
+    bl_idname = "WF_CreateNodeRetopology"
+    bl_label = "Retopology"
+    bl_icon = "MOD_REMESH"
+    bl_width_default = 240
+    INPUTS = ((WF_CreateSocketMesh.bl_idname, "Mesh"),)
+    OUTPUTS = ((WF_CreateSocketMesh.bl_idname, "Mesh"),)
+
+    low_poly: PointerProperty(type=WF_CREATE_PG_low_poly)
+
+    def init(self, context: bpy.types.Context) -> None:
+        self.add_sockets()
+
+    def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
+        if low_poly(self) is not None:
+            _draw_select(layout, self)
+        layout.prop(self.low_poly, "quads")
+        column = layout.column(align=True)
+        column.prop(self.low_poly, "detail", slider=True)
+        column.prop(self.low_poly, "smooth", slider=True)
+        column = layout.column(align=True)
+        column.prop(self.low_poly, "auto_mirror")
+        column.prop(self.low_poly, "hard_edges")
+        self.draw_run(layout, GENERATE_LOW_POLY_ID, retopology_blocked(self))
+
+
 class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
     bl_idname = "WF_CreateNodeTexture"
     bl_label = "Texture"
@@ -682,7 +719,8 @@ class WF_CreateNodeTexture(RunningCard, bpy.types.Node):
         row = layout.row(align=True)
         row.prop(self, "map_roughness", toggle=True)
         row.prop(self, "map_ao", toggle=True)
-        self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(self, target))
+        text = "Copy to Low Poly" if only_copies(self) else "Generate"
+        self.draw_run(layout, GENERATE_TEXTURE_ID, texture_blocked(self, target), text)
 
 
 def upstream[N: bpy.types.Node](card: bpy.types.Node, kind: type[N]) -> N | None:
@@ -735,13 +773,42 @@ def _indexed(
     _operator(layout, idname, text, icon, index=index, **names)
 
 
-def card_mesh(card: WF_CreateNodeTexture) -> bpy.types.Object | None:
-    # The newest mesh of the 3D card wired into this card, while it is still in a scene.
-    source = upstream(card, WF_CreateNodeMesh)
+def mesh_card(card: bpy.types.Node) -> WF_CreateNodeMesh | None:
+    # The 3D card this card starts from, right before it or before its Retopology card.
+    return upstream(upstream(card, WF_CreateNodeRetopology) or card, WF_CreateNodeMesh)
+
+
+def card_mesh(card: bpy.types.Node) -> bpy.types.Object | None:
+    # The newest mesh of that 3D card, while it is still in a scene.
+    source = mesh_card(card)
     obj = source.last_mesh if source is not None else None
     if obj is None or obj.type != "MESH" or not obj.users_scene:
         return None
     return obj
+
+
+def low_poly(card: bpy.types.Node) -> bpy.types.Object | None:
+    # The quads made from that mesh, for a Retopology card and the one wired after it.
+    if not (isinstance(card, WF_CreateNodeRetopology) or upstream(card, WF_CreateNodeRetopology)):
+        return None
+    high = card_mesh(card)
+    low = own_result(high) if high is not None else None
+    return low if low is not None and low.users_scene else None
+
+
+def only_copies(card: WF_CreateNodeTexture) -> bool:
+    # The high poly is painted already and its quads are new: the engine has nothing to paint.
+    low = low_poly(card)
+    return low is not None and not painted(low) and painted(card_mesh(card))
+
+
+def retopology_blocked(card: WF_CreateNodeRetopology) -> str | None:
+    high = card_mesh(card)
+    if high is None:
+        return "Generate a mesh on the wired 3D card first."
+    if high.mode != "OBJECT":
+        return "Leave Edit Mode to make the low poly."
+    return None
 
 
 def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) -> str | None:
@@ -750,14 +817,20 @@ def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) ->
         return "Tick at least one map to make."
     if obj is None:
         return "Generate a mesh on the wired 3D card first."
-    if obj.mode != "OBJECT":
+    low = low_poly(card)
+    if low is None and upstream(card, WF_CreateNodeRetopology) is not None:
+        return "Generate the low poly on the wired Retopology card first."
+    if obj.mode != "OBJECT" or (low is not None and low.mode != "OBJECT"):
         return "Leave Edit Mode to paint the mesh."
-    if not obj.data.uv_layers:
-        # The engine unwraps it and its mesh is replaced, which a shared or rigged mesh cannot take.
-        if obj.data.users > 1:
-            return "The mesh is shared with other objects; make it single user to paint it."
-        if obj.data.shape_keys is not None or obj.vertex_groups:
-            return "The mesh has shape keys or vertex groups; give it a UV map to paint it."
+    return None if obj.data.uv_layers else _unwrap_blocked(obj)
+
+
+def _unwrap_blocked(obj: bpy.types.Object) -> str | None:
+    # The engine unwraps it and its mesh is replaced, which a shared or rigged mesh cannot take.
+    if obj.data.users > 1:
+        return "The mesh is shared with other objects; make it single user to paint it."
+    if obj.data.shape_keys is not None or obj.vertex_groups:
+        return "The mesh has shape keys or vertex groups; give it a UV map to paint it."
     return None
 
 
@@ -767,6 +840,7 @@ ADDABLE_CARDS = (
     WF_CreateNodeParts,
     WF_CreateNodeViews,
     WF_CreateNodeMesh,
+    WF_CreateNodeRetopology,
     WF_CreateNodeTexture,
 )
 
@@ -780,5 +854,6 @@ classes = (
     WF_CreateNodePart,
     WF_CreateNodeViews,
     WF_CreateNodeMesh,
+    WF_CreateNodeRetopology,
     WF_CreateNodeTexture,
 )
