@@ -209,63 +209,46 @@ index 64a1cd1..1789149 100644
      }
  };
  } // end namespace tri
-diff --git a/vcg/complex/algorithms/polygonal_algorithms.h b/vcg/complex/algorithms/polygonal_algorithms.h
-index fbf0a5a..1ee9935 100644
---- a/vcg/complex/algorithms/polygonal_algorithms.h
-+++ b/vcg/complex/algorithms/polygonal_algorithms.h
-@@ -26,6 +26,7 @@
- #include <vcg/complex/complex.h>
- #include <vcg/complex/algorithms/update/normal.h>
- #include <vcg/space/polygon3.h>
-+#include <vcg/wf_parallel.h>
- #include <vcg/complex/algorithms/update/color.h>
- #include <vcg/complex/algorithms/closest.h>
- #include <vcg/complex/algorithms/update/quality.h>
-@@ -471,9 +472,9 @@ public:
-     static void UpdateQuality(PolyMeshType &poly_m,
-                               const PolyQualityType &QType)
-     {
--        for (size_t i=0;i<poly_m.face.size();i++)
-+        wf::parallelFor<char>(poly_m.face.size(),64,[&](char &,size_t i)
-         {
--            if (poly_m.face[i].IsD())continue;
-+            if (poly_m.face[i].IsD())return;
-             switch (QType)
-             {
-             case QAngle:
-@@ -488,7 +489,7 @@ public:
-                 poly_m.face[i].Q()=vcg::PolyAspectRatio(poly_m.face[i],true);
-                 break;
-             }
--        }
-+        });
-     }
+diff --git a/vcg/complex/algorithms/update/topology.h b/vcg/complex/algorithms/update/topology.h
+index c666a7e..b2a9f0e 100644
+--- a/vcg/complex/algorithms/update/topology.h
++++ b/vcg/complex/algorithms/update/topology.h
+@@ -391,6 +391,26 @@ static void ClearFaceFace(MeshType &m)
+   }
+ }
  
-     /*! \brief given a face this function returns the template positions as in "Statics Aware Grid Shells"
-@@ -565,14 +566,19 @@ public:
-             std::vector<CoordType> avgPos(poly_m.vert.size(),CoordType(0,0,0));
-             std::vector<ScalarType> weightSum(poly_m.vert.size(),0);
-             //then compute the templated positions
-+            std::vector<std::vector<CoordType> > Templates(poly_m.face.size());
-+            wf::parallelFor<char>(poly_m.face.size(),64,[&](char &,size_t i)
-+            {
-+                if ((IgnoreF!=NULL)&&((*IgnoreF)[i]))return;
-+                GetRotatedTemplatePos(poly_m.face[i],Templates[i]);
-+                if ((FixS)||(fixB))
-+                    DisplaceBySelected(poly_m.face[i],Templates[i],FixS,fixB);
-+            });
++/// WorkFlow: the order of `operator <`, in linear time. The edges go to their first vertex, which has
++/// only a few of them to put in order.
++static void SortEdgesOf(MeshType &m, std::vector<PEdge> &edgeVec)
++{
++  std::vector<size_t> first(m.vert.size()+1,0);
++  for (const PEdge &e : edgeVec) ++first[tri::Index(m,e.v[0])+1];
++  for (size_t i=1;i<first.size();++i) first[i]+=first[i-1];
++
++  std::vector<PEdge> sorted(edgeVec.size());
++  std::vector<size_t> last(first);
++  for (const PEdge &e : edgeVec)
++  {
++    const size_t v=tri::Index(m,e.v[0]);
++    size_t at=last[v]++;
++    for (;at>first[v] && e.v[1]<sorted[at-1].v[1];--at) sorted[at]=sorted[at-1];
++    sorted[at]=e;
++  }
++  edgeVec.swap(sorted);
++}
++
+ /// \brief Update the Face-Face topological relation by allowing to retrieve for each face what other faces shares their edges.
+ static void FaceFace(MeshType &m)
+ {
+@@ -399,7 +419,7 @@ static void FaceFace(MeshType &m)
+   // we use an auxiliary vector of pairs (face,edge index) to sort the edges
+   std::vector<PEdge> e;
+   FillEdgeVector(m,e);
+-  sort(e.begin(), e.end());	
++  SortEdgesOf(m,e);
  
-             for (size_t i=0;i<poly_m.face.size();i++)
-             {
-                 if ((IgnoreF!=NULL)&&((*IgnoreF)[i]))continue;
--                std::vector<typename PolygonType::CoordType> TemplatePos;
--                GetRotatedTemplatePos(poly_m.face[i],TemplatePos);
--                if ((FixS)||(fixB))
--                    DisplaceBySelected(poly_m.face[i],TemplatePos,FixS,fixB);
-+                const std::vector<CoordType> &TemplatePos=Templates[i];
- 
-                 //then cumulate the position per vertex
-                 ScalarType val=vcg::PolyArea(poly_m.face[i]);
+   auto ps = e.begin();
+   auto pe = e.begin();
 diff --git a/vcg/space/index/grid_closest.h b/vcg/space/index/grid_closest.h
 index 0ef5f86..15cba0e 100644
 --- a/vcg/space/index/grid_closest.h

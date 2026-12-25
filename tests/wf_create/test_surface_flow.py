@@ -13,11 +13,12 @@ from wf_create.services.surface_field import irregular_vertices, quad_directions
 from wf_create.services.surface_flow import (
     carried_back,
     design_flow,
-    softened,
+    row_edges,
 )
 from wf_create.services.surface_lines import crease_lines, surface_curvature
-from wf_create.services.surface_mirror import Seam, cut
+from wf_create.services.surface_mirror import Seam, cut, joined
 from wf_create.services.surface_rings import closed_rings
+from wf_create.services.surface_soften import softened
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -33,6 +34,10 @@ def circle(radius: float, height: float) -> Line:
 
 def creases(surface: Surface, quad: float) -> list[Line]:
     return crease_lines(surface, surface_curvature(surface), quad)
+
+
+def waves(surface: Surface, length: float) -> numpy.ndarray:
+    return numpy.full(len(surface.points), length)
 
 
 def quarter_turns(directions: numpy.ndarray, expected: numpy.ndarray) -> numpy.ndarray:
@@ -99,40 +104,39 @@ def test_irregular_vertices_of_a_cube_are_its_eight_corners():
     assert numpy.abs(box.points[irregular]).min() > 0.7
 
 
-def test_quad_directions_end_rows_only_where_the_quads_grow():
-    sheet = Surface.of(*flat(60, 60))
-    bends, along = surface_curvature(sheet), sheet.points[:, 0] / 60
-    even = numpy.ones(len(along))
-    growing = numpy.exp(1.5 * numpy.clip(3 * along - 1, 0, 1) ** 2)
-
-    without, plain, spread = (
-        irregular_vertices(sheet, quad_directions(sheet, bends, [], NOTHING, 3.0, sizes=sizes))
-        for sizes in (None, even, growing)
-    )
-
-    assert not len(without)
-    assert not len(plain)
-    assert len(spread)
-
-
-def test_design_flow_asks_for_the_sizes_it_is_given_without_jumps():
+def test_design_flow_evens_out_the_sizes_it_is_given():
     box = cube(40)
     sizes = numpy.where(box.points[:, 2] > 0, 2.0, 0.5)
 
-    flow = design_flow(box.points, box.triangles, 2_400, sizes=sizes)
+    flow = design_flow(box.points, box.triangles, 2_400, 600, sizes=sizes)
 
     first, second = box.edges.pairs.T
     jump = numpy.abs(numpy.log(flow.sizes[first] / flow.sizes[second]))
-    # Less than asked for, which is what the engine makes without slanting the quads.
-    assert flow.sizes[box.points[:, 2] > 0.95].max() == pytest.approx(2**0.6, rel=0.05)
-    assert flow.sizes[box.points[:, 2] < -0.95].min() == pytest.approx(0.5**0.6, rel=0.05)
-    assert jump.max() < 0.3
+    assert flow.sizes[box.points[:, 2] > 0.95].max() == pytest.approx(2, rel=0.05)
+    assert flow.sizes[box.points[:, 2] < -0.95].min() == pytest.approx(0.5, rel=0.05)
+    assert jump.max() < 0.5
+
+
+def test_design_flow_ignores_bumps_smaller_than_the_quads_that_stay():
+    points, triangles = flat(60, 60)
+    x, y = points[:, 0], points[:, 1]
+    inside = numpy.sin(x * math.pi / 60) * numpy.sin(y * math.pi / 60)
+    points[:, 2] = 0.6 * inside * numpy.sin(x * math.tau / 9) * numpy.sin(y * math.tau / 9)
+
+    few, many = (design_flow(points, triangles, 900, stay) for stay in (30, 900))
+
+    irregular = [
+        len(irregular_vertices(Surface.of(flow.points, triangles), flow.directions))
+        for flow in (few, many)
+    ]
+    assert irregular[0] == 0
+    assert irregular[1] > 8
 
 
 def test_design_flow_with_even_quads_asks_for_no_sizes():
     box = block_with_hole(6)
 
-    assert not len(design_flow(box.points, box.triangles, 500).sizes)
+    assert not len(design_flow(box.points, box.triangles, 500, 500).sizes)
 
 
 def test_quad_directions_of_a_ball_without_a_main_bend_stay_calm():
@@ -225,7 +229,7 @@ def test_lay_lines_without_lines_changes_nothing():
 def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     box = cube(40)
 
-    flow = design_flow(box.points, box.triangles, 2_400)
+    flow = design_flow(box.points, box.triangles, 2_400, 2_400)
 
     kinds, faces, corners = flow.sharp.T
     starts = box.triangles[faces, corners]
@@ -238,13 +242,13 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     assert len(flow.directions) == len(box.triangles)
 
 
-def test_design_flow_runs_along_a_drawn_line_without_an_edge_on_it():
+def test_design_flow_holds_a_drawn_line_as_edges():
     box = cube(40)
     turn = numpy.linspace(0, math.tau, 80)
     x, y = 0.5 * numpy.cos(turn), 0.5 * numpy.sin(turn)
     drawn = Line(numpy.stack((x, y, numpy.ones_like(x)), axis=1), closed=True)
 
-    flow = design_flow(box.points, box.triangles, 2_400, drawn=[drawn])
+    flow = design_flow(box.points, box.triangles, 2_400, 2_400, drawn=[drawn])
 
     middles = flow.points[box.triangles].mean(axis=1)
     out = numpy.hypot(middles[:, 0], middles[:, 1])
@@ -255,14 +259,42 @@ def test_design_flow_runs_along_a_drawn_line_without_an_edge_on_it():
     assert numpy.median(numpy.maximum(share, numpy.sqrt(1 - share**2))) > 0.98
     _, faces, corners = flow.sharp.T
     starts = flow.points[box.triangles[faces, corners]]
-    on_line = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.005
-    assert (on_line & (starts[:, 2] > 0.9)).sum() < 40
+    on_line = numpy.abs(numpy.hypot(starts[:, 0], starts[:, 1]) - 0.5) < 0.03
+    # Both sides of every edge around the ring.
+    assert (on_line & (starts[:, 2] > 0.9)).sum() > 100
+
+
+def test_design_flow_evens_out_the_shake_of_the_hand():
+    points, triangles = flat(40, 40)
+    x = numpy.linspace(5, 35, 200)
+    shaken = Line(numpy.stack((x, 20 + 0.6 * numpy.sin(4 * x), 0 * x), axis=1))
+
+    flow = design_flow(points, triangles, 400, 400, drawn=[shaken])
+
+    # The ends stay where the user put them.
+    inside = numpy.abs(flow.rows[:, 0] - 20) < 12
+    assert numpy.abs(flow.rows[inside, 1] - 20).max() < 0.2
+
+
+def test_design_flow_asks_for_smaller_quads_beside_a_drawn_line():
+    points, triangles = flat(40, 40)
+    line = Line(
+        numpy.stack((numpy.full(30, 5.0), numpy.linspace(5, 35, 30), 0 * points[:30, 0]), 1)
+    )
+
+    flow = design_flow(points, triangles, 1_600, 400, drawn=[line])
+
+    on_line, far = numpy.abs(points[:, 0] - 5) < 1, points[:, 0] > 30
+    inside = numpy.abs(points[:, 1] - 20) < 10
+    assert flow.near[on_line & inside].min() == 1
+    assert flow.near[far].max() == 0
+    assert (flow.sizes[on_line & inside] < 0.8 * flow.sizes[far].min()).all()
 
 
 def test_design_flow_twice_gives_the_same_flow():
     box = block_with_hole(6)
 
-    first, second = (design_flow(box.points, box.triangles, 500) for _ in range(2))
+    first, second = (design_flow(box.points, box.triangles, 500, 500) for _ in range(2))
 
     assert (first.sharp == second.sharp).all()
     assert (first.directions == second.directions).all()
@@ -270,9 +302,9 @@ def test_design_flow_twice_gives_the_same_flow():
 
 def test_carried_back_returns_a_softened_surface_to_its_own_place():
     box = cube()
-    soft = softened(box)
+    soft = softened(box, waves(box, 0.6))
     corner = int(numpy.argmax(box.points.sum(axis=1)))
-    assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.05
+    assert numpy.linalg.norm(soft[corner] - box.points[corner]) > 0.04
 
     back = carried_back(soft, box.points, box, soft, 1_000)
 
@@ -285,12 +317,37 @@ def test_softened_part_goes_on_past_the_seam():
     planes = [Plane(0, 0.0)]
     part = Surface.of(*cut(box.points, box.triangles, planes))
     seam = Seam.of(part.points, part.triangles, planes)
+    whole = Surface.of(*joined(part.points, part.triangles, seam))
 
-    soft = softened(part, seam)
+    soft = softened(part, waves(part, 0.6), seam)
 
+    assert soft == pytest.approx(softened(whole, waves(whole, 0.6))[: len(soft)], abs=1e-9)
     middle = soft[seam.on[:, 0]]
-    assert middle[:, 0] == pytest.approx(0, abs=1e-12)
-    assert numpy.abs(middle[:, 1:]).min(axis=1).max() < 1 - 0.03
+    assert middle[:, 0] == pytest.approx(0, abs=1e-9)
+    assert numpy.abs(middle[:, 1:]).min(axis=1).max() < 0.99
+
+
+def test_softened_thin_ring_keeps_its_size():
+    turn, tilt = numpy.meshgrid(
+        numpy.arange(24) * math.tau / 24, numpy.arange(12) * math.tau / 12, indexing="ij"
+    )
+    out = 1 + 0.2 * numpy.cos(tilt)
+    points = numpy.stack((out * numpy.cos(turn), out * numpy.sin(turn), 0.2 * numpy.sin(tilt)), 2)
+    vertex = numpy.arange(24 * 12).reshape(24, 12)
+    beside, above = numpy.roll(vertex, -1, axis=0), numpy.roll(vertex, -1, axis=1)
+    corner = numpy.roll(beside, -1, axis=1)
+    triangles = numpy.concatenate(
+        [
+            numpy.stack(ends, axis=2).reshape(-1, 3)
+            for ends in ((vertex, beside, corner), (vertex, corner, above))
+        ]
+    )
+
+    tube = Surface.of(points.reshape(-1, 3), triangles)
+
+    x, y, z = softened(tube, waves(tube, 0.3)).T
+
+    assert numpy.hypot(numpy.hypot(x, y) - 1, z).mean() == pytest.approx(0.2, rel=0.05)
 
 
 def test_design_flow_of_a_part_has_no_line_beside_the_seam():
@@ -301,7 +358,7 @@ def test_design_flow_of_a_part_has_no_line_beside_the_seam():
     planes = [Plane(0, 0.0)]
     part = cut(points, triangles, planes)
 
-    flow = design_flow(*part, 200, planes)
+    flow = design_flow(*part, 200, 200, planes)
 
     seam = numpy.abs(part[0][:, 0]) < 1e-9
     _, faces, corners = flow.sharp.T
@@ -310,3 +367,18 @@ def test_design_flow_of_a_part_has_no_line_beside_the_seam():
     along = numpy.abs(flow.points[ends[0]] - flow.points[ends[1]])[:, 0] < 0.5
     assert (seam[ends[0]] & seam[ends[1]])[near & along].all()
     assert (flow.points[seam, 0] == 0).all()
+
+
+def test_row_edges_are_those_that_run_along_a_row_and_lie_on_it():
+    # Unit quads, and a row along x a little beside the vertices at y = 1.
+    x, y = numpy.meshgrid(numpy.arange(5.0), numpy.arange(4.0), indexing="ij")
+    points = numpy.stack((x, y, numpy.zeros_like(x)), axis=2).reshape(-1, 3)
+    corner = (numpy.arange(4)[:, None] * 4 + numpy.arange(3)).reshape(-1)
+    quads = numpy.stack((corner, corner + 4, corner + 5, corner + 1), axis=1)
+    row = numpy.stack((numpy.linspace(0, 4, 17), numpy.full(17, 1.2), numpy.zeros(17)), axis=1)
+    ways = numpy.tile((1.0, 0, 0), (len(row), 1))
+
+    held = row_edges(points, quads, row, ways)
+
+    assert sorted(held.tolist()) == [[1, 5], [5, 9], [9, 13], [13, 17]]
+    assert len(row_edges(points, quads, row[:0], ways[:0])) == 0

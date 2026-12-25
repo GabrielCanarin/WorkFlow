@@ -14,6 +14,17 @@ def vertex_positions(mesh: bpy.types.Mesh) -> numpy.ndarray:
     return positions.reshape(-1, 3)
 
 
+def fill_triangles(mesh: bpy.types.Mesh, points: numpy.ndarray, triangles: numpy.ndarray) -> None:
+    # What from_pydata does, in a third of the time on a million of them.
+    mesh.vertices.add(len(points))
+    mesh.vertices.foreach_set("co", points.astype(numpy.float32).ravel())
+    mesh.loops.add(triangles.size)
+    mesh.loops.foreach_set("vertex_index", triangles.astype(numpy.int32).ravel())
+    mesh.polygons.add(len(triangles))
+    mesh.polygons.foreach_set("loop_start", numpy.arange(0, triangles.size, 3, dtype=numpy.int32))
+    mesh.update(calc_edges=True)
+
+
 def vertex_normals(mesh: bpy.types.Mesh) -> numpy.ndarray:
     normals = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
     mesh.vertex_normals.foreach_get("vector", normals)

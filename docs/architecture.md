@@ -12,7 +12,7 @@ canvas ──► operators ──► core ──► runtime ──────�
 the .blend ◄── services ◄────────────────────────────────── images, meshes, textures
 ```
 
-The extension is `addons/wf_create/`. The heavy AI work happens in a ComfyUI engine it installs and runs by itself (ADR 0007), so Blender stays usable while a card runs. Retopology runs the same way without that engine: its programs come in the zip, and a second Blender in the background does the heavy geometry (`addons/wf_create/geometry_worker.py`, ADR 0010), and copies the texture of a high poly to its low poly (`texture_worker.py`, ADR 0015). Nothing leaves the computer: the network is only used to download the engine and the models.
+The extension is `addons/wf_create/`. The heavy AI work happens in a ComfyUI engine it installs and runs by itself (ADR 0007), so Blender stays usable while a card runs. Retopology runs the same way without that engine: its programs come in the zip, and a second Blender that stays open in the background does the heavy geometry (`addons/wf_create/geometry_worker.py`, ADR 0010), and copies the texture of a high poly to its low poly (`texture_worker.py`, ADR 0015). Nothing leaves the computer: the network is only used to download the engine and the models.
 
 ## Layers
 
@@ -26,7 +26,7 @@ ui ──────► operators ──────► services ────�
 |---|---|---|---|---|
 | Core | `core/` | Rules: calculation, validation, decisions, contract | No | plain pytest |
 | Services | `services/` | Adapter: applies the rules to datablocks through the data API | Data (`bpy.data`, `bmesh`) | pytest + `bpy` |
-| Canvas | `canvas/`, `properties.py` | The cards with the user's settings, and this machine's status | Node and property types | through the operators |
+| Canvas | `canvas/`, `properties.py` | The cards with the user's settings, and this machine's status | Node and property types; reads meshes through `services/` | through the operators |
 | Operators | `operators/` | Command: context → core/services → selection and report | Context and operators | `bpy.ops` in tests |
 | UI | `ui/` | View: draws properties and buttons | Layout | registration covered |
 | Runtime | `runtime/` | OS edge for external programs: downloads, processes, HTTP (ADR 0007) | No (no `bpy`) | plain pytest |

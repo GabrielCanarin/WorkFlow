@@ -1,0 +1,95 @@
+# Closes the tears of a mesh with voxels, so that the quads run over them, and pulls every other
+# place back to where it was, so that no detail is lost.
+import bpy
+import numpy
+from mathutils.bvhtree import BVHTree
+
+from .surface_seal import is_shredded, sealed, without_grooves
+from .surface_topology import (
+    connected_labels,
+    counted_edges,
+    halves,
+    nearest_on,
+    neighbour_mean,
+    quad_edges,
+    quad_vertex_normals,
+    triangle_tree,
+)
+from .surface_voxels import grown_and_shrunk
+
+# In quads: the voxel, and half the width of the widest gap to close.
+_VOXEL, _REACH = 0.25, 0.45
+# With longer borders than this it is a sheet, which has no inside to fill with voxels.
+_OPEN = 8.0
+# In voxels. Cloth thinner than a voxel would be gone, so the skin stays this far out until it is
+# pulled back.
+_SPARE = 0.6
+# A place goes back to the original only where both face the same way: over a tear they do not.
+_SAME_SIDE = 0.6
+_UNSURE = 0.3
+_BLUR = 3
+# A part with fewer faces than this is dust.
+_DUST = 200
+
+
+def cleaned(
+    points: numpy.ndarray, triangles: numpy.ndarray, quad: float, scene: bpy.types.Scene
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # `quad` is the side of the quads to come.
+    if quad <= 0:
+        raise ValueError("The mesh has no surface, only loose points or lines.")
+    if _open_length(points, triangles) > _OPEN * quad:
+        return points, triangles
+    if is_shredded(points, triangles):
+        points, triangles = sealed(points, triangles, quad, scene)
+    points, triangles = without_grooves(points, triangles, quad, scene)
+    voxel, reach = _VOXEL * quad, _REACH * quad
+    skin, quads = grown_and_shrunk(points, triangles, voxel, (reach, _SPARE * voxel - reach), scene)
+    if not len(quads):
+        return points, triangles
+    edges = quad_edges(quads)
+    skin = _pulled_back(skin, quads, edges, triangle_tree(points, triangles), quad)
+    skin, quads = _without_dust(skin, quads, edges)
+    return skin, halves(quads)
+
+
+def _open_length(points: numpy.ndarray, triangles: numpy.ndarray) -> float:
+    pairs, uses = counted_edges(triangles)
+    ends = points[pairs[uses == 1]]
+    return float(numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).sum())
+
+
+def _pulled_back(
+    points: numpy.ndarray,
+    quads: numpy.ndarray,
+    edges: numpy.ndarray,
+    original: BVHTree,
+    quad: float,
+) -> numpy.ndarray:
+    normals, spare = quad_vertex_normals(points, quads), _SPARE * _VOXEL * quad
+    hits = [nearest_on(original, place, 2 * spare)[:2] for place in points.tolist()]
+    places = numpy.array([place[:] for place, _ in hits])
+    facing = numpy.array([normal[:] for _, normal in hits])
+    shift = places - points
+    sure = (facing * normals).sum(axis=1) > _SAME_SIDE
+    sure &= numpy.linalg.norm(shift, axis=1) < _REACH * quad + spare
+    # Over a tear the skin only gives back what it was kept out, eased into what is around it.
+    shift = numpy.where(sure[:, None], shift, -spare * normals)
+    weight = numpy.where(sure, 1.0, _UNSURE)[:, None]
+    for _ in range(_BLUR):
+        around = neighbour_mean(numpy.column_stack((shift * weight, weight)), edges)
+        total = 2 * around + numpy.column_stack((shift * weight, weight))
+        shift, weight = total[:, :3] / total[:, 3:], total[:, 3:] / 3
+    moved = points + shift
+    away = -(((moved - places) * facing).sum(axis=1) * sure)[:, None] * facing
+    return moved + (away + neighbour_mean(away, edges)) / 2
+
+
+def _without_dust(
+    points: numpy.ndarray, quads: numpy.ndarray, edges: numpy.ndarray
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    part = connected_labels(len(points), edges[:, 0], edges[:, 1])[quads[:, 0]]
+    faces = numpy.bincount(part)
+    kept = quads[faces[part] >= min(_DUST, faces.max())]
+    used, renamed = numpy.unique(kept, return_inverse=True)
+    return points[used], renamed.reshape(-1, 4)

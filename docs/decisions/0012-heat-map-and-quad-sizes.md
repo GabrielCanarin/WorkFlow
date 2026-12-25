@@ -1,6 +1,6 @@
 # ADR 0012: A heat map decides the size of the quads
 
-- **Status:** Accepted
+- **Status:** Accepted, except that the sizes no longer enter the flow or the engine: they choose which quads are taken out (ADR 0016)
 - **Date:** 2026-12-22
 
 ## Context
@@ -56,11 +56,11 @@ Four real pieces, 12,000 quads asked for, Detail at 75%, on 4 cores. The differe
 | Dress, visible part | 2.1 times | 2.2 times | 12,126 | 5.7% | 6.8% | 58 s | 33 s |
 | Lantern | 1.3 times | 2.0 times | 11,782 | 2.2% | 2.3% | 116 s | 72 s |
 
-A generation starts from the copy already thinned for the map, and a second one of the same mesh starts from the surface already rebuilt. That, the changes to the engine (ADR 0009) and the squaring of the quads (ADR 0010) are part of the times above; the differences between sizes of the dress were measured before them.
+When this was measured, a generation started from the copy already thinned for the map; now it starts by cleaning the mesh (ADR 0016). A second one of the same mesh starts from the surface already rebuilt. That, the changes to the engine (ADR 0009) and the squaring of the quads (ADR 0010) are part of the times above; the differences between sizes of the dress were measured before them.
 
 - **Positive:** the parts that bend get the quads that the flat and hidden parts do not need. The hidden parts of the dress take 28% fewer.
 - **Negative:** the difference is larger where the layout is simple. A thin blade is hot almost everywhere and changes little. At 100% a very torn mesh may end about 10% away from the number asked for. Reading the map of a million triangles takes about 20 seconds the first time, in the background.
 
 ## How to undo
 
-Remove `core/heat.py`, `services/surface_heat.py`, `services/heat_paint.py`, `services/heat_stroke.py`, `dab_under` in `services/brush_aim.py`, `heat_brush.py`, `runtime/heat.py`, `heat_reader.py`, `ui/heat_view.py`, `ui/brush_cursor.py` and the operators `paint_heat`, `aim_heat_brush`, `size_heat_brush`, `pick_heat_brush` and `erase_heat_paint` with their shortcuts, `state.heat_job`, the brush settings and the properties `detail`, `relief`, `paint_mark`, `retopology_tab` and `show_heat` with their panel rows, and the `sizes` parameters in `surface_field.py`, `surface_flow.py`, `core/quads.py` and `runtime/quad_engine.py`.
+Remove `core/heat.py`, `services/surface_heat.py`, `services/heat_paint.py`, `services/heat_stroke.py`, `dab_under` in `services/brush_aim.py`, `heat_brush.py`, `runtime/heat.py`, `heat_reader.py`, `ui/heat_view.py`, `ui/brush_cursor.py` and the operators `paint_heat`, `aim_heat_brush`, `size_heat_brush`, `pick_heat_brush` and `erase_heat_paint` with their shortcuts, `state.heat_job`, the brush settings and the properties `detail`, `relief`, `paint_mark`, `retopology_tab` and `show_heat` with their panel rows, and the `sizes` parameters in `surface_flow.py` and `surface_coarse.py`.

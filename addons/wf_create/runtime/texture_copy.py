@@ -10,7 +10,7 @@ import numpy
 from ..core.texture_graph import MapKind
 from .files import Cancelled
 from .jobs import Report
-from .quad_engine import run_step
+from .programs import run_program
 
 _WORKER = Path(__file__).resolve().parents[1] / "texture_worker.py"
 _MESSAGE = "Copying to the low poly"
@@ -42,7 +42,7 @@ def copy_maps(task: TextureCopy, report: Report, cancelled: Cancelled) -> Copied
         return cancelled()
 
     command = [*task.blender, str(_WORKER), "--", task.blend.name, str(task.size)]
-    run_step(command, work, still_wanted)
+    run_program(command, work, still_wanted)
     maps = {kind: work / f"{kind}.png" for kind in MapKind}
     places = work / "places.npy"
     return CopiedMaps(

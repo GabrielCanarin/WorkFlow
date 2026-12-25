@@ -17,8 +17,8 @@ addons/wf_create/
 ├── properties.py               # machine and engine status, never saved (properties.md)
 ├── preferences.py              # settings kept per user (properties.md)
 ├── state.py                    # the engine session and the background jobs (ADR 0007, ADR 0012)
-├── geometry_worker.py          # heavy geometry, run by a background Blender (ADR 0010)
-├── texture_worker.py           # copies maps to a low poly, run by the same Blender (ADR 0015)
+├── geometry_worker.py          # the steps of a retopology, in a background Blender (ADR 0010)
+├── texture_worker.py           # copies maps to a low poly, in one of its own (ADR 0015)
 ├── sides_check.py              # timer that compares the sides of the mesh in the panel (ADR 0011)
 ├── heat_reader.py              # timer that reads the heat map of the mesh on screen (ADR 0012)
 ├── heat_brush.py               # the brush of the heat map: its aim and its stroke (ADR 0012)
@@ -27,7 +27,7 @@ addons/wf_create/
 ├── on_screen.py                # what the 3D view shows and which brush or pen is in hand
 ├── quad_engine/                # settings of the retopology programs; bin/ is compiled (ADR 0009)
 ├── core/                       # pure rules, no bpy (core.md)
-├── runtime/                    # downloads, processes, HTTP; no bpy, mathutils is fine (ADR 0007)
+├── runtime/                    # downloads, processes, HTTP; no bpy (ADR 0007)
 ├── services/                   # Blender data API (services.md)
 ├── canvas/                     # the node tree, its sockets and its cards
 ├── operators/                  # user actions (operators.md)

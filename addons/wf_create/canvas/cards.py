@@ -662,7 +662,12 @@ class WF_CreateNodeRetopology(RunningCard, bpy.types.Node):
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         if low_poly(self) is not None:
             _draw_select(layout, self)
-        layout.prop(self.low_poly, "quads")
+        row = layout.row(align=True)
+        if self.low_poly.auto_quads:
+            row.label(text="Quads")
+        else:
+            row.prop(self.low_poly, "quads")
+        row.prop(self.low_poly, "auto_quads", toggle=True)
         column = layout.column(align=True)
         column.prop(self.low_poly, "detail", slider=True)
         column.prop(self.low_poly, "smooth", slider=True)

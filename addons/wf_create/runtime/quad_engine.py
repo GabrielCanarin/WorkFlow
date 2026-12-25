@@ -3,14 +3,11 @@
 import contextlib
 import shutil
 import stat
-import subprocess
 import sys
-import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy
-from mathutils.kdtree import KDTree
 
 from ..core.patches import with_enough_corners
 from ..core.quads import (
@@ -24,15 +21,10 @@ from ..core.quads import (
     surface_faces,
 )
 from .files import Cancelled
-from .processes import clean_environment, kill_tree, process_options
+from .programs import ProgramError, run_program
 
 PROGRAMS = ("quadwild", "quad_from_patches")
 
-_POLL_SECONDS = 0.05
-_LOG_LINES = 3
-# The engine gives up on the number of quads when it comes down slowly, never while it climbs, so
-# its first try has quads this many times too large.
-_FIRST_TRY = 2.6
 _COMMON = "sharp_feature_thr 35\nalpha 0.01\nscaleFact 1\n"
 _REBUILD = f"do_remesh 1\n{_COMMON}compute_field 0\n"
 _KEEP = f"do_remesh 0\n{_COMMON}"
@@ -40,17 +32,7 @@ _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _PATCH_OF_EACH = "layout_rem_p0.patch"
 _CORNERS_OF_EACH = "layout_rem_p0.corners"
-_SIZES = "layout_rem_p0.sizing"
-# Not the smoothed one: smoothing pulls what is between two close lines across them.
 _RESULT = "layout_rem_p0_0_quadrangulation.obj"
-
-
-class QuadEngineError(RuntimeError):
-    pass
-
-
-class QuadEngineCancelled(RuntimeError):  # noqa: N818 - a signal, not a failure
-    pass
 
 
 def programs_folder(files: Path) -> Path:
@@ -72,7 +54,7 @@ class QuadEngine:
         (work / "rebuild.txt").write_text(_REBUILD, encoding="ascii")
         rebuilt = work / "mesh_rem.obj"
         with _expecting(rebuilt, "The engine could not prepare the surface"):
-            run_step(
+            run_program(
                 [quadwild, "mesh.obj", "1", "rebuild.txt", "mesh.sharp"],
                 work,
                 cancelled,
@@ -89,7 +71,7 @@ class QuadEngine:
         (work / "keep.txt").write_text(_KEEP, encoding="ascii")
         found = work / _PATCHES
         with _expecting(found, "The engine could not trace the flow"):
-            run_step(
+            run_program(
                 [quadwild, "layout.obj", "2", "keep.txt", "layout.sharp", "layout.rosy"],
                 work,
                 cancelled,
@@ -100,9 +82,6 @@ class QuadEngine:
         corners = _read_corners(work / _CORNERS_OF_EACH)
         enough = with_enough_corners(traced, patches.tolist(), corners)
         _write_corners(work / _CORNERS_OF_EACH, enough)
-        (work / _SIZES).unlink(missing_ok=True)
-        if layout.sizes:
-            numpy.savetxt(work / _SIZES, _traced_sizes(layout, traced, patches), fmt="%.4f")
         return traced
 
     def place(
@@ -117,7 +96,7 @@ class QuadEngine:
         (work / "setup.txt").write_text(setup, encoding="ascii")
         result = work / _RESULT
         with _expecting(result, "The engine could not place the quads"):
-            run_step(
+            run_program(
                 [quad_from_patches, _PATCHES, "0", "setup.txt"],
                 work,
                 cancelled,
@@ -130,9 +109,7 @@ class QuadEngine:
         programs = [programs_folder(self.files) / f"{name}{suffix}" for name in PROGRAMS]
         for program in programs:
             if not program.is_file():
-                raise QuadEngineError(
-                    f"The retopology engine is not part of this build: {program}."
-                )
+                raise ProgramError(f"The retopology engine is not part of this build: {program}.")
             # Blender unpacks extensions without the permission to execute.
             mode = program.stat().st_mode
             if not mode & stat.S_IXUSR:
@@ -147,42 +124,7 @@ def _expecting(output: Path, failure: str) -> Iterator[None]:
     output.unlink(missing_ok=True)
     yield
     if not output.is_file():
-        raise QuadEngineError(f"{failure}.")
-
-
-def run_step(
-    command: Sequence[Path | str],
-    work: Path,
-    cancelled: Cancelled,
-    settings: dict[str, str] | None = None,
-) -> None:
-    # File names relative to the work folder: the programs misread paths with accents on Windows.
-    log = work / "log.txt"
-    with log.open("wb") as output:
-        try:
-            process = subprocess.Popen(
-                command,
-                cwd=work,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                env=clean_environment(settings),
-                **process_options(),
-            )
-        except OSError as error:
-            raise QuadEngineError(f"The retopology engine could not start: {error}.") from error
-        try:
-            while process.poll() is None:
-                if cancelled():
-                    raise QuadEngineCancelled("Retopology cancelled.")
-                time.sleep(_POLL_SECONDS)
-        finally:
-            if process.poll() is None:
-                kill_tree(process)
-    if process.returncode != 0:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        ending = " ".join(lines[-_LOG_LINES:])
-        raise QuadEngineError(f"The engine stopped (code {process.returncode}): {ending}")
+        raise ProgramError(f"{failure}.")
 
 
 def _write_obj(path: Path, mesh: TriangleMesh) -> None:
@@ -203,25 +145,6 @@ def _write_layout(work: Path, layout: Layout) -> None:
     with (work / "layout.rosy").open("w", encoding="ascii", newline="\n") as stream:
         stream.write(f"{len(layout.directions)}\n4\n")
         stream.writelines(f"{x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in layout.directions)
-
-
-def _traced_sizes(layout: Layout, traced: TriangleMesh, patches: numpy.ndarray) -> numpy.ndarray:
-    # One for each triangle. Tracing numbers the vertices again, moves them a little and adds some.
-    tree = KDTree(len(layout.mesh.vertices))
-    for index, place in enumerate(layout.mesh.vertices):
-        tree.insert(place, index)
-    tree.balance()
-    match = [tree.find(place)[1] for place in traced.vertices]
-    places = numpy.array(traced.vertices)
-    corners = numpy.array(traced.triangles)
-    sizes = numpy.log(numpy.array(layout.sizes))[match][corners].mean(axis=1)
-    first, second, third = places[corners].transpose(1, 0, 2)
-    areas = numpy.linalg.norm(numpy.cross(second - first, third - first), axis=1)
-    # The engine takes the mean of each patch, where many small triangles would count too much.
-    whole = numpy.maximum(numpy.bincount(patches, areas), 1e-30)
-    sizes = numpy.exp((numpy.bincount(patches, areas * sizes) / whole)[patches])
-    too_many = (areas / sizes**2).sum() / max(areas.sum(), 1e-30)
-    return sizes * too_many**0.5 * _FIRST_TRY
 
 
 def _read_corners(path: Path) -> list[tuple[int, ...]]:
@@ -251,5 +174,5 @@ def _read_obj(path: Path, failure: str) -> QuadMesh:
             elif kind == "f":
                 faces.append(tuple(int(value.split("/")[0]) - 1 for value in values))
     if not faces:
-        raise QuadEngineError(f"{failure}: the result has no faces.")
+        raise ProgramError(f"{failure}: the result has no faces.")
     return QuadMesh(tuple(vertices), tuple(faces))

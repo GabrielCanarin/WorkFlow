@@ -52,11 +52,18 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         sides_check.pending(source)
         self._draw_mirror(settings, context.window_manager.wf_create)
         self._draw_tabs(settings, context.window_manager.wf_create)
-        layout.prop(settings, "quads")
+        self._draw_quads(settings)
         self._draw_error(context, job)
         row = layout.row()
         row.scale_y = 1.6
         row.operator(WF_CREATE_OT_generate_retopology.bl_idname, icon="MOD_REMESH")
+
+    def _draw_quads(self, settings: bpy.types.PropertyGroup) -> None:
+        row = labelled_row(self.layout.column(), "Quads")
+        row.use_property_split = False
+        if not settings.auto_quads:
+            row.prop(settings, "quads", text="")
+        row.prop(settings, "auto_quads", toggle=True)
 
     def _draw_mirror(
         self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup

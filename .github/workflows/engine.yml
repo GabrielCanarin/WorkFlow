@@ -18,6 +18,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       PROGRAMS: addons/wf_create/quad_engine/bin
+      BLENDER: blender-5.2.0-windows-x64
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -49,6 +50,22 @@ jobs:
         env:
           WF_REQUIRE_QUAD_ENGINE: "1"
         run: uv run pytest tests/wf_create/test_quad_engine.py --durations=5
+      - uses: actions/cache@v6
+        id: blender
+        if: runner.os == 'Windows'
+        with:
+          path: blender-windows
+          key: blender-${{ env.BLENDER }}
+      - name: Download Blender
+        if: runner.os == 'Windows' && steps.blender.outputs.cache-hit != 'true'
+        run: |
+          curl.exe -sSfL -o blender.zip "https://download.blender.org/release/Blender5.2/$env:BLENDER.zip"
+          7z x blender.zip -oblender-windows
+      - name: Talk to a real Blender
+        if: runner.os == 'Windows'
+        run: |
+          $env:WF_BLENDER = "$PWD\blender-windows\$env:BLENDER\blender.exe"
+          uv run pytest tests/wf_create/test_programs.py --durations=5
       - uses: actions/upload-artifact@v7
         with:
           name: engine-${{ matrix.platform }}

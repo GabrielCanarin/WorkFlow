@@ -19,7 +19,7 @@ The same change made the steps behind the panel sturdier:
 - When the engine leaves out a strip, which shows as a longer border, the edges around it are let go, the hollow ones first, and the flow is traced again, but only if those edges run along at least half of the gaps: tracing takes as long the second time. What is open at the end is filled, if a quad fits in it (`surface_gaps.py`).
 - Tracing may leave a patch with two corners, or the same one twice, and the engine stops at it. It gets the missing ones as far from the others as its border allows (`core/patches.py`).
 - The smoothing at the end of the engine pulls the rows between two close lines across them, so the quads are taken before it and squared by the add-on alone (`surface_squares.py`), in 30 rounds instead of 8. `alpha` in `quad_engine/setup.txt` went from 0.005 to 0.05, which keeps the rows between two lines straighter. Each quad is split along the diagonal that is closer to the surface, so what crosses a corner does not look like a notch.
-- The size the engine gives a patch is the mean over its area, since small triangles would count too much otherwise. It is asked for less difference than it should make, because the flow already brings the rest.
+- The size the engine gives a patch is the mean over its area, since small triangles would count too much otherwise. It is asked for less difference than it should make, because the flow already brings the rest. Since ADR 0016 the engine gets no sizes and this is gone.
 - With a mirror only the side that is kept is thinned, with a little to spare.
 
 ## Alternatives considered

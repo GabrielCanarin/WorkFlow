@@ -4,8 +4,12 @@ from wf_create.core.quads import (
     TriangleMesh,
     border_length,
     border_sides,
+    dense_quads,
     edge_scale,
     input_triangles,
+    kept_quads,
+    needed_quads,
+    plain_triangles,
     quad_size,
     setup_text,
     surface_faces,
@@ -19,6 +23,37 @@ SQUARE = TriangleMesh(((0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)), ((0, 1, 2), 
 )
 def test_surface_faces_follow_the_target_between_the_limits(target, faces):
     assert surface_faces(target) == faces
+
+
+@pytest.mark.parametrize(
+    ("target", "dense"),
+    [(500, 12_000), (2_500, 12_000), (10_000, 20_000), (30_000, 40_000), (50_000, 50_000)],
+)
+def test_dense_quads_give_enough_to_choose_from_between_the_limits(target, dense):
+    assert dense_quads(target) == dense
+
+
+def test_dense_quads_without_a_target_are_the_fewest():
+    assert dense_quads(None) == 12_000
+
+
+@pytest.mark.parametrize(
+    ("bend", "area", "parts", "needed"),
+    [
+        (20, 1, 1, 3_000),
+        (40, 4, 1, 3_000),
+        (10, 0.5, 2, 1_500),
+        (1, 1, 1, 1_000),
+        (90, 1, 1, 6_000),
+    ],
+)
+def test_needed_quads_follow_the_bends_between_the_limits(bend, area, parts, needed):
+    assert needed_quads(bend, area, parts) == needed
+
+
+def test_needed_quads_without_area_raises():
+    with pytest.raises(ValueError, match="0"):
+        needed_quads(1.0, 0.0)
 
 
 @pytest.mark.parametrize("target", [0, -5])
@@ -69,3 +104,19 @@ def test_edge_scale_flat_mesh_without_area_raises():
 
 def test_setup_text_fills_the_scale():
     assert setup_text("alpha 1\nscaleFact {scale}\n", 0.5) == "alpha 1\nscaleFact 0.500000\n"
+
+
+def test_kept_quads_grow_with_the_share_that_has_lines():
+    assert kept_quads(0.0, 12_000, 2_000) == 2_000
+    assert 2_000 < kept_quads(0.2, 12_000, 2_000) < kept_quads(1.0, 12_000, 2_000) < 12_000
+
+
+def test_kept_quads_are_never_fewer_than_needed():
+    assert kept_quads(0.5, 1_000, 5_000) == 5_000
+
+
+@pytest.mark.parametrize(
+    ("dense", "triangles"), [(1_000, 80_000), (18_000, 120_000), (100_000, 266_666)]
+)
+def test_plain_triangles_follow_the_quads_up_to_the_limit_of_the_engine(dense, triangles):
+    assert plain_triangles(dense) == triangles

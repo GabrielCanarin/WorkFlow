@@ -3,7 +3,7 @@
 import bpy
 import numpy
 
-from .mesh_data import triangle_corners, vertex_positions
+from .mesh_data import fill_triangles, triangle_corners, vertex_positions
 from .surface_repair import repaired
 from .surface_tears import close_tears
 
@@ -55,7 +55,7 @@ def _decimated(
     obj = bpy.data.objects.new("surface", mesh)
     scene.collection.objects.link(obj)
     try:
-        mesh.from_pydata(points, [], triangles)
+        fill_triangles(mesh, points, triangles)
         modifier = obj.modifiers.new("decimate", "DECIMATE")
         modifier.ratio = ratio
         modifier.use_collapse_triangulate = True

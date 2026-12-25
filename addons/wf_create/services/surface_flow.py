@@ -1,6 +1,7 @@
 # Designs the flow the quads follow: creases and corners become edges, rings keep the loops closed
 # and the rest runs along the bends of the surface. It is drawn on a softened copy, because every
-# dent smaller than a quad would only add irregular vertices, and carried back at the end.
+# dent smaller than the quads that stay would only add irregular vertices, and carried back at the
+# end.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -9,26 +10,34 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
-from .polylines import Line, smoothed
+from .polylines import Line, point_tree, resampled, samples, smoothed
 from .surface_chains import lay_lines
-from .surface_drawn import drawn_on_part, guides
+from .surface_drawn import beside_guides, drawn_on_part, guides
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
-from .surface_streams import held_rows
-from .surface_topology import Surface, neighbour_mean
+from .surface_soften import softened
+from .surface_topology import Surface, nearest_on, neighbour_mean, quad_edges
 
-_SOFTENING = 8
+# In the quads that stay: bumps closer to each other than this do not turn the flow.
+_WAVE = 3.0
 _CARRIED_BLUR = 3
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
 # How far the sizes are evened out, in quads.
 _EVEN = 1.0
-# The engine is asked for less difference than it should make: the flow brings the rest.
-_SIZE_PUSH = 0.6
 # Two walls of a thin sheet are told apart by the way they face.
 _SAME_SIDE, _WALL_REACH = 0.2, 0.8
+# In quads: the shortest line that is held, how closely its points lie and how much the shake of the
+# hand is evened out.
+_SHORTEST_ROW, _DRAWN_STEP, _DRAWN_BLUR = 4.0, 0.5, 8
+# Beside a drawn line the quads that stay are this much smaller, so that the rings around it are
+# there, up to so many quads away and less and less until twice as far.
+_BESIDE_LINES, _BESIDE_REACH = 0.7, 3.0
+# In quads: how closely a row is saved, and how far an edge of the finished quads may be from it.
+# As a cosine, how much the edge runs its way.
+_ROW_STEP, _ON_ROW, _ALONG_ROW = 0.25, 0.35, 0.85
 
 
 @dataclass(frozen=True)
@@ -39,54 +48,84 @@ class Flow:
     triangles: numpy.ndarray
     sharp: numpy.ndarray
     directions: numpy.ndarray
-    # The side to ask for at each vertex, where the mean one is 1. Empty when all are alike.
+    # The side wanted for the quads at each vertex, beside the others. Empty when all are alike.
+    # The flow does not know: quads that change size along it would slant.
     sizes: numpy.ndarray
     # The points on the surface before it was softened and after, with no lines laid on it.
     firm: numpy.ndarray
     soft: numpy.ndarray
+    # The rows the user asked for, as points close together and the way each one runs there.
+    rows: numpy.ndarray
+    row_ways: numpy.ndarray
+    # How near each vertex is to one of them, from 0 to 1. Empty when there are none.
+    near: numpy.ndarray
 
 
 def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     points: numpy.ndarray,
     triangles: numpy.ndarray,
+    dense_quads: int,
     target_quads: int,
     planes: Sequence[Plane] = (),
-    sizes: numpy.ndarray | None = None,
     *,
+    sizes: numpy.ndarray | None = None,
     drawn: Sequence[Line] = (),
 ) -> Flow:
-    # `drawn` are lines of the user, anywhere beside the whole mesh.
+    # The flow is for `dense_quads`, of which `target_quads` stay. `drawn` are lines of the user,
+    # anywhere beside the whole mesh.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
-    quad = quad_size(float(surface.areas.sum()), target_quads)
+    area = float(surface.areas.sum())
+    quad = quad_size(area, dense_quads)
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
     drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
-    softer = softened(surface, seam)
-    if sizes is not None:
-        softer = numpy.column_stack((softer, _gradual(sizes, surface, quad)))
-    soft = surface.moved(softer[:, :3])
-    sizes = None if sizes is None else softer[:, 3]
+    creases = beside_guides(creases, drawn, quad)
+    sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
+    waves = numpy.full(len(surface.points), _WAVE * quad_size(area, target_quads))
+    soft = surface.moved(softened(surface, waves, seam))
     creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
-    directions = quad_directions(soft, bends, creases + drawn, nothing, quad, sizes=sizes)
+    directions = quad_directions(soft, bends, creases, nothing, quad, drawn=drawn)
     irregular = irregular_vertices(soft, directions)
-    # A crease becomes an edge. A drawn line only says which way the quads beside it run.
-    held = creases + held_rows(soft, directions, drawn, creases, quad)
+    # Lines become edges where there is room, and first the ones the user asked for.
+    rows = [
+        smoothed(resampled(line, _DRAWN_STEP * quad), _DRAWN_BLUR)
+        for line in drawn
+        if line.length > _SHORTEST_ROW * quad
+    ]
+    held = rows + beside_guides(creases, rows, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
-    directions = quad_directions(laid, bends, drawn + held, hard, quad, sizes=sizes)
-    asked = numpy.zeros(0) if sizes is None else sizes**_SIZE_PUSH
+    directions = quad_directions(laid, bends, held, hard, quad, drawn=drawn)
+    near = _near(soft.points, rows, quad)
     return Flow(
         laid.points,
         surface.triangles,
         _sharp_sides(laid, hard),
         directions,
-        asked,
+        _smaller_beside(sizes, near),
         surface.points,
         soft.points,
+        *samples(rows, _ROW_STEP * quad),
+        near,
     )
+
+
+def _smaller_beside(sizes: numpy.ndarray, near: numpy.ndarray) -> numpy.ndarray:
+    if not len(near):
+        return sizes
+    return (sizes if len(sizes) else 1.0) * _BESIDE_LINES**near
+
+
+def _near(points: numpy.ndarray, rows: Sequence[Line], quad: float) -> numpy.ndarray:
+    places, _ = samples(rows, _ROW_STEP * quad)
+    if not len(places):
+        return numpy.zeros(0)
+    tree = point_tree(places)
+    away = numpy.array([tree.find(place)[2] for place in points.tolist()])
+    return numpy.clip(2 - away / (_BESIDE_REACH * quad), 0, 1)
 
 
 def _on_soft(lines: list[Line], surface: Surface, soft: Surface) -> list[Line]:
@@ -124,26 +163,49 @@ def carried_back(
     facing: numpy.ndarray,
     surface: Surface,
     soft: numpy.ndarray,
-    target_quads: int,
+    dense_quads: int,
 ) -> numpy.ndarray:
     # From the softened surface to the same place of the one it came from.
-    quad = quad_size(float(surface.areas.sum()), target_quads)
+    quad = quad_size(float(surface.areas.sum()), dense_quads)
     return carried(vertices, surface.moved(soft), surface.points, facing, _WALL_REACH * quad)
 
 
-def softened(surface: Surface, seam: Seam | None = None) -> numpy.ndarray:
-    count, surface = len(surface.points), _whole(surface, seam)
-    soft, border = surface.points, surface.edges.border
-    for _ in range(_SOFTENING):
-        eased = 0.5 * (soft + neighbour_mean(soft, surface.edges.pairs))
-        eased[border] = surface.points[border]
-        soft = eased
-    return soft[:count]
+def sizes_at(
+    places: numpy.ndarray,
+    facing: numpy.ndarray,
+    surface: Surface,
+    sizes: numpy.ndarray,
+    dense_quads: int,
+) -> numpy.ndarray | None:
+    # None when they are all alike.
+    if not len(sizes):
+        return None
+    quad = quad_size(float(surface.areas.sum()), dense_quads)
+    return carried(places, surface, sizes[:, None], facing, _WALL_REACH * quad)[:, 0]
 
 
-def _whole(surface: Surface, seam: Seam | None) -> Surface:
+def row_edges(
+    points: numpy.ndarray,
+    quads: numpy.ndarray,
+    rows: numpy.ndarray,
+    ways: numpy.ndarray,
+) -> numpy.ndarray:
+    # The edges of the engine's quads that lie along the rows the user asked for.
+    edges = quad_edges(quads)
+    if not len(rows):
+        return edges[:0]
+    along = points[edges[:, 1]] - points[edges[:, 0]]
+    lengths = numpy.linalg.norm(along, axis=1)
+    tree = point_tree(rows)
+    found = [tree.find(place) for place in points[edges].mean(axis=1).tolist()]
+    near = numpy.array([distance for *_, distance in found]) < _ON_ROW * numpy.median(lengths)
+    same = (along * ways[[index for _, index, _ in found]]).sum(axis=1)
+    return edges[near & (numpy.abs(same) > _ALONG_ROW * lengths)]
+
+
+def _whole(surface: Surface, seam: Seam) -> Surface:
     # With its reflections, the surface goes on past the seam. Its own vertices come first.
-    if seam is None or not seam.planes:
+    if not seam.planes:
         return surface
     return Surface.of(*joined(surface.points, surface.triangles, seam))
 
@@ -185,7 +247,7 @@ def nearest_facing(
     surface: BVHTree, place: list[float], facing: list[float] | None, reach: float
 ) -> tuple:
     # The nearest hit of the surface, on the wall that faces the same way when there is one.
-    hit = surface.find_nearest(place)
+    hit = nearest_on(surface, place, reach / 2)
     if facing is None or hit[1].dot(facing) > _SAME_SIDE:
         return hit
     beside = [

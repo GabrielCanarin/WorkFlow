@@ -1,6 +1,7 @@
 import math
 import os
 import sys
+import time
 from dataclasses import replace
 
 import numpy
@@ -19,13 +20,15 @@ from quad_doubles import (
 )
 from test_engine import pid_gone
 
+from wf_create.core import quads as quad_numbers
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
-from wf_create.runtime import retopology
 from wf_create.runtime.heat import Heat
-from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
+from wf_create.runtime.programs import GeometryWorker, ProgramCancelled, ProgramError
+from wf_create.runtime.quad_engine import QuadEngine
 from wf_create.runtime.retopology import (
     Drawing,
+    Prepared,
     Quads,
     Retopology,
     retopologize,
@@ -46,6 +49,13 @@ def task(tmp_path, files=ENGINE_FILES, blender=(sys.executable,), target=1_000) 
         files,
         tmp_path / "ação" / "run",
     )
+
+
+@pytest.fixture(autouse=True)
+def few_dense_quads(monkeypatch):
+    # The ring needs no more, and the steps take seconds instead of a minute.
+    monkeypatch.setattr(quad_numbers, "_DENSE", 1_000)
+    monkeypatch.setattr(quad_numbers, "_DENSEST", 1_000)
 
 
 def edges(faces: numpy.ndarray) -> numpy.ndarray:
@@ -82,6 +92,28 @@ def test_retopologize_runs_along_a_drawn_line(tmp_path):
     assert _slant(guided, wave) < 0.6 * _slant(alone, wave)
 
 
+@needs_engine
+def test_retopologize_makes_loops_inside_a_circle_drawn_on_a_wall(tmp_path):
+    # On top of the ring at one side of the mirror, so that the other side gets one as well.
+    turn = numpy.linspace(0, math.tau, 60)
+    circle = numpy.stack((0.7 + 0.2 * numpy.cos(turn), 0.7 + 0.2 * numpy.sin(turn), 0 * turn), 1)
+    circle[:, 2] = numpy.sqrt(0.4**2 - (numpy.hypot(circle[:, 0], circle[:, 1]) - 1) ** 2)
+    job = replace(task(tmp_path), planes=(Plane(0, 0.0),), drawing=Drawing.of([(circle, True)]))
+
+    result = retopologize(job, silent, never)
+
+    x, y, z = result.points.T
+    away = numpy.hypot(numpy.abs(x) - 0.7, y - 0.7)
+    on_line = (numpy.abs(away - 0.2) < 0.006) & (z > 0)
+    pairs = numpy.unique(edges(result.faces), axis=0)
+    ring = pairs[on_line[pairs].all(axis=1)]
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    # Every vertex of the two rings has one edge to each side of it along the line.
+    assert len(ring) >= 12
+    assert (numpy.bincount(ring.ravel())[on_line[: ring.max() + 1]] == 2).all()
+    assert (uses == 2).all()
+
+
 def _slant(result: Quads, line: numpy.ndarray) -> float:
     # In degrees, between the line and the sides of the quads around it that run most like it.
     starts, ends = result.points[edges(result.faces)].transpose(1, 0, 2)
@@ -110,18 +142,65 @@ def test_retopologize_mirrored_makes_two_sides_that_match(tmp_path):
 
 
 @needs_engine
-def test_retopologize_with_detail_makes_small_quads_where_the_map_is_hot(tmp_path):
+def test_retopologize_takes_out_the_quads_the_shape_does_not_need(tmp_path, monkeypatch):
+    monkeypatch.setattr(quad_numbers, "_DENSE", FINE)
+    planes = (Plane(0, 0.0), Plane(1, 0.0))
+
+    result = retopologize(replace(task(tmp_path), planes=planes), silent, never)
+
+    x, y, z = result.points.T
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+    assert (uses == 2).all()
+    # No further off than half the sagitta of a ring with fifteen sides.
+    assert numpy.abs(numpy.hypot(numpy.hypot(x, y) - 1, z) - 0.4).max() < 0.02
+
+
+@needs_engine
+def test_retopologize_without_a_target_makes_what_the_shape_needs(tmp_path, monkeypatch):
+    monkeypatch.setattr(quad_numbers, "_DENSE", FINE)
+
+    result = retopologize(task(tmp_path, target=None), silent, never)
+
+    assert result.faces.shape[1] == 4
+    # The tube of the ring bends by 1 / 0.4 everywhere: 150 times that times the root of its area.
+    assert len(result.faces) == pytest.approx(1_490, rel=0.06)
+
+
+@needs_engine
+def test_retopologize_closes_a_tear_of_the_mesh(tmp_path):
+    job = task(tmp_path)
+    torn = replace(job, triangles=numpy.delete(job.triangles, [100, 101], axis=0))
+
+    result = retopologize(torn, silent, never)
+
+    _, uses = numpy.unique(edges(result.faces), axis=0, return_counts=True)
+    assert (uses == 2).all()
+    _, uses = numpy.unique(edges(result.prepared.triangles), axis=0, return_counts=True)
+    assert (uses == 2).all()
+
+
+@needs_engine
+def test_retopologize_with_detail_makes_small_quads_where_the_map_is_hot(tmp_path, monkeypatch):
+    monkeypatch.setattr(quad_numbers, "_DENSE", FINE)
+    monkeypatch.setattr(quad_numbers, "_DENSEST", FINE)
     job = task(tmp_path)
     hot = numpy.clip(0.5 + 2 * job.points[:, :1], 0, 1)
     heat = Heat(job.points, job.triangles, numpy.repeat(hot, 5, axis=1))
 
-    result = retopologize(replace(job, detail=1.0, heat=heat), silent, never)
+    # One number of quads more or less moves the sizes of a single run by a fifth.
+    contrasts = []
+    for target in (950, 1_000, 1_050):
+        warm = replace(job, target_quads=target, detail=1.0, heat=heat)
+        result = retopologize(warm, silent, never)
+        corners = result.points[result.faces]
+        sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2).mean(axis=1)
+        place = corners.mean(axis=1)[:, 0]
+        cold_side, hot_side = sides[place < -0.5], sides[place > 0.5]
+        contrasts.append(numpy.median(cold_side) / numpy.median(hot_side))
+        assert len(result.faces) == pytest.approx(target, rel=0.06)
 
-    corners = result.points[result.faces]
-    sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2).mean(axis=1)
-    place = corners.mean(axis=1)[:, 0]
-    assert numpy.median(sides[place < -0.5]) > 1.8 * numpy.median(sides[place > 0.5])
-    assert len(result.faces) == pytest.approx(1_000, rel=0.06)
+    assert numpy.mean(contrasts) > 1.8
 
 
 @needs_engine
@@ -136,22 +215,10 @@ def test_retopologize_again_starts_from_the_surface_it_rebuilt(tmp_path, monkeyp
     first = retopologize(task(tmp_path), silent, never)
     monkeypatch.delattr(QuadEngine, "rebuild")
 
-    again = retopologize(replace(task(tmp_path), rebuilt=first.rebuilt), silent, never)
+    again = retopologize(replace(task(tmp_path), prepared=first.prepared), silent, never)
 
     assert numpy.array_equal(again.faces, first.faces)
     assert again.points == pytest.approx(first.points)
-
-
-@needs_engine
-def test_retopologize_starts_from_the_copy_the_map_was_read_from(tmp_path):
-    job = task(tmp_path, target=200)
-    # The same ring, told apart by its size.
-    copy = Heat(job.points * 0.9, job.triangles, numpy.full((len(job.points), 5), 0.5))
-
-    result = retopologize(replace(job, heat=copy), silent, never)
-
-    height = numpy.array(result.rebuilt.vertices)[:, 2].max()
-    assert height == pytest.approx(0.36, abs=0.01)
 
 
 @needs_engine
@@ -196,7 +263,7 @@ def test_retopologize_moves_the_bar_forward_through_every_step(scripted_engine, 
     assert progress == sorted(progress)
     assert 0 <= progress[0] < progress[-1] <= 1
     assert list(dict.fromkeys(message for _, message in reports)) == [
-        "Reading the mesh",
+        "Cleaning the mesh",
         "Preparing the surface",
         "Designing the flow",
         "Tracing the flow",
@@ -212,7 +279,7 @@ def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
     job = replace(job, points=job.points + noise)
 
     rough = retopologize(job, silent, never)
-    smooth = retopologize(replace(job, rebuilt=rough.rebuilt, smooth=1.0), silent, never)
+    smooth = retopologize(replace(job, prepared=rough.prepared, smooth=1.0), silent, never)
 
     def bumps(quads: Quads) -> float:
         # How far each vertex stands from the ones around it, over the round shape.
@@ -227,7 +294,7 @@ def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
 def test_retopologize_result_with_a_triangle_raises(scripted_engine, tmp_path):
     files = scripted_engine(steps(trace=TRACED, place=f"{TRIANGLE} > {RESULT}")).files
 
-    with pytest.raises(QuadEngineError, match="not quads"):
+    with pytest.raises(ProgramError, match="not quads"):
         retopologize(task(tmp_path, files), silent, never)
 
 
@@ -239,7 +306,7 @@ def test_retopologize_cancelled_stops_blender_and_deletes_the_files(tmp_path):
     blender.chmod(0o700)
     job = task(tmp_path, blender=(str(blender),))
 
-    with pytest.raises(QuadEngineCancelled):
+    with pytest.raises(ProgramCancelled):
         retopologize(job, silent, pid.exists)
 
     assert pid_gone(int(pid.read_text()))
@@ -250,8 +317,30 @@ def test_retopologize_cancelled_at_the_last_moment_gives_nothing(scripted_engine
     files = scripted_engine(steps(trace=TRACED, place=f"{QUAD} > {RESULT}")).files
     job = task(tmp_path, files)
 
-    with pytest.raises(QuadEngineCancelled):
+    with pytest.raises(ProgramCancelled):
         retopologize(job, silent, (job.work / "fitted.npz").exists)
+
+
+def test_retopologize_that_fails_does_not_wait_for_the_map(tmp_path, monkeypatch):
+    work_on, stopped = GeometryWorker.run, []
+
+    def reading(worker, arguments, cancelled):
+        if arguments[0] != "heat":
+            work_on(worker, arguments, cancelled)
+            return
+        end = time.monotonic() + 20
+        while time.monotonic() < end and not stopped:
+            time.sleep(0.01)
+            stopped.extend([True] * cancelled())
+        raise ProgramCancelled("Cancelled.")
+
+    monkeypatch.setattr(GeometryWorker, "run", reading)
+    job = replace(task(tmp_path, files=tmp_path / "no_engine"), detail=0.5)
+
+    with pytest.raises(ProgramError, match="not part of this build"):
+        retopologize(job, silent, never)
+
+    assert stopped
 
 
 def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
@@ -260,7 +349,7 @@ def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
         numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 1_000, job.blender, ENGINE_FILES, job.work
     )
 
-    with pytest.raises(QuadEngineError, match="no surface"):
+    with pytest.raises(ProgramError, match="no surface"):
         retopologize(empty, silent, never)
 
     assert not job.work.exists()
@@ -268,34 +357,35 @@ def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
 
 def test_retopologize_releases_nothing_after_the_last_tracing(tmp_path, monkeypatch):
     # Every tracing leaves a hole, whatever is let go.
-    steps_done, work_on = [], retopology.run_worker
+    steps_done, work_on = [], GeometryWorker.run
     whole = torus()
 
     def losing(*_):
         steps_done.append("trace")
         return TriangleMesh(whole.vertices, whole.triangles[1:])
 
-    def releasing(blender, arguments, work, cancelled):
+    def releasing(worker, arguments, cancelled):
         if arguments[0] != "release":
-            work_on(blender, arguments, work, cancelled)
+            work_on(worker, arguments, cancelled)
             return
         steps_done.append("release")
-        with numpy.load(work / "flow.npz") as flow:
+        with numpy.load(job.work / "flow.npz") as flow:
             designed = dict(flow)
-        numpy.savez(work / "flow.npz", **designed | {"sharp": designed["sharp"][1:]})
+        numpy.savez(job.work / "flow.npz", **designed | {"sharp": designed["sharp"][1:]})
 
     def stopping(*_):
-        raise QuadEngineError("Far enough")
+        raise ProgramError("Far enough")
 
     monkeypatch.setattr(QuadEngine, "trace", losing)
     monkeypatch.setattr(QuadEngine, "place", stopping)
-    monkeypatch.setattr(retopology, "run_worker", releasing)
+    monkeypatch.setattr(GeometryWorker, "run", releasing)
     ring = numpy.array(
         [(1.4 * math.cos(a), 1.4 * math.sin(a), 0) for a in numpy.linspace(0, math.tau, 100)]
     )
-    job = replace(task(tmp_path, target=FINE), rebuilt=whole, drawing=Drawing.of([(ring, True)]))
+    job = replace(task(tmp_path, target=FINE), drawing=Drawing.of([(ring, True)]))
+    job = replace(job, prepared=Prepared(job.points, job.triangles, job.points, whole))
 
-    with pytest.raises(QuadEngineError, match="Far enough"):
+    with pytest.raises(ProgramError, match="Far enough"):
         retopologize(job, silent, never)
 
     assert steps_done == ["trace", "release", "trace", "release", "trace"]

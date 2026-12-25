@@ -7,7 +7,7 @@ from quad_doubles import never
 from surface_shapes import cube
 
 from wf_create.runtime.heat import HeatTask, paint
-from wf_create.runtime.quad_engine import QuadEngineCancelled
+from wf_create.runtime.programs import ProgramCancelled
 
 
 def task(tmp_path) -> HeatTask:
@@ -41,7 +41,7 @@ def test_paint_with_a_known_map_only_reads_it(tmp_path):
 def test_paint_cancelled_leaves_no_files(tmp_path):
     job = task(tmp_path)
 
-    with pytest.raises(QuadEngineCancelled):
+    with pytest.raises(ProgramCancelled):
         paint(job, lambda: True)
 
     assert not job.work.exists()

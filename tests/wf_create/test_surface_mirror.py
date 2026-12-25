@@ -127,3 +127,11 @@ def test_seam_gives_a_short_edge_at_the_corner_to_one_plane_only():
         [False, True],
         [False, False],
     ]
+
+
+def test_seam_reaching_more_vertices_holds_only_the_ones_it_had():
+    seam = Seam((Plane(0, 0.0),), numpy.array([[True], [False]]))
+
+    points = seam.reaching(4).hold(numpy.full((4, 3), 0.1))
+
+    assert points[:, 0].tolist() == [0.0, 0.1, 0.1, 0.1]

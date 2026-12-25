@@ -1,4 +1,5 @@
 # A surface as arrays: its triangles, the edges between them, normals, neighbours and parts.
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Self
 
@@ -85,6 +86,12 @@ def triangle_tree(points: numpy.ndarray, triangles: numpy.ndarray) -> BVHTree:
     return BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
 
 
+def nearest_on(tree: BVHTree, place: list[float], near: float) -> tuple:
+    # What find_nearest gives, in less than half the time when it is this `near`.
+    hit = tree.find_nearest(place, near)
+    return hit if hit[0] is not None else tree.find_nearest(place)
+
+
 def face_normals(
     points: numpy.ndarray, triangles: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
@@ -140,5 +147,55 @@ def connected_labels(count: int, first: numpy.ndarray, second: numpy.ndarray) ->
             label = shorter
 
 
+def counted_edges(faces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Every edge once, and how many faces it has. One number for each edge sorts faster than two.
+    first, second = half_edges(faces).T.astype(numpy.int64)
+    count = int(faces.max()) + 1 if len(faces) else 1
+    keys = numpy.minimum(first, second) * count + numpy.maximum(first, second)
+    keys, uses = numpy.unique(keys, return_counts=True)
+    return numpy.stack(numpy.divmod(keys, count), axis=1), uses
+
+
 def quad_edges(quads: numpy.ndarray) -> numpy.ndarray:
-    return numpy.unique(numpy.sort(half_edges(quads), axis=1), axis=0)
+    return counted_edges(quads)[0]
+
+
+def quad_vertex_normals(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
+    normals = quad_across(points[quads])
+    return unit(vertex_sum(len(points), quads.ravel(), numpy.repeat(normals, 4, axis=0)))
+
+
+def corner_shape(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The normal of each quad and the sine of its corners, below zero where one is folded.
+    normals = unit(quad_across(corners))
+    ahead = corners[:, [1, 2, 3, 0]] - corners
+    length = numpy.sqrt(numpy.einsum("nij,nij->ni", ahead, ahead))
+    turns = [cross(ahead[:, corner - 1], ahead[:, corner]) for corner in range(4)]
+    turns = numpy.einsum("inj,nj->ni", numpy.stack(turns), normals)
+    return normals, turns / numpy.maximum(length * length[:, [3, 0, 1, 2]], 1e-20)
+
+
+def halves(quads: numpy.ndarray) -> numpy.ndarray:
+    # The two triangles of every quad.
+    return numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]]))
+
+
+def quad_across(corners: numpy.ndarray) -> numpy.ndarray:
+    # As long as two times its area.
+    return cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
+
+
+def outline_of(quads: Iterable[Sequence[int]]) -> list[int] | None:
+    # The vertices around a patch, or None when they are not one whole ring: quads that face the
+    # other way, or more than two at an edge, leave none.
+    pairs = [side for quad in quads for side in zip(quad, (*quad[1:], quad[0]), strict=True)]
+    sides = set(pairs)
+    rim = [(start, end) for start, end in sides if (end, start) not in sides]
+    following = dict(rim)
+    whole = len(sides) == len(pairs) and len(following) == len(rim)
+    if not rim or not whole or set(following) != set(following.values()):
+        return None
+    outline = [min(following)]
+    while (after := following[outline[-1]]) != outline[0]:
+        outline.append(after)
+    return outline if len(outline) == len(following) else None

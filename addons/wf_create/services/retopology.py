@@ -104,7 +104,7 @@ def follow_choices(obj: bpy.types.Object, choices: bpy.types.PropertyGroup) -> N
     # What a card asks for goes to the mesh, once measured, so the panel shows it and goes on from
     # there.
     settings = obj.wf_create_retopology
-    for name in ("quads", "detail", "smooth", "hard_edges"):
+    for name in ("auto_quads", "quads", "detail", "smooth", "hard_edges"):
         setattr(settings, name, getattr(choices, name))
     settings.mirror = [choices.auto_mirror and mirrors_itself(share) for share in settings.alike]
 

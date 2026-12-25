@@ -109,12 +109,15 @@ def test_generate_retopology_asks_for_the_quads_of_the_selected_mesh(scene, scri
         )
     )
     flag = add_whole_mesh("Flag")
-    flag.wf_create_retopology.quads = 3_000
+    # More than the engine starts with anyway.
+    flag.wf_create_retopology.auto_quads = False
+    flag.wf_create_retopology.quads = 30_000
     select(flag)
 
     generate()
 
-    assert asked.read_text().strip() == "3000"
+    # The engine starts with more than the 30,000 asked for, up to its limit.
+    assert asked.read_text().strip() == "40000"
 
 
 def test_generate_retopology_with_several_meshes_selected_refuses(scene):
@@ -318,7 +321,7 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
         "relief": 0.25,
         "smooth": 1.0,
         "heat": heat,
-        "rebuilt": surface,
+        "prepared": surface,
         "strokes": None,
         "drawing": None,
         "tag": state.RETOPOLOGY,

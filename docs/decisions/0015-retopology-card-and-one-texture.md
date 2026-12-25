@@ -11,7 +11,7 @@ A low poly also needs a texture. Painting it with the engine would double the sl
 
 ## Decision
 
-- A **Retopology card** takes a mesh and gives a mesh: 3D → Retopology → Texture. It has the few choices that need nothing to look at (Quads, Detail, Smooth, Auto Mirror, Hard Edges) and no tool that works on the model. It is optional: a 3D card wired straight into a Texture card works as before.
+- A **Retopology card** takes a mesh and gives a mesh: 3D → Retopology → Texture. It has the few choices that need nothing to look at (Quads with its Auto, Detail, Smooth, Auto Mirror, Hard Edges) and no tool that works on the model. It is optional: a 3D card wired straight into a Texture card works as before.
 - The card runs the same retopology as the panel (`operators/quads.py`). It writes its choices on the mesh, so the panel shows what was used and goes on from there. What was painted or drawn on the mesh still counts. Auto Mirror turns on each axis where the mesh matches its own reflection (ADR 0011).
 - The high poly is never lost: it is only hidden, in its collection. The pointer on each card shows its own mesh and hides the other one.
 - The engine paints the **high poly only**, once. Its maps are then copied to the low poly, with a normal map that carries the detail the quads lost. The Texture card runs the two jobs one after the other. When the high poly is painted already and only the low poly is new, the engine is not used at all.

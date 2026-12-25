@@ -78,7 +78,8 @@ def test_generate_asks_for_what_the_card_says_whatever_is_on_the_mesh(canvas, sc
     asked = tmp_path / "asked"
     script(steps(trace=TRACED, place=f"echo $WF_TARGET_QUADS > {asked}; {QUAD} > {RESULT}"))
     node = card(canvas, "Retopology")
-    node.low_poly.quads = 3_000
+    node.low_poly.auto_quads = False
+    node.low_poly.quads = 30_000
     node.low_poly.hard_edges = True
     node.low_poly.auto_mirror = False
     settings = bpy.data.objects["Flag"].wf_create_retopology
@@ -86,8 +87,9 @@ def test_generate_asks_for_what_the_card_says_whatever_is_on_the_mesh(canvas, sc
     generate(canvas)
     finish_job()
 
-    assert asked.read_text().strip() == "3000"
-    assert (settings.quads, settings.hard_edges) == (3_000, True)
+    # The engine starts with more than the 30,000 asked for, up to its limit.
+    assert asked.read_text().strip() == "40000"
+    assert (settings.auto_quads, settings.quads, settings.hard_edges) == (False, 30_000, True)
 
 
 @pytest.mark.parametrize("auto", [True, False])

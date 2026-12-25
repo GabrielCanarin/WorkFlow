@@ -9,6 +9,17 @@ Vector3 = tuple[float, float, float]
 _TRIANGLES_PER_QUAD = 6
 _MIN_SURFACE = 20_000
 _MAX_SURFACE = 160_000
+# The engine makes quads alike and sees no detail smaller than one, so a mesh starts with twice the
+# quads asked for, within these limits, and loses the ones its shape does not need.
+_DENSE, _DENSEST = 12_000, 40_000
+# What a mesh needs when nobody says how many, for each unit its surface bends beside its size: a
+# helmet comes to about 2,300 and a lantern to 5,600.
+_PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
+
+# Of the quads the engine makes beside a drawn line, how many stay.
+_KEPT = 0.25
+# The fewest triangles that still show the shape between two quads.
+_PLAIN = 80_000
 
 
 @dataclass(frozen=True)
@@ -31,8 +42,6 @@ class Layout:
     sharp: tuple[Side, ...]
     # The way the quads run on each triangle.
     directions: tuple[Vector3, ...]
-    # The side of the quads at each vertex, where the mean one is 1. Empty when all are alike.
-    sizes: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -51,9 +60,35 @@ def surface_faces(target_quads: int) -> int:
     return min(max(target_quads * _TRIANGLES_PER_QUAD, _MIN_SURFACE), _MAX_SURFACE)
 
 
+def dense_quads(target_quads: int | None) -> int:
+    # None leaves the number to the shape, which never needs more than the least there are.
+    if target_quads is None:
+        return _DENSE
+    _require_quads(target_quads)
+    return max(target_quads, _DENSE, min(2 * target_quads, _DENSEST))
+
+
+def needed_quads(bend: float, area: float, parts: int = 1) -> int:
+    # For one of `parts` alike. `bend` is how much its surface turns, summed over its area.
+    if area <= 0:
+        raise ValueError(f"The mesh has no area, got {area}.")
+    whole = _PER_BEND * bend * parts / math.sqrt(area * parts)
+    return round(min(max(whole, _FEWEST), _MOST) / parts)
+
+
+def kept_quads(share: float, dense_quads: int, needed: int) -> int:
+    # Where the user drew lines, over this share of the surface, more of the dense quads stay.
+    return max(needed, round(needed * (1 - share) + _KEPT * dense_quads * share))
+
+
 def quad_size(area: float, target_quads: int) -> float:
     _require_quads(target_quads)
     return math.sqrt(area / target_quads)
+
+
+def plain_triangles(target_quads: int) -> int:
+    # For the shape without its small relief: fewer triangles make every later step faster.
+    return max(_PLAIN, min(target_quads * 20 // 3, input_triangles(target_quads)))
 
 
 def input_triangles(target_quads: int) -> int:
