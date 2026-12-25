@@ -4,14 +4,16 @@ from dataclasses import dataclass
 
 Vector3 = tuple[float, float, float]
 
-# The engine works on its own copy of the surface. Six triangles per quad keep the detail a quad
+# The engine works on its own copy of the surface. Four triangles per quad keep the detail a quad
 # can show; the limits keep small targets faithful and large ones affordable.
-_TRIANGLES_PER_QUAD = 6
+_TRIANGLES_PER_QUAD = 4
 _MIN_SURFACE = 20_000
 _MAX_SURFACE = 160_000
 # The engine makes quads alike and sees no detail smaller than one, so a mesh starts with twice the
 # quads asked for, within these limits, and loses the ones its shape does not need.
-_DENSE, _DENSEST = 12_000, 40_000
+_DENSE, _DENSEST = 24_000, 40_000
+# As many show the shape well enough to clean it and to count what it needs.
+_BROAD = 12_000
 # What a mesh needs when nobody says how many, for each unit its surface bends beside its size: a
 # helmet comes to about 2,300 and a lantern to 5,600.
 _PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
@@ -66,6 +68,12 @@ def dense_quads(target_quads: int | None) -> int:
         return _DENSE
     _require_quads(target_quads)
     return max(target_quads, _DENSE, min(2 * target_quads, _DENSEST))
+
+
+def broad_quads(dense_quads: int) -> int:
+    # Tears are wider than the least of the dense quads, and what only those show does not ask for
+    # more of them. All that the most of them show made the rows of an armor ragged.
+    return max(dense_quads - _BROAD, min(dense_quads, _BROAD))
 
 
 def needed_quads(bend: float, area: float, parts: int = 1) -> int:

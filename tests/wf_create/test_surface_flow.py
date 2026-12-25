@@ -6,10 +6,10 @@ import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
 
 from wf_create.core.mirror import Plane
-from wf_create.services import surface_chains
+from wf_create.services import surface_chains, surface_flow
 from wf_create.services.polylines import Line
 from wf_create.services.surface_chains import lay_lines
-from wf_create.services.surface_field import irregular_vertices, quad_directions
+from wf_create.services.surface_field import irregular_vertices, quad_directions, twin_of
 from wf_create.services.surface_flow import (
     carried_back,
     design_flow,
@@ -117,11 +117,13 @@ def test_design_flow_evens_out_the_sizes_it_is_given():
     assert jump.max() < 0.5
 
 
-def test_design_flow_ignores_bumps_smaller_than_the_quads_that_stay():
+def test_design_flow_ignores_bumps_smaller_than_the_quads_that_stay(monkeypatch):
     points, triangles = flat(60, 60)
     x, y = points[:, 0], points[:, 1]
     inside = numpy.sin(x * math.pi / 60) * numpy.sin(y * math.pi / 60)
     points[:, 2] = 0.6 * inside * numpy.sin(x * math.tau / 9) * numpy.sin(y * math.tau / 9)
+    # Each side would take away the bumps that the other one does not have.
+    monkeypatch.setattr(surface_flow, "twin_of", lambda *_: None)
 
     few, many = (design_flow(points, triangles, 900, stay) for stay in (30, 900))
 
@@ -382,3 +384,48 @@ def test_row_edges_are_those_that_run_along_a_row_and_lie_on_it():
 
     assert sorted(held.tolist()) == [[1, 5], [5, 9], [9, 13], [13, 17]]
     assert len(row_edges(points, quads, row[:0], ways[:0])) == 0
+
+
+def lopsided(size: float) -> Surface:
+    # A box with a dent in one of its sides, which its other side does not have.
+    box = cube(40)
+    x, y, z = box.points.T
+    dent = size * numpy.exp(-((y - 0.3) ** 2 + z**2) / 0.1) * (x == 1)
+    return box.moved(box.points - dent[:, None] * (1, 0, 0))
+
+
+def test_twin_of_a_lopsided_mesh_is_across_the_axis_it_repeats_on():
+    twin = twin_of(lopsided(0.5), 0.1)
+
+    assert twin is not None
+    assert twin.alike.mean() > 0.7
+
+
+def test_twin_of_a_mesh_with_no_side_like_another_is_none():
+    points, triangles = flat(20, 20)
+    points[:, 2] = 0.1 * points[:, 0] ** 2 + 0.05 * points[:, 1] ** 2 * (points[:, 1] > 8)
+
+    assert twin_of(Surface.of(points, triangles), 0.5) is None
+
+
+def test_quad_directions_with_a_twin_run_alike_on_both_sides():
+    surface = lopsided(0.5)
+    twin = twin_of(surface, 0.1)
+    bends = surface_curvature(surface)
+
+    def apart(twin_or_none):
+        ways = quad_directions(surface, bends, [], NOTHING, 0.1, twin=twin_or_none)
+        return 1 - numpy.average(quarter_turns(ways, twin.reflected(ways)), weights=twin.alike)
+
+    assert apart(twin) < 0.6 * apart(None)
+
+
+def test_design_flow_holds_the_creases_of_the_shape_that_is_shown():
+    # A flat plate whose shape has a rim: the rows are held along it, though the plate has none.
+    points, triangles = flat(60, 60)
+    shown = points + (numpy.abs(points[:, 0] - 30) < 3)[:, None] * (0, 0, 4.0)
+
+    plain = design_flow(points, triangles, 400, 200)
+    rimmed = design_flow(points, triangles, 400, 200, shown=shown)
+
+    assert len(rimmed.sharp) > len(plain.sharp) + 40

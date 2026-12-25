@@ -14,13 +14,17 @@ _NEAR = 0.5
 # Tracing again takes as long as the first time, so the held edges must run along this share of the
 # gaps: other gaps come from elsewhere and would open again.
 _AT_FAULT = 0.5
+# Along this share they are part of what broke a thin wire, together with all that is this many
+# edges around.
+_IN_PART, _AROUND = 0.1, 8.0
 # Around the smallest gap a quad fits in.
 _FEWEST = 4
 
 
 def released_sides(surface: Surface, sharp: numpy.ndarray, traced: Surface) -> numpy.ndarray:
     # Each row is a side of an edge, as in `Flow.sharp`. The ones around a gap are not returned.
-    near = _NEAR * float(numpy.linalg.norm(_sides(surface, surface.edges.pairs), axis=1).mean())
+    edge = float(numpy.linalg.norm(_sides(surface, surface.edges.pairs), axis=1).mean())
+    near = _NEAR * edge
     around = _middles(traced, traced.edges.border)
     if len(surface.edges.border):
         border = point_tree(_middles(surface, surface.edges.border))
@@ -33,10 +37,13 @@ def released_sides(surface: Surface, sharp: numpy.ndarray, traced: Surface) -> n
         (surface.triangles[faces, corners], surface.triangles[faces, (corners + 1) % 3]), axis=1
     )
     middles = _middles(surface, ends)
-    held = numpy.array([gaps.find(place)[2] <= near for place in middles.tolist()])
-    edges = len(numpy.unique(numpy.sort(ends[held], axis=1), axis=0))
-    if edges < _AT_FAULT * len(around):
+    away = numpy.array([gaps.find(place)[2] for place in middles.tolist()])
+    held = away <= near
+    share = len(numpy.unique(numpy.sort(ends[held], axis=1), axis=0)) / len(around)
+    if share < _IN_PART:
         return sharp
+    if share < _AT_FAULT:
+        return sharp[away > _AROUND * edge]
     # Of the two corners of a step the one that stands out shows the most, so it goes last.
     hollow = held & (convex == 0)
     return sharp[~(hollow if hollow.any() else held)]

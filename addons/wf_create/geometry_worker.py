@@ -35,11 +35,13 @@ def clean(target_quads: int, surface: str, output: str) -> None:
     with numpy.load(surface) as original:
         whole, planes = (original["points"], original["triangles"]), original["planes"]
     quad, scene = _quad_size(whole, target_quads), bpy.data.scenes[0]
-    points, triangles = _service("surface_clean").cleaned(*whole, quad, scene)
-    limit = _module("core.quads").plain_triangles(target_quads)
+    broad = _module("core.quads").broad_quads(target_quads)
+    points, triangles = _service("surface_clean").cleaned(*whole, _quad_size(whole, broad), scene)
+    limit = _module("core.quads").plain_triangles(broad)
     points, triangles = _service("surface_prep").reduced(points, triangles, limit, scene)
     surface_of = _service("surface_topology").Surface.of
-    plain = _service("surface_relief").without_relief(surface_of(points, triangles), quad).points
+    relief = _service("surface_relief")
+    plain = relief.without_relief(surface_of(points, triangles), relief.PLAIN * quad).points
     numpy.savez(output, points=plain, triangles=triangles, detailed=points, planes=planes)
 
 
@@ -64,8 +66,14 @@ def prepare(target_quads: int, surface: str, output: str) -> None:
     numpy.savez(output, points=points, triangles=triangles)
 
 
-def design(
-    dense_quads: int, target_quads: str, surface: str, rebuilt: str, output: str, *heat: str
+def design(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
+    dense_quads: int,
+    target_quads: str,
+    surface: str,
+    clean: str,
+    rebuilt: str,
+    output: str,
+    *heat: str,
 ) -> None:
     with numpy.load(surface) as original, numpy.load(rebuilt) as base:
         points, triangles, planes = base["points"], base["triangles"], _planes(original)
@@ -75,14 +83,34 @@ def design(
         # rows around it.
         _, drawn = _lines(original, planes, _quad_size((points, triangles), dense_quads))
     needed = _service("surface_needs").quads_needed
-    target = int(target_quads) or needed(points, triangles, dense_quads, seam)
+    broad = _module("core.quads").broad_quads(dense_quads)
+    target = int(target_quads) or needed(points, triangles, broad, seam)
+    whole = _loaded(clean)
+    shown = _shown(whole, target * 2 ** len(planes))
     flow = _service("surface_flow").design_flow(
-        points, triangles, dense_quads, target, planes, sizes=sizes, drawn=drawn
+        points,
+        triangles,
+        dense_quads,
+        target,
+        planes,
+        sizes=sizes,
+        drawn=drawn,
+        shown=_service("surface_relief").with_relief(
+            points, whole["points"], whole["triangles"], shown
+        ),
     )
     if not int(target_quads):
         beside = _service("surface_needs").quads_beside
         target = beside(flow.points, triangles, flow.near, dense_quads, target)
-    numpy.savez(output, target_quads=target, **vars(flow))
+    numpy.savez(output, target_quads=target, shown=shown, **vars(flow))
+
+
+def _shown(whole: Mapping[str, numpy.ndarray], target_quads: int) -> numpy.ndarray:
+    # The shape with no more relief than so many quads can show.
+    relief, triangles = _service("surface_relief"), whole["triangles"]
+    detailed = _service("surface_topology").Surface.of(whole["detailed"], triangles)
+    quad = _quad_size((whole["points"], triangles), target_quads)
+    return relief.without_relief(detailed, relief.SHOWN * quad).points
 
 
 def release(_target_quads: int, traced: str, flow: str) -> None:
@@ -175,6 +203,13 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     seam = mirror.Seam.of(placed["points"], placed["quads"], planes)
     points = service.fit_quads(points, placed["quads"], tree, seam.hold)
     sizes = carrier.sizes_at(points, facing, surface, base["sizes"], dense_quads)
+    # The quads were laid out on the plain shape. From here on they follow the one that is shown.
+    both = numpy.column_stack((whole["points"], base["shown"]))
+    both, part = mirror.cut(both, whole["triangles"], planes)
+    shape = _service("surface_quadrics").Shape.of(points, facing, both[:, :3], part, both[:, 3:])
+    detailed = whole["points"], whole["triangles"], whole["detailed"]
+    points = seam.hold(_service("surface_relief").with_relief(points, *detailed))
+    tree = topology.triangle_tree(*mirror.cut(whole["detailed"], whole["triangles"], planes))
     rows = carrier.row_edges(placed["points"], placed["quads"], base["rows"], base["row_ways"])
     points, faces, seam = _service("surface_coarse").coarsened(
         points,
@@ -184,6 +219,7 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
         surface=tree,
         sizes=sizes,
         rows=rows,
+        shape=shape,
     )
     faces = service.split_like(points, faces, tree)
     loops, drawing = _service("surface_loops"), _service("surface_drawn")
@@ -191,11 +227,7 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     small, _ = _lines(original, planes, quad)
     apart, crossing = drawing.on_the_side(small, planes)
     points, faces, missed = loops.with_loops(points, faces, apart, tree)
-    # The quads were laid out on the plain shape. The ones that are left follow the real one.
-    seam = seam.reaching(len(points))
-    detailed = whole["points"], whole["triangles"], whole["detailed"]
-    points = seam.hold(_service("surface_relief").with_relief(points, *detailed))
-    points, faces = mirror.joined(points, faces, seam)
+    points, faces = mirror.joined(points, faces, seam.reaching(len(points)))
     if planes and (missed or crossing):
         # Those that need the quads on both sides of the mirror.
         both = topology.triangle_tree(whole["detailed"], whole["triangles"])

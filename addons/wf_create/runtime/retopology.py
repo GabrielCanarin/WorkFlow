@@ -223,7 +223,7 @@ def _read_heat(task: Retopology, progress: _Progress) -> None:
 
 def _designed(task: Retopology, target: int, progress: _Progress) -> Layout:
     progress.enter("Designing the flow")
-    files = ["surface.npz", "rebuilt.npz", "flow.npz"]
+    files = ["surface.npz", "clean.npz", "rebuilt.npz", "flow.npz"]
     if task.detail:
         files += ["heat.npz", str(task.detail), str(task.relief)]
     # The worker takes 0 for as many as the shape needs.
