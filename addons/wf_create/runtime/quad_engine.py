@@ -32,7 +32,6 @@ _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _PATCH_OF_EACH = "layout_rem_p0.patch"
 _CORNERS_OF_EACH = "layout_rem_p0.corners"
-# Not the smoothed one: smoothing pulls what is between two close lines across them.
 _RESULT = "layout_rem_p0_0_quadrangulation.obj"
 
 

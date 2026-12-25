@@ -136,7 +136,7 @@ index 0000000..63ee029
 +
 +#endif
 diff --git a/tracing/graph_query.h b/tracing/graph_query.h
-index d4e547c..f271ea9 100644
+index d4e547c..f8a61c1 100644
 --- a/tracing/graph_query.h
 +++ b/tracing/graph_query.h
 @@ -859,7 +859,8 @@ public:
@@ -337,13 +337,39 @@ index d4e547c..f271ea9 100644
      static bool FindLoop(VertexFieldGraph<MeshType> &VFGraph,
                           //ScalarType MaxAngle,ScalarType DriftPenalty,
                           const size_t &StartN,
-@@ -1004,6 +1179,9 @@ public:
+@@ -1004,6 +1179,35 @@ public:
          std::vector<size_t> PathN;
          bool Stopped=ShortestPath(VFGraph,SParam,PathN,CurrDist);
          assert(!Stopped);
 +        // WorkFlow: a node this did not reach kept the distance some earlier search had left in it.
 +        for (size_t i=0;i<VFGraph.NumNodes();i++)
 +            if (!VFGraph.IsMarked(i))VFGraph.Distance(i)=0;
++    }
++
++    // WorkFlow: the same as UpdateDistancesFrom with the distances so far, which visits only the nodes
++    // that are now closer.
++    static void LowerDistancesFrom(const SearchGraph &Graph,SearchQueue &Queue,
++                                   const std::vector<size_t> &Sources,
++                                   std::vector<ScalarType> &Dist)
++    {
++        for (size_t n:Sources)
++        {
++            Dist[n]=0;
++            Queue.Push(HeapEntry(n,0));
++        }
++        while (!Queue.Heap.empty())
++        {
++            const HeapEntry Curr=Queue.Pop();
++            if (Curr.Weight>Dist[Curr.NodeI])continue;
++            for (unsigned i=Graph.First[Curr.NodeI];i<Graph.First[Curr.NodeI+1];i++)
++            {
++                const typename SearchGraph::Step &Next=Graph.Steps[i];
++                const ScalarType NextDist=Curr.Weight+Next.Cost;
++                if (!(NextDist<Dist[Next.Node]))continue;
++                Dist[Next.Node]=NextDist;
++                Queue.Push(HeapEntry(Next.Node,NextDist));
++            }
++        }
      }
  
      static bool GetSubSequence(VertexFieldGraph<MeshType> &VFGraph,
@@ -488,7 +514,7 @@ index 887da7d..2832953 100644
                const std::set<size_t> &_AvoidPartitions)
      {
 diff --git a/tracing/patch_manager.h b/tracing/patch_manager.h
-index a69978a..c673151 100644
+index a69978a..1c71cf2 100644
 --- a/tracing/patch_manager.h
 +++ b/tracing/patch_manager.h
 @@ -208,6 +208,9 @@ public:
@@ -521,8 +547,26 @@ index a69978a..c673151 100644
      {
          typedef typename MeshType::ScalarType ScalarType;
          ScalarType currL=0;
-@@ -1631,7 +1634,7 @@ public:
-         }
+@@ -1619,19 +1622,17 @@ public:
+     {
+ 
+         //reproject everything
+-        for (size_t i=0;i<mesh.vert.size();i++)
++        typedef vcg::tri::LocalFaceMarks<MeshType> Marks;
++        const ScalarType MaxD=mesh.bbox.Diag();
++        wf::parallelFor<Marks>(mesh.vert.size(),256,[&](Marks &M,size_t i)
+         {
+-            //fixed
+-            CoordType Pos;
+-            ScalarType MinD;
+-            vcg::tri::GetClosestFaceBase(target,Gr,
+-                                         mesh.vert[i].P(),
+-                                         mesh.bbox.Diag(),MinD,Pos);
++            CoordType Pos=mesh.vert[i].P();
++            vcg::tri::GetClosestFaceShared(target,Gr,M,mesh.vert[i].P(),MaxD,Pos);
+             mesh.vert[i].P()=Pos;
+-        }
++        });
      }
  
 -    static void SaveEdgeSel(MeshType &mesh,std::vector<std::vector<bool> > &EdgeSel)
@@ -530,7 +574,7 @@ index a69978a..c673151 100644
      {
          assert(EdgeSel.size()==mesh.face.size());
          for (size_t i=0;i<mesh.face.size();i++)
-@@ -1647,7 +1650,7 @@ public:
+@@ -1647,7 +1648,7 @@ public:
  
  
      static void RestoreEdgeSel(MeshType &mesh,
@@ -539,7 +583,7 @@ index a69978a..c673151 100644
      {
          vcg::tri::UpdateFlags<MeshType>::FaceClearFaceEdgeS(mesh);
          for (size_t i=0;i<mesh.face.size();i++)
-@@ -1851,7 +1854,7 @@ public:
+@@ -1851,7 +1852,7 @@ public:
                                  std::vector<typename MeshType::ScalarType>  &CurvedL,
                                  std::vector<typename MeshType::ScalarType>  &EuclL,
                                  //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -548,7 +592,7 @@ index a69978a..c673151 100644
      {
  
          //    int t0=clock();
-@@ -1890,7 +1893,7 @@ public:
+@@ -1890,7 +1891,7 @@ public:
                                    std::vector<std::vector<typename MeshType::ScalarType> > &CurvedL,
                                    std::vector<std::vector<typename MeshType::ScalarType> > &EuclL,
                                    //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -557,7 +601,7 @@ index a69978a..c673151 100644
      {
  
          CurvedL.clear();
-@@ -1924,7 +1927,7 @@ public:
+@@ -1924,7 +1925,7 @@ public:
                                      std::vector<typename MeshType::ScalarType> &Variance,
                                      std::vector<typename MeshType::ScalarType> &LenghtDist,
                                      //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -566,7 +610,7 @@ index a69978a..c673151 100644
      {
          std::vector<std::vector<ScalarType> > SideL,EuclL;
          PatchesSideLenght(mesh,PatchFaces,PatchCorners,SideL,EuclL,EdgeMap);
-@@ -1947,7 +1950,7 @@ public:
+@@ -1947,7 +1948,7 @@ public:
                                        const std::vector<std::vector<size_t> > &PatchFaces,
                                        const std::vector<std::vector<size_t> > &PatchCorners,
                                        //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -575,7 +619,7 @@ index a69978a..c673151 100644
      {
          std::vector<ScalarType> VarianceL,DistL;
          PatchesLenghtRatios(mesh,PatchFaces,PatchCorners,VarianceL,DistL,EdgeMap);
-@@ -1967,7 +1970,7 @@ public:
+@@ -1967,7 +1968,7 @@ public:
                                          const std::vector<std::vector<size_t> > &PatchFaces,
                                          const std::vector<std::vector<size_t> > &PatchCorners,
                                          //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -584,7 +628,7 @@ index a69978a..c673151 100644
      {
          std::vector<ScalarType> VarianceL,DistL;
  
-@@ -1991,7 +1994,7 @@ public:
+@@ -1991,7 +1992,7 @@ public:
                                             const std::vector<std::vector<size_t> > &PatchFaces,
                                             const std::vector<std::vector<size_t> > &PatchCorners,
                                             //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap,
@@ -593,7 +637,7 @@ index a69978a..c673151 100644
                                             const typename MeshType::ScalarType CClarkability,
                                             const typename MeshType::ScalarType avEdge,
                                             bool SkipValence4)
-@@ -2274,7 +2277,7 @@ public:
+@@ -2274,7 +2275,7 @@ public:
      static void GetPatchInfo(MeshType &mesh,std::vector<std::vector<size_t> > &PatchFaces,
                               std::vector<std::vector<size_t> > &PatchCorners,std::vector<size_t> &VerticesNeeds,
                               //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap,
@@ -603,7 +647,7 @@ index a69978a..c673151 100644
                               const typename MeshType::ScalarType Thr,bool SkipValence4,
                               bool AllowDarts,bool AllowSelfGluedPatches,
 diff --git a/tracing/patch_tracer.h b/tracing/patch_tracer.h
-index 51b3e71..658e8a3 100644
+index 51b3e71..37fc963 100644
 --- a/tracing/patch_tracer.h
 +++ b/tracing/patch_tracer.h
 @@ -1,5 +1,7 @@
@@ -614,7 +658,15 @@ index 51b3e71..658e8a3 100644
  
  size_t Time_FirstTrace=0;
  
-@@ -879,7 +881,7 @@ private:
+@@ -841,6 +843,7 @@ private:
+     std::vector<TypeVert> NodeReceiverTypes;
+ 
+     bool AllReceivers;
++    typedef typename VertexFieldQuery<MeshType>::SearchGraph DistanceGraph;
+     std::vector<ScalarType> CurrNodeDist;
+ 
+     //    std::vector<std::pair<ScalarType,size_t> > CandidatesPathLenghts;
+@@ -879,7 +882,7 @@ private:
      std::vector<size_t> VerticesNeeds;
  
      //std::vector<std::vector<ScalarType> > EdgeL;
@@ -623,7 +675,7 @@ index 51b3e71..658e8a3 100644
      //std::unordered_map<std::pair<size_t,size_t>,ScalarType> EdgeL;
      ScalarType avgEdge;
  
-@@ -1193,36 +1195,36 @@ private:
+@@ -1193,36 +1196,36 @@ private:
      //EXPANDING CURRENT CANDIDATE PATHS
      void ExpandCandidates()
      {
@@ -681,7 +733,7 @@ index 51b3e71..658e8a3 100644
      }
  
      //    size_t NumEmitters(MeshType &mesh,
-@@ -1309,9 +1311,9 @@ private:
+@@ -1309,9 +1312,9 @@ private:
          {
              if ((Candidates[i].Updated) &&
                      (Candidates[i].PathNodes.size()==0))continue;
@@ -693,7 +745,7 @@ index 51b3e71..658e8a3 100644
      }
  
      //UPDATE CURRENT CANDIDATES
-@@ -1322,14 +1324,26 @@ private:
+@@ -1322,14 +1325,26 @@ private:
          if (DebugMsg)
              std::cout<<"Num Receivers "<<selectedV<<std::endl;
  
@@ -725,7 +777,7 @@ index 51b3e71..658e8a3 100644
          }
          //finally erase the non traced ones
          CleanNonTracedCandidates();
-@@ -1451,9 +1465,9 @@ private:
+@@ -1451,9 +1466,9 @@ private:
          for (size_t i=0;i<To_Delete.size();i++)
          {
              if (To_Delete[i])continue;
@@ -737,7 +789,70 @@ index 51b3e71..658e8a3 100644
      }
  
      void UpdateVertNeeds(const std::vector<size_t> &TestTrace)
-@@ -2608,8 +2622,8 @@ public:
+@@ -1497,6 +1512,7 @@ private:
+ 
+     bool ChooseNextByDistance(bool UseVertNeeds,
+                               bool UsePartitionNeeds,
++                              const DistanceGraph &Graph,
+                               size_t &time_sort,
+                               size_t &time_collide,
+                               size_t &time_solve_check,
+@@ -1560,7 +1576,7 @@ private:
+ 
+             //update distances
+             t0=clock();
+-            UpdateDistancesWithLastChoosen();
++            UpdateDistancesWithLastChoosen(Graph);
+ 
+             t1=clock();
+             time_update_dist+=t1-t0;
+@@ -1593,8 +1609,6 @@ private:
+                 time_solve_check+=t1-t0;
+             }
+ 
+-            //also update the
+-            CurrNodeDist=VFGraph.Distances();
+             To_Delete[i]=true;
+             DeleteCandidates(To_Delete);
+             return true;
+@@ -1627,7 +1641,8 @@ private:
+         size_t time_update_dist=0;
+         size_t time_add=0;
+         //std::cout<<"adding candidates by bigger distance"<<std::endl;
+-        while (ChooseNextByDistance(UseVertNeeds,UsePartitionNeeds,
++        const DistanceGraph Graph=GraphForDistances();
++        while (ChooseNextByDistance(UseVertNeeds,UsePartitionNeeds,Graph,
+                                     time_sort,time_collide,time_solve_check,
+                                     time_update_dist,time_add))
+         {}
+@@ -2371,7 +2386,14 @@ private:
+         Nodes=SwapNodes;
+     }
+ 
+-    void UpdateDistancesWithLastChoosen()
++    DistanceGraph GraphForDistances()
++    {
++        typename VertexFieldQuery<MeshType>::ShortParam SParam;
++        SParam.MaxAngle=0;
++        return DistanceGraph(VFGraph,SParam);
++    }
++
++    void UpdateDistancesWithLastChoosen(const DistanceGraph &Graph)
+     {
+         std::vector<size_t> Sources;
+         std::vector<size_t> CurrPath=ChoosenPaths.back().PathNodes;
+@@ -2379,7 +2401,9 @@ private:
+         VertexFieldGraph<MeshType>::TangentNodes(CurrPath);
+         Sources.insert(Sources.end(),CurrPath.begin(),CurrPath.end());
+         RemoveNonActive(Sources);
+-        VertexFieldQuery<MeshType>::UpdateDistancesFrom(VFGraph,Sources,Drift,&CurrNodeDist);
++        typename VertexFieldQuery<MeshType>::SearchQueue Queue;
++        VertexFieldQuery<MeshType>::LowerDistancesFrom(Graph,Queue,Sources,CurrNodeDist);
++        VFGraph.Distances()=CurrNodeDist;
+ 
+         //InitDistances();
+     }
+@@ -2608,8 +2632,8 @@ public:
      }
  
  
@@ -748,7 +863,7 @@ index 51b3e71..658e8a3 100644
  
  public:
  
-@@ -2704,10 +2718,10 @@ public:
+@@ -2704,10 +2728,10 @@ public:
          for (size_t i=0;i<Partitions.size();i++)
          {
              if (ChangedPartitions.count(i)>0)continue;//need to be updated
@@ -762,7 +877,7 @@ index 51b3e71..658e8a3 100644
          }
          int t4=clock();
  
-@@ -2718,7 +2732,7 @@ public:
+@@ -2718,7 +2742,7 @@ public:
          //        std::cout<<"First "<<Partitions.size()<<" Has Changed"<<std::endl;
          //        std::cout<<"Then next "<<PartitionsSwap.size()<<" Has Put Back"<<std::endl;
          //append partitions to old ones
@@ -771,7 +886,7 @@ index 51b3e71..658e8a3 100644
          PartitionType.insert(PartitionType.end(),PartitionTypeSwap.begin(),PartitionTypeSwap.end());
          PartitionCorners.insert(PartitionCorners.end(),PartitionCornersSwap.begin(),PartitionCornersSwap.end());
          PatchInfos.insert(PatchInfos.end(),PatchInfosSwap.begin(),PatchInfosSwap.end());
-@@ -2833,9 +2847,9 @@ public:
+@@ -2833,9 +2857,9 @@ public:
          //        InitEdgeDirTable();
  
          EdgeSel0.clear();
@@ -783,7 +898,7 @@ index 51b3e71..658e8a3 100644
          //InitTraceableBorders();
      }
  
-@@ -3949,9 +3963,9 @@ public:
+@@ -3949,9 +3973,9 @@ public:
          //std::cout<<"****Convex Size "<<EDirTable.ConvexV.size()<<std::endl;
  
          EdgeSel0.clear();
