@@ -28,7 +28,7 @@ The meshes that come from the AI also have tears, crumbs and surfaces laid over 
 - It stops early when the next quad would cost too much shape. A torn dress asked for 2,500 quads keeps about 7,300, instead of falling apart. It also stops within 5% of the number asked for.
 - **Reweave** (`services/surface_reweave.py`), once the quads are few. The ones around some irregular vertices are replaced, inside the same outline, by the filling with the fewest: none in a rectangle, one in a triangle or a pentagon, two in what a single cut makes of those (`core/quad_fillings.py`). It is the cavity remeshing of [Reberol et al.](https://arxiv.org/abs/2103.04652) with patterns found by counting. A filling is refused when it leaves the surface by more than a quarter of a quad, cuts off a point, or slants the quads.
 - **Auto** is how many quads there are by default (`services/surface_needs.py`). A curved surface needs quads as it bends, so the number is 150 times the bend, summed over the area and divided by the root of the area, between 1,000 and 6,000. Bumps under four of the dense quads do not count: they are for the normal map. A helmet comes to 2,300 and a lantern to 5,600. Where the user drew lines there are more, for the rows beside them (ADR 0013). The number is typed instead when Auto is off.
-- The heat map is read from the clean mesh, beside the engine. The background Blender uses one thread for its vectors, which made the flow twice as fast: they are too short to share.
+- The heat map is read from the clean mesh, beside the engine. The background Blender uses one thread for its vectors, which made the flow twice as fast: they are too short to share. The millions of pairs of triangles the relief is read from are long enough, and numpy works on them in four threads. Every such change has to give the same mesh bit by bit: the engine turns a difference in the last digit into other quads.
 
 ## Alternatives considered
 
@@ -96,4 +96,4 @@ The car is a simple shape made for the test. The engine is chaotic: a small chan
 
 ## How to undo
 
-Remove `surface_seal.py` and `surface_relief.py` with their calls in `surface_clean.py` and `geometry_worker.py`, and `detailed` in `Prepared`, for the relief to guide the quads again. For all of it, remove the `clean` step and the `coarsened` call from `geometry_worker.py`, turn `auto_quads` off by default, pass the quads asked for in place of `dense_quads`, and set the default back to 12,000.
+Remove `surface_seal.py` and `surface_relief.py` with their calls in `surface_clean.py` and `retopology_steps.py`, and `detailed` in `Prepared`, for the relief to guide the quads again. For all of it, remove the `clean` step and the `coarsened` call from `retopology_steps.py`, turn `auto_quads` off by default, pass the quads asked for in place of `dense_quads`, and set the default back to 12,000.

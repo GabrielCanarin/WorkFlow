@@ -1,16 +1,13 @@
 # The heat map of a mesh, read by a background Blender: where it asks for small quads and where for
 # large ones.
 import shutil
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy
 
 from .files import Cancelled
-from .quad_engine import run_step
-
-_WORKER = Path(__file__).resolve().parents[1] / "geometry_worker.py"
+from .programs import GeometryWorker
 
 
 @dataclass(frozen=True)
@@ -54,25 +51,17 @@ def paint(task: HeatTask, cancelled: Cancelled) -> Painting:
     work = task.work
     work.mkdir(parents=True)
     try:
-        if task.known is None:
-            numpy.savez(work / "surface.npz", points=task.points, triangles=task.triangles)
-            run_worker(task.blender, ["heat", "0", "surface.npz", "heat.npz"], work, cancelled)
-        else:
-            save_heat(work / "heat.npz", task.known)
-        numpy.savez(work / "places.npz", places=task.places, facing=task.facing)
-        arguments = ["show", "0", "heat.npz", "places.npz", "shown.npy"]
-        run_worker(task.blender, arguments, work, cancelled)
+        with GeometryWorker(task.blender, work) as worker:
+            numpy.savez(work / "places.npz", places=task.places, facing=task.facing)
+            if task.known is None:
+                numpy.savez(work / "surface.npz", points=task.points, triangles=task.triangles)
+                worker.run(["heat", "0", "surface.npz", "heat.npz"], cancelled)
+            else:
+                save_heat(work / "heat.npz", task.known)
+            worker.run(["show", "0", "heat.npz", "places.npz", "shown.npy"], cancelled)
         return Painting(load_heat(work / "heat.npz"), numpy.load(work / "shown.npy"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-
-def run_worker(
-    blender: Sequence[str], arguments: Sequence[str], work: Path, cancelled: Cancelled
-) -> None:
-    # The vectors are short: sharing them between threads takes longer than the sums.
-    one_thread = {"OPENBLAS_NUM_THREADS": "1"}
-    run_step([*blender, str(_WORKER), "--", *arguments], work, cancelled, one_thread)
 
 
 def save_heat(path: Path, heat: Heat) -> None:

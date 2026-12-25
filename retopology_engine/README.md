@@ -31,5 +31,5 @@ The programs land in `addons/wf_create/quad_engine/bin/<platform>/`, which git i
 | `WF_SURFACE_FACES` | Triangles of the working surface |
 | `WF_TARGET_QUADS` | Number of quads to reach, within 2% when it can |
 | `WF_THREADS` | Number of threads, for comparing results; every core when it is not set |
-| `<mesh>.sizing` | File with one size multiplier per triangle, averaged per patch |
+| `<mesh>.sizing` | File with one size multiplier per triangle, averaged per patch. The add-on does not write it since ADR 0016 |
 | `compute_field 0` | Last line of the settings of step 1: leaves the directions out |

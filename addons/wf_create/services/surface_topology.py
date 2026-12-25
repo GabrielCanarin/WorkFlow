@@ -86,6 +86,12 @@ def triangle_tree(points: numpy.ndarray, triangles: numpy.ndarray) -> BVHTree:
     return BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
 
 
+def nearest_on(tree: BVHTree, place: list[float], near: float) -> tuple:
+    # What find_nearest gives, in less than half the time when it is this `near`.
+    hit = tree.find_nearest(place, near)
+    return hit if hit[0] is not None else tree.find_nearest(place)
+
+
 def face_normals(
     points: numpy.ndarray, triangles: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
@@ -155,8 +161,7 @@ def quad_edges(quads: numpy.ndarray) -> numpy.ndarray:
 
 
 def quad_vertex_normals(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
-    corners = points[quads]
-    normals = cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
+    normals = quad_across(points[quads])
     return unit(vertex_sum(len(points), quads.ravel(), numpy.repeat(normals, 4, axis=0)))
 
 
@@ -168,6 +173,11 @@ def corner_shape(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     turns = [cross(ahead[:, corner - 1], ahead[:, corner]) for corner in range(4)]
     turns = numpy.einsum("inj,nj->ni", numpy.stack(turns), normals)
     return normals, turns / numpy.maximum(length * length[:, [3, 0, 1, 2]], 1e-20)
+
+
+def halves(quads: numpy.ndarray) -> numpy.ndarray:
+    # The two triangles of every quad.
+    return numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]]))
 
 
 def quad_across(corners: numpy.ndarray) -> numpy.ndarray:

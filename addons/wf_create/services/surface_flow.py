@@ -18,7 +18,7 @@ from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
 from .surface_rings import closed_rings
 from .surface_soften import softened
-from .surface_topology import Surface, neighbour_mean, quad_edges
+from .surface_topology import Surface, nearest_on, neighbour_mean, quad_edges
 
 # In the quads that stay: bumps closer to each other than this do not turn the flow.
 _WAVE = 3.0
@@ -203,9 +203,9 @@ def row_edges(
     return edges[near & (numpy.abs(same) > _ALONG_ROW * lengths)]
 
 
-def _whole(surface: Surface, seam: Seam | None) -> Surface:
+def _whole(surface: Surface, seam: Seam) -> Surface:
     # With its reflections, the surface goes on past the seam. Its own vertices come first.
-    if seam is None or not seam.planes:
+    if not seam.planes:
         return surface
     return Surface.of(*joined(surface.points, surface.triangles, seam))
 
@@ -247,7 +247,7 @@ def nearest_facing(
     surface: BVHTree, place: list[float], facing: list[float] | None, reach: float
 ) -> tuple:
     # The nearest hit of the surface, on the wall that faces the same way when there is one.
-    hit = surface.find_nearest(place)
+    hit = nearest_on(surface, place, reach / 2)
     if facing is None or hit[1].dot(facing) > _SAME_SIDE:
         return hit
     beside = [

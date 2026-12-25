@@ -177,7 +177,7 @@ class _Sheet:
         corners = numpy.sort(after, axis=1)
         if (corners[:, 1:] == corners[:, :-1]).any():
             return False
-        if len(numpy.unique(corners, axis=0)) != len(corners):
+        if len(set(map(tuple, corners.tolist()))) != len(corners):
             return False
         pairs, uses = counted_edges(after)
         if (uses > 2).any():

@@ -16,12 +16,8 @@ from quad_doubles import (
 from test_engine import pid_gone
 
 from wf_create.core.quads import Layout, TriangleMesh
-from wf_create.runtime.quad_engine import (
-    QuadEngine,
-    QuadEngineCancelled,
-    QuadEngineError,
-    programs_folder,
-)
+from wf_create.runtime.programs import ProgramCancelled, ProgramError
+from wf_create.runtime.quad_engine import QuadEngine, programs_folder
 
 
 @needs_engine
@@ -51,7 +47,7 @@ def test_quadrangulate_twice_gives_the_same_mesh(tmp_path):
 def test_quadrangulate_failed_program_reports_its_last_words(scripted_engine, tmp_path):
     engine = scripted_engine("echo broken mesh; exit 3")
 
-    with pytest.raises(QuadEngineError, match="broken mesh"):
+    with pytest.raises(ProgramError, match="broken mesh"):
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", never)
 
 
@@ -74,7 +70,7 @@ def test_quadrangulate_step_without_a_result_names_the_step(
 ):
     engine = scripted_engine(script)
 
-    with pytest.raises(QuadEngineError, match=message):
+    with pytest.raises(ProgramError, match=message):
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", never)
 
 
@@ -119,7 +115,7 @@ def test_quadrangulate_ignores_the_result_of_an_earlier_run(scripted_engine, tmp
     work.mkdir()
     (work / RESULT).write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 
-    with pytest.raises(QuadEngineError, match="place the quads"):
+    with pytest.raises(ProgramError, match="place the quads"):
         quadrangulate(engine, torus(8, 6), 100, work, never)
 
 
@@ -133,7 +129,7 @@ def test_quadrangulate_interrupted_stops_the_program(scripted_engine, tmp_path, 
             raise error
         return pid.exists()
 
-    with pytest.raises(error or QuadEngineCancelled):
+    with pytest.raises(error or ProgramCancelled):
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", interrupt)
 
     assert pid_gone(int(pid.read_text()))
@@ -144,17 +140,17 @@ def test_quadrangulate_program_that_cannot_start_raises(scripted_engine, tmp_pat
     program = programs_folder(tmp_path / "files") / "quadwild"
     program.write_bytes(b"\x7fELF not a program")
 
-    with pytest.raises(QuadEngineError, match="could not start"):
+    with pytest.raises(ProgramError, match="could not start"):
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", never)
 
 
 def test_quadrangulate_restores_the_permission_lost_in_the_zip(scripted_engine, tmp_path):
     engine = scripted_engine("echo it ran; exit 3", executable=False)
 
-    with pytest.raises(QuadEngineError, match="it ran"):
+    with pytest.raises(ProgramError, match="it ran"):
         quadrangulate(engine, torus(8, 6), 100, tmp_path / "work", never)
 
 
 def test_quadrangulate_without_programs_says_so(tmp_path):
-    with pytest.raises(QuadEngineError, match="not part of this build"):
+    with pytest.raises(ProgramError, match="not part of this build"):
         quadrangulate(QuadEngine(tmp_path), torus(8, 6), 100, tmp_path / "work", never)

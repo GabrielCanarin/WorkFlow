@@ -2,7 +2,7 @@ import numpy
 import pytest
 from surface_shapes import cube
 
-from wf_create.geometry_worker import clean, heat
+from wf_create.services.retopology_steps import clean, heat
 
 pytestmark = pytest.mark.blender
 

@@ -187,8 +187,9 @@ def _smoothest(
         left_over = left_over - amount * pushed
         scaled = left_over / weight
         # Against the field itself, which is faint where the surface has no main bend.
-        settled = _ENOUGH * numpy.linalg.norm(field)
-        if step % _CHECK_EVERY == 0 and numpy.linalg.norm(scaled) < settled:
+        if step % _CHECK_EVERY == 0 and (
+            numpy.linalg.norm(scaled) < _ENOUGH * numpy.linalg.norm(field)
+        ):
             break
         following = numpy.vdot(left_over, scaled).real
         direction = scaled + following / size * direction

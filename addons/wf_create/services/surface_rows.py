@@ -284,12 +284,13 @@ def _best_stretches(
     first[onward[onward >= 0]] = False
     onward, gains = onward.tolist(), gain.tolist()
     start, end = ends[grid.start].tolist(), ends[grid.end].tolist()
+    begins, finishes = grid.start.tolist(), grid.end.tolist()
     for side in numpy.flatnonzero(first).tolist():
         line = [side]
         while onward[line[-1]] >= 0:
             line.append(onward[line[-1]])
         # Every line is there twice, once each way.
-        if len(line) < _SHORTEST or grid.start[side] > grid.end[line[-1]]:
+        if len(line) < _SHORTEST or begins[side] > finishes[line[-1]]:
             continue
         best, chosen, total, since = 0.0, None, -numpy.inf, 0
         for place in range(1, len(line)):

@@ -5,7 +5,7 @@ from typing import Self
 
 import numpy
 
-from .surface_topology import cross, quad_vertex_normals, surface_edges, unit
+from .surface_topology import cross, quad_across, quad_vertex_normals, surface_edges, unit
 
 # A border counts as a wall across the surface, this much heavier than the surface itself.
 _BORDER = 3.0
@@ -43,8 +43,7 @@ class Quadrics:
             numpy.add.at(areas, quads[:, corner], area)
         edges = surface_edges(quads)
         first, second = points[edges.border].transpose(1, 0, 2)
-        corners = points[quads[edges.border_face]]
-        normals = cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
+        normals = quad_across(points[quads[edges.border_face]])
         along = second - first
         walls = _planes(unit(cross(along, normals)), first, _BORDER * (along**2).sum(axis=1))
         for end in range(2):
@@ -112,8 +111,7 @@ class Quadrics:
 
 def _sharpness(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
     # From 0 on a flat place: how far the faces around each vertex turn away from the way it faces.
-    corners = points[quads]
-    normals = unit(cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1]))
+    normals = unit(quad_across(points[quads]))
     facing = quad_vertex_normals(points, quads)
     turned = 1 - (facing[quads] * normals[:, None]).sum(axis=2)
     sharpness = numpy.zeros(len(points))

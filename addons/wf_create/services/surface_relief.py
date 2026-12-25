@@ -1,10 +1,13 @@
 # Takes the small relief off a surface, like laces, wires, stitches and engraving, and keeps its
 # steps and corners. It is the plain shape an artist starts from; the relief goes to the normal map.
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy
 from mathutils import Vector
 from mathutils.interpolate import poly_3d_calc
 
-from .surface_topology import Surface, triangle_tree, unit
+from .surface_topology import Surface, triangle_tree, unit, vertex_sum
 
 # In quads: the width of what goes, and how far a place may drift from where it was.
 _WIDTH, _DRIFT = 1.2, 6.0
@@ -18,6 +21,12 @@ _SAME_SIDE = -0.1
 # far more, and is left with its relief.
 _MOST = 1_000
 _STEPS, _ENOUGH = 400, 1e-7
+# numpy lets go of Python while it works, so the pairs are shared out. More threads than this only
+# take more memory.
+_THREADS, _PIECE = 4, 1 << 18
+
+# The two places of each pair.
+Pairs = tuple[numpy.ndarray, numpy.ndarray]
 
 
 def without_relief(surface: Surface, quad: float) -> Surface:
@@ -48,42 +57,77 @@ def _calm_normals(surface: Surface, width: float) -> numpy.ndarray | None:
         values.astype(numpy.float32)
         for values in (surface.middles(), surface.normals, surface.areas)
     )
-    pairs = _pairs_within(middles, _REACH * width)
-    if pairs is None:
-        return None
-    first, second = pairs
-    beside = numpy.einsum("pa,pa->p", given[first], given[second]) > _SAME_SIDE
-    first, second = first[beside], second[beside]
-    weight = numpy.exp(-_apart(middles, first, second) / (2 * width**2))
-    alike = numpy.float32(1)
-    count = len(given)
-    for _ in range(_ROUNDS + 1):
-        to_first, to_second = weight * alike * areas[second], weight * alike * areas[first]
-        calm = unit(
-            numpy.stack(
-                [
-                    areas * given[:, axis]
-                    + numpy.bincount(first, to_first * given[second, axis], count)
-                    + numpy.bincount(second, to_second * given[first, axis], count)
-                    for axis in range(3)
-                ],
-                axis=1,
-            )
-        )
-        turned = _apart(calm.astype(numpy.float32), first, second)
-        alike = numpy.exp(-turned / (2 * _CORNER**2))
+    with ThreadPoolExecutor(_THREADS) as threads:
+        pairs = _pairs_within(middles, _REACH * width, threads)
+        if pairs is None:
+            return None
+        beside = _for_pairs(_turned, given, pairs, threads) > _SAME_SIDE
+        pairs = pairs[0][beside], pairs[1][beside]
+        weight = numpy.exp(-_for_pairs(_apart, middles, pairs, threads) / (2 * width**2))
+        shares, alike = [areas[ends] for ends in pairs], numpy.float32(1)
+        for _ in range(_ROUNDS + 1):
+            calm = _pulled_together(given, areas, pairs, (weight * alike, shares), threads)
+            turned = _for_pairs(_apart, calm.astype(numpy.float32), pairs, threads)
+            alike = numpy.exp(-turned / (2 * _CORNER**2))
     return calm
 
 
-def _apart(values: numpy.ndarray, first: numpy.ndarray, second: numpy.ndarray) -> numpy.ndarray:
+def _pulled_together(
+    given: numpy.ndarray,
+    areas: numpy.ndarray,
+    pairs: Pairs,
+    weights: tuple[numpy.ndarray, list[numpy.ndarray]],
+    threads: ThreadPoolExecutor,
+) -> numpy.ndarray:
+    # The mean of the directions around each triangle, of which every pair weighs what it says times
+    # the area of the other one.
+    weight, shares = weights
+    pulls = [weight * share for share in shares]
+
+    def total(end: int, axis: int) -> numpy.ndarray:
+        other = 1 - end
+        values = pulls[other] * numpy.take(given[:, axis], pairs[other])
+        return numpy.bincount(pairs[end], values, len(given))
+
+    columns = [[threads.submit(total, end, axis) for end in range(2)] for axis in range(3)]
+    return unit(
+        numpy.stack(
+            [
+                areas * given[:, axis] + first.result() + second.result()
+                for axis, (first, second) in enumerate(columns)
+            ],
+            axis=1,
+        )
+    )
+
+
+def _for_pairs(
+    compare: Callable[[numpy.ndarray, numpy.ndarray], numpy.ndarray],
+    values: numpy.ndarray,
+    pairs: Pairs,
+    threads: ThreadPoolExecutor,
+) -> numpy.ndarray:
+    # A piece at a time, small enough to stay in the cache.
+    def piece(start: int) -> numpy.ndarray:
+        ends = slice(start, start + _PIECE)
+        return compare(*(numpy.take(values, end[ends], axis=0) for end in pairs))
+
+    starts = range(0, max(len(pairs[0]), 1), _PIECE)
+    return numpy.concatenate(list(threads.map(piece, starts)))
+
+
+def _turned(one: numpy.ndarray, other: numpy.ndarray) -> numpy.ndarray:
+    # The cosine between the two directions of each pair.
+    return numpy.einsum("pa,pa->p", one, other)
+
+
+def _apart(one: numpy.ndarray, other: numpy.ndarray) -> numpy.ndarray:
     # The square of how far apart each pair is.
-    step = values[first] - values[second]
+    step = one - other
     return numpy.einsum("pa,pa->p", step, step)
 
 
-def _pairs_within(
-    places: numpy.ndarray, reach: float
-) -> tuple[numpy.ndarray, numpy.ndarray] | None:
+def _pairs_within(places: numpy.ndarray, reach: float, threads: ThreadPoolExecutor) -> Pairs | None:
     # Every two places this close, once, or none if there are too many to hold. Only those in cells
     # side by side are compared.
     cells = numpy.floor((places - places.min(axis=0)) / reach).astype(numpy.int64) + 1
@@ -102,15 +146,18 @@ def _pairs_within(
         spans.append((start, numpy.maximum(last - start, 0)))
     if sum(int(counts.sum()) for _, counts in spans) > _MOST * len(places):
         return None
-    found = []
-    for start, counts in spans:
+
+    def close_ones(span: Pairs) -> Pairs:
+        start, counts = span
         one = numpy.repeat(numpy.arange(len(keys)), counts)
         other = numpy.arange(counts.sum()) + numpy.repeat(
             start - numpy.cumsum(counts) + counts, counts
         )
-        close = _apart(places, one, other) < reach**2
-        found.append((order[one[close]], order[other[close]]))
-    first, second = zip(*found, strict=True)
+        ends = numpy.take(places, one, axis=0), numpy.take(places, other, axis=0)
+        close = _apart(*ends) < reach**2
+        return order[one[close]], order[other[close]]
+
+    first, second = zip(*threads.map(close_ones, spans), strict=True)
     return numpy.concatenate(first), numpy.concatenate(second)
 
 
@@ -127,15 +174,13 @@ def _laid_on(surface: Surface, normals: numpy.ndarray, drift: float) -> numpy.nd
     hold = 6 * (side / drift) ** 2
     uses = (numpy.bincount(start, minlength=count) + numpy.bincount(end, minlength=count))[:, None]
 
-    def total(where: numpy.ndarray, values: numpy.ndarray) -> numpy.ndarray:
-        return numpy.stack([numpy.bincount(where, one, count) for one in values.T], axis=1)
-
     def pulled(places: numpy.ndarray) -> numpy.ndarray:
-        beside = total(start, places[end]) + total(end, places[start])
+        beside = vertex_sum(count, start, places[end]) + vertex_sum(count, end, places[start])
         return (uses + hold) * places - beside
 
     # Conjugate gradients, from where the points are.
-    left_over = total(end, sides) - total(start, sides) + hold * points - pulled(points)
+    left_over = vertex_sum(count, end, sides) - vertex_sum(count, start, sides)
+    left_over = left_over + hold * points - pulled(points)
     placed, eased = points, left_over / (uses + hold)
     direction, size = eased, (left_over * eased).sum()
     enough = _ENOUGH * size

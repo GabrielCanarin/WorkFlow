@@ -1,6 +1,7 @@
 import math
 import os
 import sys
+import time
 from dataclasses import replace
 
 import numpy
@@ -22,9 +23,9 @@ from test_engine import pid_gone
 from wf_create.core import quads as quad_numbers
 from wf_create.core.mirror import Plane
 from wf_create.core.quads import TriangleMesh
-from wf_create.runtime import retopology
 from wf_create.runtime.heat import Heat
-from wf_create.runtime.quad_engine import QuadEngine, QuadEngineCancelled, QuadEngineError
+from wf_create.runtime.programs import GeometryWorker, ProgramCancelled, ProgramError
+from wf_create.runtime.quad_engine import QuadEngine
 from wf_create.runtime.retopology import (
     Drawing,
     Prepared,
@@ -293,7 +294,7 @@ def test_retopologize_smooth_takes_the_bumps_out(tmp_path):
 def test_retopologize_result_with_a_triangle_raises(scripted_engine, tmp_path):
     files = scripted_engine(steps(trace=TRACED, place=f"{TRIANGLE} > {RESULT}")).files
 
-    with pytest.raises(QuadEngineError, match="not quads"):
+    with pytest.raises(ProgramError, match="not quads"):
         retopologize(task(tmp_path, files), silent, never)
 
 
@@ -305,7 +306,7 @@ def test_retopologize_cancelled_stops_blender_and_deletes_the_files(tmp_path):
     blender.chmod(0o700)
     job = task(tmp_path, blender=(str(blender),))
 
-    with pytest.raises(QuadEngineCancelled):
+    with pytest.raises(ProgramCancelled):
         retopologize(job, silent, pid.exists)
 
     assert pid_gone(int(pid.read_text()))
@@ -316,8 +317,30 @@ def test_retopologize_cancelled_at_the_last_moment_gives_nothing(scripted_engine
     files = scripted_engine(steps(trace=TRACED, place=f"{QUAD} > {RESULT}")).files
     job = task(tmp_path, files)
 
-    with pytest.raises(QuadEngineCancelled):
+    with pytest.raises(ProgramCancelled):
         retopologize(job, silent, (job.work / "fitted.npz").exists)
+
+
+def test_retopologize_that_fails_does_not_wait_for_the_map(tmp_path, monkeypatch):
+    work_on, stopped = GeometryWorker.run, []
+
+    def reading(worker, arguments, cancelled):
+        if arguments[0] != "heat":
+            work_on(worker, arguments, cancelled)
+            return
+        end = time.monotonic() + 20
+        while time.monotonic() < end and not stopped:
+            time.sleep(0.01)
+            stopped.extend([True] * cancelled())
+        raise ProgramCancelled("Cancelled.")
+
+    monkeypatch.setattr(GeometryWorker, "run", reading)
+    job = replace(task(tmp_path, files=tmp_path / "no_engine"), detail=0.5)
+
+    with pytest.raises(ProgramError, match="not part of this build"):
+        retopologize(job, silent, never)
+
+    assert stopped
 
 
 def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
@@ -326,7 +349,7 @@ def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
         numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 1_000, job.blender, ENGINE_FILES, job.work
     )
 
-    with pytest.raises(QuadEngineError, match="no surface"):
+    with pytest.raises(ProgramError, match="no surface"):
         retopologize(empty, silent, never)
 
     assert not job.work.exists()
@@ -334,35 +357,35 @@ def test_retopologize_mesh_without_a_surface_says_why(tmp_path):
 
 def test_retopologize_releases_nothing_after_the_last_tracing(tmp_path, monkeypatch):
     # Every tracing leaves a hole, whatever is let go.
-    steps_done, work_on = [], retopology.run_worker
+    steps_done, work_on = [], GeometryWorker.run
     whole = torus()
 
     def losing(*_):
         steps_done.append("trace")
         return TriangleMesh(whole.vertices, whole.triangles[1:])
 
-    def releasing(blender, arguments, work, cancelled):
+    def releasing(worker, arguments, cancelled):
         if arguments[0] != "release":
-            work_on(blender, arguments, work, cancelled)
+            work_on(worker, arguments, cancelled)
             return
         steps_done.append("release")
-        with numpy.load(work / "flow.npz") as flow:
+        with numpy.load(job.work / "flow.npz") as flow:
             designed = dict(flow)
-        numpy.savez(work / "flow.npz", **designed | {"sharp": designed["sharp"][1:]})
+        numpy.savez(job.work / "flow.npz", **designed | {"sharp": designed["sharp"][1:]})
 
     def stopping(*_):
-        raise QuadEngineError("Far enough")
+        raise ProgramError("Far enough")
 
     monkeypatch.setattr(QuadEngine, "trace", losing)
     monkeypatch.setattr(QuadEngine, "place", stopping)
-    monkeypatch.setattr(retopology, "run_worker", releasing)
+    monkeypatch.setattr(GeometryWorker, "run", releasing)
     ring = numpy.array(
         [(1.4 * math.cos(a), 1.4 * math.sin(a), 0) for a in numpy.linspace(0, math.tau, 100)]
     )
     job = replace(task(tmp_path, target=FINE), drawing=Drawing.of([(ring, True)]))
     job = replace(job, prepared=Prepared(job.points, job.triangles, job.points, whole))
 
-    with pytest.raises(QuadEngineError, match="Far enough"):
+    with pytest.raises(ProgramError, match="Far enough"):
         retopologize(job, silent, never)
 
     assert steps_done == ["trace", "release", "trace", "release", "trace"]

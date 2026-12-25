@@ -36,6 +36,7 @@ class WF_CREATE_OT_generate_low_poly(bpy.types.Operator):
         "Make a clean mesh of quads from the mesh of the wired 3D card, which is only hidden. "
         "Generating again replaces the last result"
     )
+    bl_options = {"REGISTER", "UNDO"}
 
     tree_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     node_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})

@@ -4,11 +4,12 @@
 import bpy
 import numpy
 from mathutils import Vector
-from mathutils.kdtree import KDTree
 
+from .polylines import point_tree
 from .surface_topology import (
     connected_labels,
     counted_edges,
+    halves,
     neighbour_mean,
     quad_edges,
     quad_vertex_normals,
@@ -59,14 +60,14 @@ def sealed(
         filled, quads = grown_and_shrunk(points, triangles, voxel, offsets, scene)
         if not len(quads):
             break
-        filled_triangles = _halves(quads)
+        filled_triangles = halves(quads)
         plugs = _plugs((points, triangles), (filled, quads), voxel, quad * (_WALL + _BULGE * reach))
         if not plugs.any():
             continue
         patch, sides = near_places(
             filled, filled_triangles, filled[plugs], _OVERLAP * voxel, voxel, scene
         )
-        triangles = numpy.concatenate((triangles, _halves(sides) + len(points)))
+        triangles = numpy.concatenate((triangles, halves(sides) + len(points)))
         points = numpy.concatenate((points, patch))
     return points, triangles
 
@@ -103,24 +104,17 @@ def without_grooves(
     if not grooves.any():
         return points, triangles
     patch, sides = near_places(
-        filled, _halves(quads), filled[grooves], _OVERLAP * voxel, voxel, scene
+        filled, halves(quads), filled[grooves], _OVERLAP * voxel, voxel, scene
     )
     return (
         numpy.concatenate((points, patch)),
-        numpy.concatenate((triangles, _halves(sides) + len(points))),
+        numpy.concatenate((triangles, halves(sides) + len(points))),
     )
 
 
 def _far_from(places: numpy.ndarray, others: numpy.ndarray, reach: float) -> numpy.ndarray:
-    tree = KDTree(len(others))
-    for index, other in enumerate(others.tolist()):
-        tree.insert(other, index)
-    tree.balance()
+    tree = point_tree(others)
     return numpy.array([tree.find(place)[2] > reach for place in places.tolist()], dtype=bool)
-
-
-def _halves(quads: numpy.ndarray) -> numpy.ndarray:
-    return numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]]))
 
 
 def _plugs(
@@ -132,7 +126,7 @@ def _plugs(
     # The vertices of the filled surface from where a look inwards leaves on the other side without
     # ever meeting the given one.
     points, quads = filled
-    wall, skin = triangle_tree(*given), triangle_tree(points, _halves(quads))
+    wall, skin = triangle_tree(*given), triangle_tree(points, halves(quads))
     normals = quad_vertex_normals(points, quads)
     above = (points + _ABOVE * voxel * normals).tolist()
     inside = (points - _INSIDE * voxel * normals).tolist()

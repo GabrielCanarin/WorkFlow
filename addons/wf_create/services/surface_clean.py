@@ -8,6 +8,8 @@ from .surface_seal import is_shredded, sealed, without_grooves
 from .surface_topology import (
     connected_labels,
     counted_edges,
+    halves,
+    nearest_on,
     neighbour_mean,
     quad_edges,
     quad_vertex_normals,
@@ -48,7 +50,7 @@ def cleaned(
     edges = quad_edges(quads)
     skin = _pulled_back(skin, quads, edges, triangle_tree(points, triangles), quad)
     skin, quads = _without_dust(skin, quads, edges)
-    return skin, numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]]))
+    return skin, halves(quads)
 
 
 def _open_length(points: numpy.ndarray, triangles: numpy.ndarray) -> float:
@@ -65,7 +67,7 @@ def _pulled_back(
     quad: float,
 ) -> numpy.ndarray:
     normals, spare = quad_vertex_normals(points, quads), _SPARE * _VOXEL * quad
-    hits = [original.find_nearest(place)[:2] for place in points.tolist()]
+    hits = [nearest_on(original, place, 2 * spare)[:2] for place in points.tolist()]
     places = numpy.array([place[:] for place, _ in hits])
     facing = numpy.array([normal[:] for _, normal in hits])
     shift = places - points

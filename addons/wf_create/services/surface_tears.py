@@ -6,8 +6,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy
-from mathutils.kdtree import KDTree
 
+from .polylines import point_tree
 from .surface_topology import cross, half_edges, surface_edges, vertex_sum
 
 _ROUNDS = 12
@@ -150,10 +150,7 @@ def _search_starts(graph: _Graph, points: numpy.ndarray, spacing: float) -> list
 def _beside(
     points: numpy.ndarray, starts: list[int], places: numpy.ndarray, reach: float
 ) -> list[int]:
-    tree = KDTree(len(places))
-    for index, place in enumerate(places.tolist()):
-        tree.insert(place, index)
-    tree.balance()
+    tree = point_tree(places)
     return [start for start in starts if tree.find(points[start])[2] <= reach]
 
 

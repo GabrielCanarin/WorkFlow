@@ -9,7 +9,14 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.quad_fillings import Filling, filled, fillings
 from .surface_quadrics import Quadrics
-from .surface_topology import cross, outline_of, quad_edges, quad_vertex_normals, unit
+from .surface_topology import (
+    halves,
+    outline_of,
+    quad_across,
+    quad_edges,
+    quad_vertex_normals,
+    unit,
+)
 
 # The most quads replaced at once, and past how many no larger patch is tried once one was good.
 _LARGEST, _LARGE = 50, 30
@@ -289,7 +296,7 @@ class _Shape:
 
     @classmethod
     def of(cls, corners: numpy.ndarray) -> "_Shape":
-        normals = unit(cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1]))
+        normals = unit(quad_across(corners))
         ahead = numpy.roll(corners, -1, axis=1) - corners
         lengths = numpy.maximum(numpy.linalg.norm(ahead, axis=2), 1e-20)
         ahead /= lengths[:, :, None]
@@ -324,7 +331,7 @@ def _lifted(
     places: numpy.ndarray, flat: numpy.ndarray, quads: numpy.ndarray, points: numpy.ndarray
 ) -> numpy.ndarray:
     # From the flat patch to the same place of the real one.
-    triangles = numpy.concatenate((quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]))
+    triangles = halves(quads)
     start = flat[triangles[:, 0]]
     sides = numpy.stack((flat[triangles[:, 1]] - start, flat[triangles[:, 2]] - start), axis=2)
     whole = numpy.abs(numpy.linalg.det(sides)) > 1e-12
