@@ -14,6 +14,7 @@ _BORDER = 3.0
 _SHARP_HOLD = 12.0
 # A row the user asked for holds as a wall too.
 _ROW = 10.0
+_LEAST = 1e-12
 
 
 @dataclass
@@ -75,7 +76,8 @@ class Quadrics:
     def best_places(self, near: numpy.ndarray, hold: float) -> tuple[numpy.ndarray, numpy.ndarray]:
         # Where to put the vertices and what is lost. `hold` keeps them `near` where the planes
         # leave them free.
-        firm = hold * self.areas
+        # Quads the engine left without any area hold nothing by themselves.
+        firm = numpy.maximum(hold * self.areas, _LEAST)
         wanted = firm[:, None] * near - self.forms[:, :3, 3]
         places = numpy.linalg.solve(
             self.forms[:, :3, :3] + firm[:, None, None] * numpy.eye(3), wanted[:, :, None]

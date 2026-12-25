@@ -74,6 +74,14 @@ def filled(
     return numpy.concatenate(pieces), numpy.concatenate(faces)
 
 
+def border_loops(faces: numpy.ndarray) -> list[list[int]]:
+    # Around every gap, so that a face that goes there runs the same way.
+    starts, ends = faces.ravel(), numpy.roll(faces, -1, axis=1).ravel()
+    count = int(faces.max(initial=-1)) + 1
+    open_sides = ~numpy.isin(ends * count + starts, starts * count + ends)
+    return list(_loops(ends[open_sides], starts[open_sides]))
+
+
 def _loops(starts: numpy.ndarray, ends: numpy.ndarray) -> Iterator[list[int]]:
     following: dict[int, list[int]] = {}
     for start, end in zip(starts.tolist(), ends.tolist(), strict=True):

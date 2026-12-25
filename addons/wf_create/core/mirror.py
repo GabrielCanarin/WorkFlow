@@ -9,6 +9,11 @@ AXES = "XYZ"
 BELOW_AT_FIRST = (False, True, False)
 # The share of a mesh that has to match its own reflection for the axis to turn on by itself.
 _ALIKE = 0.9
+# How much of its surface may differ between the sides of a mesh that is still made as one side
+# and its reflection.
+_DIFFERENT = 0.2
+# So many quads of the shape are worth one irregular vertex more.
+FLAW_WORTH = 2
 
 
 @dataclass(frozen=True)
@@ -29,3 +34,8 @@ def part_quads(target_quads: int, planes: Sequence[Plane]) -> int:
 
 def mirrors_itself(share: float) -> bool:
     return share >= _ALIKE
+
+
+def nearly_alike(share: float, different: float) -> bool:
+    # `share` of the mesh matches its reflection roughly, and `different` has no counterpart at all.
+    return mirrors_itself(share) and different <= _DIFFERENT

@@ -1,8 +1,8 @@
 import numpy
 import pytest
-from surface_shapes import flat, ring
+from surface_shapes import cube, flat, ring
 
-from wf_create.services.symmetry import matches
+from wf_create.services.symmetry import matches, turned, upright_match
 
 pytestmark = pytest.mark.blender
 
@@ -57,3 +57,34 @@ def test_matches_across_a_flat_sheet_are_none():
 
     assert found[0].share > 0.98
     assert found[2].share == 0
+
+
+def tall_box() -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Mirrors itself across X alone: it leans towards +Y and gets narrow there.
+    whole = cube()
+    points = whole.points * (0.25, 0.4, 0.5)
+    points[:, 0] *= 1 - points[:, 1]
+    points[:, 1] += 0.3 * points[:, 2] ** 2
+    return points, whole.triangles
+
+
+@pytest.mark.parametrize("turn", [0.0, 25.0, -62.0])
+def test_upright_match_finds_the_mirror_of_a_shape_that_looks_another_way(turn):
+    points, triangles = tall_box()
+
+    match = upright_match(turned(points, -turn), triangles)
+
+    assert match.turn == pytest.approx(turn, abs=0.6)
+    assert match.place == pytest.approx(0, abs=0.005)
+    assert match.share > 0.97
+
+
+def test_upright_match_keeps_to_the_axis_when_every_turn_matches():
+    assert upright_match(*unit_ring()).turn in {0.0, -90.0}
+
+
+def test_turned_by_a_quarter_only_swaps_the_axes():
+    points = numpy.array([(1.25, -2.5, 3.0)])
+
+    assert turned(points, 90).tolist() == [[2.5, 1.25, 3.0]]
+    assert turned(points, 0) is points

@@ -2,7 +2,7 @@ import numpy
 import pytest
 from surface_shapes import flat
 
-from wf_create.services.surface_gaps import filled, released_sides
+from wf_create.services.surface_gaps import border_loops, filled, released_sides
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -106,3 +106,11 @@ def test_filled_leaves_the_holes_of_the_surface_open():
 
     assert len(places) == len(points)
     assert faces.tolist() == holed.tolist()
+
+
+def test_border_loops_run_the_way_of_the_faces_that_go_there():
+    sheet = Surface.of(*flat(3, 1))
+    quad = numpy.array([(0, 1, 2, 3)])
+
+    assert border_loops(quad) in ([[0, 3, 2, 1]], [[3, 2, 1, 0]], [[2, 1, 0, 3]], [[1, 0, 3, 2]])
+    assert sorted(map(len, border_loops(without(sheet, 1, 2).triangles))) == [4, 4]

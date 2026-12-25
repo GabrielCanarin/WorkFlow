@@ -49,12 +49,15 @@ def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     surface: BVHTree,
     sizes: numpy.ndarray | None = None,
     rows: numpy.ndarray | None = None,
+    held: numpy.ndarray | None = None,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # `sizes` is the side wanted at each vertex, where the mean one is 1. `rows` are the edges the
-    # user asked for.
-    if len(quads) <= _CLOSE * target_quads:
+    # user asked for, and `held` the vertices of the border that other quads go on from.
+    if held is None and len(quads) <= _CLOSE * target_quads:
         return points, quads, seam
     sheet = _Sheet(points, quads, target_quads, seam, sizes, rows)
+    if held is not None:
+        sheet.held = held
     worth = _FIRST_WORTH
     while len(sheet.quads) > target_quads and worth < _LAST_WORTH:
         before = len(sheet.quads)
@@ -89,6 +92,7 @@ class _Sheet:
         weights = numpy.ones(len(points)) if sizes is None else sizes**-4.0
         self.quadrics = Quadrics.of(self.points, self.quads, weights, rows)
         self._names = numpy.arange(len(points))
+        self.held = numpy.zeros(len(points), dtype=bool)
 
     def result(self) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
         self.grid = Grid.of(self.quads, len(self.points))
@@ -126,7 +130,7 @@ class _Sheet:
             for change in find(*given)
         ]
         changes.sort(key=lambda change: change.gain, reverse=True)
-        busy = numpy.zeros(len(self.points), dtype=bool)
+        busy = self.held.copy()
         kept, added, left = numpy.ones(len(self.quads), dtype=bool), [], len(self.quads)
         for change in changes:
             if left <= target_quads:
