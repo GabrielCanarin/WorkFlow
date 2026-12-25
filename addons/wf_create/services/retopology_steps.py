@@ -2,20 +2,22 @@
 # and writes a file for the next one. With mirror planes only the part beside them is made, and
 # `fit` adds its reflections.
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 import bpy
 import numpy
 from mathutils.bvhtree import BVHTree
 
-from ..core.mirror import Plane
+from ..core.mirror import Plane, part_quads
 from ..core.quads import input_triangles, plain_triangles, quad_size
 from .heat_paint import sampled_paint
 from .polylines import Line
 from .surface_clean import cleaned
 from .surface_coarse import coarsened
-from .surface_drawn import on_the_side, small_rings
+from .surface_corners import nearness, strong_corners
+from .surface_drawn import drawn_on_part, on_part, on_the_side, small_rings
 from .surface_fit import fit_quads, split_like, without_crumbs
-from .surface_flow import carried_back, design_flow, row_edges, sizes_at
+from .surface_flow import carried_back, design_flow, drawn_rows, row_edges, sizes_at
 from .surface_gaps import filled, released_sides
 from .surface_heat import HeatMap, facing_of, heat_map, on_places, quad_sizes
 from .surface_loops import with_loops, with_mirrored_loops
@@ -23,6 +25,7 @@ from .surface_mirror import Seam, cut, joined
 from .surface_needs import quads_beside, quads_needed
 from .surface_prep import prepare_surface, reduced
 from .surface_relief import with_relief, without_relief
+from .surface_settle import settled
 from .surface_smooth import smoothed_quads
 from .surface_topology import Surface, face_normals, quad_vertex_normals, triangle_tree
 
@@ -33,6 +36,13 @@ Mesh = tuple[numpy.ndarray, numpy.ndarray]
 
 # In quads: what is kept past a mirror while the mesh is thinned, which wears its open borders.
 _SPARE = 4.0
+# The strong corners are read in the side of a quad of so many over the whole mesh, however many
+# are asked for. Up to so many of them away the plain shape keeps the relief, and from the second
+# on it has none.
+_CORNER_QUADS = 12_000
+_RELIEF_KEPT, _RELIEF_GONE = 1.0, 2.2
+# The quads that stay are this much smaller on a corner, less and less until so far from it.
+_AT_CORNERS, _ON_CORNER, _OFF_CORNER = 0.7, 0.5, 2.5
 
 
 def clean(dense_quads: int, surface: str, output: str) -> None:
@@ -41,9 +51,19 @@ def clean(dense_quads: int, surface: str, output: str) -> None:
     quad = _side_of(whole, dense_quads)
     points, triangles = cleaned(*whole, quad, scene)
     points, triangles = reduced(points, triangles, plain_triangles(dense_quads), scene)
-    plain = without_relief(Surface.of(points, triangles), quad).points
+    shape = Surface.of(points, triangles)
+    plain = without_relief(shape, quad).points
+    # The steps and edges of the shape are not relief: the quads have to see them.
+    side = _side_of((points, triangles), _CORNER_QUADS)
+    corners = strong_corners(shape, side)
+    share = nearness(points, corners, side, _RELIEF_KEPT, _RELIEF_GONE)[:, None]
     numpy.savez(
-        output, points=plain, triangles=triangles, detailed=points, planes=original["planes"]
+        output,
+        points=plain + share * (points - plain),
+        triangles=triangles,
+        detailed=points,
+        planes=original["planes"],
+        **_saved_lines("corner", corners),
     )
 
 
@@ -109,9 +129,15 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     original, whole, base, placed = map(_loaded, (given, clean, flow, quads))
     planes = _planes(original)
     walls = triangle_tree(*cut(whole["points"], whole["triangles"], planes))
-    points, faces, seam = _fewer_quads(dense_quads, base, placed, planes, walls)
+    corner_side = _corner_side((base["firm"], base["triangles"]), planes)
     side = _side_of((base["firm"], base["triangles"]), dense_quads)
-    small, _ = _drawn_lines(original, planes, side)
+    small, drawn = _drawn_lines(original, planes, side)
+    seats = _Seats(
+        on_part(_lines(whole, "corner"), planes, corner_side),
+        corner_side,
+        [_laid_on(walls, line) for line in drawn_rows(drawn_on_part(drawn, planes), side)],
+    )
+    points, faces, seam = _fewer_quads(dense_quads, base, placed, planes, walls, seats)
     points, faces = _whole((points, faces), seam, whole, small, walls)
     points, faces = filled(points, faces, _whole_surface(base, planes))
     points = smoothed_quads(points, faces, float(original["smooth"]))
@@ -127,8 +153,33 @@ STEPS: dict[str, Callable[..., None]] = {
 }
 
 
-def _fewer_quads(
-    dense_quads: int, flow: Saved, placed: Saved, planes: list[Plane], walls: BVHTree
+@dataclass(frozen=True)
+class _Seats:
+    # The lines of the part that is made where a row belongs: the corners, with the side of the
+    # quads they were read with, and what the user drew.
+    corners: list[Line]
+    side: float
+    drawn: list[Line]
+
+    def smaller_beside(
+        self, points: numpy.ndarray, sizes: numpy.ndarray | None
+    ) -> numpy.ndarray | None:
+        if not self.corners:
+            return sizes
+        near = nearness(points, self.corners, self.side, _ON_CORNER, _OFF_CORNER)
+        smaller = _AT_CORNERS**near
+        # As many quads as before in all: the others grow for it.
+        smaller *= numpy.mean(smaller**-4.0) ** 0.25
+        return smaller if sizes is None else sizes * smaller
+
+
+def _fewer_quads(  # noqa: PLR0913, PLR0917 - the flow, its quads and what they lie on
+    dense_quads: int,
+    flow: Saved,
+    placed: Saved,
+    planes: list[Plane],
+    walls: BVHTree,
+    seats: _Seats,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # The quads of the engine back on the surface they were laid out for, and only those the shape
     # needs.
@@ -138,15 +189,20 @@ def _fewer_quads(
     points = carried_back(laid_out, facing, surface, flow["soft"], dense_quads)
     seam = Seam.of(laid_out, faces, planes)
     points = fit_quads(points, faces, walls, seam.hold)
+    sizes = sizes_at(points, facing, surface, flow["sizes"], dense_quads)
+    sizes = seats.smaller_beside(points, sizes)
+    # Seated already, the rows on the corners are the last ones to go.
+    points = settled(points, faces, seats.corners, walls, seam.hold, seats.drawn, close=1.0)
     points, faces, seam = coarsened(
         points,
         faces,
         int(flow["target_quads"]),
         seam,
         surface=walls,
-        sizes=sizes_at(points, facing, surface, flow["sizes"], dense_quads),
+        sizes=sizes,
         rows=row_edges(laid_out, faces, flow["rows"], flow["row_ways"]),
     )
+    points = settled(points, faces, seats.corners, walls, seam.hold, seats.drawn)
     return points, split_like(points, faces, walls), seam
 
 
@@ -166,6 +222,11 @@ def _whole(mesh: Mesh, seam: Seam, clean: Saved, rings: list[Line], walls: BVHTr
     return points, faces
 
 
+def _laid_on(walls: BVHTree, line: Line) -> Line:
+    places = [walls.find_nearest(place)[0] for place in line.points.tolist()]
+    return Line(numpy.array(places), line.closed)
+
+
 def _whole_surface(flow: Saved, planes: list[Plane]) -> Surface:
     points, triangles = flow["firm"], flow["triangles"]
     return Surface.of(*joined(points, triangles, Seam.of(points, triangles, planes)))
@@ -181,17 +242,38 @@ def _side_of(mesh: Mesh, quads: int) -> float:
     return quad_size(float(areas.sum()), quads)
 
 
+def _corner_side(part: Mesh, planes: list[Plane]) -> float:
+    return _side_of(part, part_quads(_CORNER_QUADS, planes))
+
+
+def _saved_lines(name: str, lines: list[Line]) -> Saved:
+    return {
+        f"{name}_points": numpy.concatenate(
+            [numpy.empty((0, 3)), *(line.points for line in lines)]
+        ),
+        f"{name}_ends": numpy.cumsum([len(line.points) for line in lines], dtype=numpy.int64),
+        f"{name}_closed": numpy.array([line.closed for line in lines], dtype=bool),
+    }
+
+
+def _lines(saved: Saved, name: str) -> list[Line]:
+    ends = saved.get(f"{name}_ends", ())
+    if not len(ends):
+        return []
+    parts = numpy.split(saved[f"{name}_points"], ends[:-1])
+    return [
+        Line(points, bool(closed))
+        for points, closed in zip(parts, saved[f"{name}_closed"], strict=True)
+    ]
+
+
 def _drawn_lines(
     original: Saved, planes: list[Plane], quad: float
 ) -> tuple[list[Line], list[Line]]:
     # The small rings the user drew around a place of a wall, and the other lines.
-    if "line_ends" not in original:
+    drawn = _lines(original, "line")
+    if not drawn:
         return [], []
-    parts = numpy.split(original["line_points"], original["line_ends"][:-1])
-    drawn = [
-        Line(points, bool(closed))
-        for points, closed in zip(parts, original["line_closed"], strict=True)
-    ]
     walls = triangle_tree(original["points"], original["triangles"])
     return small_rings(drawn, planes, walls, quad)
 

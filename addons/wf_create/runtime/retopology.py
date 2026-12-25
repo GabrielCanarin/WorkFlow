@@ -39,12 +39,10 @@ _SAME_BORDER, _TRACED_AGAIN = 1e-3, 2
 
 @dataclass(frozen=True)
 class Prepared:
-    # The mesh without its tears and its small relief, where its points were with the relief, and
-    # what the engine made of it before it knew the sizes. The next run of the same mesh can start
-    # from here.
-    points: numpy.ndarray
-    triangles: numpy.ndarray
-    detailed: numpy.ndarray
+    # What the clean step wrote, by name: the mesh without its tears and its small relief, where its
+    # points were with the relief and its strong corners. And what the engine made of it before it
+    # knew the sizes. The next run of the same mesh can start from here.
+    clean: dict[str, numpy.ndarray]
     rebuilt: TriangleMesh
 
 
@@ -202,9 +200,7 @@ class _Run:
         if task.prepared is None:
             self._step("clean", self._dense, "surface.npz", "clean.npz")
         else:
-            names = ("points", "triangles", "detailed")
-            clean = {name: getattr(task.prepared, name) for name in names}
-            numpy.savez(task.work / "clean.npz", planes=_planes(task), **clean)
+            numpy.savez(task.work / "clean.npz", **task.prepared.clean)
         self._progress.enter("Preparing the surface")
         with ThreadPoolExecutor(1) as beside:
             # The map takes as long as the engine does here, and neither waits for the other.
@@ -237,7 +233,7 @@ class _Run:
             self._progress.cancelled,
         )
         with numpy.load(work / "clean.npz") as clean:
-            return Prepared(clean["points"], clean["triangles"], clean["detailed"], rebuilt)
+            return Prepared(dict(clean), rebuilt)
 
     def _designed(self) -> Layout:
         task = self._task
