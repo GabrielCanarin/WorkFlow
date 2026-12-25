@@ -44,7 +44,9 @@ _SLACK = (0.0, 0.3, 0.7)
 # Vertices where the shape has an edge stay on it. As the cosine between two quads.
 _EDGE = 0.7
 # The sine of the sharpest corner wanted, and of the sharpest there may be.
-_SHARP, _SHARPEST, _AS_BEFORE = 0.25, 0.08, 0.9
+_SHARP, _SHARPEST = 0.25, 0.08
+# How much of its sine a corner may lose and still count as it was.
+_LOST = 0.1
 
 
 @dataclass(frozen=True)
@@ -352,7 +354,9 @@ def _sharpest(points: numpy.ndarray, quads: numpy.ndarray, before: numpy.ndarray
     # Among the new quads and those that got sharper: the old ones had their vertices at `before`.
     sines = corner_shape(points[quads])[1].min(axis=1)
     old = numpy.flatnonzero((quads < len(before)).all(axis=1))
-    same = sines[old] > _AS_BEFORE * corner_shape(before[quads[old]])[1].min(axis=1)
+    # One that was folded already, anywhere on the mesh, is no fault of the loop.
+    was = corner_shape(before[quads[old]])[1].min(axis=1)
+    same = was - sines[old] <= _LOST * numpy.abs(was)
     return float(numpy.delete(sines, old[same]).min())
 
 

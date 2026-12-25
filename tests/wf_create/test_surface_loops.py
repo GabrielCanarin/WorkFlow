@@ -26,6 +26,11 @@ def sheet(hill: float = 0.0) -> tuple[numpy.ndarray, numpy.ndarray]:
     return points, numpy.stack((corner, beside, beside + 1, corner + 1), axis=1)
 
 
+def sheet_triangles() -> tuple[numpy.ndarray, numpy.ndarray]:
+    points, quads = sheet()
+    return points, numpy.concatenate((quads[:, :3], quads[:, [0, 2, 3]]))
+
+
 def oval(across: float, along: float, middle=(8.2, 7.9), way: int = 1, hill: float = 0.0) -> Line:
     turn = way * numpy.linspace(0, math.tau, 60)
     x, y = middle[0] + across * numpy.cos(turn), middle[1] + along * numpy.sin(turn)
@@ -82,6 +87,18 @@ def test_a_loop_with_no_room_is_given_back_and_changes_nothing():
     assert len(missed) == 1
     assert points is before
     assert quads is old
+
+
+@pytest.mark.parametrize("place", [(15.6, 15.6), (15.0, 15.0)])
+def test_a_loop_is_made_where_quads_elsewhere_were_folded_or_flat_already(place):
+    points, quads = sheet()
+    points[14 * (SIDE + 1) + 14, :2] = place
+    tree = triangle_tree(*sheet_triangles())
+
+    after, _, missed = with_loops(points, quads, [oval(1.3, 1.3)], tree)
+
+    assert missed == []
+    assert (numpy.abs(away(after[len(points) :], 1.3, 1.3) - 1) < 0.03).sum() >= 6
 
 
 def test_two_loops_side_by_side_are_both_made():
