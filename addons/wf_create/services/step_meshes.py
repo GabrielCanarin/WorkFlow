@@ -20,16 +20,12 @@ from .surface_topology import Surface, face_normals, quad_vertex_normals, triang
 Mesh = tuple[numpy.ndarray, numpy.ndarray]
 
 
-def whole_mesh(  # noqa: PLR0913, PLR0917 - the part and what goes on it
-    mesh: Mesh, seam: Seam, clean: Saved, drawn: list[Line], own: list[Line], walls: BVHTree
-) -> Mesh:
-    # The part with loops inside the small rings the user drew and those of the shape itself, and
-    # its reflections. The quads were laid out on the plain shape, and those that are left follow
-    # the real one.
+def whole_mesh(mesh: Mesh, seam: Seam, clean: Saved, drawn: list[Line], walls: BVHTree) -> Mesh:
+    # The part with loops inside the small rings the user drew, and its reflections. The quads were
+    # laid out on the plain shape, and those that are left follow the real one.
     planes = seam.planes
     apart, crossing = on_the_side(drawn, planes)
     points, faces, missed = with_loops(*mesh, apart, walls)
-    points, faces, _ = with_loops(points, faces, on_the_side(own, planes)[0], walls)
     seam = seam.reaching(len(points))
     points = with_relief(points, clean["points"], clean["triangles"], clean["detailed"])
     points, faces = joined(seam.hold(points), faces, seam)

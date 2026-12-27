@@ -12,10 +12,11 @@ from ..core.mirror import Plane
 from ..core.quads import quad_size
 from .polylines import Line, point_tree, resampled, samples, smoothed
 from .surface_chains import lay_lines
-from .surface_drawn import beside_guides, drawn_on_part, guides
+from .surface_drawn import beside_guides, drawn_on_part, guides, on_part
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
+from .surface_rims import on_the_ridge
 from .surface_rings import closed_rings
 from .surface_soften import softened
 from .surface_topology import Surface, nearest_on, neighbour_mean, quad_edges
@@ -70,6 +71,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     *,
     sizes: numpy.ndarray | None = None,
     drawn: Sequence[Line] = (),
+    rims: Sequence[Line] = (),
 ) -> Flow:
     # The flow is for `dense_quads`, of which `target_quads` stay. `drawn` are lines of the user,
     # anywhere beside the whole mesh.
@@ -80,17 +82,20 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
     drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
     creases = beside_guides(creases, drawn, quad)
+    rims = beside_guides(on_the_ridge(on_part(rims, planes, quad), surface, quad), drawn, quad)
+    creases = beside_guides(creases, rims, quad)
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
     waves = numpy.full(len(surface.points), _WAVE * quad_size(area, target_quads))
     soft = surface.moved(softened(surface, waves, seam))
     creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
+    rims = _on_soft(rims, surface, soft)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
-    directions = quad_directions(soft, bends, creases, nothing, quad, drawn=drawn)
+    directions = quad_directions(soft, bends, rims + creases, nothing, quad, drawn=drawn)
     irregular = irregular_vertices(soft, directions)
     # Lines become edges where there is room, and first the ones the user asked for.
     rows = drawn_rows(drawn, quad)
-    held = rows + beside_guides(creases, rows, quad)
+    held = rows + rims + beside_guides(creases, rows, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))

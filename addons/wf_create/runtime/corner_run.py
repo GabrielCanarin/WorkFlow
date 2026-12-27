@@ -12,9 +12,10 @@ from .retopology_part import PartRun
 
 CORNERS = "corners.npz"
 PLAIN, FIRM, FOLLOWED = "fitted.npz", "reinforced.npz", "followed.npz"
+FINISHED = "finished.npz"
 # How many quads the thinner rows may add to the plain ones, and how many more than asked for the
 # mesh may end with.
-_ADDED, _MORE = 1.2, 1.02
+_ADDED, _MORE = 1.2, 1.125
 
 # Lays the plain quads, with a share of those that were asked for.
 Lay = Callable[[float], None]
@@ -36,7 +37,13 @@ class CornerRun:
         return self._beside.later("follow", quads, *map(side.file, files))
 
     def held(self, lay: Lay, follow: Callable[[], None]) -> str:
-        # The file of the best quads. `follow` ends the ones that follow the corners, if any do.
+        # The file of the best quads, with a row on every rim and the walls of thin plates apart.
+        # `follow` ends the ones that follow the corners, if any do.
+        files = ("surface.npz", "clean.npz", CORNERS, self._best(lay, follow), FINISHED)
+        self._run.step("finish", 0, *files)
+        return FINISHED
+
+    def _best(self, lay: Lay, follow: Callable[[], None]) -> str:
         lay(1.0)
         self._read.result()
         count = self._firm()

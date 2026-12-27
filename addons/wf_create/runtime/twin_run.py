@@ -167,7 +167,8 @@ class TwinRun:
         return float(numpy.load(run.path("flaws.npy"))), rebuilt
 
     def _design(self, whole: PartRun, run: PartRun) -> None:
-        files = [run.file(name) for name in ("surface.npz", "rebuilt.npz", "flow.npz")]
+        names = ("surface.npz", "clean.npz", "rebuilt.npz", "flow.npz")
+        files = [run.file(name) for name in names]
         if self._asked.sizes:
             turned = run.file("heat.npz")
             run.step("turn_heat", 0, *map(whole.file, ("heat.npz", "twin.npz")), turned)

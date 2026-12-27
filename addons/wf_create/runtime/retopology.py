@@ -265,7 +265,7 @@ class _Run:
     def _designed(self) -> Layout:
         task = self._task
         self._progress.enter("Designing the flow")
-        files = ["surface.npz", "rebuilt.npz", "flow.npz"]
+        files = ["surface.npz", "clean.npz", "rebuilt.npz", "flow.npz"]
         if task.detail:
             files += ["heat.npz", str(task.detail), str(task.relief)]
         # The worker takes 0 for as many as the shape needs.

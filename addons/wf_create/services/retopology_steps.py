@@ -9,7 +9,7 @@ from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import input_triangles, plain_triangles
-from .corner_steps import CORNER_STEPS
+from .corner_steps import CORNER_STEPS, READ_IN
 from .step_files import Saved, loaded, paint_on
 from .step_meshes import drawn_lines, planes_of, side_of, whole_mesh, written
 from .surface_clean import cleaned
@@ -22,6 +22,7 @@ from .surface_mirror import Seam, cut
 from .surface_needs import quads_beside, quads_needed
 from .surface_prep import prepare_surface, reduced
 from .surface_relief import without_relief
+from .surface_rims import rims_of
 from .surface_topology import Surface, quad_vertex_normals, triangle_tree
 from .twin_steps import TWIN_STEPS
 
@@ -66,10 +67,16 @@ def show(_dense_quads: int, heat_file: str, places: str, output: str) -> None:
     numpy.save(output, shown.astype(numpy.float32))
 
 
-def design(
-    dense_quads: int, target_quads: str, surface: str, rebuilt: str, output: str, *heat: str
+def design(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
+    dense_quads: int,
+    target_quads: str,
+    surface: str,
+    clean: str,
+    rebuilt: str,
+    output: str,
+    *heat: str,
 ) -> None:
-    original, base = loaded(surface), loaded(rebuilt)
+    original, whole, base = map(loaded, (surface, clean, rebuilt))
     points, triangles, planes = base["points"], base["triangles"], planes_of(original)
     # A ring a few quads wide becomes loops at the end: held in the flow, it would only turn the
     # rows around it.
@@ -80,7 +87,11 @@ def design(
         points, triangles, dense_quads, Seam.of(points, triangles, planes)
     )
     sizes = _sizes(base, original, *heat) if heat else None
-    flow = design_flow(points, triangles, dense_quads, target, planes, sizes=sizes, drawn=drawn)
+    shape = Surface.of(whole["detailed"], whole["triangles"])
+    rims = rims_of(shape, side_of((shape.points, shape.triangles), READ_IN))
+    flow = design_flow(
+        points, triangles, dense_quads, target, planes, sizes=sizes, drawn=drawn, rims=rims
+    )
     if not asked:
         target = quads_beside(flow.points, triangles, flow.near, dense_quads, target)
     numpy.savez(output, target_quads=target, **vars(flow))
@@ -108,7 +119,7 @@ def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
     points, faces, seam = _fewer_quads(dense_quads, base, placed, planes, walls)
     side = side_of((base["firm"], base["triangles"]), dense_quads)
     small, _ = drawn_lines(original, planes, side)
-    mesh = whole_mesh((points, faces), seam, whole, small, [], walls)
+    mesh = whole_mesh((points, faces), seam, whole, small, walls)
     written(original, base, mesh, output)
 
 

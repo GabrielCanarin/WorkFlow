@@ -8,13 +8,15 @@ import numpy
 from mathutils.bvhtree import BVHTree
 
 from .polylines import Line, point_tree, resampled, smoothed, tangents
+from .surface_banded import banded
+from .surface_eased import eased
 from .surface_follow import worth_of
 from .surface_grid import Grid, lengths_of, side_of_quads
 from .surface_matched import Row, mesh_of, rows_along
 from .surface_mirror import Seam
 from .surface_settle import unspoiled
 from .surface_support import Supported, rungs, split_at
-from .surface_topology import grown, neighbour_mean
+from .surface_topology import connected_labels, grown, neighbour_mean
 
 # A corner that is worth less than this keeps the quads it has.
 _SHARP = 40.0
@@ -25,15 +27,22 @@ _ALONG, _REPEATED, _TAKEN = 0.75, 0.5, 0.3
 _FEWEST = 4
 # The fewest vertices of a row worth quads of its own, and against the root of all the quads.
 _HELD, _HELD_SHARE = 6, 0.09
-# In quads: from this far a vertex is not pulled to the corner any more. The moves are smoothed
-# along the row and spread over so many rings beside it.
-_PULLED, _LINE_BLUR, _MOVE_BLUR, _RINGS, _SPREAD = 0.75, 8, 6, 5, 80
+# In quads: from this far a vertex is not pulled to the corner any more. From farther than the
+# second it only is when no other row is so near its place there. The moves are smoothed along the
+# row and spread over so many rings beside it.
+_PULLED, _SURE, _FREE = 1.3, 0.75, 0.8
+# The share of a row that has to be so near a stronger corner without one to go there instead.
+_NEAR = 0.8
+_LINE_BLUR, _MOVE_BLUR, _RINGS, _SPREAD = 8, 6, 5, 80
 # A strip of quads is split when so much of it lies beside corners and it is so wide, in quads, and
 # a second time when it is wider.
 _BESIDE, _WIDE, _WIDER = 0.5, 0.45, 0.75
 # In quads: the share of a strip that may go on past its corners where it is this narrow. Split on
 # the blade of a sword, it would crowd the rows of the handle.
 _TIGHT, _MOST_TIGHT = 0.7, 0.12
+# A strip that goes on past its corners for more quads than this is not split a second time: the
+# rows would crowd a part of the shape that has no corner.
+_PAST = 15
 # Past this neither more bend nor more width makes a strip more important.
 _MOST_BEND, _MOST_WIDTH = 120.0, 1.2
 # In quads: where the splits go, from the corner. In shares of the strip, the farthest they may be
@@ -42,8 +51,8 @@ _FIRST, _SECOND = 0.25, 0.6
 _FIRST_MOST, _SECOND_MOST, _BOTH_MOST = 0.45, 0.72, 0.3
 _FADE = 30
 # Beside a corner without a split the first rows are so wide, against how wide they were.
-_CLOSER, _SHORTEST_RUNG = (0.6, 1.1, 1.15, 1.1), 0.5
-_CLOSER_RINGS, _CLOSER_SPREAD, _CLOSER_BLUR = 4, 60, 2
+_CLOSER, _SHORTEST_RUNG = (0.5, 0.8, 1.15, 1.2, 1.15, 1.1), 0.5
+_CLOSER_RINGS, _CLOSER_SPREAD, _CLOSER_BLUR = 6, 60, 2
 
 
 def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they lie on
@@ -59,11 +68,9 @@ def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they
     worth = [worth_of(line, bend, side) for line, bend in zip(corners, bends, strict=True)]
     fewest = max(_HELD, _HELD_SHARE * len(quads) ** 0.5)
     found = [row for row in rows_along(points, quads, corners, walls) if worth[row.line] > _SHARP]
-    rows = [
-        row
-        for row in _carried_on(points, quads, found, corners, side)
-        if len(row.vertices) >= fewest
-    ]
+    rows = _carried_on(points, quads, found, corners, side)
+    rows = [row for row in rows if len(row.vertices) >= fewest]
+    rows = _handed_over(points, rows, corners, worth, side)
     mesh = Supported(points, quads, seam, rows, frozenset())
     if not rows:
         return mesh
@@ -73,7 +80,14 @@ def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they
     moved, near = _closer(mesh, side)
     near[len(points) :] = True
     moved[near] = _on(walls, moved[near])
-    return replace(mesh, points=unspoiled(mesh.points, mesh.seam.hold(moved), mesh.quads))
+    mesh = replace(mesh, points=unspoiled(mesh.points, mesh.seam.hold(moved), mesh.quads))
+    moved, near = eased(mesh, side, len(points))
+    moved[near] = _on(walls, moved[near])
+    mesh = replace(mesh, points=unspoiled(mesh.points, mesh.seam.hold(moved), mesh.quads))
+    around = banded(mesh, worth, most_quads)
+    points, new = around.points.copy(), slice(len(mesh.points), None)
+    points[new] = _on(walls, points[new])
+    return replace(around, points=around.seam.hold(points))
 
 
 def _on(walls: BVHTree, places: numpy.ndarray) -> numpy.ndarray:
@@ -163,16 +177,42 @@ class _Guide:
         return bool(away <= _DRIFT * self.side and along and not at_end and not repeated)
 
 
+def _handed_over(
+    points: numpy.ndarray,
+    rows: Sequence[Row],
+    corners: Sequence[Line],
+    worth: Sequence[float],
+    side: float,
+) -> list[Row]:
+    # The rim of a plate has corners closer than its rows: the strongest one gets the row, though a
+    # weaker one is nearer.
+    rows = list(rows)
+    without = set(range(len(corners))) - {row.line for row in rows}
+    for line in sorted(without, key=lambda line: -worth[line]):
+        if worth[line] <= _SHARP:
+            break
+        tree = point_tree(resampled(corners[line], _STEP * side).points)
+        for index, row in sorted(enumerate(rows), key=lambda each: -len(each[1].vertices)):
+            away = numpy.array([tree.find(place)[2] for place in points[row.vertices].tolist()])
+            if worth[row.line] < worth[line] and (away < _PULLED * side).mean() > _NEAR:
+                rows[index] = replace(row, line=line)
+                break
+    return rows
+
+
 def _seated(mesh: Supported, corners: Sequence[Line], walls: BVHTree, side: float) -> numpy.ndarray:
     # The rows go to their corners, without the small waves of the line, and what is around them
     # makes room.
     points, pairs = mesh.points, Grid.of(mesh.quads, len(mesh.points)).pairs
     shift, fixed = numpy.zeros_like(points), numpy.zeros(len(points), dtype=bool)
     for row in mesh.rows:
+        rest = [vertex for other in mesh.rows if other is not row for vertex in other.vertices]
+        others = point_tree(points[rest]) if rest else None
         tree = point_tree(smoothed(resampled(corners[row.line], _STEP * side), _LINE_BLUR).points)
         for vertex in row.vertices:
             place, _, away = tree.find(points[vertex].tolist())
-            if away < _PULLED * side:
+            free = others is None or others.find(place)[2] > _FREE * side
+            if away < (_PULLED if free else _SURE) * side:
                 pull = 1 - (away / (_PULLED * side)) ** 2
                 shift[vertex] = pull * (numpy.array(place) - points[vertex])
                 fixed[vertex] = True
@@ -225,15 +265,26 @@ def _chosen(
         bend = min(float(on[grid.pairs[beside]].max(axis=1).mean()), _MOST_BEND)
         name = tuple(grid.pairs[numpy.flatnonzero(beside)[0]].tolist())
         gain = bend * share * min(wide, _MOST_WIDTH) * held[strip] ** 0.5
-        found.append((gain, int(whole[strip]), name, wide))
+        twice = wide > _WIDER and _longest_past(grid, strip, across) <= _PAST
+        found.append((gain, int(whole[strip]), name, twice))
     found.sort(reverse=True)
     splits: dict[tuple[int, int], int] = {}
     for second in (False, True):
-        for _, quads, name, wide in found:
-            if quads <= room and (not second or (name in splits and wide > _WIDER)):
+        for _, quads, name, twice in found:
+            if quads <= room and (not second or (name in splits and twice)):
                 splits[name] = splits.get(name, 0) + 1
                 room -= quads
     return splits
+
+
+def _longest_past(grid: Grid, strip: int, across: numpy.ndarray) -> int:
+    # The most quads in a row of the strip that lie beside no corner.
+    first, second = grid.edge[:, :2].T.ravel(), grid.edge[:, 2:].T.ravel()
+    past = (grid.row[first] == strip) & ~across[first] & ~across[second]
+    if not past.any():
+        return 0
+    stretch = connected_labels(len(grid.pairs), first[past], second[past])
+    return int(numpy.bincount(stretch[first[past]]).max())
 
 
 def _divided(mesh: Supported, name: tuple[int, int], splits: int, side: float) -> Supported:

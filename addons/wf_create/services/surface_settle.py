@@ -1,7 +1,7 @@
 # The last touch on the quads, which adds none and takes none out: the rows that run along a strong
 # corner sit on it, the ones beside them come closer, and all the others go straight and evenly from
 # one to the next.
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy
 from mathutils.bvhtree import BVHTree
@@ -56,18 +56,32 @@ def settled(  # noqa: PLR0913, PLR0917 - the quads, the corners and what holds t
     kept[row_edges(points, quads, *samples(drawn, _ROW_STEP * quad))] = True
     seats = seats_of(points, grid, corners, rows_along(points, quads, corners, walls), _ROOM)
     seats = {vertex: line for vertex, line in seats.items() if not kept[vertex]}
+    points = arranged(points, grid, seats, kept, walls, hold)
+    return kept_apart(started, points, quads, grid.pairs)
+
+
+def arranged(  # noqa: PLR0913, PLR0917 - the quads, where some of them go and what holds them
+    points: numpy.ndarray,
+    grid: Grid,
+    seats: Mapping[int, KDTree],
+    kept: numpy.ndarray,
+    walls: BVHTree,
+    hold: Hold,
+) -> numpy.ndarray:
+    # Every vertex with a seat goes to its line little by little, and the others make room.
+    quads, quad = grid.quads, side_of_quads(points, grid)
     seated = numpy.zeros(len(points), dtype=bool)
     seated[list(seats)] = True
     straightened = _Straightened(points, grid, seated, kept)
     for number in range(_ROUNDS):
         moved = points + straightened.shift(points)
-        moved = on_surface(moved, straightened.free, quads, walls, quad)
+        moved = on_surface(moved, straightened.free & ~kept, quads, walls, quad)
         share = min(1, (number + 1) / _ARRIVE)
         for vertex, line in seats.items():
             seat = numpy.array(line.find(moved[vertex].tolist())[0])
             moved[vertex] = points[vertex] + share * (seat - points[vertex])
         points = unspoiled(points, hold(moved), quads)
-    return kept_apart(started, points, quads, grid.pairs)
+    return points
 
 
 def seats_of(

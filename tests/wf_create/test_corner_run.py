@@ -2,7 +2,7 @@ import numpy
 import pytest
 
 from wf_create.runtime.beside import Beside
-from wf_create.runtime.corner_run import FIRM, FOLLOWED, PLAIN, CornerRun
+from wf_create.runtime.corner_run import FINISHED, FIRM, FOLLOWED, PLAIN, CornerRun
 from wf_create.runtime.programs import ProgramCancelled, ProgramError
 from wf_create.runtime.retopology_part import PartRun
 
@@ -19,6 +19,8 @@ class Recorder:
             save_quads(self._work / output, round(1.2 * count(self._work / plain)))
         elif arguments[0] == "choose":
             numpy.save(self._work / output, self._better)
+        elif arguments[0] == "finish":
+            self.best = plain
 
 
 def save_quads(path, quads: int) -> None:
@@ -47,14 +49,17 @@ def held(tmp_path, *, asked=None, better=True, follow=None) -> tuple[str, Record
 
 
 @pytest.mark.parametrize(("better", "best"), [(True, FOLLOWED), (False, FIRM)])
-def test_held_gives_the_quads_that_stay_on_the_corners(tmp_path, better, best):
-    assert held(tmp_path, better=better)[0] == best
+def test_held_finishes_the_quads_that_stay_on_the_corners(tmp_path, better, best):
+    made, recorder = held(tmp_path, better=better)
+
+    assert recorder.steps[-1] == "finish"
+    assert (made, recorder.best) == (FINISHED, best)
 
 
 def test_held_without_quads_that_follow_the_corners_gives_the_plain_ones(tmp_path):
-    best, recorder = held(tmp_path, follow=lambda: None)
+    recorder = held(tmp_path, follow=lambda: None)[1]
 
-    assert best == FIRM
+    assert recorder.best == FIRM
     assert "choose" not in recorder.steps
 
 
@@ -62,7 +67,7 @@ def test_held_goes_on_when_the_quads_that_follow_the_corners_fail(tmp_path):
     def failing() -> None:
         raise ProgramError("No way.")
 
-    assert held(tmp_path, follow=failing)[0] == FIRM
+    assert held(tmp_path, follow=failing)[1].best == FIRM
 
 
 def test_held_makes_room_for_the_thinner_rows_in_the_number_asked_for(tmp_path):

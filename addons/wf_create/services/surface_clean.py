@@ -8,6 +8,7 @@ from .surface_seal import is_shredded, sealed, without_grooves
 from .surface_topology import (
     connected_labels,
     counted_edges,
+    cross,
     halves,
     nearest_on,
     neighbour_mean,
@@ -49,7 +50,7 @@ def cleaned(
         return points, triangles
     edges = quad_edges(quads)
     skin = _pulled_back(skin, quads, edges, triangle_tree(points, triangles), quad)
-    skin, quads = _without_dust(skin, quads, edges)
+    skin, quads = _without_scraps(skin, quads, edges)
     return skin, halves(quads)
 
 
@@ -85,11 +86,17 @@ def _pulled_back(
     return moved + (away + neighbour_mean(away, edges)) / 2
 
 
-def _without_dust(
+def _without_scraps(
     points: numpy.ndarray, quads: numpy.ndarray, edges: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Without dust, and without the rooms that nothing leads into any more once the gaps are closed:
+    # nobody sees them, and their skin faces inwards.
     part = connected_labels(len(points), edges[:, 0], edges[:, 1])[quads[:, 0]]
     faces = numpy.bincount(part)
-    kept = quads[faces[part] >= min(_DUST, faces.max())]
+    corners = points[quads]
+    facing = cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
+    filled = numpy.bincount(part, (facing * corners.mean(axis=1)).sum(axis=1))
+    outside = filled * filled[faces.argmax()] > 0
+    kept = quads[((faces >= min(_DUST, faces.max())) & outside)[part]]
     used, renamed = numpy.unique(kept, return_inverse=True)
     return points[used], renamed.reshape(-1, 4)

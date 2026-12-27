@@ -4,6 +4,7 @@ import bmesh
 import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
+from thin_tube import rim_at, thin_tube
 
 from wf_create.core.mirror import Plane
 from wf_create.services import surface_chains
@@ -19,7 +20,7 @@ from wf_create.services.surface_lines import crease_lines, surface_curvature
 from wf_create.services.surface_mirror import Seam, cut, joined
 from wf_create.services.surface_rings import closed_rings
 from wf_create.services.surface_soften import softened
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_topology import Surface, halves
 
 pytestmark = pytest.mark.blender
 
@@ -240,6 +241,20 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     # The rings that cross the flat faces are neither convex nor concave.
     assert kinds.mean() > 0.5
     assert len(flow.directions) == len(box.triangles)
+
+
+def test_design_flow_holds_a_rim_as_edges_right_where_the_walls_meet():
+    points, quads = thin_tube(200, 60)
+
+    flow = design_flow(points, halves(quads), 2_400, 600, rims=[rim_at(1.96)])
+
+    _, faces, corners = flow.sharp.T
+    held = halves(quads)[faces, corners]
+    on_rim = points[held, 2] > 1.9
+    turn = numpy.arctan2(*flow.points[held[on_rim], :2].T)
+    top = flow.soft[:, 2].max()
+    assert flow.points[held[on_rim], 2] == pytest.approx(top, abs=0.01)
+    assert numpy.diff(numpy.sort(turn)).max() < 0.2
 
 
 def test_design_flow_holds_a_drawn_line_as_edges():

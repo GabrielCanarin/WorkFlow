@@ -75,3 +75,62 @@ def test_reinforced_leaves_a_strip_that_goes_on_where_the_quads_are_narrow():
     made = reinforced(points, quads, Seam.of(points, quads, []), [short], [90.0], walls, MANY)
 
     assert len(made.quads) == len(quads)
+
+
+def test_reinforced_spreads_the_rows_that_go_on_past_a_corner():
+    size = 48
+    points, quads, walls = bent_sheet(size, 24.0)
+    short = Line(numpy.array([(24.0, 0.0, 0.0), (24.0, 27.0, 0.0)]))
+
+    made = reinforced(points, quads, Seam.of(points, quads, []), [short], [90.0], walls, MANY)
+
+    flat = made.points[:, 2] > -0.02
+    beside, past = (
+        numpy.sort(made.points[numpy.isclose(made.points[:, 1], along, atol=0.2) & flat, 0])
+        for along in (12, 40)
+    )
+    assert beside[-1] - beside[-2] < 0.35
+    assert (numpy.diff(past)[-6:] > 0.7).all()
+    assert len(made.quads) == size * (size + 2)
+    assert not folded_vertices(made.points, made.quads).any()
+
+
+def test_reinforced_gives_a_corner_that_ends_rows_of_its_own():
+    size = 80
+    points, quads, walls = bent_sheet(size, 40.0)
+    short = Line(numpy.array([(40.0, 0.0, 0.0), (40.0, 30.0, 0.0)]))
+
+    made = reinforced(points, quads, Seam.of(points, quads, []), [short], [90.0], walls, MANY)
+
+    across = numpy.abs(made.points[:, 0] - 40) - made.points[:, 2]
+    beside, past = (
+        ((across < 1.5) & (numpy.abs(made.points[:, 1] - along) < 5)).sum() for along in (15, 60)
+    )
+    assert beside > 1.5 * past
+    assert numpy.isin(points[points[:, 1] > 45], made.points).all()
+    assert not folded_vertices(made.points, made.quads).any()
+
+
+def test_reinforced_pulls_a_row_to_a_corner_a_quad_away_when_it_is_the_only_one():
+    made = held(12.5)
+
+    on = numpy.isclose(made.points[:, 0], 12.5, atol=0.1) & (made.points[:, 2] > -0.02)
+    assert on.sum() >= SIZE + 1
+
+
+def test_reinforced_gives_a_row_to_the_stronger_of_two_corners_beside_it():
+    points, quads, walls = bent_sheet(SIZE, 12.6)
+    weak = Line(fold_line(SIZE, 12.6).points - (0.5, 0, 0))
+
+    made = reinforced(
+        points,
+        quads,
+        Seam.of(points, quads, []),
+        [weak, fold_line(SIZE, 12.4)],
+        [50.0, 90.0],
+        walls,
+        MANY,
+    )
+
+    on = numpy.isclose(made.points[:, 0], 12.4, atol=0.1) & (made.points[:, 2] > -0.02)
+    assert on.sum() >= SIZE + 1
