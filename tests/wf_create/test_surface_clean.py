@@ -1,10 +1,10 @@
 import bpy
 import numpy
 import pytest
-from surface_shapes import block_with_hole, cube, cylinder, tunnels
+from surface_shapes import block_with_hole, cube, cylinder, flat, tunnels
 
-from wf_create.services.surface_clean import cleaned
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_clean import cleaned, with_grooves
+from wf_create.services.surface_topology import Surface, triangle_tree
 
 pytestmark = pytest.mark.blender
 
@@ -99,3 +99,17 @@ def test_cleaned_leaves_an_open_sheet_alone_and_nothing_behind(clean_scene):
 def test_cleaned_says_when_there_is_no_surface(clean_scene):
     with pytest.raises(ValueError, match="no surface"):
         cleaned(numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 0.0, clean_scene)
+
+
+@pytest.mark.parametrize(("deep", "left"), [(0.5, 0.5), (2.0, 0.0)])
+def test_with_grooves_brings_back_only_the_shallow_ones(deep, left):
+    points, triangles = flat(40, 40)
+    engraved = points.copy()
+    groove = numpy.abs(points[:, 0] - 20) < 1.5
+    engraved[groove, 2] = -deep
+
+    shape = with_grooves(points, triangles, triangle_tree(engraved, triangles), 1.0)
+
+    inside = groove & (points[:, 1] > 0) & (points[:, 1] < 40)
+    assert shape[inside, 2] == pytest.approx(-left, abs=1e-4)
+    assert (shape[~groove] == points[~groove]).all()

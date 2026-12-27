@@ -133,3 +133,22 @@ def test_unfolded_opens_a_vertex_pushed_over_its_neighbours():
 
     assert folded_vertices(pushed, quads).any()
     assert not folded_vertices(opened, quads).any()
+
+
+def test_unfolded_leaves_alone_only_the_place_that_would_get_worse():
+    points, quads = grid(12)
+    pushed = points.copy()
+    good, bad = 3 * 13 + 3, 9 * 13 + 9
+    pushed[[good, bad], 0] += 0.25
+
+    def hold(places: numpy.ndarray) -> numpy.ndarray:
+        # Pulls the vertices beside the bad one across each other.
+        held = places.copy()
+        held[[bad - 1, bad + 1]] = points[[bad + 1, bad - 1]]
+        return held
+
+    opened = unfolded(pushed, quads, BVHTree.FromPolygons(points.tolist(), quads.tolist()), hold)
+
+    around = [bad - 1, bad, bad + 1]
+    assert opened[around] == pytest.approx(pushed[around])
+    assert not folded_vertices(opened, quads)[good]

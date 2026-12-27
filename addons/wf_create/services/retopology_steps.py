@@ -12,17 +12,19 @@ from ..core.quads import input_triangles, plain_triangles
 from .corner_steps import CORNER_STEPS, READ_IN
 from .step_files import Saved, loaded, paint_on
 from .step_meshes import drawn_lines, planes_of, side_of, whole_mesh, written
-from .surface_clean import cleaned
+from .surface_clean import cleaned, with_grooves
 from .surface_coarse import coarsened
 from .surface_fit import fit_quads, split_like
 from .surface_flow import carried_back, design_flow, row_edges, sizes_at
 from .surface_gaps import released_sides
 from .surface_heat import HeatMap, facing_of, heat_map, on_places, quad_sizes
+from .surface_mend import mended
 from .surface_mirror import Seam, cut
 from .surface_needs import quads_beside, quads_needed
 from .surface_prep import prepare_surface, reduced
 from .surface_relief import without_relief
 from .surface_rims import rims_of
+from .surface_seal import is_shredded
 from .surface_topology import Surface, quad_vertex_normals, triangle_tree
 from .twin_steps import TWIN_STEPS
 
@@ -34,11 +36,14 @@ def clean(dense_quads: int, surface: str, output: str) -> None:
     original, scene = loaded(surface), bpy.data.scenes[0]
     whole = original["points"], original["triangles"]
     quad = side_of(whole, dense_quads)
+    if is_shredded(*whole):
+        whole = mended(*whole, quad, scene)
     points, triangles = cleaned(*whole, quad, scene)
     points, triangles = reduced(points, triangles, plain_triangles(dense_quads), scene)
     plain = without_relief(Surface.of(points, triangles), quad).points
+    detailed = with_grooves(points, triangles, triangle_tree(*whole), quad)
     numpy.savez(
-        output, points=plain, triangles=triangles, detailed=points, planes=original["planes"]
+        output, points=plain, triangles=triangles, detailed=detailed, planes=original["planes"]
     )
 
 
@@ -147,7 +152,12 @@ def _fewer_quads(
         seam,
         surface=walls,
         sizes=sizes_at(points, facing, surface, flow["sizes"], dense_quads),
-        rows=row_edges(laid_out, faces, flow["rows"], flow["row_ways"]),
+        rows=numpy.concatenate(
+            [
+                row_edges(laid_out, faces, flow[lines], flow[ways])
+                for lines, ways in (("rows", "row_ways"), ("rims", "rim_ways"))
+            ]
+        ),
     )
     return points, split_like(points, faces, walls), seam
 

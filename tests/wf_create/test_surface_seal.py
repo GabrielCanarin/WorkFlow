@@ -1,9 +1,10 @@
 import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, tunnels, welded
+from thin_tube import RADIUS, thin_tube
 
 from wf_create.services.surface_seal import is_shredded, sealed, without_grooves
-from wf_create.services.surface_topology import triangle_tree
+from wf_create.services.surface_topology import halves, triangle_tree
 
 pytestmark = pytest.mark.blender
 
@@ -65,6 +66,45 @@ def test_sealed_leaves_a_hole_through_something_thick(clean_scene):
 
     assert not blocked(points, triangles, (6.0, 6.0))
     assert tunnels(points, triangles) == 1
+
+
+def test_sealed_closes_a_tear_many_quads_wide(clean_scene):
+    points, triangles = torn_wall()
+
+    mended = sealed(points, triangles, 0.2, clean_scene)
+
+    assert blocked(*mended, (6.0, 6.0))
+
+
+def test_sealed_leaves_a_low_cuff_open(clean_scene):
+    # A ring of cloth no higher than a quad: what fills it is as thin as a plug in a tear.
+    height, sides = 0.3, 48
+    turn = numpy.linspace(0, 2 * numpy.pi, sides, endpoint=False)
+    around = numpy.column_stack((numpy.cos(turn), numpy.sin(turn), numpy.zeros(sides)))
+    corners = [(1.0, 0.0), (1.0, height), (0.9, height), (0.9, 0.0)]
+    points = numpy.concatenate([around * wide + (0, 0, high) for wide, high in corners])
+    one = numpy.arange(sides)
+    other = numpy.roll(one, -1)
+    rows = [(row * sides, (row + 1) % 4 * sides) for row in range(4)]
+    quads = [
+        numpy.stack((one + low, other + low, other + top, one + top), axis=1) for low, top in rows
+    ]
+
+    points, triangles = sealed(points, halves(numpy.concatenate(quads)), 0.3, clean_scene)
+
+    assert not blocked(points, triangles, (0.0, 0.0))
+
+
+def test_sealed_keeps_two_sleeves_apart(clean_scene):
+    # The rims of two thin sleeves go the way of what would join them, but only for a bit.
+    sleeve, quads = thin_tube(60, 20)
+    aside = numpy.array((RADIUS + 0.1, 0, 0))
+    points = numpy.concatenate((sleeve - aside, sleeve + aside))
+    triangles = halves(numpy.concatenate((quads, quads + len(sleeve))))
+
+    points, triangles = sealed(points, triangles, 0.2, clean_scene)
+
+    assert not blocked(points, triangles, (0.0, 0.0))
 
 
 @pytest.mark.parametrize("depth", [0.15, 0.8])

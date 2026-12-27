@@ -41,3 +41,17 @@ def test_edged_without_a_row_beside_the_rim_changes_nothing():
     made = edged(points, quads, [rim_at(5.0)], walls, lambda moved: moved)
 
     assert (made == points).all()
+
+
+def test_edged_goes_on_along_the_rim_where_the_quads_end_far_from_it():
+    # On that stretch the way around the other side of the tube looks shorter.
+    points, quads = thin_tube(AROUND, ALONG)
+    walls = walls_of(*thin_tube(200, 40))
+    top = numpy.arange(AROUND) + ALONG * AROUND
+    worn = points.copy()
+    low = (numpy.arange(3, 13)[:, None] + AROUND * numpy.arange(ALONG - 2, ALONG + 3)).ravel()
+    worn[low, 2] -= 0.25
+
+    made = edged(worn, quads, [rim_at(2.0)], walls, lambda moved: moved)
+
+    assert made[top, 2] == pytest.approx(2, abs=0.03)

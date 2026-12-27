@@ -2,19 +2,23 @@
 # place back to where it was, so that no detail is lost.
 import bpy
 import numpy
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from .surface_seal import is_shredded, sealed, without_grooves
+from .surface_seal import without_grooves
 from .surface_topology import (
     connected_labels,
     counted_edges,
     cross,
+    face_normals,
     halves,
     nearest_on,
     neighbour_mean,
     quad_edges,
     quad_vertex_normals,
     triangle_tree,
+    unit,
+    vertex_sum,
 )
 from .surface_voxels import grown_and_shrunk
 
@@ -29,6 +33,9 @@ _SPARE = 0.6
 _SAME_SIDE = 0.6
 _UNSURE = 0.3
 _BLUR = 3
+# In quads: how deep a groove may be for its shape to come back, and how far out the look for it
+# starts. As a cosine: how much its bottom may lean.
+_DEEP, _ABOVE, _LEAN = 0.8, 0.1, 0.4
 # A part with fewer faces than this is dust.
 _DUST = 200
 
@@ -41,8 +48,6 @@ def cleaned(
         raise ValueError("The mesh has no surface, only loose points or lines.")
     if _open_length(points, triangles) > _OPEN * quad:
         return points, triangles
-    if is_shredded(points, triangles):
-        points, triangles = sealed(points, triangles, quad, scene)
     points, triangles = without_grooves(points, triangles, quad, scene)
     voxel, reach = _VOXEL * quad, _REACH * quad
     skin, quads = grown_and_shrunk(points, triangles, voxel, (reach, _SPARE * voxel - reach), scene)
@@ -52,6 +57,22 @@ def cleaned(
     skin = _pulled_back(skin, quads, edges, triangle_tree(points, triangles), quad)
     skin, quads = _without_scraps(skin, quads, edges)
     return skin, halves(quads)
+
+
+def with_grooves(
+    points: numpy.ndarray, triangles: numpy.ndarray, original: BVHTree, quad: float
+) -> numpy.ndarray:
+    # The clean surface is what the rows are planned on. The shape they end on has the shallow
+    # grooves back, such as the corner around a rivet.
+    normals, areas = face_normals(points, triangles)
+    facing = numpy.repeat(normals * areas[:, None], 3, axis=0)
+    ways = unit(vertex_sum(len(points), triangles.ravel(), facing))
+    starts, moved = points + _ABOVE * quad * ways, points.copy()
+    for vertex, (start, inwards) in enumerate(zip(starts.tolist(), (-ways).tolist(), strict=True)):
+        place, bottom, _, _ = original.ray_cast(start, inwards, (_ABOVE + _DEEP) * quad)
+        if place is not None and bottom.dot(Vector(inwards)) < -_LEAN:
+            moved[vertex] = place
+    return moved
 
 
 def _open_length(points: numpy.ndarray, triangles: numpy.ndarray) -> float:

@@ -96,3 +96,17 @@ def test_sew_refuses_quads_that_lose_too_much_of_the_shape(tmp_path):
     names = ("surface.npz", "clean.npz", "twin.npz", "divided.npz", "fitted.npz")
     with pytest.raises(ValueError, match="do not fit"):
         sew(0, *(str(tmp_path / name) for name in names))
+
+
+def test_sew_keeps_quads_that_both_sides_of_the_shape_are_a_little_larger_than(tmp_path):
+    half_sheet(tmp_path)
+    points, quads = sheet(9, 10)
+    laid = {"points": points * (0.84, 1, 1) + (0.08, 0, 0), "quads": quads}
+    numpy.savez(tmp_path / "surface.npz", smooth=0.0)
+    numpy.savez(tmp_path / "twin.npz", turn=0.0, place=0.5)
+    numpy.savez(tmp_path / "divided.npz", part=numpy.full(90, -1), quad=0.1, **laid)
+
+    names = ("surface.npz", "clean.npz", "twin.npz", "divided.npz", "sewn.npz")
+    sew(0, *(str(tmp_path / name) for name in names))
+
+    assert (tmp_path / "sewn.npz").is_file()

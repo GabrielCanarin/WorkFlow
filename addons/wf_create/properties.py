@@ -190,7 +190,7 @@ class _Choices:
         "Detail",
         "How much smaller the quads are where the model is red than where it is blue. "
         "At 0% they are all alike, at 100% less than half the side",
-        75,
+        40,
     )
     smooth: _share(
         "Smooth",

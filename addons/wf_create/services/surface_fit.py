@@ -70,9 +70,21 @@ def unfolded(
         if attempt < _SLIDE_ROUNDS:
             points = on_surface(points, moving, quads, surface, reach)
         points = hold(points)
-    # A knot of a thin wire can only get worse.
-    worse = folded_vertices(points, quads).sum() > folded_vertices(given, quads).sum()
-    return given if worse else points
+    return _where_better(given, points, quads, edges)
+
+
+def _where_better(
+    given: numpy.ndarray, points: numpy.ndarray, quads: numpy.ndarray, edges: numpy.ndarray
+) -> numpy.ndarray:
+    # A knot of a thin wire, or a rim no quad has an edge along, can only get worse.
+    moved = (points != given).any(axis=1)
+    pairs = edges[moved[edges].all(axis=1)]
+    patch, count = connected_labels(len(points), pairs[:, 0], pairs[:, 1]), len(points)
+    now, then = (
+        numpy.bincount(patch, folded_vertices(places, quads) & moved, count)
+        for places in (points, given)
+    )
+    return numpy.where((now > then)[patch][:, None], given, points)
 
 
 def split_like(points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -> numpy.ndarray:

@@ -19,7 +19,7 @@ _LIGHT = (-0.3, 1.0, 0.6)
 # the bottom of the view.
 _QUAD, _BAR, _GAP, _ABOVE = 26.0, 150.0, 12.0, 60.0
 _TEXT_SIZE = 12.0
-# How fast the colours part with the detail: the default uses all of them.
+# How fast the colours part with the detail: three quarters of it use all of them.
 _CONTRAST = 4 / 3
 # How much of the colour to come covers the area of the brush, and how much of the edge is seen
 # where the mirror repeats it.

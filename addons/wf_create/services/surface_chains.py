@@ -28,7 +28,8 @@ _MIN_RING, _MIN_CHAIN = 6, 4
 _ROOM, _ROOM_ROUNDS = 3, 12
 # Laying it back on the surface takes most of the time and is not needed in every round.
 _LAID_BACK_EVERY = 3
-# A triangle pulled over a right-angled corner turns this much without being upside down.
+# A triangle pulled over a right-angled corner turns this much without being upside down. One pulled
+# over the end of a thin wall turns more, but then it goes on like the ones beside it.
 _TURNED, _SLIVER = -0.25, 0.01
 _LOOSENINGS = 6
 
@@ -54,18 +55,23 @@ class _Costs(dict[int, float]):
         return value
 
 
-def lay_lines(surface: Surface, lines: list[Line]) -> tuple[Surface, numpy.ndarray]:
+def lay_lines(
+    surface: Surface, lines: list[Line], unbroken: range = range(0)
+) -> tuple[Surface, numpy.ndarray]:
     # The surface with its vertices moved and the pairs of them that are now edges along the lines.
     # Where there is no room to be exactly on a line, its vertices stay near it and nothing is
-    # held there: edges that zigzag around the line would scatter irregular vertices along it.
-    chains = _chains(surface, lines)
+    # held there: edges that zigzag around the line would scatter irregular vertices along it. The
+    # lines numbered in `unbroken` are held there too: the end of a wall must not be lost.
+    chains, whole = _chains(surface, lines, unbroken)
+    pairs = sorted({pair for chain in chains for pair in chain.edges()})
+    hard = numpy.array(pairs, dtype=numpy.int64).reshape(-1, 2)
     fine = ~_slivers(surface)
     tree = surface.tree()
     count = len(surface.points)
     pinned, movable = numpy.ones(count, dtype=bool), numpy.ones(count, dtype=bool)
     for attempt in range(_LOOSENINGS):
         moved = surface.moved(_with_room(surface, chains, pinned, movable, tree))
-        spoiled = _spoiled(moved, surface) & fine
+        spoiled = _spoiled(moved, surface, hard) & fine
         if not spoiled.any():
             break
         crowded = numpy.zeros(count, dtype=bool)
@@ -80,16 +86,20 @@ def lay_lines(surface: Surface, lines: list[Line]) -> tuple[Surface, numpy.ndarr
     while spoiled.any():
         back[surface.triangles[spoiled]] = True
         moved = surface.moved(numpy.where(back[:, None], surface.points, moved.points))
-        spoiled = _spoiled(moved, surface) & fine
-    pinned &= ~back
-    pairs = sorted({pair for chain in chains for pair in chain.edges()})
-    hard = numpy.array(pairs, dtype=numpy.int64).reshape(-1, 2)
+        spoiled = _spoiled(moved, surface, hard) & fine
+    pinned = pinned & ~back | whole
     return moved, hard[pinned[hard].all(axis=1)]
 
 
-def _spoiled(moved: Surface, surface: Surface) -> numpy.ndarray:
-    turned = (moved.normals * surface.normals).sum(axis=1) < _TURNED
-    return turned | _slivers(moved)
+def _spoiled(moved: Surface, surface: Surface, hard: numpy.ndarray) -> numpy.ndarray:
+    edges, normals, count = surface.edges, moved.normals, len(surface.points)
+    turned = (normals * surface.normals).sum(axis=1) < _TURNED
+    bent = (normals[edges.left] * normals[edges.right]).sum(axis=1) < _TURNED
+    held = numpy.isin(edges.pairs @ (count, 1), hard @ (count, 1))
+    folded = numpy.zeros(len(normals), dtype=bool)
+    for faces in (edges.left, edges.right):
+        folded[faces[bent & ~held]] = True
+    return turned & folded | _slivers(moved)
 
 
 def _slivers(surface: Surface) -> numpy.ndarray:
@@ -137,14 +147,18 @@ def _with_room(
     return moved
 
 
-def _chains(surface: Surface, lines: list[Line]) -> list[_Chain]:
-    layer = _Layer(surface)
-    chains = []
-    for line in lines:
+def _chains(
+    surface: Surface, lines: list[Line], unbroken: range
+) -> tuple[list[_Chain], numpy.ndarray]:
+    # And the vertices of the unbroken ones.
+    layer, chains = _Layer(surface), []
+    whole = numpy.zeros(len(surface.points), dtype=bool)
+    for number, line in enumerate(lines):
         chain = layer.chain(line)
         if chain is not None:
             chains.append(chain)
-    return chains
+            whole[chain.vertices] |= number in unbroken
+    return chains, whole
 
 
 class _Layer:

@@ -257,6 +257,19 @@ def test_design_flow_holds_a_rim_as_edges_right_where_the_walls_meet():
     assert numpy.diff(numpy.sort(turn)).max() < 0.2
 
 
+@pytest.mark.parametrize(("away", "held"), [(0.13, False), (0.4, True)])
+def test_design_flow_holds_a_rim_along_the_cut_only_with_room_for_quads(away, held):
+    # The quads that stay are 0.1 wide.
+    points, triangles = flat(40, 80)
+    points, planes = points / 40, [Plane(0, 0.0)]
+    height = numpy.linspace(0, 2, 81)
+    rim = Line(numpy.stack((numpy.full(81, away), height, numpy.zeros(81)), axis=1))
+
+    flow = design_flow(points, triangles, 400, 200, planes, rims=[rim])
+
+    assert bool(len(flow.rims)) == held
+
+
 def test_design_flow_holds_a_drawn_line_as_edges():
     box = cube(40)
     turn = numpy.linspace(0, math.tau, 80)

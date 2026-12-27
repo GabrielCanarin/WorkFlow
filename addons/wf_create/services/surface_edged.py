@@ -21,6 +21,9 @@ _LINE_BLUR = 24
 # its rim a row may be: past that it goes up and down across it.
 _AWAY, _LONGER = 12.0, 1.35
 _VISITS = 20_000
+# How long an edge seems beside another stretch of the rim, and how many samples of it a row may go
+# past its stop.
+_ELSEWHERE, _BESIDE = 1000.0, 16
 _TURNS = 2
 # How many rows beside a rim make room for its own.
 _ROOM = 8
@@ -58,8 +61,10 @@ def _row(
     samples = line.points
     low, high = samples.min(axis=0) - _REACH * side, samples.max(axis=0) + _REACH * side
     near = numpy.flatnonzero(((points > low) & (points < high)).all(axis=1))
-    away = numpy.full(len(points), _REACH)
-    away[near] = [tree.find(place)[2] / side for place in points[near].tolist()]
+    away, along = numpy.full(len(points), _REACH), numpy.zeros(len(points), dtype=int)
+    for vertex, place in zip(near.tolist(), points[near].tolist(), strict=True):
+        _, along[vertex], distance = tree.find(place)
+        away[vertex] = distance / side
     close = near[away[near] < _REACH]
     if not len(close):
         return []
@@ -68,8 +73,13 @@ def _row(
     ways = [int(close[beside.find(samples[stop])[1]]) for stop in stops]
     roads, costs = Roads(points.tolist(), neighbours), 1 + _AWAY * numpy.minimum(away, _REACH) ** 2
     row = ways[:1]
-    for start, goal in pairwise(ways):
-        found = cheapest_path(roads, start, goal, costs, _VISITS)
+    for (start, goal), (first, last) in zip(pairwise(ways), pairwise(stops.tolist()), strict=True):
+        # Around a closed rim the other way may look shorter.
+        elsewhere = (along < first - _BESIDE) | (along > last + _BESIDE)
+        elsewhere[[start, goal]] = False
+        found = cheapest_path(
+            roads, start, goal, numpy.where(elsewhere, _ELSEWHERE, costs), _VISITS
+        )
         if found is None:
             return []
         row += found[1:]

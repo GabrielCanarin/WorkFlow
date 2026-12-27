@@ -47,8 +47,9 @@ _LOST = 0.5
 # A small part of the shape that is gone, like a nozzle, is worse than the irregular vertices around
 # it: so many for each quad.
 _LOST_WORTH = 15
-# How much of the whole mesh may be lost.
-_TOO_MUCH_LOST = 0.03
+# How much of the whole mesh may be lost, and how much more of one side than of the other: the edge
+# of a hem that both sides miss alike gets its row later.
+_TOO_MUCH_LOST, _MORE_LOST = 0.1, 0.03
 
 
 def compare(dense_quads: int, target_quads: str, clean: str, output: str, *heat: str) -> None:
@@ -230,8 +231,11 @@ def sew(
     points, quads = filled(points, split_like(points, quads, walls), real)
     points = smoothed_quads(points, quads, float(original["smooth"]))
     points, quads = without_crumbs(points, quads)
-    quad = float(laid["quad"])
-    if _lost(real, points, quads, quad) > _TOO_MUCH_LOST * real.areas.sum() / quad**2:
+    quad, room = float(laid["quad"]), real.areas.sum() / float(laid["quad"]) ** 2
+    left = real.middles()[:, 0] < float(found["place"])
+    sides = [Surface.of(real.points, real.triangles[side]) for side in (left, ~left)]
+    one, other = (_lost(side, points, quads, quad) for side in sides)
+    if one + other > _TOO_MUCH_LOST * room or abs(one - other) > _MORE_LOST * room:
         raise ValueError("The quads of one side do not fit the other.")
     points = turned(points, -float(found["turn"]))
     paint = paint_on(original, points, quad_vertex_normals(points, quads))

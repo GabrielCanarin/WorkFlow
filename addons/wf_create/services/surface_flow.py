@@ -33,6 +33,9 @@ _SAME_SIDE, _WALL_REACH = 0.2, 0.8
 # In quads: the shortest line that is held, how closely its points lie and how much the shake of the
 # hand is evened out.
 _SHORTEST_ROW, _DRAWN_STEP, _DRAWN_BLUR = 4.0, 0.5, 8
+# In the quads that stay: how far from the cut of a mirror a rim runs along it with room for quads
+# between them. Nearer, the columns there would be squeezed.
+_CUT_ROOM = 1.5
 # Beside a drawn line the quads that stay are this much smaller, so that the rings around it are
 # there, up to so many quads away and less and less until twice as far.
 _BESIDE_LINES, _BESIDE_REACH = 0.7, 3.0
@@ -58,6 +61,9 @@ class Flow:
     # The rows the user asked for, as points close together and the way each one runs there.
     rows: numpy.ndarray
     row_ways: numpy.ndarray
+    # The same for the ends of the walls.
+    rims: numpy.ndarray
+    rim_ways: numpy.ndarray
     # How near each vertex is to one of them, from 0 to 1. Empty when there are none.
     near: numpy.ndarray
 
@@ -77,15 +83,16 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     # anywhere beside the whole mesh.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     area = float(surface.areas.sum())
-    quad = quad_size(area, dense_quads)
+    quad, large = quad_size(area, dense_quads), quad_size(area, target_quads)
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
     drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
     creases = beside_guides(creases, drawn, quad)
-    rims = beside_guides(on_the_ridge(on_part(rims, planes, quad), surface, quad), drawn, quad)
+    rims = on_the_ridge(on_part(rims, planes, _CUT_ROOM * large), surface, quad)
+    rims = beside_guides(rims, drawn, quad)
     creases = beside_guides(creases, rims, quad)
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
-    waves = numpy.full(len(surface.points), _WAVE * quad_size(area, target_quads))
+    waves = numpy.full(len(surface.points), _WAVE * large)
     soft = surface.moved(softened(surface, waves, seam))
     creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
     rims = _on_soft(rims, surface, soft)
@@ -97,7 +104,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     rows = drawn_rows(drawn, quad)
     held = rows + rims + beside_guides(creases, rows, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
-    laid, hard = lay_lines(soft, held)
+    laid, hard = lay_lines(soft, held, range(len(rows), len(rows) + len(rims)))
     laid = laid.moved(seam.hold(laid.points))
     directions = quad_directions(laid, bends, held, hard, quad, drawn=drawn)
     near = _near(soft.points, rows, quad)
@@ -110,6 +117,7 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         surface.points,
         soft.points,
         *samples(rows, _ROW_STEP * quad),
+        *samples(rims, _ROW_STEP * quad),
         near,
     )
 
