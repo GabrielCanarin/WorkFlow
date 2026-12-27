@@ -79,8 +79,10 @@ class PartRun:
     def corners(self, traced: TriangleMesh) -> list[int]:
         return self.engine.corners(traced, self._engine_work)
 
-    def place(self, traced: TriangleMesh, quads: int, border: numpy.ndarray | None = None) -> None:
-        # Into a file for the worker.
+    def place(self, traced: TriangleMesh, border: numpy.ndarray | None = None) -> None:
+        # Into a file for the worker, as many as the flow was designed for.
+        with numpy.load(self.path("flow.npz")) as flow:
+            quads = int(flow["laid"])
         fixed = () if border is None else _tuples(border)
         placed = self.engine.place(traced, quads, self._engine_work, self.cancelled, fixed)
         if any(len(face) != 4 for face in placed.faces):

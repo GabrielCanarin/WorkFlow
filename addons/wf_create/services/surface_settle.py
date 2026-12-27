@@ -1,63 +1,32 @@
-# The last touch on the quads, which adds none and takes none out: the rows that run along a strong
-# corner sit on it, the ones beside them come closer, and all the others go straight and evenly from
-# one to the next.
-from collections.abc import Mapping, Sequence
+# Moves the vertices of a row onto its line, and the rows around it go straight and evenly from one
+# to the next. No quad is added or taken out, and none is left folded that was not.
+from collections.abc import Mapping
 
 import numpy
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled, samples
-from .surface_fit import Hold, folded_vertices, on_surface, unfolded
-from .surface_flow import row_edges
+from .surface_fit import Hold, on_surface
 from .surface_grid import Grid, side_of_quads
-from .surface_matched import Row, rows_along
 from .surface_squares import along_edges, edge_vertices
 from .surface_topology import (
     corner_shape,
     grown,
-    halves,
     neighbour_mean,
     quad_vertex_normals,
-    triangle_tree,
 )
 
 _ROUNDS = 60
 # The rows reach their corners in this many rounds, so that the others have time to make room.
 _ARRIVE = 15
 _STRAIGHT, _EVEN, _AROUND = 0.5, 0.15, 0.3
-# In quads: two corners closer than this have no room for a row each, and how closely their samples
-# lie.
-_ROOM, _STEP = 0.4, 1 / 8
-# In quads: how far from the end of its corner a vertex does not belong on it any more.
-_PAST = 0.35
-# How closely the drawn lines are sampled, and up to how many rows away the others bend with them.
-_ROW_STEP, _BEND_WITH = 0.5, 3
+# Up to how many rows away from the ones that are kept the others bend with them.
+_BEND_WITH = 3
 # The sine of the sharpest corner a move may leave, how much sharper it may make one that was sharp
 # already, and how far a quad may turn.
 _SHARPEST, _SHARPER, _TURN = 0.3, 0.98, 0.3
 _NOTHING = 1e-4
-_BACK_ROUNDS, _UNSPOIL_ROUNDS = 5, 25
-
-
-def settled(  # noqa: PLR0913, PLR0917 - the quads, the corners and what holds them
-    points: numpy.ndarray,
-    quads: numpy.ndarray,
-    corners: Sequence[Line],
-    walls: BVHTree,
-    hold: Hold,
-    drawn: Sequence[Line] = (),
-) -> numpy.ndarray:
-    # The rows along what the user drew stay where they are.
-    points = started = unfolded(points, quads, walls, hold)
-    grid = Grid.of(quads, len(points))
-    quad = side_of_quads(points, grid)
-    kept = numpy.zeros(len(points), dtype=bool)
-    kept[row_edges(points, quads, *samples(drawn, _ROW_STEP * quad))] = True
-    seats = seats_of(points, grid, corners, rows_along(points, quads, corners, walls), _ROOM)
-    seats = {vertex: line for vertex, line in seats.items() if not kept[vertex]}
-    points = arranged(points, grid, seats, kept, walls, hold)
-    return kept_apart(started, points, quads, grid.pairs)
+_UNSPOIL_ROUNDS = 25
 
 
 def arranged(  # noqa: PLR0913, PLR0917 - the quads, where some of them go and what holds them
@@ -82,40 +51,6 @@ def arranged(  # noqa: PLR0913, PLR0917 - the quads, where some of them go and w
             moved[vertex] = points[vertex] + share * (seat - points[vertex])
         points = unspoiled(points, hold(moved), quads)
     return points
-
-
-def seats_of(
-    points: numpy.ndarray, grid: Grid, corners: Sequence[Line], rows: Sequence[Row], room: float
-) -> dict[int, KDTree]:
-    # The line each vertex of a matched row goes to. Where two lines are closer than `room` quads,
-    # the row that matched worse stays free.
-    quad = side_of_quads(points, grid)
-    trees = [point_tree(resampled(line, _STEP * quad).points) for line in corners]
-    rank = {
-        vertex: (number, trees[row.line])
-        for number, row in enumerate(rows)
-        for vertex in row.vertices
-    }
-    places = {
-        vertex: numpy.array(line.find(points[vertex].tolist())[0])
-        for vertex, (_, line) in rank.items()
-    }
-    tips = [line.points[end] for line in corners if not line.closed for end in (0, -1)]
-    ends = numpy.array(tips).reshape(-1, 3)
-    past = {
-        vertex
-        for vertex, place in places.items()
-        if numpy.linalg.norm(points[vertex] - place) > _PAST * quad
-        and (numpy.linalg.norm(ends - place, axis=1) < _STEP * quad).any()
-    }
-    crowded = {
-        max(pair, key=lambda vertex: rank[vertex][0])
-        for pair in grid.pairs.tolist()
-        if all(vertex in rank for vertex in pair)
-        and rank[pair[0]][0] != rank[pair[1]][0]
-        and numpy.linalg.norm(places[pair[0]] - places[pair[1]]) < room * quad
-    }
-    return {vertex: line for vertex, (_, line) in rank.items() if vertex not in crowded | past}
 
 
 class _Straightened:
@@ -190,33 +125,3 @@ def unspoiled(before: numpy.ndarray, moved: numpy.ndarray, quads: numpy.ndarray)
         back[quads[spoiled]] = True
         moved = numpy.where(back[:, None], before, moved)
     return moved
-
-
-def kept_apart(
-    before: numpy.ndarray, moved: numpy.ndarray, quads: numpy.ndarray, pairs: numpy.ndarray
-) -> numpy.ndarray:
-    # Between two thin walls the quads may have gone through each other. There all goes back to how
-    # it was, a wider patch each time.
-    were = tangled(before, quads)
-    for rings in range(1, _BACK_ROUNDS + 1):
-        spoiled = tangled(moved, quads) & ~were
-        if not spoiled.any():
-            return moved
-        for _ in range(rings):
-            spoiled = grown(spoiled, pairs)
-        moved = numpy.where(spoiled[:, None], before, moved)
-    return before
-
-
-def tangled(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
-    triangles = halves(quads)
-    tree = triangle_tree(points, triangles)
-    crossing = [
-        index
-        for pair in tree.overlap(tree)
-        if not {*triangles[pair[0]].tolist()} & {*triangles[pair[1]].tolist()}
-        for index in pair
-    ]
-    found = folded_vertices(points, quads)
-    found[triangles[crossing]] = True
-    return found

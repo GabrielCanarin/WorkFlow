@@ -30,12 +30,12 @@ _SEAM_ROUNDS = 4
 Hold = Callable[[numpy.ndarray], numpy.ndarray]
 
 
-def _free(points: numpy.ndarray) -> numpy.ndarray:
+def unheld(points: numpy.ndarray) -> numpy.ndarray:
     return points
 
 
 def fit_quads(
-    vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
+    vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = unheld
 ) -> numpy.ndarray:
     edges = quad_edges(quads)
     points = _without_strays(vertices, edges)
@@ -56,7 +56,7 @@ def fit_quads(
 
 
 def unfolded(
-    points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
+    points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = unheld
 ) -> numpy.ndarray:
     edges, given = quad_edges(quads), points
     reach = float(numpy.median(_lengths(points, edges)))

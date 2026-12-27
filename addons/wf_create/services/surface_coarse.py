@@ -1,6 +1,6 @@
 # Fewer quads from many. The engine makes them alike, so that no detail is missed, and here they
 # go where the shape does not need them: large on a plain wall, small along its rims.
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import numpy
 from mathutils.bvhtree import BVHTree
@@ -23,9 +23,17 @@ from .surface_topology import corner_shape, counted_edges, quad_across, quad_ver
 # What a quad less is worth goes up from the first to the last, against the shape lost for it, on
 # a mesh whose quads end up one unit wide. Past the last the shape falls apart, so a mesh that
 # needs more quads than asked for keeps them.
-_FIRST_WORTH, _GROWTH = 2e-4, 1.6
-# This close to the number asked for, a row less would do more harm than good.
-_CLOSE = 1.05
+_FIRST_WORTH, _GROWTH, _LAST_WORTH = 2e-4, 1.6, 2.0
+# In quads: the longest edge, because quads stay close to squares, where rows are split into thinner
+# ones later. It is longer where the heat map asks for sides this many times the mean one or more,
+# past what it does on its own.
+_LONGEST, _LARGE = 2.6, 1.4
+# An edge costs its length to the fourth. Weights to the fourth as well give the very sizes asked
+# for, and less than that keeps the rows between large quads and small ones from leaning.
+_POWER = 3.0
+# This close to the number asked for, a row less would do more harm than good, and none is taken out
+# that leaves fewer quads than the second.
+_CLOSE, _FEWEST = 1.05, 0.95
 # The share of the quads a round must take out for another one to be made at the same worth.
 _WORTHWHILE = 0.03
 # When the best place folds a quad, places closer to where the vertices were are tried.
@@ -38,21 +46,6 @@ _UNFOLD_ROUNDS = 5
 _NEXT, _LAST = [1, 2, 3, 0], [3, 0, 1, 2]
 
 
-@dataclass(frozen=True)
-class Stretch:
-    last_worth: float = 0.4
-    # The longest edge, in quads.
-    longest: float = 5.0
-    # An edge costs its length to the fourth. Weights to the fourth as well give the very sizes
-    # asked for, and less than that keeps the rows between large quads and small ones from leaning.
-    power: float = 4.0
-
-
-FREE = Stretch()
-# For quads that stay close to squares of one size, where rows are split into thinner ones later.
-SQUARE = Stretch(last_worth=2.0, longest=2.6, power=3.5)
-
-
 def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     points: numpy.ndarray,
     quads: numpy.ndarray,
@@ -63,17 +56,16 @@ def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     sizes: numpy.ndarray | None = None,
     rows: numpy.ndarray | None = None,
     held: numpy.ndarray | None = None,
-    stretch: Stretch = FREE,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # `sizes` is the side wanted at each vertex, where the mean one is 1. `rows` are the edges the
     # user asked for, and `held` the vertices of the border that other quads go on from.
     if held is None and len(quads) <= _CLOSE * target_quads:
         return points, quads, seam
-    sheet = _Sheet(points, quads, target_quads, seam, sizes, rows, stretch)
+    sheet = _Sheet(points, quads, target_quads, seam, sizes, rows)
     if held is not None:
         sheet.held = held
     worth = _FIRST_WORTH
-    while len(sheet.quads) > target_quads and worth < stretch.last_worth:
+    while len(sheet.quads) > target_quads and worth < _LAST_WORTH:
         before = len(sheet.quads)
         sheet.thin(worth, target_quads)
         if before - len(sheet.quads) < _WORTHWHILE * before:
@@ -91,7 +83,6 @@ class _Sheet:
         seam: Seam,
         sizes: numpy.ndarray | None,
         rows: numpy.ndarray | None,
-        stretch: Stretch,
     ) -> None:
         corners = points[quads]
         area = numpy.linalg.norm(quad_across(corners), axis=1).sum() / 2
@@ -103,9 +94,9 @@ class _Sheet:
             planes=[replace(plane, place=plane.place / self._unit) for plane in seam.planes],
             on=seam.on.copy(),
         )
-        self._longest = stretch.longest
-        weights = numpy.ones(len(points)) if sizes is None else sizes**-stretch.power
-        self.quadrics = Quadrics.of(self.points, self.quads, weights, rows)
+        sizes = numpy.ones(len(points)) if sizes is None else sizes
+        self._longest = _LONGEST * numpy.maximum(sizes / _LARGE, 1)
+        self.quadrics = Quadrics.of(self.points, self.quads, sizes**-_POWER, rows)
         self._names = numpy.arange(len(points))
         self.held = numpy.zeros(len(points), dtype=bool)
 
@@ -150,6 +141,8 @@ class _Sheet:
         for change in changes:
             if left <= target_quads:
                 break
+            if left + len(change.added) - len(change.lost) < _FEWEST * target_quads:
+                continue
             vertices = change.vertices
             if busy[vertices].any() or len(numpy.unique(vertices)) != len(vertices):
                 continue
@@ -221,7 +214,8 @@ class _Sheet:
 
     def _well_shaped(self, after: numpy.ndarray, staying: numpy.ndarray, change: Change) -> bool:
         corners = self.points[after]
-        if numpy.linalg.norm(corners - corners[:, _LAST], axis=2).max() > self._longest:
+        sides = numpy.linalg.norm(corners - corners[:, _LAST], axis=2)
+        if (sides > self._longest[after].max(axis=1)[:, None]).any():
             return False
         normals, sines = corner_shape(corners)
         old = len(staying)

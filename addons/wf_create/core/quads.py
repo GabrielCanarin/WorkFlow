@@ -12,6 +12,9 @@ _MAX_SURFACE = 160_000
 # The engine makes quads alike and sees no detail smaller than one, so a mesh starts with twice the
 # quads asked for, within these limits, and loses the ones its shape does not need.
 _DENSE, _DENSEST = 12_000, 40_000
+# The engine lays out so many times the quads that stay: with more, taking them out again leaves the
+# rest stretched and crooked.
+_LAID = 2.5
 # What a mesh needs when nobody says how many, for each unit its surface bends beside its size: a
 # helmet comes to about 2,300 and a lantern to 5,600.
 _PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
@@ -66,6 +69,11 @@ def dense_quads(target_quads: int | None) -> int:
         return _DENSE
     _require_quads(target_quads)
     return max(target_quads, _DENSE, min(2 * target_quads, _DENSEST))
+
+
+def laid_quads(dense_quads: int, target_quads: int) -> int:
+    _require_quads(target_quads)
+    return min(dense_quads, round(_LAID * target_quads))
 
 
 def needed_quads(bend: float, area: float, parts: int = 1) -> int:

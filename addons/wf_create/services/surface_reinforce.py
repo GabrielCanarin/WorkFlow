@@ -10,7 +10,6 @@ from mathutils.bvhtree import BVHTree
 from .polylines import Line, point_tree, resampled, smoothed, tangents
 from .surface_banded import banded
 from .surface_eased import eased
-from .surface_follow import worth_of
 from .surface_grid import Grid, lengths_of, side_of_quads
 from .surface_matched import Row, mesh_of, rows_along
 from .surface_mirror import Seam
@@ -18,8 +17,9 @@ from .surface_settle import unspoiled
 from .surface_support import Supported, rungs, split_at
 from .surface_topology import connected_labels, grown, neighbour_mean
 
-# A corner that is worth less than this keeps the quads it has.
-_SHARP = 40.0
+# A corner that is worth less than this keeps the quads it has. In quads: from this length on one
+# counts for more, up to so many times.
+_SHARP, _LONG, _MOST_WORTH = 40.0, 20.0, 2.0
 # In quads: how closely a line is sampled, and how far from it a row may drift and still go on.
 _STEP, _DRIFT = 1 / 4, 1.6
 # As a cosine: how much a row runs the way of its line, and the share of it that may repeat others.
@@ -65,13 +65,13 @@ def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they
     most_quads: int,
 ) -> Supported:
     side = side_of_quads(points, Grid.of(quads, len(points)))
-    worth = [worth_of(line, bend, side) for line, bend in zip(corners, bends, strict=True)]
+    worth = [_worth(line, bend, side) for line, bend in zip(corners, bends, strict=True)]
     fewest = max(_HELD, _HELD_SHARE * len(quads) ** 0.5)
     found = [row for row in rows_along(points, quads, corners, walls) if worth[row.line] > _SHARP]
     rows = _carried_on(points, quads, found, corners, side)
     rows = [row for row in rows if len(row.vertices) >= fewest]
     rows = _handed_over(points, rows, corners, worth, side)
-    mesh = Supported(points, quads, seam, rows, frozenset())
+    mesh = Supported(points, quads, seam, rows)
     if not rows:
         return mesh
     mesh = replace(mesh, points=_seated(mesh, corners, walls, side))
@@ -88,6 +88,11 @@ def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they
     points, new = around.points.copy(), slice(len(mesh.points), None)
     points[new] = _on(walls, points[new])
     return replace(around, points=around.seam.hold(points))
+
+
+def _worth(line: Line, bend: float, quad: float) -> float:
+    # A long corner shows more than a short one that turns as much.
+    return bend * min(max((line.length / quad / _LONG) ** 0.5, 1), _MOST_WORTH)
 
 
 def _on(walls: BVHTree, places: numpy.ndarray) -> numpy.ndarray:

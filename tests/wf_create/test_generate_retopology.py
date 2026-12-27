@@ -251,7 +251,8 @@ def test_generate_retopology_compares_the_sides_of_a_mesh_nobody_looked_at(scene
     generate()
 
     assert list(flag.wf_create_retopology.mirror) == [True, True, False]
-    assert asked.read_text().strip() == "3000"
+    # Two and a half times a quarter of the fewest quads a mesh gets.
+    assert asked.read_text().strip() == "625"
 
 
 def test_check_compares_the_sides_of_the_selected_mesh(scene):

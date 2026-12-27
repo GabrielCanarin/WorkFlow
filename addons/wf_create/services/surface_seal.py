@@ -27,10 +27,13 @@ _TUNNELS = 100
 # the wall bends, and those are for the narrow ones after it.
 _REACHES = (1.2, 2.5, 5.0, 9.0, 14.0, 5.0, 2.5)
 # A plug is in a tear when it is as flat as this, and when this much of the wall around it goes on
-# the way the plug does.
-_FLAT, _GOES_ON = 0.55, 0.57
-# As cosines: a side of a plug that faces out of it, and a wall that goes on the same way.
-_SIDE, _SAME_WAY = 0.3, 0.5
+# the way the plug does. With the wall all the way around it any shape will do, and less of that.
+_FLAT, _GOES_ON, _RING_GOES_ON = 0.55, 0.57, 0.5
+# The share of the way around a plug that may be open when it is in a hole.
+_LOOSE = 0.2
+# As cosines: a side of a plug that faces out of it, and a wall that goes on the same way, also when
+# it is all the way around the plug.
+_SIDE, _SAME_WAY, _LEANS = 0.3, 0.5, 0.2
 # How far around a plug the wall is looked at, in quads and at least in voxels: past the end of a
 # thin wall, which goes the way of a plug from there to the next one. How many places it takes to
 # tell.
@@ -84,9 +87,10 @@ def _plugs_of(
     filled, quads = grown_and_shrunk(*given, voxel, offsets, scene)
     if not len(quads):
         return None
-    plugs = _plugs(given, (filled, quads), voxel, quad * (_WALL + _BULGE * reach))
+    plugs, bare = _plugs(given, (filled, quads), voxel, quad * (_WALL + _BULGE * reach))
     if plugs.any():
-        plugs = _in_tears(filled, quads, plugs, max(_FEWEST, ceil(_AROUND * quad / voxel)))
+        around = max(_FEWEST, ceil(_AROUND * quad / voxel))
+        plugs = _in_tears(filled, quads, plugs, _ringed(quads, plugs, bare), around)
     if not plugs.any():
         return None
     patch, sides = near_places(filled, halves(quads), filled[plugs], _OVERLAP * voxel, voxel, scene)
@@ -149,7 +153,7 @@ def _plugs(
     filled: tuple[numpy.ndarray, numpy.ndarray],
     voxel: float,
     thickest: float,
-) -> numpy.ndarray:
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     # The vertices of the filled surface from where a look inwards leaves on the other side without
     # ever meeting the given one.
     points, quads = filled
@@ -158,21 +162,42 @@ def _plugs(
     above = (points + _ABOVE * voxel * normals).tolist()
     inside = (points - _INSIDE * voxel * normals).tolist()
     through = numpy.zeros(len(points), dtype=bool)
+    bare = numpy.ones(len(points), dtype=bool)
     for vertex, inwards in enumerate((-normals).tolist()):
         if wall.ray_cast(above[vertex], inwards, (_ABOVE + _BELOW) * voxel)[0] is not None:
+            bare[vertex] = False
             continue
         out = skin.ray_cast(inside[vertex], inwards, thickest)[3]
         if out is not None:
             reach = out + (_ABOVE + _INSIDE + _BELOW) * voxel
             through[vertex] = wall.ray_cast(above[vertex], inwards, reach)[0] is None
-    return through
+    return through, bare
+
+
+def _ringed(quads: numpy.ndarray, plugs: numpy.ndarray, bare: numpy.ndarray) -> numpy.ndarray:
+    # The plugs with the wall all the way around them. One between two legs is open at its ends.
+    edges, count = quad_edges(quads), len(plugs)
+    inner = edges[plugs[edges].all(axis=1)]
+    label = connected_labels(count, inner[:, 0], inner[:, 1])
+    rim = edges[plugs[edges].sum(axis=1) == 1]
+    inside = plugs[rim[:, 0]]
+    whose, beside = label[numpy.where(inside, *rim.T)], numpy.where(inside, *rim.T[::-1])
+    met = numpy.bincount(whose, minlength=count)
+    open_there = numpy.bincount(whose, bare[beside], count)
+    ringed = (met > 0) & (open_there <= _LOOSE * met)
+    return plugs & ringed[label]
 
 
 def _in_tears(
-    points: numpy.ndarray, quads: numpy.ndarray, plugs: numpy.ndarray, around: int
+    points: numpy.ndarray,
+    quads: numpy.ndarray,
+    plugs: numpy.ndarray,
+    ringed: numpy.ndarray,
+    around: int,
 ) -> numpy.ndarray:
     # The plugs with the wall going on around them. The wall around a cuff, or around the gap
-    # between two legs, runs across the plug.
+    # between two legs, runs across the plug. In a ring of wall it may lean more: on a
+    # sharp fold both sides of a hole do.
     normals, edges = quad_vertex_normals(points, quads), quad_edges(quads)
     inner = edges[plugs[edges].all(axis=1)]
     label = connected_labels(len(points), inner[:, 0], inner[:, 1])
@@ -184,7 +209,11 @@ def _in_tears(
             own.max() + 1, own, (normals[plugs, :, None] * normals[plugs, None]).reshape(-1, 9)
         ).reshape(-1, 3, 3)
     )
-    kept = spread[:, 2] >= _FLAT * spread.sum(axis=1)
+    in_ring = numpy.zeros(len(spread), dtype=bool)
+    in_ring[own] = ringed[plugs]
+    goes_on = numpy.where(in_ring, _RING_GOES_ON, _GOES_ON)
+    same_way = numpy.where(in_ring, _LEANS, _SAME_WAY)
+    kept = in_ring | (spread[:, 2] >= _FLAT * spread.sum(axis=1))
     beside, looked = _Beside(len(points), edges), numpy.zeros(len(kept), dtype=bool)
     for way in (1, -1):
         along = way * axes[:, :, 2]
@@ -195,9 +224,9 @@ def _in_tears(
         whose, near = beside.reached(plug[side], side, around)
         out = plug[near] != whose
         whose, near = whose[out], near[out]
-        same = (normals[near] * along[whose]).sum(axis=1) > _SAME_WAY
+        same = (normals[near] * along[whose]).sum(axis=1) > same_way[whose]
         count = numpy.bincount(whose, minlength=len(kept))
-        kept &= (count == 0) | (numpy.bincount(whose, same, len(kept)) > _GOES_ON * count)
+        kept &= (count == 0) | (numpy.bincount(whose, same, len(kept)) > goes_on * count)
     found = numpy.zeros(len(points), dtype=bool)
     found[plugs] = (kept & looked)[own]
     return found

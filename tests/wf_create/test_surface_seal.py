@@ -1,6 +1,6 @@
 import numpy
 import pytest
-from surface_shapes import block_with_hole, cube, cylinder, tunnels, welded
+from surface_shapes import block_with_hole, cube, cylinder, flat, tunnels, welded
 from thin_tube import RADIUS, thin_tube
 
 from wf_create.services.surface_seal import is_shredded, sealed, without_grooves
@@ -93,6 +93,34 @@ def test_sealed_leaves_a_low_cuff_open(clean_scene):
     points, triangles = sealed(points, halves(numpy.concatenate(quads)), 0.3, clean_scene)
 
     assert not blocked(points, triangles, (0.0, 0.0))
+
+
+def torn_ridge(slope):
+    # A thin roof 12 across, with a hole over its ridge.
+    points, triangles = flat(60, 60)
+    points[:, :2] /= 5
+    points[:, 2] = -slope * numpy.abs(points[:, 0] - 6)
+    middles = points[triangles].mean(axis=1)
+    hole = (numpy.abs(middles[:, 0] - 6) < 0.4) & (numpy.abs(middles[:, 1] - 6) < 1.2)
+    triangles, count = triangles[~hole], len(points)
+    sides = numpy.concatenate([triangles[:, [one, (one + 1) % 3]] for one in range(3)])
+    back = (sides[:, ::-1] @ (count, 1)).tolist()
+    first, second = sides[~numpy.isin(sides @ (count, 1), back)].T
+    ends = [(second, first, first + count), (second, first + count, second + count)]
+    walls = [numpy.stack(corners, axis=1) for corners in ends]
+    return welded(
+        numpy.concatenate((points, points - (0, 0, WALL))),
+        numpy.concatenate((triangles, triangles[:, ::-1] + count, *walls)),
+    )
+
+
+def test_sealed_closes_a_hole_with_the_wall_all_around_it_though_it_bends(clean_scene):
+    roof = torn_ridge(3)
+
+    points, triangles = sealed(roof.points, roof.triangles, 0.6, clean_scene)
+
+    top = triangle_tree(points, triangles).ray_cast((6.02, 6.03, 9.0), (0.0, 0.0, -1.0))[0]
+    assert top.z > -0.6
 
 
 def test_sealed_keeps_two_sleeves_apart(clean_scene):

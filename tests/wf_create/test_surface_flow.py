@@ -12,11 +12,12 @@ from wf_create.services.polylines import Line
 from wf_create.services.surface_chains import lay_lines
 from wf_create.services.surface_field import irregular_vertices, quad_directions
 from wf_create.services.surface_flow import (
+    Asked,
     carried_back,
     design_flow,
     row_edges,
 )
-from wf_create.services.surface_lines import crease_lines, surface_curvature
+from wf_create.services.surface_lines import crease_lines, surface_curvature, with_room_for
 from wf_create.services.surface_mirror import Seam, cut, joined
 from wf_create.services.surface_rings import closed_rings
 from wf_create.services.surface_soften import softened
@@ -246,7 +247,7 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
 def test_design_flow_holds_a_rim_as_edges_right_where_the_walls_meet():
     points, quads = thin_tube(200, 60)
 
-    flow = design_flow(points, halves(quads), 2_400, 600, rims=[rim_at(1.96)])
+    flow = design_flow(points, halves(quads), 2_400, 600, lines=Asked(rims=[rim_at(1.96)]))
 
     _, faces, corners = flow.sharp.T
     held = halves(quads)[faces, corners]
@@ -265,7 +266,7 @@ def test_design_flow_holds_a_rim_along_the_cut_only_with_room_for_quads(away, he
     height = numpy.linspace(0, 2, 81)
     rim = Line(numpy.stack((numpy.full(81, away), height, numpy.zeros(81)), axis=1))
 
-    flow = design_flow(points, triangles, 400, 200, planes, rims=[rim])
+    flow = design_flow(points, triangles, 400, 200, planes, lines=Asked(rims=[rim]))
 
     assert bool(len(flow.rims)) == held
 
@@ -276,7 +277,7 @@ def test_design_flow_holds_a_drawn_line_as_edges():
     x, y = 0.5 * numpy.cos(turn), 0.5 * numpy.sin(turn)
     drawn = Line(numpy.stack((x, y, numpy.ones_like(x)), axis=1), closed=True)
 
-    flow = design_flow(box.points, box.triangles, 2_400, 2_400, drawn=[drawn])
+    flow = design_flow(box.points, box.triangles, 2_400, 2_400, lines=Asked(drawn=[drawn]))
 
     middles = flow.points[box.triangles].mean(axis=1)
     out = numpy.hypot(middles[:, 0], middles[:, 1])
@@ -297,7 +298,7 @@ def test_design_flow_evens_out_the_shake_of_the_hand():
     x = numpy.linspace(5, 35, 200)
     shaken = Line(numpy.stack((x, 20 + 0.6 * numpy.sin(4 * x), 0 * x), axis=1))
 
-    flow = design_flow(points, triangles, 400, 400, drawn=[shaken])
+    flow = design_flow(points, triangles, 400, 400, lines=Asked(drawn=[shaken]))
 
     # The ends stay where the user put them.
     inside = numpy.abs(flow.rows[:, 0] - 20) < 12
@@ -310,7 +311,7 @@ def test_design_flow_asks_for_smaller_quads_beside_a_drawn_line():
         numpy.stack((numpy.full(30, 5.0), numpy.linspace(5, 35, 30), 0 * points[:30, 0]), 1)
     )
 
-    flow = design_flow(points, triangles, 1_600, 400, drawn=[line])
+    flow = design_flow(points, triangles, 1_600, 400, lines=Asked(drawn=[line]))
 
     on_line, far = numpy.abs(points[:, 0] - 5) < 1, points[:, 0] > 30
     inside = numpy.abs(points[:, 1] - 20) < 10
@@ -410,3 +411,34 @@ def test_row_edges_are_those_that_run_along_a_row_and_lie_on_it():
 
     assert sorted(held.tolist()) == [[1, 5], [5, 9], [9, 13], [13, 17]]
     assert len(row_edges(points, quads, row[:0], ways[:0])) == 0
+
+
+def test_with_room_for_keeps_the_most_important_of_lines_too_close():
+    lines = [circle(1.0, height) for height in (0.0, 0.3, 2.0)]
+
+    assert with_room_for(lines, 0.05) == lines
+    assert with_room_for(lines, 0.3) == [lines[0], lines[2]]
+
+
+def test_with_room_for_leaves_out_a_ring_too_small_for_the_quads():
+    assert not with_room_for([circle(0.1, 0.0)], 0.3)
+
+
+def test_design_flow_reads_the_creases_as_finely_as_asked():
+    # Two folds closer than a large quad look like a crease between them.
+    points, triangles = flat(60, 60)
+    points[:, 2] = numpy.abs(numpy.abs(points[:, 0] - 30) - 3)
+
+    large = design_flow(points, triangles, 100, 100)
+    fine = design_flow(points, triangles, 100, 100, read_in=1_600)
+
+    assert len(fine.sharp) < len(large.sharp)
+
+
+def test_design_flow_lays_an_edge_between_the_parts_of_the_shape():
+    tube, ring = cylinder(), circle(1.0, 2.03)
+
+    flow = design_flow(tube.points, tube.triangles, 1_500, 1_500, lines=Asked(corners=[ring]))
+
+    assert (numpy.abs(tube.points[:, 2] - 2.03) < 0.01).sum() == 0
+    assert (numpy.abs(flow.points[:, 2] - 2.03) < 0.01).sum() >= 50

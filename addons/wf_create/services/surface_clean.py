@@ -7,6 +7,7 @@ from mathutils.bvhtree import BVHTree
 
 from .surface_seal import without_grooves
 from .surface_topology import (
+    Surface,
     connected_labels,
     counted_edges,
     cross,
@@ -38,6 +39,9 @@ _BLUR = 3
 _DEEP, _ABOVE, _LEAN = 0.8, 0.1, 0.4
 # A part with fewer faces than this is dust.
 _DUST = 200
+
+# In quads: how wide a groove has to be to stay as deep.
+_NOTCH = 1.2
 
 
 def cleaned(
@@ -73,6 +77,25 @@ def with_grooves(
         if place is not None and bottom.dot(Vector(inwards)) < -_LEAN:
             moved[vertex] = place
     return moved
+
+
+def with_shallow_notches(detailed: numpy.ndarray, plain: Surface, quad: float) -> numpy.ndarray:
+    # A groove too narrow for the quads leaves teeth along a sole or a hem when one of their corners
+    # falls into it. What stands out of the plain shape stays whole.
+    pairs = plain.edges.pairs
+    ways = unit(
+        vertex_sum(
+            len(detailed),
+            plain.triangles.ravel(),
+            numpy.repeat(plain.normals * plain.areas[:, None], 3, axis=0),
+        )
+    )
+    depth = ((detailed - plain.points) * ways).sum(axis=1)[:, None]
+    calm = depth
+    step = numpy.linalg.norm(plain.points[pairs[:, 0]] - plain.points[pairs[:, 1]], axis=1).mean()
+    for _ in range(round(2 * (_NOTCH * quad / float(step)) ** 2)):
+        calm = neighbour_mean(calm, pairs)
+    return detailed + (numpy.maximum(depth, numpy.minimum(calm, 0)) - depth) * ways
 
 
 def _open_length(points: numpy.ndarray, triangles: numpy.ndarray) -> float:

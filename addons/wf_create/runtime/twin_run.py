@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 import numpy
 
 from ..core.quads import TriangleMesh
-from .corner_run import CORNERS, FOLLOWED, PLAIN, CornerRun
+from .corner_run import PLAIN, CornerRun
 from .programs import GeometryWorker, ProgramError
 from .retopology_part import PartRun, save_mesh
 
@@ -96,19 +96,13 @@ class TwinRun:
     def held(self, name: int, corners: CornerRun) -> str:
         # Both sides, in a file of the whole mesh.
         side = self._run.inside(_FOLDERS[name])
-        following = corners.follow(side, self._asked.side, name)
 
         def lay(share: float) -> None:
             if share < 1:
                 self._fit(side, share)
             self._sewn(side, name, "clean.npz", PLAIN)
 
-        def follow() -> None:
-            following.result()
-            if side.path(FOLLOWED).is_file():
-                self._sewn(side, name, CORNERS, FOLLOWED)
-
-        return corners.held(lay, follow)
+        return corners.held(lay)
 
     def _unwanted(self) -> bool:
         return self._failed.is_set() or self._run.cancelled()
@@ -159,7 +153,7 @@ class TwinRun:
         enter("Tracing the flow")
         traced = run.traced(layout)
         enter("Placing the quads")
-        run.place(traced, self._asked.side)
+        run.place(traced)
         enter("Laying the quads on the surface")
         self._fit(run)
         files = (*map(whole.file, ("clean.npz", "twin.npz")), *map(run.file, (PLAIN, "flaws.npy")))
@@ -230,7 +224,7 @@ class TwinRun:
             run.step("place_border", quads, str(part), divided, *files)
             border = numpy.load(run.path("border.npy"))
             # A piece of its own has no opening to fit.
-            run.place(traced, quads, border if border.any() else None)
+            run.place(traced, border if border.any() else None)
             arguments = (str(part), divided, run.file("flow.npz"), run.file("quads.npz"))
             files = map(whole.file, ("clean.npz", "twin.npz"))
             run.step("fill_part", quads, *files, *arguments, run.file("sewn.npz"))

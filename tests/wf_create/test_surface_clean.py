@@ -3,7 +3,7 @@ import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, tunnels
 
-from wf_create.services.surface_clean import cleaned, with_grooves
+from wf_create.services.surface_clean import cleaned, with_grooves, with_shallow_notches
 from wf_create.services.surface_topology import Surface, triangle_tree
 
 pytestmark = pytest.mark.blender
@@ -113,3 +113,23 @@ def test_with_grooves_brings_back_only_the_shallow_ones(deep, left):
     inside = groove & (points[:, 1] > 0) & (points[:, 1] < 40)
     assert shape[inside, 2] == pytest.approx(-left, abs=1e-4)
     assert (shape[~groove] == points[~groove]).all()
+
+
+@pytest.mark.parametrize(("wide", "left"), [(0.6, 0.35), (8.0, 0.9)])
+def test_with_shallow_notches_fills_only_the_ones_no_quad_fits_in(wide, left):
+    plain = Surface.of(*flat(60, 60))
+    engraved, pit = plain.points.copy(), numpy.abs(plain.points[:, 0] - 30) < wide
+    engraved[pit, 2] = -1
+
+    made = with_shallow_notches(engraved, plain, 3.0)
+
+    deep = -made[plain.points[:, 1] == 30, 2].min()
+    assert deep < left if wide < 1 else deep > left
+
+
+def test_with_shallow_notches_leaves_what_stands_out():
+    plain = Surface.of(*flat(40, 40))
+    raised = plain.points.copy()
+    raised[(plain.points[:, 0] == 20), 2] = 1
+
+    assert (with_shallow_notches(raised, plain, 3.0) == raised).all()

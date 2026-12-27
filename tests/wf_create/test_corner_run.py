@@ -2,23 +2,21 @@ import numpy
 import pytest
 
 from wf_create.runtime.beside import Beside
-from wf_create.runtime.corner_run import FINISHED, FIRM, FOLLOWED, PLAIN, CornerRun
+from wf_create.runtime.corner_run import FINISHED, FIRM, PLAIN, CornerRun
 from wf_create.runtime.programs import ProgramCancelled, ProgramError
 from wf_create.runtime.retopology_part import PartRun
 
 
 class Recorder:
     # Takes the steps down. The thinner rows add a fifth to the quads.
-    def __init__(self, work, better: bool) -> None:
-        self.steps, self._work, self._better = [], work, better
+    def __init__(self, work) -> None:
+        self.steps, self._work = [], work
 
     def run(self, arguments, _cancelled) -> None:
         self.steps.append(arguments[0])
         *_, plain, output = arguments
         if arguments[0] == "reinforce":
             save_quads(self._work / output, round(1.2 * count(self._work / plain)))
-        elif arguments[0] == "choose":
-            numpy.save(self._work / output, self._better)
         elif arguments[0] == "finish":
             self.best = plain
 
@@ -32,52 +30,38 @@ def count(path) -> int:
         return len(mesh["quads"])
 
 
-def held(tmp_path, *, asked=None, better=True, follow=None) -> tuple[str, Recorder]:
-    recorder = Recorder(tmp_path, better)
-    run = PartRun(recorder, None, tmp_path, lambda: False)
+def laid(share: float) -> int:
+    # Rows are taken out whole, so a few quads too many go with the last one.
+    return 1_000 if share == 1 else round(0.97 * share * 1_000)
 
-    def followed() -> None:
-        save_quads(tmp_path / FOLLOWED, 1_000)
+
+def held(tmp_path, *, asked=None) -> tuple[str, Recorder]:
+    recorder = Recorder(tmp_path)
+    run = PartRun(recorder, None, tmp_path, lambda: False)
 
     with Beside(run, recorder) as beside:
         corners = CornerRun(run, beside, asked)
         corners.read()
-        best = corners.held(
-            lambda share: save_quads(tmp_path / PLAIN, round(share * 1_000)), follow or followed
-        )
+        best = corners.held(lambda share: save_quads(tmp_path / PLAIN, laid(share)))
     return best, recorder
 
 
-@pytest.mark.parametrize(("better", "best"), [(True, FOLLOWED), (False, FIRM)])
-def test_held_finishes_the_quads_that_stay_on_the_corners(tmp_path, better, best):
-    made, recorder = held(tmp_path, better=better)
+def test_held_finishes_the_quads_with_the_thinner_rows(tmp_path):
+    made, recorder = held(tmp_path)
 
+    assert sorted(recorder.steps[:-1]) == ["corners", "reinforce"]
     assert recorder.steps[-1] == "finish"
-    assert (made, recorder.best) == (FINISHED, best)
-
-
-def test_held_without_quads_that_follow_the_corners_gives_the_plain_ones(tmp_path):
-    recorder = held(tmp_path, follow=lambda: None)[1]
-
-    assert recorder.best == FIRM
-    assert "choose" not in recorder.steps
-
-
-def test_held_goes_on_when_the_quads_that_follow_the_corners_fail(tmp_path):
-    def failing() -> None:
-        raise ProgramError("No way.")
-
-    assert held(tmp_path, follow=failing)[1].best == FIRM
+    assert (made, recorder.best) == (FINISHED, FIRM)
 
 
 def test_held_makes_room_for_the_thinner_rows_in_the_number_asked_for(tmp_path):
-    held(tmp_path, asked=1_000, better=False)
+    held(tmp_path, asked=1_000)
 
     assert count(tmp_path / FIRM) == pytest.approx(1_000, rel=0.01)
 
 
 def test_held_adds_the_thinner_rows_to_what_the_shape_needs(tmp_path):
-    held(tmp_path, better=False)
+    held(tmp_path)
 
     assert count(tmp_path / FIRM) == 1_200
 

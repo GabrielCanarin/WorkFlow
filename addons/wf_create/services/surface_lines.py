@@ -124,6 +124,17 @@ def crease_lines(
     return _spaced_out(parts, vertices, strongest, quad)
 
 
+def with_room_for(lines: Sequence[Line], quad: float) -> list[Line]:
+    # Of lines found for smaller quads, the most important first, those with room for these.
+    kept: list[Line] = []
+    for whole in lines:
+        line, _ = _with_room(whole, kept, quad)
+        shortest = _MIN_RING if line.closed else _MIN_OPEN
+        if len(line.points) >= 4 and line.length >= shortest * quad:
+            kept.append(line)
+    return kept
+
+
 def bent_lines(
     surface: Surface,
     curvature: Curvature,
@@ -203,10 +214,10 @@ def _crests(
     clear = lengths * (strength[links].mean(axis=1) > reading.clear_bend)
     clear = numpy.bincount(piece, clear, len(pairs))[piece]
     kept = links[(total >= reading.shortest_piece * quad) & (clear >= _CLEAR_SHARE * total)]
-    return [smoothed(line, _PIECE_BLUR) for line in _walked(places, kept)]
+    return [smoothed(line, _PIECE_BLUR) for line in walked(places, kept)]
 
 
-def _walked(places: numpy.ndarray, links: numpy.ndarray) -> list[Line]:
+def walked(places: numpy.ndarray, links: numpy.ndarray) -> list[Line]:
     around: dict[int, list[int]] = {}
     for one, other in links.tolist():
         around.setdefault(one, []).append(other)

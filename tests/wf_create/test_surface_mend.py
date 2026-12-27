@@ -41,6 +41,15 @@ def test_mended_keeps_the_wall_where_it_was(clean_scene):
         assert height_at(mesh, place) == pytest.approx(points[:, 2].max(), abs=1e-4)
 
 
+def test_mended_keeps_a_thin_wall_from_growing_past_its_end(clean_scene):
+    points, triangles = torn_wall()
+
+    made, _ = mended(points, triangles, QUAD, clean_scene)
+
+    assert made[:, :2].min() > -0.05 * QUAD
+    assert made[:, :2].max() < 12 + 0.05 * QUAD
+
+
 def test_mended_leaves_no_open_edge_and_no_loose_bit(clean_scene):
     points, triangles = torn_wall()
     speck = cube()

@@ -186,7 +186,8 @@ def open_part(_quads: int, part: str, divided: str, output: str) -> None:
 
 def design_part(quads: int, part: str, output: str) -> None:
     given = loaded(part)
-    numpy.savez(output, **vars(design_flow(given["points"], given["triangles"], quads, quads)))
+    flow = design_flow(given["points"], given["triangles"], quads, quads)
+    numpy.savez(output, laid=quads, **vars(flow))
 
 
 def place_border(  # noqa: PLR0913, PLR0917 - the part and the files

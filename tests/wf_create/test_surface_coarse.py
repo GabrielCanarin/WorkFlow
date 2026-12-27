@@ -4,7 +4,7 @@ import numpy
 import pytest
 
 from wf_create.core.mirror import Plane
-from wf_create.services.surface_coarse import FREE, SQUARE, coarsened
+from wf_create.services.surface_coarse import coarsened
 from wf_create.services.surface_mirror import Seam, joined
 from wf_create.services.surface_topology import counted_edges, quad_edges, triangle_tree
 
@@ -88,8 +88,8 @@ def test_coarsened_cuts_laps_out_of_rows_that_wind(climb):
 def test_coarsened_keeps_both_edges_of_a_thin_rim():
     # A wall one unit high whose top turns out, and down again after a hundredth.
     points, quads = sheet(40, 40)
-    along = numpy.linspace(0, 1, 38).tolist()
-    profile = numpy.array([(0, height) for height in along] + [(0.02, 1), (0.02, 0.9), (0.02, 0)])
+    up, down = numpy.linspace(0, 1, 21), numpy.linspace(1, 0, 20)
+    profile = numpy.array([(0, height) for height in up] + [(0.02, height) for height in down])
     place = numpy.rint(points[:, 1] * 40).astype(int)
     points = numpy.column_stack((points[:, 0], profile[place]))
 
@@ -212,21 +212,28 @@ def test_coarsened_goes_on_past_quads_without_any_area():
     assert len(fewer) < 300
 
 
-def test_coarsened_square_keeps_the_quads_shorter_than_free():
+def test_coarsened_keeps_the_edges_short_for_the_size_wanted():
     points, quads = sheet(40, 40)
-    longest = {}
-    for stretch in (FREE, SQUARE):
-        placed, fewer, _ = coarsened(
-            points,
-            quads,
-            100,
-            Seam.of(points, quads, []),
-            surface=walls(points, quads),
-            sizes=numpy.where(points[:, 0] < 0.5, 0.4, 1.6),
-            stretch=stretch,
-        )
-        ends = placed[quad_edges(fewer)]
-        sides = numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
-        longest[stretch] = sides.max() / numpy.median(sides)
+    largest = 1.6
 
-    assert longest[SQUARE] < longest[FREE]
+    placed, fewer, _ = coarsened(
+        points,
+        quads,
+        100,
+        Seam.of(points, quads, []),
+        surface=walls(points, quads),
+        sizes=numpy.where(points[:, 0] < 0.5, 0.4, largest),
+    )
+
+    ends = placed[quad_edges(fewer)]
+    sides = numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
+    assert sides.max() < 2.7 * largest * (1 / len(fewer)) ** 0.5
+
+
+def test_coarsened_takes_no_row_out_that_leaves_too_few_quads():
+    # A row of the sheet is a fifth of what should stay.
+    points, quads = sheet(12, 12)
+
+    _, fewer = without_seam(points, quads, 63)
+
+    assert len(fewer) >= 0.95 * 63

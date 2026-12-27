@@ -1,6 +1,6 @@
 # ADR 0018: Strong corners get close rows on both sides
 
-- **Status:** Accepted
+- **Status:** Accepted, except that the quads that follow the corners from the start are gone, and with them the choice between both ways (ADR 0019)
 - **Date:** 2026-12-26
 
 ## Context

@@ -14,11 +14,12 @@ from .polylines import Line, point_tree, resampled, samples, smoothed
 from .surface_chains import lay_lines
 from .surface_drawn import beside_guides, drawn_on_part, guides, on_part
 from .surface_field import irregular_vertices, quad_directions
-from .surface_lines import Curvature, crease_lines, surface_curvature
+from .surface_lines import Curvature, crease_lines, surface_curvature, with_room_for
 from .surface_mirror import Seam, joined
 from .surface_rims import on_the_ridge
 from .surface_rings import closed_rings
 from .surface_soften import softened
+from .surface_split import divisions
 from .surface_topology import Surface, nearest_on, neighbour_mean, quad_edges
 
 # In the quads that stay: bumps closer to each other than this do not turn the flow.
@@ -68,6 +69,15 @@ class Flow:
     near: numpy.ndarray
 
 
+@dataclass(frozen=True)
+class Asked:
+    # Lines anywhere beside the whole mesh, from the most important: what the user drew, the ends of
+    # the walls and the corners that may divide the shape in parts.
+    drawn: Sequence[Line] = ()
+    rims: Sequence[Line] = ()
+    corners: Sequence[Line] = ()
+
+
 def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     points: numpy.ndarray,
     triangles: numpy.ndarray,
@@ -76,21 +86,26 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     planes: Sequence[Plane] = (),
     *,
     sizes: numpy.ndarray | None = None,
-    drawn: Sequence[Line] = (),
-    rims: Sequence[Line] = (),
+    lines: Asked = Asked(),
+    read_in: int = 0,
 ) -> Flow:
-    # The flow is for `dense_quads`, of which `target_quads` stay. `drawn` are lines of the user,
-    # anywhere beside the whole mesh.
+    # The flow is for `dense_quads`, of which `target_quads` stay. The creases are read as finely as
+    # `read_in` quads would show them, when there are more of those.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     area = float(surface.areas.sum())
     quad, large = quad_size(area, dense_quads), quad_size(area, target_quads)
     beside = numpy.flatnonzero(seam.on.any(axis=1))
-    creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
-    drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
+    fine = quad_size(area, max(read_in, dense_quads))
+    creases = crease_lines(surface, _curvature(surface, seam), fine, beside)
+    if fine < quad:
+        creases = with_room_for(creases, quad)
+    drawn = guides(drawn_on_part(lines.drawn, planes), creases, planes, quad)
     creases = beside_guides(creases, drawn, quad)
-    rims = on_the_ridge(on_part(rims, planes, _CUT_ROOM * large), surface, quad)
+    rims = on_the_ridge(on_part(lines.rims, planes, _CUT_ROOM * large), surface, quad)
     rims = beside_guides(rims, drawn, quad)
-    creases = beside_guides(creases, rims, quad)
+    split = divisions(surface, on_part(lines.corners, planes, _CUT_ROOM * quad), quad)
+    split = beside_guides(split, [*drawn, *rims], quad)
+    creases = [*split, *beside_guides(creases, [*rims, *split], quad)]
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
     waves = numpy.full(len(surface.points), _WAVE * large)
     soft = surface.moved(softened(surface, waves, seam))

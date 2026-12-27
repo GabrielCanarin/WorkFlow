@@ -11,6 +11,7 @@ from .polylines import Line, point_tree, resampled, smoothed
 from .surface_fit import Hold
 from .surface_grid import Grid, side_of_quads
 from .surface_paths import Roads, cheapest_path
+from .surface_seated import Bed, seated_row
 from .surface_settle import arranged
 from .surface_topology import grown, neighbour_lists
 
@@ -41,16 +42,24 @@ def edged(
         if rim.length > _SHORTEST * side
     ]
     trees = [point_tree(line.points) for line in lines]
+    bed = Bed(grid, walls, hold)
     for _ in range(_TURNS):
         seats: dict[int, KDTree] = {}
+        rows = []
         for line, tree in zip(lines, trees, strict=True):
-            for vertex in _row(points, neighbours, line, tree, side):
+            rows.append(_row(points, neighbours, line, tree, side))
+            for vertex in rows[-1]:
                 seats.setdefault(vertex, tree)
         if not seats:
             break
         seated = numpy.zeros(len(points), dtype=bool)
         seated[list(seats)] = True
         points = arranged(points, grid, seats, ~grown(seated, grid.pairs, _ROOM), walls, hold)
+        # A row stays where the more important ones put it.
+        taken = grid.border.copy()
+        for line, row in zip(lines, rows, strict=True):
+            points = seated_row(points, row, line, taken, bed)
+            taken[row] = True
     return points
 
 

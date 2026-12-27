@@ -5,7 +5,7 @@ from quad_sheets import quad_sheet
 from surface_shapes import cube
 from thin_tube import rim_at, thin_tube
 
-from wf_create.services.corner_steps import choose, corners, finish, follow, reinforce
+from wf_create.services.corner_steps import corners, finish, reinforce
 from wf_create.services.polylines import Line
 from wf_create.services.step_files import lines_of, loaded, saved_lines
 from wf_create.services.surface_topology import halves
@@ -54,17 +54,6 @@ def test_reinforce_writes_thinner_rows_beside_the_corner(folded):
     beside = numpy.abs(made["points"][:, 0] - 20) < 0.5
     assert SIZE**2 < len(made["quads"]) <= 2_000
     assert beside.sum() > SIZE + 1
-
-
-def test_follow_leaves_small_quads_to_the_plain_ones(folded):
-    whole = loaded(str(folded / "corners.npz"))
-    flow = {"firm": whole["points"], "triangles": whole["triangles"], "target_quads": 15_000}
-    numpy.savez(folded / "flow.npz", **flow)
-    files = ("surface.npz", "corners.npz", "flow.npz", "plain.npz", "followed.npz")
-
-    follow(30_000, *(str(folded / name) for name in files))
-
-    assert not (folded / "followed.npz").exists()
 
 
 def saved_for_finish(folder, quads, shape, lines, planes=()) -> None:
@@ -120,30 +109,3 @@ def test_finish_puts_loops_in_a_small_ring_of_the_shape(tmp_path):
 
     away = numpy.linalg.norm(made[:, :2] - middle, axis=1)
     assert (numpy.abs(away - radius) < 0.1).sum() >= 12
-
-
-@pytest.mark.parametrize(("slanted", "better"), [(False, True), (True, False)])
-def test_choose_takes_the_rows_that_stay_on_the_corner(folded, slanted, better):
-    points, quads = quad_sheet(SIZE, SIZE)
-    if slanted:
-        # The rows leave the corner one after the other.
-        points[:, 0] += (points[:, 1] - 20) / 4
-    across = points[:, 0].copy()
-    points[:, 0], points[:, 2] = numpy.minimum(across, 20), -numpy.maximum(across - 20, 0)
-    numpy.savez(folded / "other.npz", points=points, quads=quads)
-    files = ("corners.npz", "plain.npz", "other.npz", "better.npy")
-
-    choose(0, *(str(folded / name) for name in files))
-
-    assert bool(numpy.load(folded / "better.npy")) is better
-
-
-def test_choose_never_takes_quads_with_more_folds(folded):
-    made = loaded(str(folded / "plain.npz"))
-    made["points"][5 * (SIZE + 1) + 5, 0] += 1.5
-    numpy.savez(folded / "other.npz", **made)
-    files = ("corners.npz", "plain.npz", "other.npz", "better.npy")
-
-    choose(0, *(str(folded / name) for name in files))
-
-    assert not numpy.load(folded / "better.npy")

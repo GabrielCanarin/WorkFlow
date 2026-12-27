@@ -8,14 +8,15 @@ import numpy
 from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
-from ..core.quads import input_triangles, plain_triangles
+from ..core.quads import input_triangles, laid_quads, plain_triangles
 from .corner_steps import CORNER_STEPS, READ_IN
 from .step_files import Saved, loaded, paint_on
 from .step_meshes import drawn_lines, planes_of, side_of, whole_mesh, written
-from .surface_clean import cleaned, with_grooves
+from .surface_clean import cleaned, with_grooves, with_shallow_notches
 from .surface_coarse import coarsened
+from .surface_corners import strong_corners
 from .surface_fit import fit_quads, split_like
-from .surface_flow import carried_back, design_flow, row_edges, sizes_at
+from .surface_flow import Asked, carried_back, design_flow, row_edges, sizes_at
 from .surface_gaps import released_sides
 from .surface_heat import HeatMap, facing_of, heat_map, on_places, quad_sizes
 from .surface_mend import mended
@@ -42,6 +43,7 @@ def clean(dense_quads: int, surface: str, output: str) -> None:
     points, triangles = reduced(points, triangles, plain_triangles(dense_quads), scene)
     plain = without_relief(Surface.of(points, triangles), quad).points
     detailed = with_grooves(points, triangles, triangle_tree(*whole), quad)
+    detailed = with_shallow_notches(detailed, Surface.of(plain, triangles), quad)
     numpy.savez(
         output, points=plain, triangles=triangles, detailed=detailed, planes=original["planes"]
     )
@@ -93,13 +95,20 @@ def design(  # noqa: PLR0913, PLR0917 - the numbers of quads and the files
     )
     sizes = _sizes(base, original, *heat) if heat else None
     shape = Surface.of(whole["detailed"], whole["triangles"])
-    rims = rims_of(shape, side_of((shape.points, shape.triangles), READ_IN))
+    read_in = side_of((shape.points, shape.triangles), READ_IN)
+    # The parts are told by the corners of the plain shape: a shallow seam does not divide it.
+    lines = Asked(
+        drawn=drawn,
+        rims=rims_of(shape, read_in),
+        corners=strong_corners(Surface.of(whole["points"], whole["triangles"]), read_in),
+    )
+    laid = laid_quads(dense_quads, target)
     flow = design_flow(
-        points, triangles, dense_quads, target, planes, sizes=sizes, drawn=drawn, rims=rims
+        points, triangles, laid, target, planes, sizes=sizes, lines=lines, read_in=dense_quads
     )
     if not asked:
         target = quads_beside(flow.points, triangles, flow.near, dense_quads, target)
-    numpy.savez(output, target_quads=target, **vars(flow))
+    numpy.savez(output, target_quads=target, laid=laid, **vars(flow))
 
 
 def release(_dense_quads: int, traced: str, flow: str) -> None:
@@ -114,15 +123,16 @@ def release(_dense_quads: int, traced: str, flow: str) -> None:
 
 
 def fit(  # noqa: PLR0913, PLR0917 - the number of quads and the files
-    dense_quads: int, given: str, clean: str, flow: str, quads: str, output: str, share: str = "1"
+    _dense_quads: int, given: str, clean: str, flow: str, quads: str, output: str, share: str = "1"
 ) -> None:
     # Only a share of the quads the flow was designed for when others are added later.
     original, whole, base, placed = map(loaded, (given, clean, flow, quads))
     base["target_quads"] = numpy.round(base["target_quads"] * float(share))
+    laid = int(base["laid"])
     planes = planes_of(original)
     walls = triangle_tree(*cut(whole["points"], whole["triangles"], planes))
-    points, faces, seam = _fewer_quads(dense_quads, base, placed, planes, walls)
-    side = side_of((base["firm"], base["triangles"]), dense_quads)
+    points, faces, seam = _fewer_quads(laid, base, placed, planes, walls)
+    side = side_of((base["firm"], base["triangles"]), laid)
     small, _ = drawn_lines(original, planes, side)
     mesh = whole_mesh((points, faces), seam, whole, small, walls)
     written(original, base, mesh, output)

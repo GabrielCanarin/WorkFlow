@@ -1,6 +1,6 @@
 # ADR 0016: Clean the mesh, start with many quads and take out the ones the shape does not need
 
-- **Status:** Accepted
+- **Status:** Accepted, except that the engine lays out fewer quads than the dense number (ADR 0019)
 - **Date:** 2026-12-24
 
 ## Context

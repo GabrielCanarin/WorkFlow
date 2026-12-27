@@ -183,15 +183,14 @@ class _Run:
         self._progress.enter("Tracing the flow")
         traced = self._whole.traced(layout)
         self._progress.enter("Placing the quads")
-        self._whole.place(traced, self._part)
+        self._whole.place(traced)
         self._progress.enter("Laying the quads on the surface")
-        following = self._corners.follow(self._whole, self._part)
         files = ("surface.npz", "clean.npz", "flow.npz", "quads.npz", PLAIN)
 
         def lay(share: float) -> None:
             self._whole.step("fit", self._part, *files, str(share))
 
-        return prepared, self._corners.held(lay, following.result)
+        return prepared, self._corners.held(lay)
 
     def _twin(self) -> Twin | None:
         # Asked only of a mesh without a mirror and with nothing drawn on it: what is drawn on one

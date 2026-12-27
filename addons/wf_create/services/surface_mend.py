@@ -25,6 +25,9 @@ _VOXEL, _DEEP = 0.3, 1.3
 # In voxels: how far out of the wall it is made, so that thin cloth is not gone, and how far from
 # there the look for the wall starts.
 _OUT, _ABOVE = 0.8, 0.2
+# As a cosine: how straight under the surface the end of a thin wall is. In voxels: how far from it
+# the surface stays, so that its two sides do not meet.
+_UNDER, _LEFT = 0.75, 0.15
 # As a cosine: how far the wall may lean from the surface over it.
 _LEAN = 0.4
 # A part of the wall with a smaller share of the faces is a loose thread, and so is a bit of it with
@@ -72,6 +75,15 @@ def _on_the_wall(
         place, facing, _, _ = wall.ray_cast(starts[vertex], inwards, _DEEP * quad)
         if place is not None and facing.dot(Vector(inwards)) < -_LEAN:
             places[vertex], found[vertex] = place, True
+            continue
+        # Over the end of a thin wall that look goes past it, though the wall is right under.
+        place, _, _, away = wall.find_nearest(points[vertex].tolist(), _DEEP * quad)
+        if place is None:
+            continue
+        up = Vector(points[vertex].tolist()) - place
+        if up.dot(Vector(inwards)) < -_UNDER * away:
+            out = min(1.0, _LEFT * _VOXEL * quad / away)
+            places[vertex], found[vertex] = place + out * up, True
     return places, found
 
 
