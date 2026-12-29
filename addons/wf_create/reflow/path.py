@@ -14,13 +14,14 @@ from ..runtime.programs import ProgramError
 from ..runtime.retopology import Retopology, retopologize
 from ..services.surface_needs import needed_by
 from .alike import exactly_alike, with_other_sides
+from .crumbs import crumbs_of
 from .faults import faults
 from .groups import quads_of_groups
 from .maker import Made, Maker
 from .notes import Notes
 from .panes import Panes
 from .pieces import Pieces
-from .quad_mesh import QuadMesh
+from .quad_mesh import QuadMesh, put_together
 from .seat import Seat
 from .sound import sound
 from .verdict import Verdict
@@ -75,19 +76,34 @@ def _made(task: PathTask, folder: Path, notes: Notes) -> Made:
 
 
 def _made_of_pieces(pieces: Pieces, task: PathTask, folder: Path, notes: Notes) -> Made:
-    borders = pieces.rims.reshape(-1, 3)
-    mesh = task.points, task.triangles
-    count = task.count or needed_by(*mesh, dense_quads(None), bpy.data.scenes[0])
-    panes, asked = Panes(pieces), count
+    borders, middle = pieces.rims.reshape(-1, 3), pieces.middle
+    count = task.count or needed_by(*pieces.mesh, dense_quads(None), bpy.data.scenes[0])
+    pieces = Pieces(*pieces.mesh, count, middle)
+    numbers, crumbs = crumbs_of(pieces)
+    laid = [crumbs]
+    if len(numbers):
+        notes.add(f"{len(numbers)} tiny pieces of {len(crumbs.quads)} quads")
+    if len(numbers) < len(pieces.areas):
+        # What was asked for holds all of them. A count of our own is for the ones worth looking at.
+        rest = max(count - len(crumbs.quads), count // 2) if task.count else count
+        others = Pieces(*pieces.without(numbers), rest, middle)
+        laid.append(_on_single_walls(others, task, rest, folder, notes))
+    mesh = put_together(laid)
+    tubes = numpy.zeros(len(mesh.quads), dtype=numpy.int64)
+    return Made(mesh, tubes, count, borders, apart=True, hard=True)
+
+
+def _on_single_walls(
+    pieces: Pieces, task: PathTask, count: int, folder: Path, notes: Notes
+) -> QuadMesh:
+    panes = Panes(pieces)
     if panes:
         notes.add(f"quads are laid on one wall of {len(panes)} panes")
-        points, triangles = panes.one_wall
-        asked = panes.count(count)
-        pieces = Pieces(points, triangles, asked, pieces.middle)
-        task = replace(task, points=points, triangles=triangles)
-    laid = panes.closed(quads_of_groups(pieces, task, asked, folder, notes))
-    tubes = numpy.zeros(len(laid.quads), dtype=numpy.int64)
-    return Made(laid, tubes, count, borders, apart=True, hard=True)
+        count = panes.count(count)
+        pieces = Pieces(*panes.one_wall, count, pieces.middle)
+    points, triangles = pieces.mesh
+    own = replace(task, points=points, triangles=triangles)
+    return panes.closed(quads_of_groups(pieces, own, count, folder, notes))
 
 
 def _without_flakes(made: Made, notes: Notes) -> Made:

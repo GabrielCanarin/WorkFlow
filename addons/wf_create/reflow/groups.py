@@ -8,13 +8,11 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
-import numpy
-
 from ..runtime.path_run import PathQuads, PathTask, Stage, run_path
 from ..runtime.programs import ProgramCancelled
 from .notes import Notes
 from .pieces import Pieces
-from .quad_mesh import QuadMesh
+from .quad_mesh import QuadMesh, put_together
 
 # How many groups there are, by the fewest processors that do.
 _GROUPS = ((12, 4), (8, 3), (0, 2))
@@ -41,11 +39,7 @@ def quads_of_groups(
         given = dict(zip(("count", "middle", "exact"), asked, strict=True))
         tasks.append(replace(task, points=points, triangles=triangles, **given))
     made = _all_run(tasks, folder, notes)
-    first = numpy.cumsum([0, *(len(each.points) for each in made)])
-    return QuadMesh(
-        numpy.concatenate([each.points for each in made]),
-        numpy.concatenate([each.faces + start for each, start in zip(made, first, strict=False)]),
-    )
+    return put_together([QuadMesh(each.points, each.faces) for each in made])
 
 
 def _all_run(tasks: Sequence[PathTask], folder: Path, notes: Notes) -> list[PathQuads]:

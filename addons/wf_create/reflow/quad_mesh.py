@@ -1,4 +1,5 @@
 # A mesh of quads as arrays, and the edges of any mesh of faces.
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
@@ -8,6 +9,20 @@ import numpy
 class QuadMesh:
     points: numpy.ndarray
     quads: numpy.ndarray
+
+
+def put_together(meshes: Sequence[QuadMesh]) -> QuadMesh:
+    # As one mesh, none of them joined to another.
+    first = numpy.cumsum([0, *(len(mesh.points) for mesh in meshes)])
+    return QuadMesh(
+        numpy.concatenate([numpy.zeros((0, 3)), *(mesh.points for mesh in meshes)]),
+        numpy.concatenate(
+            [
+                numpy.zeros((0, 4), dtype=numpy.int64),
+                *(mesh.quads + start for mesh, start in zip(meshes, first, strict=False)),
+            ]
+        ),
+    )
 
 
 def edges_of(faces: numpy.ndarray) -> numpy.ndarray:

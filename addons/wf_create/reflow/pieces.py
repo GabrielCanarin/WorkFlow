@@ -8,7 +8,7 @@ from functools import cached_property
 import numpy
 from mathutils.bvhtree import BVHTree
 
-from ..services.surface_topology import connected_labels, counted_edges, face_normals
+from ..services.surface_topology import connected_labels, counted_edges, face_normals, told_apart
 from .quad_mesh import QuadMesh
 
 # As a share of the size of the shape: places this close are one.
@@ -59,6 +59,10 @@ class Pieces:
         x = points[:, 0]
         self.middle = float((x.min() + x.max()) / 2) if middle is None else middle
 
+    @property
+    def mesh(self) -> tuple[numpy.ndarray, numpy.ndarray]:
+        return self.points, self.triangles
+
     @cached_property
     def apart(self) -> bool:
         # Whether it is worked by pieces at all. The pieces of a closed mesh are made one skin.
@@ -78,7 +82,7 @@ class Pieces:
         return self.areas / self.quad**2
 
     @cached_property
-    def _boxes(self) -> tuple[numpy.ndarray, numpy.ndarray]:
+    def boxes(self) -> tuple[numpy.ndarray, numpy.ndarray]:
         places, piece = self.points[self.triangles].reshape(-1, 3), numpy.repeat(self.piece, 3)
         low = numpy.full((len(self.areas), 3), numpy.inf)
         high = -low
@@ -88,7 +92,7 @@ class Pieces:
 
     @cached_property
     def layout(self) -> _Layout:
-        (low, high), pair = self._boxes, self._pairs()
+        (low, high), pair = self.boxes, self._pairs()
         own = numpy.maximum(self._quads_of_each, 1e-9)
         scale = numpy.clip(numpy.sqrt(_LEAST / own), 1, _LARGEST_SCALE)
         move, room = numpy.zeros((len(pair), 3)), _GAP * self.quad
@@ -97,8 +101,9 @@ class Pieces:
         width = numpy.sqrt(sum(boxes[:, 1] * boxes[:, 2])) * _WIDTH
         along = up = row = 0.0
         # The highest first, one row above the other.
+        together = _members(pair, len(pair))
         for first in sorted(firsts, key=lambda i: -(high[i, 2] - low[i, 2]) * scale[i]):
-            both = numpy.flatnonzero(pair == first)
+            both = together[first]
             larger = scale[both].max()
             size = (high[first] - low[first]) * larger + room
             if along and along + size[1] > width:
@@ -116,24 +121,28 @@ class Pieces:
 
     def _pairs(self) -> numpy.ndarray:
         # The same box on the other side.
-        low, high = self._boxes
+        low, high = self.boxes
         pair, near = numpy.arange(len(low)), _MATCHING * self.quad
+        by_height = numpy.argsort(low[:, 2])
+        heights = low[by_height, 2]
         for i in numpy.argsort(-self.areas):
             if pair[i] != i or low[i, 0] <= self.middle <= high[i, 0]:
                 continue
+            start, end = numpy.searchsorted(heights, (low[i, 2] - near, low[i, 2] + near))
+            others = numpy.sort(by_height[start : end + 1])
+            others = others[(others > i) & (pair[others] == others)]
             off = numpy.concatenate(
                 (
-                    low[:, 1:] - low[i, 1:],
-                    high[:, 1:] - high[i, 1:],
-                    low[:, :1] + high[i, 0] - 2 * self.middle,
-                    high[:, :1] + low[i, 0] - 2 * self.middle,
+                    low[others, 1:] - low[i, 1:],
+                    high[others, 1:] - high[i, 1:],
+                    low[others, :1] + high[i, 0] - 2 * self.middle,
+                    high[others, :1] + low[i, 0] - 2 * self.middle,
                 ),
                 axis=1,
             )
-            fits = (numpy.abs(off).max(axis=1) < near) & (pair == numpy.arange(len(pair)))
-            fits[: i + 1] = False
-            if fits.any():
-                pair[numpy.flatnonzero(fits)[0]] = i
+            fits = others[numpy.abs(off).max(axis=1) < near]
+            if len(fits):
+                pair[fits[0]] = i
         return pair
 
     @cached_property
@@ -157,11 +166,14 @@ class Pieces:
         random = numpy.random.default_rng(1)
         stays, turned = numpy.ones(len(given.piece), dtype=bool), [numpy.zeros(0, dtype=int)]
         other = numpy.arange(len(self.areas))
+        quads_of = _members(given.piece, len(other))
         for one, two in self._matching():
-            nearer = self._away(given, one, random) <= self._away(given, two, random)
+            nearer = self._away(given.mesh, quads_of[one], one, random) <= self._away(
+                given.mesh, quads_of[two], two, random
+            )
             better, worse = (one, two) if nearer else (two, one)
-            stays[given.piece == worse] = False
-            turned.append(numpy.flatnonzero(given.piece == better))
+            stays[quads_of[worse]] = False
+            turned.append(quads_of[better])
             other[better] = worse
         was, images = numpy.flatnonzero(stays), numpy.concatenate(turned)
         points, quads = given.mesh.points, given.mesh.quads
@@ -174,20 +186,27 @@ class Pieces:
 
     def _matching(self) -> Iterator[tuple[int, int]]:
         pair = self.layout.pair
-        firsts, sizes = numpy.unique(pair, return_counts=True)
-        for first in firsts[sizes == 2]:
-            yield tuple(numpy.flatnonzero(pair == first).tolist())
+        for both in _members(pair, len(pair)):
+            if len(both) == 2:
+                yield tuple(both.tolist())
 
-    def _away(self, given: PiecedMesh, piece: int, random: numpy.random.Generator) -> float:
+    @cached_property
+    def triangles_of(self) -> list[numpy.ndarray]:
+        return _members(self.piece, len(self.areas))
+
+    def _away(
+        self, mesh: QuadMesh, own: numpy.ndarray, piece: int, random: numpy.random.Generator
+    ) -> float:
         # The mean way from the shape of a piece to its quads.
-        quads = given.mesh.quads[given.piece == piece]
+        quads = mesh.quads[own]
         if not len(quads):
             return numpy.inf
-        own = numpy.flatnonzero(self.piece == piece)
-        chosen = random.choice(own, _PLACES, p=self._areas[own] / self._areas[own].sum())
+        triangles = self.triangles_of[piece]
+        shares = self._areas[triangles] / self._areas[triangles].sum()
+        chosen = random.choice(triangles, _PLACES, p=shares)
         weights = random.dirichlet((1, 1, 1), _PLACES)[:, :, None]
         places = (self.points[self.triangles[chosen]] * weights).sum(axis=1)
-        tree = BVHTree.FromPolygons(given.mesh.points.tolist(), quads.tolist())
+        tree = BVHTree.FromPolygons(mesh.points.tolist(), quads.tolist())
         return numpy.mean([min(tree.find_nearest(x)[3], self.quad) for x in places.tolist()])
 
     def groups(self, most: int) -> list[tuple[numpy.ndarray, float]]:
@@ -199,7 +218,7 @@ class Pieces:
         share = share / share.sum()
         work = share + numpy.bincount(self.piece, minlength=len(pair)) / len(self.piece)
         firsts = numpy.unique(pair)
-        of_pair = numpy.array([work[pair == first].sum() for first in firsts])
+        of_pair = numpy.bincount(pair, work)[firsts]
         groups, load = [[] for _ in range(most)], numpy.zeros(most)
         for each in numpy.argsort(-of_pair):
             least = int(load.argmin())
@@ -207,6 +226,9 @@ class Pieces:
             load[least] += of_pair[each]
         chosen = [numpy.isin(pair, group) for group in groups if group]
         return [(numpy.flatnonzero(own), float(share[own].sum())) for own in chosen]
+
+    def without(self, pieces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+        return self.only(numpy.setdiff1d(self.piece, pieces))
 
     def only(self, pieces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
         used, triangles = numpy.unique(
@@ -231,8 +253,7 @@ def _each_place_once(
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Where a seam splits the mesh there are several points in one place.
     cells = numpy.round((points - points.min(axis=0)) / (_size(points) * _SAME_PLACE))
-    _, place = numpy.unique(cells.astype(numpy.int64), axis=0, return_inverse=True)
-    place = place.ravel()
+    place = told_apart(cells.astype(numpy.int64))[1]
     places = numpy.zeros((int(place.max()) + 1, 3))
     places[place] = points
     return places, place[triangles]
@@ -245,6 +266,12 @@ def _pieces_of(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     piece = numpy.unique(label[corners[:, 0]], return_inverse=True)[1]
     edges, uses = counted_edges(corners)
     return piece, edges[(uses == 1) & (edges[:, 0] != edges[:, 1])]
+
+
+def _members(groups: numpy.ndarray, count: int) -> list[numpy.ndarray]:
+    # For each of so many groups the numbers of what is in it.
+    ends = numpy.bincount(groups, minlength=count).cumsum()
+    return numpy.split(numpy.argsort(groups, kind="stable"), ends[:-1])
 
 
 def _most_common(values: numpy.ndarray, groups: numpy.ndarray) -> numpy.ndarray:

@@ -38,6 +38,8 @@ from .tubes.round_bodies import with_round_bodies
 # When no step of a try is clean the engine is asked again: for a few more quads, and then with the
 # other kind of guides.
 _TRIES = (1.0, 1.015, 1.0)
+# So many things wrong come from the shape: another try would only take time.
+_HOPELESS = 100
 # In per cent of its quads: what the engine is asked for a body without its tubes.
 _FOR_A_BODY = 102
 
@@ -187,8 +189,7 @@ class Maker:
         return None
 
     def _body(self, job: Job, hard: bool) -> Body:
-        # The first try with nothing wrong, else the one with the least. What is wrong with a hard
-        # shape comes from the shape: another try would only take time.
+        # The first try with nothing wrong, else the one with the least. A hard shape gets no other.
         surface = Surface.read(job.folder)
         alike = surface.mirror is not None
         few, best, failure = alike, None, None
@@ -205,7 +206,7 @@ class Maker:
             self._notes.add(f"try {number + 1}: {body.wrong} wrong")
             if best is None or body.wrong < best.wrong:
                 best = body
-            if hard or not body.wrong:
+            if hard or not 0 < body.wrong < _HOPELESS:
                 break
         if best is None:
             raise failure

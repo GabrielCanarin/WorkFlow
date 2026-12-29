@@ -5,7 +5,7 @@ import numpy
 import pytest
 from quad_doubles import ENGINE_FILES, needs_engine
 from reflow_blocks import block_of, cells
-from surface_shapes import flat, plate, ring
+from surface_shapes import cube, flat, plate, ring
 
 from wf_create.core.mirror import Plane
 from wf_create.reflow import path
@@ -255,3 +255,22 @@ def test_run_of_a_sheet_and_a_thin_plate_gives_the_plate_both_walls(tmp_path):
     assert walls[0] == walls[1] > 80
     assert 320 < len(made.faces) < 480
     assert "quads are laid on one wall of 1 panes" in made.notes
+
+
+@needs_engine
+def test_run_of_sheets_with_a_screw_gives_the_screw_a_few_quads(tmp_path):
+    (one, faces), screw = flat(10, 10), cube(12)
+    small = numpy.add(screw.points - screw.points.mean(axis=0), (5, 5, 4))
+    points = numpy.concatenate((one, numpy.add(one, (0, 0, -5)), small))
+    parts = (faces, faces + len(one), screw.triangles + 2 * len(one))
+    task = PathTask(points, numpy.concatenate(parts), 200, (sys.executable,), ENGINE_FILES)
+    task.save(tmp_path)
+
+    run(tmp_path)
+
+    made = PathQuads.load(tmp_path)
+    above = made.faces[made.points[made.faces][:, :, 2].mean(axis=1) > 1]
+    assert 6 <= len(above) <= 24
+    assert (edge_uses(above)[1] == 2).all()
+    assert 160 < len(made.faces) < 240
+    assert "1 tiny pieces" in made.notes
