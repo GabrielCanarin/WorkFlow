@@ -1,5 +1,6 @@
 # Openings of the quads where the shape itself has none are closed. One with an odd number of edges
 # cannot be filled with quads alone: a row of quads from it to another odd one makes both even.
+from collections.abc import Iterator
 from itertools import combinations
 
 import numpy
@@ -83,17 +84,25 @@ def _filled(
 
 
 def _made_even(mesh: QuadMesh, border: numpy.ndarray, quad: float) -> QuadMesh:
-    while True:
-        odd = [ring for ring in openings(mesh, border, quad) if len(ring) % 2 and _simple(ring)]
-        joined = _joined_odd(mesh, odd, quad)
-        if joined is None:
-            return mesh
-        mesh = joined
+    odd = _odd(mesh, border, quad)
+    while len(odd) > 1:
+        for joined in _with_two_joined(mesh, odd):
+            left = _odd(joined, border, quad)
+            # Where walls hang together in one edge a row may leave both as odd as they were.
+            if len(left) < len(odd):
+                mesh, odd = joined, left
+                break
+        else:
+            break
+    return mesh
 
 
-def _joined_odd(mesh: QuadMesh, odd: list[list[int]], quad: float) -> QuadMesh | None:
-    if len(odd) < 2:
-        return None
+def _odd(mesh: QuadMesh, border: numpy.ndarray, quad: float) -> list[list[int]]:
+    return [ring for ring in openings(mesh, border, quad) if len(ring) % 2 and _simple(ring)]
+
+
+def _with_two_joined(mesh: QuadMesh, odd: list[list[int]]) -> Iterator[QuadMesh]:
+    # With a row between two of them, the nearest ones first.
     middles = numpy.array([mesh.points[ring].mean(axis=0) for ring in odd])
     pairs = sorted(
         (float(numpy.linalg.norm(middles[second] - middles[first])), second, first)
@@ -106,8 +115,7 @@ def _joined_odd(mesh: QuadMesh, odd: list[list[int]], quad: float) -> QuadMesh |
         way = way_across(mesh, odd[second], odd[first], inside)
         row = with_row(mesh, way) if way is not None else None
         if row is not None and _fits(row[0].quads, mesh.quads):
-            return row[0]
-    return None
+            yield row[0]
 
 
 def _joined_plates(mesh: QuadMesh, border: numpy.ndarray, quad: float) -> QuadMesh:

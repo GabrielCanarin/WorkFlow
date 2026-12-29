@@ -5,6 +5,7 @@ from quad_sheets import quad_sheet
 from reflow_tubes import COLUMNS, capsule, moved, open_tube, shape_of, together, with_a_hole
 
 from wf_create.reflow.quad_mesh import QuadMesh, edge_uses
+from wf_create.reflow.rows import mouths
 from wf_create.reflow.rows.close import borders_of, closed
 from wf_create.reflow.rows.mouths import openings, without_openings
 
@@ -54,6 +55,22 @@ def test_without_openings_joins_two_odd_ones_with_a_row_before_it_fills_them():
     after = filled(tube)
 
     assert open_edges(after) == 0
+
+
+def test_without_openings_ends_when_a_row_leaves_two_odd_ones_odd(monkeypatch):
+    rows = []
+
+    def no_better(mesh, way):
+        rows.append(way)
+        assert len(rows) < 9, "it goes on without an end"
+        return mesh, {}
+
+    monkeypatch.setattr(mouths, "with_row", no_better)
+    tube = open_tube(columns=COLUMNS - 1)
+
+    after = filled(tube)
+
+    assert len(after.quads) == len(tube.quads)
 
 
 def test_without_openings_joins_the_two_walls_of_a_plate_without_edges():
