@@ -70,7 +70,9 @@ class Grid:
     @cached_property
     def straight_on(self) -> numpy.ndarray:
         # The side that goes on past the end of each one, or -1 where no single one does.
-        beside = self.across[following(numpy.arange(self.quads.size))]
+        ahead = following(numpy.arange(self.quads.size))
+        # Over an edge of three quads two lines would go on as one, and might run round for ever.
+        beside = numpy.where(self.uses[self.edge.ravel()[ahead]] == 2, self.across[ahead], -1)
         goes_on = (self.valence[self.end] == 4) & ~self.border[self.end] & (beside >= 0)
         return numpy.where(goes_on, following(beside), -1)
 

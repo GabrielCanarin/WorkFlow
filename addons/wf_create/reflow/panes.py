@@ -183,6 +183,9 @@ def _other_wall(
     used, own = numpy.unique(quads, return_inverse=True)
     own, places = own.reshape(-1, 4), points[used]
     apart, loops = pane.thickness(places), border_loops(own)
+    if not loops:
+        # Quads that go all the way round have both walls.
+        return points[:0], quads[:0]
     joined = _where_walls_meet(own, loops, apart < _MEET * pane.usual)
     names = numpy.where(joined, used, first - 1 + numpy.cumsum(~joined))
     depth = numpy.clip(apart, _LEAST * pane.usual, _UNEVEN * pane.usual)

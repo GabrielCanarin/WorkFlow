@@ -190,3 +190,25 @@ def test_design_part_lays_rows_along_the_guides_of_the_whole_mesh(tmp_path):
     with numpy.load(tmp_path / "flow.npz") as flow:
         assert len(flow["rows"]) > 10
         assert flow["rows"][:, 1] == pytest.approx(0.52, abs=0.03)
+
+
+def test_divide_puts_the_quads_back_one_place_after_the_other_where_no_room_is_enough(
+    tmp_path, monkeypatch
+):
+    points = egg_quads()[0]
+    here, there, made = points[8 * 24], points[40 * 24], []
+
+    def never_fitting(points, quads, out, *_):
+        made.append(int(out.sum()))
+        return (), twin_steps.openings(quads[~out], numpy.zeros(len(points), dtype=bool))[:1]
+
+    def half_turned_twice(points, *_):
+        return half_turned(half_turned(points, here, 0.2), there, 0.2)
+
+    monkeypatch.setattr(twin_steps, "_on_own_side", half_turned_twice)
+    monkeypatch.setattr(twin_steps, "patches", never_fitting)
+
+    assert divided(tmp_path, points)["parts"] == 0
+    # Room is made three times, and after that no more.
+    assert made[0] < made[1] < made[2] < made[3] > made[4]
+    assert len(made) == 5

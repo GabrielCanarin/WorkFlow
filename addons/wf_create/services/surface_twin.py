@@ -11,6 +11,7 @@ from .surface_gaps import border_loops
 from .surface_topology import (
     Surface,
     Walls,
+    blur_rounds,
     connected_labels,
     neighbour_mean,
     unit,
@@ -91,7 +92,7 @@ def spread_out(
     ends = mesh.points[mesh.pairs]
     edge = float(numpy.median(numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)))
     whole = numpy.column_stack((values * sure[:, None], sure))
-    for _ in range(max(1, round(2 * (width / edge) ** 2))):
+    for _ in range(max(1, round(blur_rounds(width, edge)))):
         whole = 0.5 * (whole + neighbour_mean(whole, mesh.pairs))
     return whole[:, :-1] / numpy.maximum(whole[:, -1:], 1e-6)
 
@@ -207,7 +208,7 @@ def _within(
         numpy.minimum.at(away, first, before[second] + lengths)
         numpy.minimum.at(away, second, before[first] + lengths)
         away[away > reach] = numpy.inf
-        if numpy.array_equal(away, before):
+        if numpy.array_equal(away, before, equal_nan=True):
             return numpy.isfinite(away)
 
 

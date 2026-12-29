@@ -19,6 +19,8 @@ class PlaceCells {
                     std::max(high.z, place.z)};
         }
         const Vector size = high - low;
+        // Places in one spot have no size to tell a cell by.
+        if (!(this->side > 0)) this->side = std::max({size.x, size.y, size.z, 1e-30}) / 100;
         auto cells = [&](double length) { return length / this->side + 1; };
         while (cells(size.x) * cells(size.y) * cells(size.z) > kMostCells) this->side *= 1.3;
         across = cells(size.x);

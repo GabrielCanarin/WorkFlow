@@ -345,13 +345,14 @@ class _Outlines:
 def _without_pinches(surface: Surface, inside: numpy.ndarray, outlines: _Outlines) -> numpy.ndarray:
     # An outline that goes twice through a vertex takes in all that is around it.
     triangles = surface.triangles
-    while inside.any():
+    while True:
         starts = outlines.around(inside).ravel()
         pinched = numpy.bincount(starts, minlength=len(surface.points)) > 2
-        if not pinched.any():
-            break
-        inside = inside | pinched[triangles].any(axis=1)
-    return inside
+        wider = inside | pinched[triangles].any(axis=1)
+        # Where the surface itself touches in one point nothing is left to take in.
+        if (wider == inside).all():
+            return inside
+        inside = wider
 
 
 def _evened(
@@ -369,7 +370,7 @@ def _evened(
         spread = reach.copy()
         numpy.maximum.at(spread, pairs[:, 0], reach[pairs[:, 1]] - lengths)
         numpy.maximum.at(spread, pairs[:, 1], reach[pairs[:, 0]] - lengths)
-        if numpy.array_equal(spread, reach):
+        if numpy.array_equal(spread, reach, equal_nan=True):
             break
         reach = spread
     free = reach > 0

@@ -18,9 +18,9 @@ from .ring_grid import ring_grid
 # off all of them is not one of the shape. A border that drew back is none either.
 _FEW_EDGES = 25
 _OFF_THE_BORDER = 1.5
-# The largest opening that is filled, and how many pairs of odd ones are tried.
+# The largest opening that is filled, how many pairs of odd ones are tried and joined at most.
 _MOST_EDGES = 60
-_PAIRS = 12
+_PAIRS, _MOST_JOINED = 12, 30
 # Two openings face each other when their vertices are this near the other one, in quads.
 _FACING_EDGES = 8
 _FACING = 0.75
@@ -85,7 +85,7 @@ def _filled(
 
 def _made_even(mesh: QuadMesh, border: numpy.ndarray, quad: float) -> QuadMesh:
     odd = _odd(mesh, border, quad)
-    while len(odd) > 1:
+    for _ in range(_MOST_JOINED):
         for joined in _with_two_joined(mesh, odd):
             left = _odd(joined, border, quad)
             # Where walls hang together in one edge a row may leave both as odd as they were.
@@ -93,7 +93,7 @@ def _made_even(mesh: QuadMesh, border: numpy.ndarray, quad: float) -> QuadMesh:
                 mesh, odd = joined, left
                 break
         else:
-            break
+            return mesh
     return mesh
 
 
@@ -127,13 +127,20 @@ def _joined_plates(mesh: QuadMesh, border: numpy.ndarray, quad: float) -> QuadMe
             for ring in openings(mesh, border, quad)
             if _simple(ring) and len(ring) >= _FACING_EDGES
         ]
-        joined = None
-        for second in range(len(rings)):
-            for first in range(second):
-                joined = joined or _joined_pair(mesh, rings[second], rings[first], quad)
+        pairs = _close_pairs(mesh.points, rings, _FACING_FARTHEST * quad)
+        tried = (_joined_pair(mesh, rings[one], rings[other], quad) for one, other in pairs)
+        joined = next((each for each in tried if each is not None), None)
         if joined is None:
             return mesh
         mesh = joined
+
+
+def _close_pairs(points: numpy.ndarray, rings: list[list[int]], reach: float) -> numpy.ndarray:
+    # The rings whose boxes are no farther from each other than that.
+    low = numpy.array([points[ring].min(axis=0) for ring in rings]).reshape(-1, 1, 3)
+    high = numpy.array([points[ring].max(axis=0) for ring in rings]).reshape(-1, 1, 3)
+    apart = numpy.maximum(low - high.transpose(1, 0, 2), low.transpose(1, 0, 2) - high)
+    return numpy.argwhere(numpy.tril((apart <= reach).all(axis=2), -1))
 
 
 def _joined_pair(mesh: QuadMesh, one: list[int], other: list[int], quad: float) -> QuadMesh | None:

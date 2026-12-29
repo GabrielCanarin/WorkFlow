@@ -101,12 +101,12 @@ def tell_stage(folder: Path, stage: Stage) -> None:
         write_text_atomic(folder / _STAGE, stage)
 
 
-def told_stage(folder: Path) -> Stage:
+def told_stage(folder: Path, last: Stage = Stage.CLEAN) -> Stage:
     try:
         return Stage((folder / _STAGE).read_text(encoding="ascii"))
     except (FileNotFoundError, PermissionError):
         # Not there yet, or being replaced.
-        return Stage.CLEAN
+        return last
 
 
 def run_path(
@@ -114,11 +114,12 @@ def run_path(
 ) -> PathQuads:
     # In that folder, which is there and empty. `seen` hears of every stage once.
     task.save(folder)
-    last = None
+    last = Stage.CLEAN
+    seen(last)
 
     def stopped() -> bool:
         nonlocal last
-        stage = told_stage(folder)
+        stage = told_stage(folder, last)
         if stage != last:
             last = stage
             seen(stage)

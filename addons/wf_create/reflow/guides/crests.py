@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy
 
 from ...services.polylines import length_of
-from ...services.surface_topology import cross, neighbour_mean, vertex_sum
+from ...services.surface_topology import blur_rounds, cross, neighbour_mean, vertex_sum
 from ..quad_mesh import edges_of
 from ..vectors import unit
 from .evened import median_length, vertex_normals
@@ -82,7 +82,7 @@ def _bend(points: numpy.ndarray, triangles: numpy.ndarray, quad: float) -> _Bend
     pairs = edges_of(triangles)
     normals = vertex_normals(points, triangles)
     edge = median_length(points, pairs)
-    for _ in range(int(max(2, (_BLUR * quad / edge) ** 2 * 2))):
+    for _ in range(int(max(2, blur_rounds(_BLUR * quad, edge)))):
         normals = _OWN * normals + _BESIDE * neighbour_mean(normals, pairs)
     given = _triangles(points, triangles)
     bends = _on_vertices(_triangle_bends(given, unit(normals)[triangles]), triangles, given.sizes)

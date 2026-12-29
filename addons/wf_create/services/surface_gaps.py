@@ -86,15 +86,19 @@ def _loops(starts: numpy.ndarray, ends: numpy.ndarray) -> Iterator[list[int]]:
     for start, end in zip(starts.tolist(), ends.tolist(), strict=True):
         following.setdefault(start, []).append(end)
     for start in following:
-        trail = [start]
+        trail, place = [start], {start: 0}
         while following.get(trail[-1]):
             here = following[trail[-1]].pop()
-            if here not in trail:
+            if here not in place:
+                place[here] = len(trail)
                 trail.append(here)
                 continue
             # Two gaps may share a corner.
-            yield trail[trail.index(here) :]
-            del trail[trail.index(here) + 1 :]
+            loop = trail[place[here] :]
+            yield loop
+            for vertex in loop[1:]:
+                del place[vertex]
+            del trail[place[here] + 1 :]
 
 
 def _distance(places: Spots, place: list[float]) -> float:

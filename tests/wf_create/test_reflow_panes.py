@@ -111,6 +111,14 @@ def test_panes_closed_have_two_walls_and_nothing_wrong(across, along):
     assert sorted(numpy.unique(numpy.round(made.points[:, 2], 6))) == [-THIN, 0]
 
 
+def test_panes_closed_leave_quads_that_are_on_both_walls_already_as_they_are():
+    both_walls = closed_plate()
+
+    made = Panes(together(plate(), sheet())).closed(both_walls)
+
+    assert made.quads.tolist() == both_walls.quads.tolist()
+
+
 def test_panes_closed_leave_the_other_pieces_as_they_are():
     pieces = together(plate(), sheet())
     points, quads = squares().points, squares().quads

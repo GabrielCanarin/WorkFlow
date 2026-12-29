@@ -15,7 +15,7 @@ _THICKEST, _THINNEST, _LARGEST_BALL = 1.3, 0.1, 3.0
 # In degrees, how far apart two points are at least, seen from the middle of the ball between them.
 _BUMP = 60.0
 # How many steps a line is followed at first, and how much further each time it is not at its end.
-_STEPS, _FURTHER = 150, 40
+_STEPS, _FURTHER, _MOST_STEPS = 150, 40, 30_000
 _FEWEST_STEPS = 8
 # A turn of a ring has at least this many steps.
 _TURN = 12
@@ -163,9 +163,9 @@ class _MiddleLines:
             if closed:
                 return steps, True
             steps, closed = _once_round(steps, radius)
-            if closed or len(steps) < most:
+            if closed or len(steps) < most or most == _MOST_STEPS:
                 return steps, closed
-            most *= _FURTHER
+            most = min(most * _FURTHER, _MOST_STEPS)
 
     def _close(self, place: numpy.ndarray, reach: float) -> None:
         place = as_doubles(place)

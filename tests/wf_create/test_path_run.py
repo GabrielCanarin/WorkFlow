@@ -1,5 +1,6 @@
 import sys
 import time
+from pathlib import Path
 
 import numpy
 import pytest
@@ -77,6 +78,15 @@ def test_told_stage_gives_what_was_told_last(folder):
 
     assert before is Stage.CLEAN
     assert told_stage(folder) is Stage.ROWS
+
+
+def test_told_stage_stays_as_it_was_while_the_file_is_being_replaced(folder, monkeypatch):
+    def locked(*_, **__):
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "read_text", locked)
+
+    assert told_stage(folder, Stage.QUADS) is Stage.QUADS
 
 
 def test_run_path_gives_the_quads_of_the_worker(folder, worker):

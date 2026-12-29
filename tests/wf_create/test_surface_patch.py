@@ -8,6 +8,8 @@ from test_surface_coarse import ring as ring_of_quads
 from wf_create.services.surface_gaps import border_loops
 from wf_create.services.surface_patch import (
     Given,
+    _Outlines,
+    _without_pinches,
     openings,
     patches,
     put_back,
@@ -109,3 +111,16 @@ def test_patches_cuts_the_knob_out_with_the_opening_as_its_border():
     assert patch.points[:, 1].min() == pytest.approx(surface.points[:, 1].min())
     assert (cut.normals * cut.middles() * (1, 1, 0)).sum(axis=1) @ cut.areas > 0
     assert to_side.max() < 0.65 * QUAD
+
+
+def test_without_pinches_ends_where_the_surface_itself_touches_in_one_point():
+    points = numpy.array([(0, 0, 0), (0, 1, 0), (1, 0.5, 0), (2, 0, 0), (2, 1, 0)], dtype=float)
+    surface = Surface.of(points, numpy.array([(0, 2, 1), (2, 3, 4)]))
+
+    inside = _without_pinches(surface, numpy.array([True, False]), _Outlines(surface.triangles))
+
+    assert inside.tolist() == [True, False]
+
+    both = _without_pinches(surface, numpy.array([True, True]), _Outlines(surface.triangles))
+
+    assert both.all()

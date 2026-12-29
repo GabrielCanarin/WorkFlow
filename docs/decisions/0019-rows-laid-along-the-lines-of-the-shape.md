@@ -33,6 +33,7 @@ A mesh of loose sheets, such as the panels of a car, goes through the same steps
 
 - The pieces are laid out apart, a left one beside its right one, so that no step takes one for the other (`pieces.py`). They are worked in up to four groups at once, each in a process of its own (`groups.py`).
 - A closed piece of two walls that nearly touch, such as a window, gets quads on its outer wall only. The other wall gets a copy of them, and a thin rim joins both where the walls do not meet (`panes.py`). The nearest place on such a piece is on the wrong wall half of the time, and its quads came out crumpled.
+- A loose piece no larger than a few quads, such as a screw, becomes a box of a few quads (`crumbs.py`). The engine gave each one dozens of quads, a third of all quads of a car of 266 pieces.
 - Large triangles of a sheet are cut first: the engine reads the way of the rows from them. A closed shape gets small ones from its voxels.
 - The border of the quads is held on the border of the sheet, with a vertex on each of its corners (`rows/hems.py`, `rows/held.py`).
 
@@ -44,7 +45,7 @@ These rules hold for all of them:
 - **Two alike sides get the same quads**, edit by edit.
 - **The slow parts are C++** in `retopology_engine/native/`, compiled into the library `reflow` (`.claude/rules/native.md`). It has no copy in Python: without the library the layer does not run.
 - **It runs in a process of its own.** The Blender of the user starts `reflow_worker.py` through `runtime/reflow.py`. If the worker fails or a program crashes, `runtime/reflow.py` makes the quads as before this decision, and the reason stays beside the work folders.
-- **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over.
+- **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over. A result with a hundred things wrong gets no second try, because that never mended one.
 
 A mesh the user painted, or drew lines on, and one with Smooth above zero still take the older way, because the layer does not read those yet.
 
@@ -62,7 +63,7 @@ The strict mark (`polish/marks.py`) goes from 0 to 100. It looks at the mesh pat
 
 None of these five had walls that cross. The mark was close to what people said about the same meshes, but not equal to it: rings round the eyes and the mouth made a head look better and its mark fall. So a change of the rows is also looked at.
 
-Time on the computer of a user: 25 to 52 seconds for most pieces and for a car of 49 parts, 88 seconds for an armour of 18,500 quads and a lantern of 16,500. A necklace with an anchor takes 74.
+Time on the computer of a user: 21 to 52 seconds for most pieces, 45 for a car of 49 parts and 52 for a necklace with an anchor. An armour of 18,500 quads takes 64 seconds and a lantern of 16,500 takes 71.
 
 ## Alternatives considered
 

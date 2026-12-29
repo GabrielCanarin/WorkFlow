@@ -143,6 +143,7 @@ def _places(
         middle = points[quads[wrong[0, 0]]].mean(axis=0)
         away = numpy.linalg.norm(points[quads[wrong[:, 0]]].mean(axis=1) - middle, axis=1)
         here = away < _ONE_PLACE * quad
+        here[0] = True
         yield middle, wrong[here]
         wrong = wrong[~here]
 

@@ -13,6 +13,8 @@ from . import native
 
 # As a cosine: a wall that turns more from a place is not the one the place is on.
 SAME_SIDE = 0.2
+# Of a blur: how many rounds at most, and an edge that is no shorter to it.
+_MOST_ROUNDS, _NO_LENGTH = 1000.0, 1e-30
 
 
 @dataclass(frozen=True)
@@ -218,6 +220,12 @@ def neighbour_mean(values: numpy.ndarray, pairs: numpy.ndarray) -> numpy.ndarray
     degree = numpy.bincount(first, minlength=count) + numpy.bincount(second, minlength=count)
     total = vertex_sum(count, first, values[second]) + vertex_sum(count, second, values[first])
     return numpy.where(degree[:, None] > 0, total / numpy.maximum(degree, 1)[:, None], values)
+
+
+def blur_rounds(width: float, edge: float) -> float:
+    # How often the mean of the neighbours is taken to blur over so much, with edges so long. A
+    # shape with large flat faces beside tiny ones asks for thousands, which change little more.
+    return min(2 * (width / max(edge, _NO_LENGTH)) ** 2, _MOST_ROUNDS)
 
 
 def neighbour_rows(count: int, pairs: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:

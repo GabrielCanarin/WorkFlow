@@ -197,7 +197,7 @@ def divide(  # noqa: PLR0913, PLR0917 - the side and the files
         if not unfit:
             break
         # A little more room first, and as it was only when that is no use either.
-        wider = widened(quads, out, unfit) if widenings else None
+        wider = widened(quads, out, unfit) if widenings > 0 else None
         widenings -= 1
         out, parts = put_back(quads, out, unfit) if wider is None else wider, ()
     files, part_of = dict(loaded(guides)) if guides else {}, numpy.full(len(quads), -1)
