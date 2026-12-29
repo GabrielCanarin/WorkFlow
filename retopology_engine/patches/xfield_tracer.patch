@@ -1,5 +1,5 @@
 diff --git a/tracing/candidate_path.h b/tracing/candidate_path.h
-index 023e8a1..2146659 100644
+index 023e8a1..850cc9b 100644
 --- a/tracing/candidate_path.h
 +++ b/tracing/candidate_path.h
 @@ -218,4 +218,28 @@ bool UpdateCandidate(VertexFieldGraph<MeshType> &VFGraph,
@@ -9,7 +9,8 @@ index 023e8a1..2146659 100644
 +template <class MeshType>
 +void UpdateCandidateLocal(const VertexFieldGraph<MeshType> &VFGraph,
 +                          const typename VertexFieldQuery<MeshType>::SearchGraph &Graph,
-+                          typename VertexFieldQuery<MeshType>::SearchState &St,
++                          const typename VertexFieldQuery<MeshType>::BackwardGraph *Reverse,
++                          typename VertexFieldQuery<MeshType>::LoopState &St,
 +                          CandidateTrace &ToUpdate,
 +                          const typename MeshType::ScalarType &MaxDijstraDist,
 +                          const int MaxTwin)
@@ -19,11 +20,10 @@ index 023e8a1..2146659 100644
 +    const bool Loop=(ToUpdate.TracingMethod==TraceLoop);
 +    const unsigned Start=ToUpdate.InitNode;
 +    std::vector<size_t> PathN;
-+    auto Never=[](unsigned){return false;};
 +    auto Receiver=[&](unsigned n){return n!=Start && VFGraph.IsSelected(n);};
 +    const bool Traced=Loop?
-+        Query::ShortestPathLocal(Graph,St,Start,true,-1,-1,Never,PathN):
-+        Query::ShortestPathLocal(Graph,St,Start,false,MaxTwin,MaxDijstraDist,Receiver,PathN);
++        Query::ShortestLoopLocal(Graph,*Reverse,St,Start,PathN):
++        Query::ShortestPathLocal(Graph,St.Ahead,Start,false,MaxTwin,MaxDijstraDist,Receiver,PathN);
 +    if (!Traced)return;
 +    if (Query::SelfIntersect(VFGraph,PathN,Loop))return;
 +    ToUpdate.PathNodes=PathN;
@@ -136,10 +136,18 @@ index 0000000..63ee029
 +
 +#endif
 diff --git a/tracing/graph_query.h b/tracing/graph_query.h
-index d4e547c..f8a61c1 100644
+index d4e547c..8b964ca 100644
 --- a/tracing/graph_query.h
 +++ b/tracing/graph_query.h
-@@ -859,7 +859,8 @@ public:
+@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #ifndef GRAPH_QUERY
+ #define GRAPH_QUERY
+ 
++#include <limits>
+ #include "vert_field_graph.h"
+ #include <vcg/complex/algorithms/voronoi_processing.h>
+ 
+@@ -859,7 +860,8 @@ public:
          {
              std::pop_heap(Heap.begin(),Heap.end());
              size_t CurrN=(Heap.back()).NodeI;
@@ -149,7 +157,7 @@ index d4e547c..f8a61c1 100644
  
              //            if ((SParam.OnlyDirect)&&(CurrWeight>0))
              //            {
-@@ -874,6 +875,7 @@ public:
+@@ -874,6 +876,7 @@ public:
              //            }
  
              Heap.pop_back();
@@ -157,7 +165,7 @@ index d4e547c..f8a61c1 100644
  
              //if (!SParam.LoopMode)
              assert(VFGraph.IsMarked(CurrN));
-@@ -963,6 +965,179 @@ public:
+@@ -963,6 +966,296 @@ public:
          return false;
      }
  
@@ -315,6 +323,123 @@ index d4e547c..f8a61c1 100644
 +        return false;
 +    }
 +
++    // The steps of a graph from where they arrive: every one that a loop can take on its way, and
++    // apart from them the nodes one step before each node, however that step is taken.
++    struct BackwardGraph
++    {
++        struct Step {ScalarType Cost;unsigned Node;};
++        std::vector<unsigned> First,FirstBefore,Before;
++        std::vector<Step> Steps;
++
++        BackwardGraph(const SearchGraph &Graph)
++        {
++            const size_t N=Graph.First.size()-1;
++            First.assign(N+1,0);
++            FirstBefore.assign(N+1,0);
++            for (const typename SearchGraph::Step &S:Graph.Steps)
++            {
++                FirstBefore[S.Node+1]++;
++                if (!S.OnlyToArrive)First[S.Node+1]++;
++            }
++            for (size_t n=0;n<N;n++)
++            {
++                First[n+1]+=First[n];
++                FirstBefore[n+1]+=FirstBefore[n];
++            }
++            Steps.resize(First[N]);
++            Before.resize(FirstBefore[N]);
++            std::vector<unsigned> At(First.begin(),First.end()-1),AtBefore(FirstBefore.begin(),FirstBefore.end()-1);
++            for (size_t n=0;n<N;n++)
++                for (unsigned i=Graph.First[n];i<Graph.First[n+1];i++)
++                {
++                    const typename SearchGraph::Step &S=Graph.Steps[i];
++                    Before[AtBefore[S.Node]++]=unsigned(n);
++                    if (!S.OnlyToArrive)Steps[At[S.Node]++]=Step{S.Cost,unsigned(n)};
++                }
++        }
++    };
++
++    // What one thread knows about the loop it is searching for: from its start on, and back from it.
++    struct LoopState
++    {
++        SearchState Ahead,Back;
++    };
++
++    // The loop ShortestPathLocal finds, in the same order of steps. A second search comes back from the
++    // start; once the two meet the length of the loop is known, and the first one only goes on where a
++    // loop that short can still pass. Those places are few: together they visit about half as much.
++    static bool ShortestLoopLocal(const SearchGraph &Graph,const BackwardGraph &Reverse,
++                                  LoopState &Loop,const unsigned Start,std::vector<size_t> &PathN)
++    {
++        const ScalarType None=std::numeric_limits<ScalarType>::max();
++        // More than the sums of the two searches can differ by for being added up the other way round.
++        const ScalarType Slack=ScalarType(1.001);
++        SearchState &St=Loop.Ahead,&Bk=Loop.Back;
++        St.Begin(Graph.First.size()-1);
++        Bk.Begin(Graph.First.size()-1);
++        St.Reach(Start,0,Start,0);
++        for (unsigned i=Reverse.FirstBefore[Start];i<Reverse.FirstBefore[Start+1];i++)
++            Bk.Reach(Reverse.Before[i],0,Start,0);
++        ScalarType Shortest=None,Behind=0;
++        bool Met=false;
++        while (!St.Queue.Heap.empty())
++        {
++            if (!Met)
++            {
++                // Nothing left on the way back: what was not reached there leads to no loop.
++                if (Bk.Queue.Heap.empty()){if (Shortest==None)return false;Met=true;Behind=None;}
++                else
++                {
++                    Behind=Bk.Queue.Heap.front().Weight;
++                    if ((Shortest<None)&&(St.Queue.Heap.front().Weight+Behind>Shortest*Slack))Met=true;
++                }
++            }
++            if (!Met && Bk.Queue.Heap.size()<St.Queue.Heap.size())
++            {
++                const HeapEntry Popped=Bk.Queue.Pop();
++                const unsigned CurrN=Popped.NodeI;
++                const ScalarType Curr=Bk.E[CurrN].Dist;
++                if (Popped.Weight>Curr)continue;
++                if (St.E[CurrN].Stamp==St.Cur)Shortest=std::min(Shortest,St.E[CurrN].Dist+Curr);
++                for (unsigned i=Reverse.First[CurrN];i<Reverse.First[CurrN+1];i++)
++                {
++                    const typename BackwardGraph::Step &Next=Reverse.Steps[i];
++                    const ScalarType Dist=Curr+Next.Cost;
++                    const typename SearchState::Entry &Old=Bk.E[Next.Node];
++                    if ((Old.Stamp!=Bk.Cur)||(Dist<Old.Dist))Bk.Reach(Next.Node,Dist,CurrN,0);
++                }
++                continue;
++            }
++            const HeapEntry Popped=St.Queue.Pop();
++            const unsigned CurrN=Popped.NodeI;
++            const typename SearchState::Entry Curr=St.E[CurrN];
++            if (Popped.Weight>Curr.Dist)continue;
++            const typename SearchState::Entry &Return=Bk.E[CurrN];
++            const bool Seen=(Return.Stamp==Bk.Cur);
++            if (Seen)Shortest=std::min(Shortest,Curr.Dist+Return.Dist);
++            if (Met)
++            {
++                const ScalarType Rest=Seen?std::min(Return.Dist,Behind):Behind;
++                if ((Rest==None)||(Curr.Dist+Rest>Shortest*Slack))continue;
++            }
++            for (unsigned i=Graph.First[CurrN];i<Graph.First[CurrN+1];i++)
++            {
++                const typename SearchGraph::Step &Next=Graph.Steps[i];
++                if (Next.Node==Start)
++                {
++                    St.PathTo(CurrN,PathN);
++                    return true;
++                }
++                if (Next.OnlyToArrive)continue;
++                const ScalarType Dist=Curr.Dist+Next.Cost;
++                const typename SearchState::Entry &Old=St.E[Next.Node];
++                if ((Old.Stamp!=St.Cur)||(Dist<Old.Dist))
++                    St.Reach(Next.Node,Dist,CurrN,Curr.Twin+int(Next.Twin));
++            }
++        }
++        return false;
++    }
++
 +    // The same as ExpandPath, which searches the shared graph and so cannot run on several threads.
 +    static bool ExpandPathLocal(const SearchGraph &Direct,SearchState &St,
 +                                std::vector<size_t > &Path,bool IsLoop)
@@ -337,7 +462,7 @@ index d4e547c..f8a61c1 100644
      static bool FindLoop(VertexFieldGraph<MeshType> &VFGraph,
                           //ScalarType MaxAngle,ScalarType DriftPenalty,
                           const size_t &StartN,
-@@ -1004,6 +1179,35 @@ public:
+@@ -1004,6 +1297,35 @@ public:
          std::vector<size_t> PathN;
          bool Stopped=ShortestPath(VFGraph,SParam,PathN,CurrDist);
          assert(!Stopped);
@@ -514,7 +639,7 @@ index 887da7d..2832953 100644
                const std::set<size_t> &_AvoidPartitions)
      {
 diff --git a/tracing/patch_manager.h b/tracing/patch_manager.h
-index a69978a..1c71cf2 100644
+index a69978a..473f47f 100644
 --- a/tracing/patch_manager.h
 +++ b/tracing/patch_manager.h
 @@ -208,6 +208,9 @@ public:
@@ -547,23 +672,26 @@ index a69978a..1c71cf2 100644
      {
          typedef typename MeshType::ScalarType ScalarType;
          ScalarType currL=0;
-@@ -1619,19 +1622,17 @@ public:
+@@ -1619,19 +1622,19 @@ public:
      {
  
          //reproject everything
 -        for (size_t i=0;i<mesh.vert.size();i++)
-+        typedef vcg::tri::LocalFaceMarks<MeshType> Marks;
-+        const ScalarType MaxD=mesh.bbox.Diag();
-+        wf::parallelFor<Marks>(mesh.vert.size(),256,[&](Marks &M,size_t i)
-         {
+-        {
 -            //fixed
 -            CoordType Pos;
 -            ScalarType MinD;
 -            vcg::tri::GetClosestFaceBase(target,Gr,
 -                                         mesh.vert[i].P(),
 -                                         mesh.bbox.Diag(),MinD,Pos);
++        typedef vcg::tri::LocalFaceMarks<MeshType> Marks;
++        const ScalarType MaxD=mesh.bbox.Diag();
++        vcg::tri::FaceBounds<MeshType> Bounds;
++        Bounds.Set(target);
++        wf::parallelFor<Marks>(mesh.vert.size(),256,[&](Marks &M,size_t i)
++        {
 +            CoordType Pos=mesh.vert[i].P();
-+            vcg::tri::GetClosestFaceShared(target,Gr,M,mesh.vert[i].P(),MaxD,Pos);
++            vcg::tri::GetClosestFaceShared(target,Gr,M,Bounds,mesh.vert[i].P(),MaxD,Pos);
              mesh.vert[i].P()=Pos;
 -        }
 +        });
@@ -574,7 +702,7 @@ index a69978a..1c71cf2 100644
      {
          assert(EdgeSel.size()==mesh.face.size());
          for (size_t i=0;i<mesh.face.size();i++)
-@@ -1647,7 +1648,7 @@ public:
+@@ -1647,7 +1650,7 @@ public:
  
  
      static void RestoreEdgeSel(MeshType &mesh,
@@ -583,7 +711,7 @@ index a69978a..1c71cf2 100644
      {
          vcg::tri::UpdateFlags<MeshType>::FaceClearFaceEdgeS(mesh);
          for (size_t i=0;i<mesh.face.size();i++)
-@@ -1851,7 +1852,7 @@ public:
+@@ -1851,7 +1854,7 @@ public:
                                  std::vector<typename MeshType::ScalarType>  &CurvedL,
                                  std::vector<typename MeshType::ScalarType>  &EuclL,
                                  //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -592,7 +720,7 @@ index a69978a..1c71cf2 100644
      {
  
          //    int t0=clock();
-@@ -1890,7 +1891,7 @@ public:
+@@ -1890,7 +1893,7 @@ public:
                                    std::vector<std::vector<typename MeshType::ScalarType> > &CurvedL,
                                    std::vector<std::vector<typename MeshType::ScalarType> > &EuclL,
                                    //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -601,7 +729,7 @@ index a69978a..1c71cf2 100644
      {
  
          CurvedL.clear();
-@@ -1924,7 +1925,7 @@ public:
+@@ -1924,7 +1927,7 @@ public:
                                      std::vector<typename MeshType::ScalarType> &Variance,
                                      std::vector<typename MeshType::ScalarType> &LenghtDist,
                                      //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -610,7 +738,7 @@ index a69978a..1c71cf2 100644
      {
          std::vector<std::vector<ScalarType> > SideL,EuclL;
          PatchesSideLenght(mesh,PatchFaces,PatchCorners,SideL,EuclL,EdgeMap);
-@@ -1947,7 +1948,7 @@ public:
+@@ -1947,7 +1950,7 @@ public:
                                        const std::vector<std::vector<size_t> > &PatchFaces,
                                        const std::vector<std::vector<size_t> > &PatchCorners,
                                        //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -619,7 +747,7 @@ index a69978a..1c71cf2 100644
      {
          std::vector<ScalarType> VarianceL,DistL;
          PatchesLenghtRatios(mesh,PatchFaces,PatchCorners,VarianceL,DistL,EdgeMap);
-@@ -1967,7 +1968,7 @@ public:
+@@ -1967,7 +1970,7 @@ public:
                                          const std::vector<std::vector<size_t> > &PatchFaces,
                                          const std::vector<std::vector<size_t> > &PatchCorners,
                                          //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap)
@@ -628,7 +756,7 @@ index a69978a..1c71cf2 100644
      {
          std::vector<ScalarType> VarianceL,DistL;
  
-@@ -1991,7 +1992,7 @@ public:
+@@ -1991,7 +1994,7 @@ public:
                                             const std::vector<std::vector<size_t> > &PatchFaces,
                                             const std::vector<std::vector<size_t> > &PatchCorners,
                                             //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap,
@@ -637,7 +765,7 @@ index a69978a..1c71cf2 100644
                                             const typename MeshType::ScalarType CClarkability,
                                             const typename MeshType::ScalarType avEdge,
                                             bool SkipValence4)
-@@ -2274,7 +2275,7 @@ public:
+@@ -2274,7 +2277,7 @@ public:
      static void GetPatchInfo(MeshType &mesh,std::vector<std::vector<size_t> > &PatchFaces,
                               std::vector<std::vector<size_t> > &PatchCorners,std::vector<size_t> &VerticesNeeds,
                               //std::unordered_map<std::pair<size_t,size_t>,typename MeshType::ScalarType>  &EdgeMap,
@@ -647,18 +775,19 @@ index a69978a..1c71cf2 100644
                               const typename MeshType::ScalarType Thr,bool SkipValence4,
                               bool AllowDarts,bool AllowSelfGluedPatches,
 diff --git a/tracing/patch_tracer.h b/tracing/patch_tracer.h
-index 51b3e71..37fc963 100644
+index 51b3e71..ee3062e 100644
 --- a/tracing/patch_tracer.h
 +++ b/tracing/patch_tracer.h
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,8 @@
  #ifndef PATCH_TRACER
  #define PATCH_TRACER
++#include <memory>
 +#include <vcg/wf_parallel.h>
 +#include <array>
  
  size_t Time_FirstTrace=0;
  
-@@ -841,6 +843,7 @@ private:
+@@ -841,6 +844,7 @@ private:
      std::vector<TypeVert> NodeReceiverTypes;
  
      bool AllReceivers;
@@ -666,7 +795,7 @@ index 51b3e71..37fc963 100644
      std::vector<ScalarType> CurrNodeDist;
  
      //    std::vector<std::pair<ScalarType,size_t> > CandidatesPathLenghts;
-@@ -879,7 +882,7 @@ private:
+@@ -879,7 +883,7 @@ private:
      std::vector<size_t> VerticesNeeds;
  
      //std::vector<std::vector<ScalarType> > EdgeL;
@@ -675,7 +804,7 @@ index 51b3e71..37fc963 100644
      //std::unordered_map<std::pair<size_t,size_t>,ScalarType> EdgeL;
      ScalarType avgEdge;
  
-@@ -1193,36 +1196,36 @@ private:
+@@ -1193,36 +1197,36 @@ private:
      //EXPANDING CURRENT CANDIDATE PATHS
      void ExpandCandidates()
      {
@@ -733,7 +862,7 @@ index 51b3e71..37fc963 100644
      }
  
      //    size_t NumEmitters(MeshType &mesh,
-@@ -1309,9 +1312,9 @@ private:
+@@ -1309,9 +1313,9 @@ private:
          {
              if ((Candidates[i].Updated) &&
                      (Candidates[i].PathNodes.size()==0))continue;
@@ -745,7 +874,7 @@ index 51b3e71..37fc963 100644
      }
  
      //UPDATE CURRENT CANDIDATES
-@@ -1322,14 +1325,26 @@ private:
+@@ -1322,14 +1326,30 @@ private:
          if (DebugMsg)
              std::cout<<"Num Receivers "<<selectedV<<std::endl;
  
@@ -769,15 +898,19 @@ index 51b3e71..37fc963 100644
 +            typename Query::ShortParam SParam;
 +            SParam.DriftPenalty=Drift;
 +            const typename Query::SearchGraph Graph(VFGraph,SParam);
-+            typedef typename Query::SearchState SearchState;
-+            wf::parallelFor<SearchState>(Pending.size(),1,[&](SearchState &St,size_t k)
++            std::unique_ptr<const typename Query::BackwardGraph> Reverse;
++            for (size_t k=0;k<Pending.size()&&!Reverse;k++)
++                if (Candidates[Pending[k]].TracingMethod==TraceLoop)
++                    Reverse.reset(new typename Query::BackwardGraph(Graph));
++            typedef typename Query::LoopState LoopState;
++            wf::parallelFor<LoopState>(Pending.size(),1,[&](LoopState &St,size_t k)
 +            {
-+                UpdateCandidateLocal(VFGraph,Graph,St,Candidates[Pending[k]],MaxNarrowWeight,(int)MAX_TWIN_DIKSTRA);
++                UpdateCandidateLocal(VFGraph,Graph,Reverse.get(),St,Candidates[Pending[k]],MaxNarrowWeight,(int)MAX_TWIN_DIKSTRA);
 +            });
          }
          //finally erase the non traced ones
          CleanNonTracedCandidates();
-@@ -1451,9 +1466,9 @@ private:
+@@ -1451,9 +1471,9 @@ private:
          for (size_t i=0;i<To_Delete.size();i++)
          {
              if (To_Delete[i])continue;
@@ -789,7 +922,7 @@ index 51b3e71..37fc963 100644
      }
  
      void UpdateVertNeeds(const std::vector<size_t> &TestTrace)
-@@ -1497,6 +1512,7 @@ private:
+@@ -1497,6 +1517,7 @@ private:
  
      bool ChooseNextByDistance(bool UseVertNeeds,
                                bool UsePartitionNeeds,
@@ -797,7 +930,7 @@ index 51b3e71..37fc963 100644
                                size_t &time_sort,
                                size_t &time_collide,
                                size_t &time_solve_check,
-@@ -1560,7 +1576,7 @@ private:
+@@ -1560,7 +1581,7 @@ private:
  
              //update distances
              t0=clock();
@@ -806,7 +939,7 @@ index 51b3e71..37fc963 100644
  
              t1=clock();
              time_update_dist+=t1-t0;
-@@ -1593,8 +1609,6 @@ private:
+@@ -1593,8 +1614,6 @@ private:
                  time_solve_check+=t1-t0;
              }
  
@@ -815,7 +948,7 @@ index 51b3e71..37fc963 100644
              To_Delete[i]=true;
              DeleteCandidates(To_Delete);
              return true;
-@@ -1627,7 +1641,8 @@ private:
+@@ -1627,7 +1646,8 @@ private:
          size_t time_update_dist=0;
          size_t time_add=0;
          //std::cout<<"adding candidates by bigger distance"<<std::endl;
@@ -825,7 +958,7 @@ index 51b3e71..37fc963 100644
                                      time_sort,time_collide,time_solve_check,
                                      time_update_dist,time_add))
          {}
-@@ -2371,7 +2386,14 @@ private:
+@@ -2371,7 +2391,14 @@ private:
          Nodes=SwapNodes;
      }
  
@@ -841,7 +974,7 @@ index 51b3e71..37fc963 100644
      {
          std::vector<size_t> Sources;
          std::vector<size_t> CurrPath=ChoosenPaths.back().PathNodes;
-@@ -2379,7 +2401,9 @@ private:
+@@ -2379,7 +2406,9 @@ private:
          VertexFieldGraph<MeshType>::TangentNodes(CurrPath);
          Sources.insert(Sources.end(),CurrPath.begin(),CurrPath.end());
          RemoveNonActive(Sources);
@@ -852,7 +985,7 @@ index 51b3e71..37fc963 100644
  
          //InitDistances();
      }
-@@ -2608,8 +2632,8 @@ public:
+@@ -2608,8 +2637,8 @@ public:
      }
  
  
@@ -863,7 +996,7 @@ index 51b3e71..37fc963 100644
  
  public:
  
-@@ -2704,10 +2728,10 @@ public:
+@@ -2704,10 +2733,10 @@ public:
          for (size_t i=0;i<Partitions.size();i++)
          {
              if (ChangedPartitions.count(i)>0)continue;//need to be updated
@@ -877,7 +1010,7 @@ index 51b3e71..37fc963 100644
          }
          int t4=clock();
  
-@@ -2718,7 +2742,7 @@ public:
+@@ -2718,7 +2747,7 @@ public:
          //        std::cout<<"First "<<Partitions.size()<<" Has Changed"<<std::endl;
          //        std::cout<<"Then next "<<PartitionsSwap.size()<<" Has Put Back"<<std::endl;
          //append partitions to old ones
@@ -886,7 +1019,7 @@ index 51b3e71..37fc963 100644
          PartitionType.insert(PartitionType.end(),PartitionTypeSwap.begin(),PartitionTypeSwap.end());
          PartitionCorners.insert(PartitionCorners.end(),PartitionCornersSwap.begin(),PartitionCornersSwap.end());
          PatchInfos.insert(PatchInfos.end(),PatchInfosSwap.begin(),PatchInfosSwap.end());
-@@ -2833,9 +2857,9 @@ public:
+@@ -2833,9 +2862,9 @@ public:
          //        InitEdgeDirTable();
  
          EdgeSel0.clear();
@@ -898,7 +1031,7 @@ index 51b3e71..37fc963 100644
          //InitTraceableBorders();
      }
  
-@@ -3949,9 +3973,9 @@ public:
+@@ -3949,9 +3978,9 @@ public:
          //std::cout<<"****Convex Size "<<EDirTable.ConvexV.size()<<std::endl;
  
          EdgeSel0.clear();

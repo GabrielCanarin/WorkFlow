@@ -1,8 +1,8 @@
 diff --git a/vcg/complex/algorithms/closest.h b/vcg/complex/algorithms/closest.h
-index 062404d..609b6f6 100644
+index 062404d..a678bdc 100644
 --- a/vcg/complex/algorithms/closest.h
 +++ b/vcg/complex/algorithms/closest.h
-@@ -140,6 +140,39 @@ namespace vcg {
+@@ -140,6 +140,108 @@ namespace vcg {
              return (0);
          }
  
@@ -26,14 +26,83 @@ index 062404d..609b6f6 100644
 +      const FaceType *base=nullptr;
 +    };
 +
++    // WorkFlow: the box and the plane of every face of a mesh that stays as it is, side by side in memory.
++    // Nearly all the faces a grid offers are too far, and this tells without reading them; whatever is
++    // left out here is what PointDistanceBase would refuse.
++    template <class MESH>
++    class FaceBounds
++    {
++    public:
++      typedef typename MESH::FaceType FaceType;
++      typedef typename MESH::ScalarType ScalarType;
++      typedef typename MESH::CoordType CoordType;
++      void Set(MESH & mesh)
++      {
++        base=mesh.face.empty()? nullptr : &mesh.face[0];
++        bounds.resize(mesh.face.size());
++        for (size_t i=0;i<mesh.face.size();i++)
++        {
++          const FaceType & f=mesh.face[i];
++          Bound & b=bounds[i];
++          if (f.IsD()) continue;
++          Plane3<ScalarType,true> plane;
++          plane.Init(f.cP(0),f.cN());
++          b.way=plane.Direction();
++          b.offset=plane.Offset();
++          b.flat=!(f.cN()==CoordType(0,0,0));
++          for (int k=0;k<3;k++)
++          {
++            b.low[k]=std::min(f.cP(0)[k],std::min(f.cP(1)[k],f.cP(2)[k]));
++            b.high[k]=std::max(f.cP(0)[k],std::max(f.cP(1)[k],f.cP(2)[k]));
++          }
++        }
++      }
++      bool Beyond(const FaceType *f,const CoordType & p,const ScalarType dist) const
++      {
++        const Bound & b=bounds[f-base];
++        ScalarType away=0;
++        for (int k=0;k<3;k++)
++        {
++          const ScalarType gap=std::max(b.low[k]-p[k],std::max(p[k]-b.high[k],ScalarType(0)));
++          away+=gap*gap;
++        }
++        // Room for the rounding of the exact distance.
++        if (away>dist*dist*ScalarType(1.001)) return true;
++        if (!b.flat) return false;
++        const ScalarType d=b.way.dot(p)-b.offset;
++        return d>dist || d<-dist;
++      }
++    private:
++      struct Bound { CoordType low,high,way; ScalarType offset; bool flat; };
++      std::vector<Bound> bounds;
++      const FaceType *base=nullptr;
++    };
++
++    template <class MESH>
++    class BoundedPointDistance
++    {
++    public:
++      typedef typename MESH::ScalarType ScalarType;
++      typedef Point3<ScalarType> QueryType;
++      explicit BoundedPointDistance(const FaceBounds<MESH> & b):bounds(&b){}
++      static const QueryType & Pos(const QueryType & p) {return p;}
++      bool operator()(const typename MESH::FaceType & f,const QueryType & p,ScalarType & minDist,QueryType & q) const
++      {
++        return !bounds->Beyond(&f,p,minDist) && face::PointDistanceBase(f,p,minDist,q);
++      }
++    private:
++      const FaceBounds<MESH> *bounds;
++    };
++
 +    template <class MESH, class GRID>
 +    typename MESH::FaceType * GetClosestFaceShared(MESH & mesh,GRID & gr,LocalFaceMarks<MESH> & marks,
++                                                   const FaceBounds<MESH> & bounds,
 +                                                   const typename GRID::CoordType & _p,
 +                                                   const typename GRID::ScalarType _maxDist,
 +                                                   typename GRID::CoordType &_closestPt)
 +    {
 +      typedef typename GRID::ScalarType ScalarType;
-+      vcg::face::PointDistanceBaseFunctor<ScalarType> PDistFunct;
++      BoundedPointDistance<MESH> PDistFunct(bounds);
 +      ScalarType _minDist=_maxDist;
 +      marks.Start(mesh);
 +      return (gr.GetClosest(PDistFunct,marks,_p,_maxDist,_minDist,_closestPt));
@@ -43,7 +112,7 @@ index 062404d..609b6f6 100644
      typename MESH::FaceType * GetClosestFaceBase( MESH & mesh,GRID & gr,const typename GRID::CoordType & _p,
                                                    const typename GRID::ScalarType _maxDist,typename GRID::ScalarType & _minDist,
 diff --git a/vcg/complex/algorithms/isotropic_remeshing.h b/vcg/complex/algorithms/isotropic_remeshing.h
-index 64a1cd1..1789149 100644
+index 64a1cd1..3e495d6 100644
 --- a/vcg/complex/algorithms/isotropic_remeshing.h
 +++ b/vcg/complex/algorithms/isotropic_remeshing.h
 @@ -34,6 +34,7 @@
@@ -54,7 +123,25 @@ index 64a1cd1..1789149 100644
  #include <wrap/io_trimesh/export.h>
  
  namespace vcg {
-@@ -573,12 +574,38 @@ private:
+@@ -52,7 +53,8 @@ public:
+     typedef typename face::Pos<FaceType> PosType;
+     typedef BasicVertexPair<VertexType> VertexPair;
+     typedef EdgeCollapser<MeshType, VertexPair> Collapser;
+-    typedef GridStaticPtr<FaceType, ScalarType> StaticGrid;
++    // WorkFlow: with what tells the faces that are too far.
++    struct StaticGrid : GridStaticPtr<FaceType, ScalarType> { FaceBounds<MeshType> bounds; };
+ 
+ 
+     typedef struct Params {
+@@ -284,6 +286,7 @@ public:
+             params.m = &toRemesh;
+             params.mProject = &toProject;
+             params.grid.Set(toProject.face.begin(), toProject.face.end());
++            params.grid.bounds.Set(toProject);
+         }
+ 
+         if (params.cleanFlag)
+@@ -573,13 +576,41 @@ private:
          return (int)(std::ceil(angleSumRad / (M_PI/3.0f)));
      }
  
@@ -73,7 +160,7 @@ index 64a1cd1..1789149 100644
 +                    {
 +                        ScalarType d = maxD;
 +                        CoordType q;
-+                        if (!(**l).IsD() && face::PointDistanceBase(**l, p, d, q)) return true;
++                        if (!(**l).IsD() && !grid.bounds.Beyond(&**l, p, d) && face::PointDistanceBase(**l, p, d, q)) return true;
 +                    }
 +                }
 +        return false;
@@ -85,15 +172,19 @@ index 64a1cd1..1789149 100644
          {
              CoordType closest, normal, ip;
              ScalarType dist = 0;
+-            const FaceType* fp = GetClosestFaceBase(m, grid, v, maxD, dist, closest);
 +            if (checkOrientation == CoordType(0,0,0))
 +            {
 +                if (!anyFaceWithin(grid, v, maxD)) return false;
 +                continue;
 +            }
-             const FaceType* fp = GetClosestFaceBase(m, grid, v, maxD, dist, closest);
++            FaceTmark<MeshType> marks(&m);
++            BoundedPointDistance<MeshType> distance(grid.bounds);
++            const FaceType* fp = grid.GetClosest(distance, marks, v, maxD, dist, closest);
  
              //you can't use this kind of orientation check, since when you stand on edges it fails
-@@ -841,7 +868,15 @@ private:
+             if (fp == NULL || (checkOrientation != CoordType(0,0,0) && checkOrientation * fp->N() < 0.7))
+@@ -841,7 +872,15 @@ private:
          return params.selectedOnly ? allIncidentFaceSelected : true;
      }
  
@@ -109,7 +200,7 @@ index 64a1cd1..1789149 100644
      {
          for (FaceType* f : faces)
          {
-@@ -873,22 +908,42 @@ private:
+@@ -873,22 +912,42 @@ private:
                  const auto newN = Normal(mp, v1->P(), v2->P()).Normalize();
  
                  if (oldN * newN < 0.7f)
@@ -166,7 +257,7 @@ index 64a1cd1..1789149 100644
          }
          return true;
      }
-@@ -919,10 +974,10 @@ private:
+@@ -919,10 +978,10 @@ private:
  
          mp = (p0.V()->cP() * int(moveable1) + p1.V()->cP() * int(moveable0)) / (int(moveable0) + int(moveable1));
  
@@ -181,7 +272,7 @@ index 64a1cd1..1789149 100644
      }
  
      static bool testCollapse1(const PosType &p, VertexPair & pair, Point3<ScalarType> &mp, ScalarType minQ, ScalarType maxQ, Params &params, bool relaxed = false)
-@@ -1363,18 +1418,15 @@ private:
+@@ -1363,18 +1422,15 @@ private:
      //		crease verts should reproject only on creases.
      static void ProjectToSurface(MeshType &m, Params & params)
      {
@@ -203,7 +294,7 @@ index 64a1cd1..1789149 100644
 +            VertexType & v = m.vert[i];
 +            if(v.IsD()) return;
 +            CoordType newP;
-+            if (GetClosestFaceShared(*params.mProject, params.grid, marks, v.cP(), params.maxSurfDist * 2.5f, newP) != NULL)
++            if (GetClosestFaceShared(*params.mProject, params.grid, marks, params.grid.bounds, v.cP(), params.maxSurfDist * 2.5f, newP) != NULL)
 +                v.P() = newP;
 +        });
      }
