@@ -258,6 +258,18 @@ def test_run_of_a_sheet_and_a_thin_plate_gives_the_plate_both_walls(tmp_path):
 
 
 @needs_engine
+def test_run_of_a_thin_plate_alone_gives_it_both_walls(tmp_path):
+    PathTask(*plate(), 200, (sys.executable,), ENGINE_FILES).save(tmp_path)
+
+    run(tmp_path)
+
+    made = PathQuads.load(tmp_path)
+    assert not faults(QuadMesh(made.points, made.faces)).any()
+    assert 160 < len(made.faces) < 240
+    assert "quads are laid on one wall of 1 panes" in made.notes
+
+
+@needs_engine
 def test_run_of_sheets_with_a_screw_gives_the_screw_a_few_quads(tmp_path):
     (one, faces), screw = flat(10, 10), cube(12)
     small = numpy.add(screw.points - screw.points.mean(axis=0), (5, 5, 4))

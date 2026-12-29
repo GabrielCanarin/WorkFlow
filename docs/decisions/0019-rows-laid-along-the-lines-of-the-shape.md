@@ -34,7 +34,7 @@ Before the first step `sound.py` mends what the others count on: triangles that 
 A mesh of loose sheets, such as the panels of a car, goes through the same steps piece by piece:
 
 - The pieces are laid out apart, a left one beside its right one, so that no step takes one for the other (`pieces.py`). They are worked in up to four groups at once, each in a process of its own (`groups.py`).
-- A closed piece of two walls that nearly touch, such as a window, gets quads on its outer wall only. The other wall gets a copy of them, and a thin rim joins both where the walls do not meet (`panes.py`). The nearest place on such a piece is on the wrong wall half of the time, and its quads came out crumpled.
+- A closed piece of two walls that nearly touch, such as a window, gets quads on its outer wall only. The other wall gets a copy of them, and a thin rim joins both where the walls do not meet (`panes.py`). A mesh that is nothing but such plates goes this way too. The nearest place on such a piece is on the wrong wall half of the time, and its quads came out crumpled.
 - A loose piece no larger than a few quads, such as a screw, becomes a box of a few quads (`crumbs.py`). The engine gave each one dozens of quads, a third of all quads of a car of 266 pieces.
 - Large triangles of a sheet are cut first: the engine reads the way of the rows from them. A closed shape gets small ones from its voxels.
 - The border of the quads is held on the border of the sheet, with a vertex on each of its corners (`rows/hems.py`, `rows/held.py`).

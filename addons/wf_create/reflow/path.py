@@ -69,7 +69,8 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
 def _made(task: PathTask, folder: Path, notes: Notes) -> Made:
     if task.middle is None:
         pieces = Pieces(task.points, task.triangles, task.count or _ABOUT, None)
-        if pieces.apart:
+        # A thin plate has no room for the voxels that make a closed mesh one skin.
+        if pieces.apart or len(Panes(pieces)) == len(pieces.areas):
             return _made_of_pieces(pieces, task, folder, notes)
     with Maker(task, folder, notes) as maker:
         return maker.made()
