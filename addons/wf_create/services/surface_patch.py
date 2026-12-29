@@ -9,6 +9,7 @@ from .polylines import point_tree
 from .surface_even import calmed
 from .surface_gaps import border_loops
 from .surface_rim import dense_loop, monotonic, on_loop, places_at
+from .surface_split import Sides, split
 from .surface_topology import (
     Surface,
     Walls,
@@ -225,32 +226,10 @@ def _split_beside(surface: Surface, rims: Sequence[numpy.ndarray], quad: float) 
 
 def _split(surface: Surface, chosen: numpy.ndarray) -> Surface:
     # The chosen triangles in four and those beside them in as many as it takes.
-    points, triangles = surface.points, surface.triangles
-    pairs = numpy.sort(numpy.stack((triangles, numpy.roll(triangles, -1, axis=1)), axis=2), axis=2)
-    # One number for each edge sorts faster than two.
-    first, second = pairs.reshape(-1, 2).astype(numpy.int64).T
-    names, side = numpy.unique(first * len(points) + second, return_inverse=True)
-    ends = numpy.stack(numpy.divmod(names, len(points)), axis=1)
-    side = side.reshape(-1, 3)
-    cut = numpy.zeros(len(ends), dtype=bool)
-    cut[side[chosen]] = True
-    middle = numpy.full(len(ends), -1)
-    middle[cut] = len(points) + numpy.arange(cut.sum())
-    points = numpy.concatenate((points, points[ends[cut]].mean(axis=1)))
-    uses = cut[side].sum(axis=1)
-    pieces = [triangles[uses == 0]]
-    (a, b, c), (ab, bc, ca) = triangles[uses == 3].T, middle[side[uses == 3]].T
-    pieces += [numpy.stack(each, axis=1) for each in ((a, ab, ca), (b, bc, ab), (c, ca, bc))]
-    pieces.append(numpy.stack((ab, bc, ca), axis=1))
-    for turn in range(3):
-        corners, sides = numpy.roll(triangles, -turn, axis=1), numpy.roll(side, -turn, axis=1)
-        first, second = cut[sides[:, 0]], cut[sides[:, 1]]
-        one, two = (uses == 1) & first, (uses == 2) & first & second
-        (a, b, c), new = corners[one].T, middle[sides[one, 0]]
-        pieces += [numpy.stack((a, new, c), axis=1), numpy.stack((new, b, c), axis=1)]
-        (a, b, c), (ab, bc, _) = corners[two].T, middle[sides[two]].T
-        pieces += [numpy.stack(each, axis=1) for each in ((ab, b, bc), (a, ab, bc), (a, bc, c))]
-    return Surface.of(points, numpy.concatenate(pieces))
+    sides = Sides.named(surface.triangles, len(surface.points))
+    cut = numpy.zeros(len(sides.ends), dtype=bool)
+    cut[sides.of[chosen]] = True
+    return Surface.of(*split(surface.points, surface.triangles, sides, cut))
 
 
 def _uncovered(  # noqa: PLR0913, PLR0917 - the quads, those taken out and the surface

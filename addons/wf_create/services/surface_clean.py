@@ -4,6 +4,7 @@ import bpy
 import numpy
 
 from .surface_seal import is_shredded, sealed, without_grooves
+from .surface_split import finer
 from .surface_topology import (
     Walls,
     connected_labels,
@@ -21,6 +22,8 @@ from .surface_voxels import grown_and_shrunk
 _VOXEL, _REACH = 0.25, 0.45
 # With longer borders than this it is a sheet, which has no inside to fill with voxels.
 _OPEN = 8.0
+# In quads: the longest edge of a sheet, whose triangles stay as they are. The voxels have none.
+_LONGEST = 1.5
 # In parts of the whole surface: how small a stray piece is, and how much of them all is let pass.
 _STRAY, _STRAYS = 0.01, 0.05
 # In voxels. Cloth thinner than a voxel would be gone, so the skin stays this far out until it is
@@ -47,7 +50,7 @@ def cleaned(
         raise ValueError("The mesh has no surface, only loose points or lines.")
     pairs, uses = counted_edges(triangles)
     if _open_length(points, triangles, pairs, uses) > _OPEN * quad:
-        return points, triangles
+        return finer(points, triangles, _LONGEST * quad)
     if is_shredded(len(points), triangles, pairs):
         points, triangles = sealed(points, triangles, quad, scene)
     if gap is None:

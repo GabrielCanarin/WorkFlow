@@ -1,10 +1,10 @@
 import bpy
 import numpy
 import pytest
-from surface_shapes import block_with_hole, cube, cylinder, tunnels
+from surface_shapes import block_with_hole, cube, cylinder, flat, tunnels
 
 from wf_create.services.surface_clean import cleaned
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_topology import Surface, counted_edges, face_normals
 
 pytestmark = pytest.mark.blender
 
@@ -94,6 +94,16 @@ def test_cleaned_leaves_an_open_sheet_alone_and_nothing_behind(clean_scene):
     assert not bpy.data.objects
     assert not bpy.data.meshes
     assert not bpy.data.node_groups
+
+
+def test_cleaned_sheet_of_large_triangles_gets_small_ones(clean_scene):
+    points, triangles = flat(3, 3)
+
+    points, triangles = cleaned(points, triangles, 0.2, clean_scene)
+
+    ends = points[counted_edges(triangles)[0]]
+    assert numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).max() <= 0.3
+    assert face_normals(points, triangles)[1].sum() == pytest.approx(9)
 
 
 def test_cleaned_says_when_there_is_no_surface(clean_scene):

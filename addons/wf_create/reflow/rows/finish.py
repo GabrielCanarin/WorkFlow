@@ -10,6 +10,7 @@ from ..native import folded_points
 from ..quad_mesh import QuadMesh, median_edge
 from ..shape import Shape
 from .followed import followed, on_both_sides
+from .held import with_hems
 from .made_mesh import without_loose
 from .mended import mended
 from .plates import plates_apart
@@ -85,7 +86,9 @@ def _moved(shape: Shape, mesh: QuadMesh, twins: Twins, how: _Pass) -> QuadMesh:
     guides = on_both_sides(guides, shape, mesh, twins.vertices, quad)
     thin_beside = guides if how.wishes.thin_rows else None
     solve = Solve(shape, mesh, grid, twins.vertices, quad)
-    solve.follow(guides, how.wishes.guides)
+    # The border of a part runs over the shape.
+    held = guides if how.part else with_hems(guides, shape.hems, mesh, quad)
+    solve.follow(held, how.wishes.guides)
     solve.want(wanted_widths(mesh.points, grid, quad, thin_beside), how.wishes.straight)
     if how.part:
         solve.reach_no_farther()

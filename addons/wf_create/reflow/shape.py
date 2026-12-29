@@ -13,6 +13,7 @@ from ..services.polylines import Line, point_tree
 from ..services.step_files import lines_of, loaded
 from .native import NearestPlaces
 from .quad_mesh import QuadMesh, median_edge
+from .rows.hems import Hems
 from .rows.walls import ShapeWalls
 
 # In degrees: the steps know no plane that is turned more than this.
@@ -81,6 +82,10 @@ class Shape:
     @cached_property
     def nearest(self) -> NearestPlaces:
         return NearestPlaces(self.points, self.triangles)
+
+    @cached_property
+    def hems(self) -> Hems:
+        return Hems.of(self.points, self.triangles, self.quad)
 
     @cached_property
     def walls(self) -> ShapeWalls:

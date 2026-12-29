@@ -33,6 +33,8 @@ A mesh of loose sheets, such as the panels of a car, goes through the same steps
 
 - The pieces are laid out apart, a left one beside its right one, so that no step takes one for the other (`pieces.py`). They are worked in up to four groups at once, each in a process of its own (`groups.py`).
 - A closed piece of two walls that nearly touch, such as a window, gets quads on its outer wall only. The other wall gets a copy of them, and a thin rim joins both where the walls do not meet (`panes.py`). The nearest place on such a piece is on the wrong wall half of the time, and its quads came out crumpled.
+- Large triangles of a sheet are cut first: the engine reads the way of the rows from them. A closed shape gets small ones from its voxels.
+- The border of the quads is held on the border of the sheet, with a vertex on each of its corners (`rows/hems.py`, `rows/held.py`).
 
 These rules hold for all of them:
 
