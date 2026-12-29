@@ -26,13 +26,31 @@ def test_download_without_a_good_mirror_stops(file_server):
 
 
 def test_missing_tools_are_named(monkeypatch):
-    monkeypatch.setattr(engine_build.platform, "system", lambda: "Linux")
     monkeypatch.setattr(
         engine_build.shutil, "which", lambda tool: None if tool == "ninja" else tool
     )
 
     with pytest.raises(SystemExit, match=r"again: ninja\."):
-        engine_build.check_tools()
+        engine_build.check_tools(("git", "ninja"))
+
+
+def test_machines_that_cannot_build_are_told_what_to_do(monkeypatch):
+    monkeypatch.setattr(engine_build.platform, "system", lambda: "Windows")
+
+    with pytest.raises(SystemExit, match="WSL"):
+        engine_build.check_machine()
+
+
+def test_both_platforms_get_the_same_files():
+    linux, windows = ({name.partition(".")[0] for name in f} for f in build.ENGINE_FILES.values())
+
+    assert linux == windows == {*engine_build.PROGRAMS, *engine_build.LIBRARIES}
+
+
+def test_every_patch_belongs_to_a_source():
+    named = {source["patch"] for source in engine_build.read_sources() if "patch" in source}
+
+    assert named == {path.name for path in (engine_build.ENGINE_DIR / "patches").iterdir()}
 
 
 def test_licenses_of_every_source_are_installed(tmp_path):
@@ -44,15 +62,16 @@ def test_licenses_of_every_source_are_installed(tmp_path):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(source["name"])
 
-    engine_build.install_licenses(tree, tmp_path / "licenses")
+    windows = engine_build.PLATFORMS["windows-x64"]
+    engine_build.install_licenses(tree, tmp_path / "licenses", windows)
 
     installed = {path.name for path in (tmp_path / "licenses").iterdir()}
-    assert installed == {source["name"] for source in sources}
+    assert installed == {*(source["name"] for source in sources), "mingw-w64"}
 
 
 def test_engine_platforms_counts_only_complete_ones(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "ENGINE_DIR", tmp_path)
-    for name in ("quadwild", "quad_from_patches", "licenses/quadwild-bimdf/LICENSE"):
+    for name in (*build.ENGINE_FILES["linux-x64"], "licenses/quadwild-bimdf/LICENSE"):
         path = tmp_path / "linux-x64" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()

@@ -1,6 +1,7 @@
 # Downloads the pinned sources of the retopology engine, patches and compiles them, and puts the
-# programs in the add-on. Windows and Linux x64 only. Needs git, CMake, Ninja and a C++20 compiler
-# (on Windows, run it from a Visual Studio developer prompt; on Linux, also strip). ADR 0009.
+# programs and the libraries in the add-on, for Linux and for Windows x64. Runs on Linux x64 alone
+# (on Windows, inside WSL). Needs git, CMake, Ninja and GCC 11 or newer, and for Windows also the
+# posix flavour of mingw-w64 (g++-mingw-w64-x86-64-posix). ADR 0009.
 import argparse
 import hashlib
 import http.client
@@ -11,6 +12,8 @@ import sys
 import tarfile
 import tomllib
 import urllib.request
+from collections.abc import Iterable
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
@@ -18,28 +21,56 @@ ROOT = Path(__file__).resolve().parents[1]
 ENGINE_DIR = ROOT / "retopology_engine"
 BIN_DIR = ROOT / "addons" / "wf_create" / "quad_engine" / "bin"
 PROGRAMS = ("quadwild", "quad_from_patches")
-PLATFORMS = {("Windows", "AMD64"): "windows-x64", ("Linux", "x86_64"): "linux-x64"}
-TOOLS = {"Windows": ("git", "cmake", "ninja"), "Linux": ("git", "cmake", "ninja", "strip")}
+LIBRARIES = ("geometry", "voxels", "reflow")
 DOWNLOAD_TIMEOUT = 60
-CMAKE_OPTIONS = (
-    "-DCMAKE_BUILD_TYPE=Release",
+CMAKE_OPTIONS = ("-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release")
+PROGRAM_OPTIONS = (
     "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
     "-DSATSUMA_ENABLE_BLOSSOM5=OFF",
     "-DQUADRETOPOLOGY_WITH_GUROBI=OFF",
 )
 
 
-def platform_name() -> str:
-    machine = (platform.system(), platform.machine())
-    if machine not in PLATFORMS:
-        sys.exit(
-            f"The engine is not built for {machine[0]} {machine[1]}: use Windows or Linux x64."
-        )
-    return PLATFORMS[machine]
+@dataclass(frozen=True)
+class Platform:
+    program: str
+    library: str
+    strip: str
+    tools: tuple[str, ...]
+    # What the programs carry inside, so that they need nothing installed.
+    linked: str
+    toolchain: Path | None = None
+    # Licenses of what the compiler itself puts in.
+    licenses: Path | None = None
 
 
-def check_tools() -> None:
-    missing = [tool for tool in TOOLS[platform.system()] if shutil.which(tool) is None]
+PLATFORMS = {
+    "linux-x64": Platform(
+        program="",
+        library=".so",
+        strip="strip",
+        tools=("git", "cmake", "ninja", "strip"),
+        linked="-static-libstdc++ -static-libgcc",
+    ),
+    "windows-x64": Platform(
+        program=".exe",
+        library=".dll",
+        strip="x86_64-w64-mingw32-strip",
+        tools=("git", "cmake", "ninja", "x86_64-w64-mingw32-g++-posix"),
+        linked="-static",
+        toolchain=ENGINE_DIR / "windows" / "toolchain.cmake",
+        licenses=ENGINE_DIR / "windows" / "licenses",
+    ),
+}
+
+
+def check_machine() -> None:
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+        sys.exit("The engine is built on Linux x64 alone: on Windows, run this inside WSL.")
+
+
+def check_tools(tools: Iterable[str]) -> None:
+    missing = [tool for tool in tools if shutil.which(tool) is None]
     if missing:
         sys.exit(f"Install these tools and run again: {', '.join(missing)}.")
 
@@ -96,62 +127,83 @@ def prepare(tree: Path) -> None:
             git(folder, "apply", str(ENGINE_DIR / "patches" / source["patch"]))
 
 
-def compile_programs(tree: Path, build: Path) -> None:
-    options = [*CMAKE_OPTIONS]
-    if platform.system() == "Linux":
-        options.append("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc")
-    subprocess.run(["cmake", "-S", tree, "-B", build, "-G", "Ninja", *options], check=True)
+def fetched(work: Path) -> Path:
+    tree = work / "source"
+    if tree.exists():
+        print(f"Using the sources already in {tree}; delete the folder to fetch them again.")
+        return tree
+    partial = work / "source.partial"
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    prepare(partial)
+    return partial.rename(tree)
+
+
+def compile_targets(source: Path, build: Path, targets: Iterable[str], options: list[str]) -> None:
+    subprocess.run(["cmake", "-S", source, "-B", build, *CMAKE_OPTIONS, *options], check=True)
     # -k 0 lists every error of a broken build at once, instead of stopping at the first.
     subprocess.run(
-        ["cmake", "--build", build, "--target", *PROGRAMS, "--", "-k", "0"],
+        ["cmake", "--build", build, "--target", *targets, "--", "-k", "0"],
         check=True,
     )
 
 
-def install_licenses(tree: Path, target: Path) -> None:
+def compiled(tree: Path, build: Path, made_for: Platform) -> list[Path]:
+    given = [f"-DCMAKE_TOOLCHAIN_FILE={made_for.toolchain}"] if made_for.toolchain else []
+    linked = f"-DCMAKE_EXE_LINKER_FLAGS={made_for.linked}"
+    programs, libraries = build / "programs", build / "native"
+    compile_targets(tree, programs, PROGRAMS, [*given, *PROGRAM_OPTIONS, linked])
+    compile_targets(ENGINE_DIR / "native", libraries, LIBRARIES, [*given, f"-DSOURCES={tree}"])
+    return [
+        *(programs / "Build" / "bin" / f"{name}{made_for.program}" for name in PROGRAMS),
+        *(libraries / "bin" / f"{name}{made_for.library}" for name in LIBRARIES),
+    ]
+
+
+def install_licenses(tree: Path, target: Path, made_for: Platform) -> None:
     shutil.rmtree(target, ignore_errors=True)
     for source in read_sources():
         for name in source["licenses"]:
             copy = target / source["name"] / name
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(tree / source["path"] / name, copy)
+    if made_for.licenses:
+        shutil.copytree(made_for.licenses, target, dirs_exist_ok=True)
 
 
-def install(tree: Path, build: Path) -> None:
-    suffix = ".exe" if platform.system() == "Windows" else ""
-    target = BIN_DIR / platform_name()
+def install(tree: Path, files: list[Path], name: str) -> None:
+    target, made_for = BIN_DIR / name, PLATFORMS[name]
     target.mkdir(parents=True, exist_ok=True)
-    for program in PROGRAMS:
-        built = build / "Build" / "bin" / f"{program}{suffix}"
-        if platform.system() == "Linux":
-            subprocess.run(["strip", built], check=True)
-        shutil.copy2(built, target / built.name)
-    install_licenses(tree, target / "licenses")
-    print(f"Programs ready in {target}")
+    for file in files:
+        # A file that is in use keeps its content: the new one takes its place whole.
+        partial = target / f"{file.name}.partial"
+        subprocess.run([made_for.strip, "-o", partial, file], check=True)
+        partial.replace(target / file.name)
+    install_licenses(tree, target / "licenses", made_for)
+    print(f"Programs and libraries ready in {target}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Builds the retopology engine.")
+    parser.add_argument(
+        "--platform",
+        action="append",
+        choices=PLATFORMS,
+        help="platform to build for, once for each one (default: linux-x64)",
+    )
     parser.add_argument(
         "--work-dir",
         type=Path,
         default=ROOT / "build" / "retopology_engine",
         help="folder for the sources and the compiled files",
     )
-    work = parser.parse_args().work_dir.resolve()
-    platform_name()
-    check_tools()
-    tree = work / "source"
-    if tree.exists():
-        print(f"Using the sources already in {tree}; delete the folder to fetch them again.")
-    else:
-        partial = work / "source.partial"
-        shutil.rmtree(partial, ignore_errors=True)
-        partial.mkdir(parents=True)
-        prepare(partial)
-        partial.rename(tree)
-    compile_programs(tree, work / "objects")
-    install(tree, work / "objects")
+    arguments = parser.parse_args()
+    names, work = arguments.platform or ["linux-x64"], arguments.work_dir.resolve()
+    check_machine()
+    check_tools(dict.fromkeys(tool for name in names for tool in PLATFORMS[name].tools))
+    tree = fetched(work)
+    for name in names:
+        install(tree, compiled(tree, work / name, PLATFORMS[name]), name)
 
 
 if __name__ == "__main__":

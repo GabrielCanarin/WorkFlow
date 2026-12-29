@@ -11,9 +11,15 @@ ROOT = Path(__file__).resolve().parents[1]
 ADDON_DIR = ROOT / "addons" / "wf_create"
 DIST_DIR = ROOT / "dist"
 ENGINE_DIR = ADDON_DIR / "quad_engine" / "bin"
-ENGINE_PROGRAMS = {
-    "windows-x64": ("quadwild.exe", "quad_from_patches.exe"),
-    "linux-x64": ("quadwild", "quad_from_patches"),
+ENGINE_FILES = {
+    "windows-x64": (
+        "quadwild.exe",
+        "quad_from_patches.exe",
+        "geometry.dll",
+        "voxels.dll",
+        "reflow.dll",
+    ),
+    "linux-x64": ("quadwild", "quad_from_patches", "geometry.so", "voxels.so", "reflow.so"),
 }
 CLI_PATTERN = "*/scripts/addons_core/bl_pkg/cli/blender_ext.py"
 
@@ -32,8 +38,8 @@ def extension_cli() -> Path:
 def engine_platforms() -> list[str]:
     return [
         platform
-        for platform, programs in ENGINE_PROGRAMS.items()
-        if all((ENGINE_DIR / platform / program).is_file() for program in programs)
+        for platform, files in ENGINE_FILES.items()
+        if all((ENGINE_DIR / platform / file).is_file() for file in files)
         and (ENGINE_DIR / platform / "licenses").is_dir()
     ]
 
@@ -48,7 +54,7 @@ def main() -> None:
     require_engine = parser.parse_args().require_engine
     platforms = engine_platforms()
     print(f"Retopology engine in this build: {', '.join(platforms) or 'none'}", flush=True)
-    if require_engine and len(platforms) < len(ENGINE_PROGRAMS):
+    if require_engine and len(platforms) < len(ENGINE_FILES):
         sys.exit("Build the engine for every platform first: see retopology_engine/README.md.")
 
     cli = extension_cli()

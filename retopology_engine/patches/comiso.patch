@@ -31,6 +31,19 @@ index 7e24cdb..f063f3b 100644
 -  target_link_libraries(CoMISo PUBLIC ${BLAS_LIBRARIES})
 -endif()
 +add_library(CoMISo::CoMISo ALIAS CoMISo)
+diff --git a/Utils/VSToolsT.hh b/Utils/VSToolsT.hh
+index 006b2a6..3cb2c59 100644
+--- a/Utils/VSToolsT.hh
++++ b/Utils/VSToolsT.hh
+@@ -39,7 +39,7 @@
+     functions. Basic equivalent functions for double exist in the float 
+     header but are named different. So this wrapper makes them standard compatible.
+     */
+-#ifdef WIN32
++#if defined(WIN32) && !defined(__MINGW32__)
+  #include <float.h>
+ 
+  namespace std {
 diff --git a/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h b/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h
 index aa1ecf3..b9db227 100644
 --- a/ext/gmm-4.2/include/gmm/gmm_domain_decomp.h

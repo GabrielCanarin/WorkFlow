@@ -1,6 +1,6 @@
 # Pinned sources of the retopology engine (ADR 0009). The first one is the root of the build tree;
 # the others go inside it. `scripts/build_retopology_engine.py` reads this file.
-# `licenses` are the files that travel with the compiled programs.
+# `licenses` are the files that travel with the compiled files.
 
 [[source]]
 name = "quadwild-bimdf"
@@ -40,6 +40,7 @@ path = "libs/satsuma"
 licenses = ["LICENSE"]
 git = "https://github.com/cgg-bern/libsatsuma.git"
 commit = "4e96979ecb11bbfe8d9c05e8f8be1ecb992ca5fd"
+patch = "satsuma.patch"
 
 [[source]]
 name = "lemon"
@@ -85,3 +86,19 @@ archives = [
   "https://old-releases.ubuntu.com/ubuntu/pool/universe/o/openmesh/openmesh_9.0.orig.tar.gz",
 ]
 sha256 = "4df84295f5cca86b1ae8bfee8ff4db5efb6850e4e5b571ad0199147176dea796"
+
+# Inside the library that makes the clean surface.
+[[source]]
+name = "OpenVDB"
+path = "libs/openvdb"
+licenses = ["LICENSE"]
+git = "https://github.com/AcademySoftwareFoundation/openvdb.git"
+commit = "7c03e1f084873cd1b3422c7ff7aec6ee681b3b38"
+patch = "openvdb.patch"
+
+[[source]]
+name = "oneTBB"
+path = "libs/oneTBB"
+licenses = ["LICENSE.txt", "third-party-programs.txt"]
+git = "https://github.com/uxlfoundation/oneTBB.git"
+commit = "f1862f38f83568d96e814e469ab61f88336cc595"

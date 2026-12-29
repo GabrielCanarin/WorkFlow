@@ -1,0 +1,382 @@
+diff --git a/src/libsatsuma/Extra/Highlevel.cc b/src/libsatsuma/Extra/Highlevel.cc
+index 13c0f92..d020821 100644
+--- a/src/libsatsuma/Extra/Highlevel.cc
++++ b/src/libsatsuma/Extra/Highlevel.cc
+@@ -22,7 +22,8 @@
+ namespace Satsuma {
+ 
+ 
+-BiMDFMatchingResult solve_bimdf_matching(const BiMDF &bimdf, const BiMDFSolverConfig &_config)
++BiMDFMatchingResult solve_bimdf_matching(const BiMDF &bimdf, const BiMDFSolverConfig &_config,
++                                         BiMDF::Solution const* _start)
+ {
+     Timekeeper::HierarchicalStopWatch sw_root{"bimdf via matching"};
+     Timekeeper::HierarchicalStopWatch sw_refinement{"refinement", sw_root};
+@@ -61,14 +62,20 @@ BiMDFMatchingResult solve_bimdf_matching(const BiMDF &bimdf, const BiMDFSolverCo
+     }
+     auto sol = std::make_unique<BiMDF::Solution>(bimdf.g);
+     lemon::mapCopy(bimdf.g, *dc_sol.solution, *sol);
++    if (_start && bimdf.is_valid(*_start) && bimdf.cost(*_start) < bimdf.cost(*sol)) {
++        lemon::mapCopy(bimdf.g, *_start, *sol);
++    }
+ 
+     std::vector<double> cost_changes;
++    const long long edges = lemon::countEdges(bimdf.g);
++    long long work = 0;
+ 
+     for (int maxdev = _config.refinement_maxdev_min; maxdev <= _config.refinement_maxdev_max; ++maxdev) {
+         if (_config.verbosity >= 1) {
+             std::cout << "refinement max deviation = " << maxdev << ": cost ch. " << std::flush;
+         }
+-        while(true) {
++        for (int round = 0; (_config.most_rounds <= 0 || round < _config.most_rounds) && work < _config.most_work; ++round) {
++            work += edges;
+             sw_refinement.resume();
+             auto res = refine_with_matching(bimdf, *sol, maxdev,
+                     _config.deviation_limit,
+@@ -120,7 +127,8 @@ BiMDFMatchingResult solve_bimdf_matching(const BiMDF &bimdf, const BiMDFSolverCo
+             .stopwatch = sw_result};
+ }
+ 
+-BiMDFFullResult solve_bimdf(const BiMDF &_bimdf, const BiMDFSolverConfig &_config)
++BiMDFFullResult solve_bimdf(const BiMDF &_bimdf, const BiMDFSolverConfig &_config,
++                            BiMDF::Solution const* _start)
+ {
+     Timekeeper::HierarchicalStopWatch sw("solve_bimdf");
+     Timekeeper::HierarchicalStopWatch sw_cc("cc", sw);
+@@ -141,12 +149,18 @@ BiMDFFullResult solve_bimdf(const BiMDF &_bimdf, const BiMDFSolverConfig &_confi
+     cc_info.reserve(n_cc);
+ 
+     // TODO: parallel solve? are both matching solvers sufficiently thread-safe? is it worth the overhead?
++    size_t part = 0;
+     for (const auto &sub_bimdf: cc.bimdfs()) {
+         sw_simp.resume();
+ #if 1
+         Satsuma::BiMDF_Simplification simp(sub_bimdf);
+         sw_simp.stop();
+-        auto simp_sol = Satsuma::solve_bimdf_matching(simp.bimdf(), _config);
++        auto simp_sol = [&] {
++            if (!_start) return Satsuma::solve_bimdf_matching(simp.bimdf(), _config);
++            const auto start = simp.simplified(cc.part_of(*_start, part));
++            return Satsuma::solve_bimdf_matching(simp.bimdf(), _config, start.get());
++        }();
++        ++part;
+         sw_results.push_back(std::move(simp_sol.stopwatch));
+         cc_info.push_back({
+                               .n_nodes = sub_bimdf.n_nodes(),
+diff --git a/src/libsatsuma/Extra/Highlevel.hh b/src/libsatsuma/Extra/Highlevel.hh
+index 944d35a..e365275 100644
+--- a/src/libsatsuma/Extra/Highlevel.hh
++++ b/src/libsatsuma/Extra/Highlevel.hh
+@@ -44,13 +44,20 @@ struct SATSUMA_EXPORT BiMDFSolverConfig {
+     int refinement_maxdev_max = 2;
+     DeviationLimitKind deviation_limit = DeviationLimitKind::Default;
+     int verbosity = 2;
++    /// How many rounds of refinement, 0 for as many as it takes to the exact solution.
++    int most_rounds = 0;
++    /// Where to stop refining all the same: rounds times edges. Ordinary problems stay below a sixth of it;
++    /// some, like a layout that covers a strip with one side, go on for thousands of rounds that gain nothing.
++    long long most_work = 2000000;
+ };
+ 
+ 
+ SATSUMA_EXPORT
+ BiMDFMatchingResult solve_bimdf_matching(
+         const BiMDF &bimdf,
+-        BiMDFSolverConfig const& _config = BiMDFSolverConfig());
++        BiMDFSolverConfig const& _config = BiMDFSolverConfig(),
++        /// a solution to begin with, where it costs less than the approximate one
++        BiMDF::Solution const* _start = nullptr);
+ 
+ struct SATSUMA_EXPORT BiMDFperConnectedComponentInfo {
+     size_t n_nodes;
+@@ -71,7 +78,8 @@ struct SATSUMA_EXPORT BiMDFFullResult {
+ /// simplification on each one
+ SATSUMA_EXPORT
+ BiMDFFullResult solve_bimdf(const Satsuma::BiMDF &_bimdf,
+-                            BiMDFSolverConfig const &_config = BiMDFSolverConfig());
++                            BiMDFSolverConfig const &_config = BiMDFSolverConfig(),
++                            BiMDF::Solution const* _start = nullptr);
+ 
+ 
+ } // namespace Satsuma
+diff --git a/src/libsatsuma/Reductions/BiMDF_Simplification.cc b/src/libsatsuma/Reductions/BiMDF_Simplification.cc
+index e1efa5e..0796a2c 100644
+--- a/src/libsatsuma/Reductions/BiMDF_Simplification.cc
++++ b/src/libsatsuma/Reductions/BiMDF_Simplification.cc
+@@ -196,4 +196,26 @@ BiMDFResult BiMDF_ConnectedComponents::translate_solutions(
+ }
+ 
+ 
++std::unique_ptr<BiMDF::Solution> BiMDF_ConnectedComponents::part_of(
++        BiMDF::Solution const& _whole, size_t _part) const
++{
++    auto sol = std::make_unique<BiMDF::Solution>(bimdfs_[_part].g, 0);
++    for (const auto e: orig_.g.edges()) {
++        if (node_cc_[orig_.g.u(e)] == _part) {
++            (*sol)[sub_edge_[e]] = _whole[e];
++        }
++    }
++    return sol;
++}
++
++std::unique_ptr<BiMDF::Solution> BiMDF_Simplification::simplified(
++        std::unique_ptr<BiMDF::Solution> _orig) const
++{
++    auto sol = std::make_unique<BiMDF::Solution>(simp_.g, 0);
++    for (const auto e: orig_.g.edges()) {
++        (*sol)[simp_edge_[e]] = (*_orig)[e];
++    }
++    return sol;
++}
++
+ } // namespace Satsuma
+diff --git a/src/libsatsuma/Reductions/BiMDF_Simplification.hh b/src/libsatsuma/Reductions/BiMDF_Simplification.hh
+index d9aaba6..01b9f0d 100644
+--- a/src/libsatsuma/Reductions/BiMDF_Simplification.hh
++++ b/src/libsatsuma/Reductions/BiMDF_Simplification.hh
+@@ -23,6 +23,8 @@ public:
+     BiMDF_ConnectedComponents(BiMDF const &_orig);
+     std::span<BiMDF> bimdfs() const {return {bimdfs_.get(), bimdfs_.get()+n_cc_};}
+     BiMDFResult translate_solutions(std::vector<BiMDFResult> const&_sols) const;
++    /// What a solution of the whole gives to one of the parts.
++    std::unique_ptr<BiMDF::Solution> part_of(BiMDF::Solution const& _whole, size_t _part) const;
+ private:
+     BiMDF const &orig_;
+     NodeMap<size_t> node_cc_;
+@@ -45,6 +47,8 @@ public:
+     BiMDF_Simplification(BiMDF const &_orig);
+     BiMDF const& bimdf() const {return simp_;}
+     BiMDFResult translate_solution(const BiMDFResult &_simp_result) const;
++    /// A solution of the original as one of the simplified problem.
++    std::unique_ptr<BiMDF::Solution> simplified(std::unique_ptr<BiMDF::Solution> _orig) const;
+ private:
+     BiMDF const &orig_;
+     BiMDF simp_;
+diff --git a/src/libsatsuma/Solvers/CompactGraph.hh b/src/libsatsuma/Solvers/CompactGraph.hh
+new file mode 100644
+index 0000000..d1e60e2
+--- /dev/null
++++ b/src/libsatsuma/Solvers/CompactGraph.hh
+@@ -0,0 +1,182 @@
++//  WorkFlow: a copy of a lemon::ListGraph that does not change any more, for the matching of lemon. Nodes, edges
++//  and the arcs of each node are iterated in the very order of the original, so every tie is settled alike, but
++//  what the solver reads together lies together in memory.
++#pragma once
++
++#include <lemon/core.h>
++#include <cstdint>
++#include <vector>
++
++namespace Satsuma {
++
++template <class Graph, class Value_>
++class CompactGraph
++{
++public:
++    using NodeNumTag = lemon::True;
++    using Value = Value_;
++    struct Node {
++        int id;
++        Node() = default;
++        Node(lemon::Invalid) : id(-1) {}
++        explicit Node(int i) : id(i) {}
++        bool operator==(Node o) const { return id == o.id; }
++        bool operator!=(Node o) const { return id != o.id; }
++        bool operator<(Node o) const { return id < o.id; }
++    };
++    struct Edge {
++        int id;
++        Edge() = default;
++        Edge(lemon::Invalid) : id(-1) {}
++        explicit Edge(int i) : id(i) {}
++        bool operator==(Edge o) const { return id == o.id; }
++        bool operator!=(Edge o) const { return id != o.id; }
++        bool operator<(Edge o) const { return id < o.id; }
++    };
++    // `id` is its place among the arcs of the node it leaves.
++    struct Arc {
++        int id, edge;
++        Arc() = default;
++        Arc(lemon::Invalid) : id(-1), edge(-1) {}
++        Arc(int i, int e) : id(i), edge(e) {}
++        operator Edge() const { return Edge(edge); }
++        bool operator==(Arc o) const { return id == o.id; }
++        bool operator!=(Arc o) const { return id != o.id; }
++        bool operator<(Arc o) const { return id < o.id; }
++        bool operator==(lemon::Invalid) const { return id == -1; }
++        bool operator!=(lemon::Invalid) const { return id != -1; }
++    };
++private:
++    struct Half { int target, back, edge, last; Value weight; };
++    std::vector<int> first_;
++    std::vector<Half> half_;
++    std::vector<int> forward_, u_, v_;
++public:
++    struct NodeIt : Node {
++        int count;
++        explicit NodeIt(const CompactGraph& g) : Node(g.nodeNum() ? 0 : -1), count(g.nodeNum()) {}
++        NodeIt& operator++() { if (++this->id == count) this->id = -1; return *this; }
++    };
++    struct EdgeIt : Edge {
++        int count;
++        explicit EdgeIt(const CompactGraph& g) : Edge(g.u_.empty() ? -1 : 0), count(int(g.u_.size())) {}
++        EdgeIt& operator++() { if (++this->id == count) this->id = -1; return *this; }
++    };
++    struct ArcIt : Arc {
++        const CompactGraph* g;
++        explicit ArcIt(const CompactGraph& graph) : Arc(-1, -1), g(&graph) { ++*this; }
++        ArcIt& operator++() {
++            if (++this->id == int(g->half_.size())) { this->id = this->edge = -1; return *this; }
++            this->edge = g->half_[this->id].edge; return *this;
++        }
++    };
++    struct OutArcIt : Arc {
++        const Half* at;
++        OutArcIt(const CompactGraph& g, Node n) : Arc(lemon::INVALID), at(nullptr) {
++            const int k = g.first_[n.id];
++            if (k != g.first_[n.id + 1]) { at = &g.half_[k]; this->id = k; this->edge = at->edge; }
++        }
++        OutArcIt& operator++() {
++            if (at->last) { this->id = this->edge = -1; return *this; }
++            ++at; ++this->id; this->edge = at->edge; return *this;
++        }
++    };
++    struct InArcIt : Arc {
++        const Half* at;
++        InArcIt(const CompactGraph& g, Node n) : Arc(lemon::INVALID), at(nullptr) {
++            const int k = g.first_[n.id];
++            if (k != g.first_[n.id + 1]) { at = &g.half_[k]; this->id = at->back; this->edge = at->edge; }
++        }
++        InArcIt& operator++() {
++            if (at->last) { this->id = this->edge = -1; return *this; }
++            ++at; this->id = at->back; this->edge = at->edge; return *this;
++        }
++    };
++    using IncEdgeIt = OutArcIt;
++
++    template <class T, class Item> struct Map {
++        using Key = Item;
++        using Value = T;
++        using ReferenceMapTag = lemon::True;
++        using Reference = T&;
++        using ConstReference = const T&;
++        std::vector<T> values;
++        Map(size_t n, const T& value) : values(n, value) {}
++        T& operator[](const Item& i) { return values[i.id]; }
++        const T& operator[](const Item& i) const { return values[i.id]; }
++        void set(const Item& i, const T& value) { values[i.id] = value; }
++    };
++    struct Flag { char value = 0; operator bool() const { return value; } Flag& operator=(bool b) { value = b; return *this; } Flag(bool b = false) : value(b) {} };
++    template <class T> using Kept = std::conditional_t<std::is_same_v<T, bool>, Flag, T>;
++    template <class T> struct NodeMap : Map<Kept<T>, Node> {
++        explicit NodeMap(const CompactGraph& g, const T& value = T()) : Map<Kept<T>, Node>(g.nodeNum(), value) {}
++    };
++    template <class T> struct EdgeMap : Map<Kept<T>, Edge> {
++        explicit EdgeMap(const CompactGraph& g, const T& value = T()) : Map<Kept<T>, Edge>(g.u_.size(), value) {}
++    };
++    template <class T> struct ArcMap : Map<Kept<T>, Arc> {
++        explicit ArcMap(const CompactGraph& g, const T& value = T()) : Map<Kept<T>, Arc>(g.half_.size(), value) {}
++    };
++    // The weight of each edge, read beside its arcs where there is one.
++    struct Weight {
++        using Key = Edge;
++        using Value = Value_;
++        const CompactGraph* g;
++        Value operator[](const Edge& e) const { return g->half_[g->forward_[e.id]].weight; }
++        Value operator[](const Arc& a) const { return g->half_[a.id].weight; }
++        Value operator[](const InArcIt& a) const { return a.at->weight; }
++        Value operator[](const OutArcIt& a) const { return a.at->weight; }
++        Value operator[](const EdgeIt& e) const { return (*this)[static_cast<const Edge&>(e)]; }
++    };
++
++    template <class Weights>
++    CompactGraph(const Graph& g, const Weights& weights)
++    {
++        std::vector<int> node(g.maxNodeId() + 1), edge(g.maxEdgeId() + 1), arc(g.maxArcId() + 1);
++        int nodes = 0;
++        for (typename Graph::NodeIt n(g); n != lemon::INVALID; ++n) node[g.id(n)] = nodes++;
++        for (typename Graph::EdgeIt e(g); e != lemon::INVALID; ++e) {
++            edge[g.id(e)] = int(u_.size());
++            u_.push_back(node[g.id(g.u(e))]);
++            v_.push_back(node[g.id(g.v(e))]);
++        }
++        half_.reserve(2 * u_.size());
++        first_.reserve(nodes + 1);
++        forward_.resize(u_.size());
++        std::vector<int> back;
++        back.reserve(2 * u_.size());
++        for (typename Graph::NodeIt n(g); n != lemon::INVALID; ++n) {
++            first_.push_back(int(half_.size()));
++            for (typename Graph::OutArcIt a(g, n); a != lemon::INVALID; ++a) {
++                const int e = edge[g.id(typename Graph::Edge(a))], k = int(half_.size());
++                arc[g.id(typename Graph::Arc(a))] = k;
++                back.push_back(g.id(g.oppositeArc(a)));
++                if (g.direction(a)) forward_[e] = k;
++                half_.push_back({node[g.id(g.target(a))], -1, e, 0, weights[a]});
++            }
++            if (int(half_.size()) > first_.back()) half_.back().last = 1;
++        }
++        first_.push_back(int(half_.size()));
++        for (size_t k = 0; k < half_.size(); ++k) half_[k].back = arc[back[k]];
++    }
++
++    int nodeNum() const { return int(first_.size()) - 1; }
++    Node target(const Arc& a) const { return Node(half_[a.id].target); }
++    Node target(const OutArcIt& a) const { return Node(a.at->target); }
++    Node source(const Arc& a) const { return Node(half_[half_[a.id].back].target); }
++    Node source(const InArcIt& a) const { return Node(a.at->target); }
++    Node u(const Edge& e) const { return Node(u_[e.id]); }
++    Node v(const Edge& e) const { return Node(v_[e.id]); }
++    Arc oppositeArc(const Arc& a) const { return Arc(half_[a.id].back, a.edge); }
++    Arc oppositeArc(const InArcIt& a) const { return Arc(int(a.at - half_.data()), a.edge); }
++    bool direction(const Arc& a) const { return forward_[a.edge] == a.id; }
++    Arc direct(const Edge& e, bool forward) const {
++        const int k = forward_[e.id];
++        return Arc(forward ? k : half_[k].back, e.id);
++    }
++    static int id(const Node& n) { return n.id; }
++    static int id(const Edge& e) { return e.id; }
++    static int id(const Arc& a) { return a.id; }
++};
++
++} // namespace Satsuma
+diff --git a/src/libsatsuma/Solvers/Matching.cc b/src/libsatsuma/Solvers/Matching.cc
+index 414df05..678ec47 100644
+--- a/src/libsatsuma/Solvers/Matching.cc
++++ b/src/libsatsuma/Solvers/Matching.cc
+@@ -2,6 +2,7 @@
+ //  SPDX-License-Identifier: MIT
+ #include <libsatsuma/Solvers/Matching.hh>
+ #include <libsatsuma/Config/Blossom5.hh>
++#include <libsatsuma/Solvers/CompactGraph.hh>
+ #include <lemon/matching.h>
+ 
+ #if SATSUMA_HAVE_BLOSSOM5
+@@ -12,19 +13,21 @@ namespace Satsuma {
+ 
+ MatchingResult solve_matching_via_lemon(Matching const &mp)
+ {
+-    //lemon::TimeReport tr("MWPM-lemon: ");
+-    auto mwpm = lemon::MaxWeightedPerfectMatching(mp.g, mp.weight);
++    using Compact = CompactGraph<Matching::GraphT, Matching::WeightScalar>;
++    const Compact graph(mp.g, mp.weight);
++    const Compact::Weight weight{&graph};
++    auto mwpm = lemon::MaxWeightedPerfectMatching<Compact, Compact::Weight>(graph, weight);
+     auto success = mwpm.run();
+     if (!success) {
+         throw std::runtime_error("Matching problem is infeasible");
+     }
+-    //std::cout << "mpwm cost: " << -mwpm.matchingWeight() << std::endl;
+     auto sol = std::make_unique<Matching::Solution>(mp.g);
++    // Its edges have the numbers of the order they are listed in.
++    int edge = 0;
+     for (auto e: mp.g.edges()) {
+-        (*sol)[e] = mwpm.matching(e);
++        (*sol)[e] = mwpm.matching(Compact::Edge(edge++));
+     }
+     return {.solution = std::move(sol), .weight = mwpm.matchingWeight()};
+-
+ }
+ #if !SATSUMA_HAVE_BLOSSOM5
+ MatchingResult solve_matching_via_blossomV(Matching const &mp)
