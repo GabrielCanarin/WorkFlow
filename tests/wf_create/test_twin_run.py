@@ -6,7 +6,7 @@ import pytest
 
 from wf_create.runtime.corner_run import FOLLOWED, PLAIN
 from wf_create.runtime.programs import ProgramError
-from wf_create.runtime.retopology_part import PartRun
+from wf_create.runtime.retopology_part import Idle, PartRun
 from wf_create.runtime.twin_run import Asked, Twin, TwinRun
 
 
@@ -26,36 +26,40 @@ class Recorder:
             found = {"room0": self.room, "lost0": 100.0, "ends0": numpy.array([8])}
             numpy.savez(self.work / output, parts=1, **found)
         elif step == "even":
-            numpy.savez(self.work / output, share=1.0)
+            for name in arguments[-2:]:
+                numpy.savez(self.work / name, share=1.0)
         elif step == "open_part":
             raise ProgramError("Nothing fits.")
 
 
 class Corners:
     # Lays the plain quads once, and the ones that follow the corners after them.
-    def follow(self, side, _quads, _name) -> Future:
+    def on_side(self, _side, _name) -> None:
+        pass
+
+    def follow(self, side, _quads) -> Future:
         numpy.savez(side.path(FOLLOWED))
         done = Future()
         done.set_result(None)
         return done
 
-    def held(self, lay, follow) -> str:
-        lay(1.0)
+    def held(self, lay, follow, _following) -> str:
+        lay(1.0, PLAIN)
         follow()
         return FOLLOWED
 
 
-def made(tmp_path, monkeypatch, room: float) -> tuple[Twin, Recorder]:
+def made(tmp_path, monkeypatch, room: float, guides: str = "") -> tuple[Twin, Recorder]:
     monkeypatch.setattr(PartRun, "rebuilt", lambda *_: _Nothing())
-    for name in ("layout", "traced", "place"):
+    for name in ("layout", "traced", "place_calmest"):
         monkeypatch.setattr(PartRun, name, lambda *_: None)
     recorder = Recorder(tmp_path, room)
-    run = PartRun(recorder, None, tmp_path, lambda: False)
-    asked = Asked(dense=100, side=50, final=0, sizes=())
+    run = PartRun(recorder, None, tmp_path, lambda: False, Idle([recorder]))
+    asked = Asked(dense=100, side=50, final=0, sizes=(), guides=lambda: guides)
 
-    sides = TwinRun(run, recorder, asked, lambda _: None)
+    sides = TwinRun(run, recorder, asked, lambda _: None, Corners())
     twin, _ = sides.made(Twin(0.0, 0.0, numpy.zeros(1, dtype=bool)), None, None)
-    sides.held(twin.side, Corners())
+    sides.held(twin.side)
     return twin, recorder
 
 
@@ -85,3 +89,14 @@ def test_made_leaves_the_reflected_quads_where_nothing_fits(tmp_path, monkeypatc
 
     sewn = [step[-1] for step in recorder.steps if step[0] == "sew"]
     assert sewn == [PLAIN, FOLLOWED]
+
+
+def test_made_turns_the_guides_with_the_shape(tmp_path, monkeypatch):
+    _, recorder = made(tmp_path, monkeypatch, room=5, guides="guides.npz")
+
+    turned = {step[-1] for step in recorder.steps if step[0] == "turn_guides"}
+    designed = {step[-2] for step in recorder.steps if step[0] == "design"}
+    divided = {step[-2] for step in recorder.steps if step[0] == "divide"}
+    assert len(turned) == 2
+    assert designed == turned
+    assert divided < turned
