@@ -20,7 +20,10 @@ from ..services.surface_topology import (
     cross,
     face_normals,
     quad_vertex_normals,
+    unit,
+    vertex_sum,
 )
+from .crossing import crossing_quads
 from .pieces import Pieces, piece_under
 from .quad_mesh import QuadMesh
 
@@ -35,8 +38,10 @@ _WALLED, _SHARES = 0.9, (0.4, 0.6)
 # As shares of how far apart the walls are: closer than the first one they meet, and what is laid
 # from the copy to the wall at least.
 _MEET, _LEAST = 0.4, 0.5
-# How often the copy comes nearer, by half of the way, where it folds.
+# How often the copy comes nearer, by half of the way, where it folds or goes through the other.
 _SHALLOWER = 5
+# How often a way through the plate is turned to quads it runs along, and what that is as a cosine.
+_LEANINGS, _ASTRIDE = 10, 0.3
 # In quads: how far under the wall a look at the other one starts.
 _UNDER = 1e-4
 
@@ -187,27 +192,50 @@ def _other_wall(
         # Quads that go all the way round have both walls.
         return points[:0], quads[:0]
     joined = _where_walls_meet(own, loops, apart < _MEET * pane.usual)
-    names = numpy.where(joined, used, first - 1 + numpy.cumsum(~joined))
-    depth = numpy.clip(apart, _LEAST * pane.usual, _UNEVEN * pane.usual)
-    copies = _behind(places, own, depth)
     one, two = numpy.array([side for loop in loops for side in pairwise((*loop, loop[0]))]).T
     open_side = ~(joined[one] & joined[two])
     one, two = one[open_side], two[open_side]
-    between = numpy.stack((used[one], used[two], names[two], names[one]), axis=1)
+    count = len(places)
+    behind = numpy.where(joined, numpy.arange(count), count + numpy.arange(count))
+    between = numpy.stack((one, two, behind[two], behind[one]), axis=1)
     # Turned over round the same diagonal, a quad that is not flat does not cross its copy.
-    return copies[~joined], numpy.concatenate((names[own[:, [0, 3, 2, 1]]], between))
+    closed = numpy.concatenate((own, behind[own[:, [0, 3, 2, 1]]], between))
+    depth = numpy.clip(apart, _LEAST * pane.usual, _UNEVEN * pane.usual)
+    copies = _behind(places, closed, len(own), depth)
+    names = numpy.concatenate((used, first - 1 + numpy.cumsum(~joined)))
+    return copies[~joined], names[closed[len(own) :]]
 
 
-def _behind(places: numpy.ndarray, quads: numpy.ndarray, depth: numpy.ndarray) -> numpy.ndarray:
-    # The points so far behind the quads, and less where small quads in a bend would fold.
-    inwards, depth = -quad_vertex_normals(places, quads), depth.copy()
+def _behind(
+    places: numpy.ndarray, closed: numpy.ndarray, laid: int, depth: numpy.ndarray
+) -> numpy.ndarray:
+    # The points so far behind the first `laid` quads. Less where quads are small in a bend or
+    # near an edge, so that nothing folds or goes through the wall in front.
+    inwards, depth, count = _inwards(places, closed[:laid]), depth.copy(), len(places)
     for _ in range(_SHALLOWER):
         copies = places + depth[:, None] * inwards
-        folded = folded_vertices(copies, quads)
-        if not folded.any():
+        whole = QuadMesh(numpy.concatenate((places, copies)), closed)
+        wrong = folded_vertices(whole.points, closed)
+        through = numpy.array([pair for pair in crossing_quads(whole) if max(pair) >= laid], int)
+        wrong[closed[through.ravel()]] = True
+        if not wrong.any():
             break
-        depth[folded] /= 2
+        depth[wrong[:count] | wrong[count:]] /= 2
     return copies
+
+
+def _inwards(places: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
+    # Away from the wall at each point, and on the same side of every quad around it where one way
+    # does that: the mean of quads round a sharp bend may lie in front of one of them.
+    ahead, before = (places[numpy.roll(quads, by, axis=1)] - places[quads] for by in (-1, 1))
+    normals = unit(cross(ahead.reshape(-1, 3), before.reshape(-1, 3)))
+    ways, at = quad_vertex_normals(places, quads), quads.ravel()
+    for _ in range(_LEANINGS):
+        against = numpy.einsum("ni,ni->n", ways[at], normals) < _ASTRIDE
+        if not against.any():
+            break
+        ways = unit(ways + vertex_sum(len(places), at, normals * against[:, None]) / 3)
+    return -ways
 
 
 def _where_walls_meet(

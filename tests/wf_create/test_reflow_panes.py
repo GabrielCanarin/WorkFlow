@@ -3,10 +3,10 @@ import pytest
 from surface_shapes import flat, plate
 
 from wf_create.reflow.faults import faults
-from wf_create.reflow.panes import Panes
+from wf_create.reflow.panes import Panes, _behind, _inwards
 from wf_create.reflow.pieces import Pieces
 from wf_create.reflow.quad_mesh import QuadMesh, edge_uses
-from wf_create.services.surface_topology import face_normals, halves
+from wf_create.services.surface_topology import face_normals, halves, quad_vertex_normals
 
 # A quad of these shapes is about one unit long.
 SIDE = 10
@@ -157,3 +157,30 @@ def test_panes_closed_share_the_border_where_the_walls_meet():
     assert len(made.quads) == 2 * SIDE**2
     assert len(made.points) == 121 + 81
     assert not faults(made).any()
+
+
+def test_inwards_goes_behind_every_quad_round_a_sharp_bend():
+    # Wide quads, and narrow ones that go back under them.
+    away = numpy.array([(-1, 0), (0, 0), (-0.1, -0.17)])
+    points = numpy.array([(x, y, z) for x, z in away for y in range(3)], dtype=float)
+    quads = numpy.array([(i, i + 3, i + 4, i + 1) for i in (0, 1, 3, 4)])
+    normals = face_normals(points, quads[:, :3])[0]
+
+    def in_front(ways):
+        return (numpy.einsum("ni,nki->nk", normals, ways[quads]) >= 0).any()
+
+    assert in_front(-quad_vertex_normals(points, quads))
+    assert not in_front(_inwards(points, quads))
+
+
+def test_behind_stays_clear_of_a_wall_that_comes_back():
+    # A sheet folded back over itself, less far apart than the plate is thick.
+    away = [(0, 0), (1, 0), (2, 0.15), (1, 0.3), (0, 0.3)]
+    points = numpy.array([(x, y, z) for x, z in away for y in (0, 1)], dtype=float)
+    laid = numpy.array([(i + 1, i + 3, i + 2, i) for i in range(0, 8, 2)])
+    closed = numpy.concatenate((laid, laid[:, [0, 3, 2, 1]] + len(points)))
+
+    copies = _behind(points, closed, len(laid), numpy.full(len(points), 0.4))
+
+    whole = QuadMesh(numpy.concatenate((points, copies)), closed)
+    assert not faults(whole, points).crossings
