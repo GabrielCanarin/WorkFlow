@@ -1,0 +1,111 @@
+# ADR 0019: The rows are laid again along the lines of the shape
+
+- **Status:** Accepted
+- **Date:** 2026-12-29
+
+## Context
+
+An artist lays rows of quads along the lines of a shape: rings round a limb, a row on the edge of a plate, columns that fall with a cloth. The retopology engine (ADR 0009) fills the same surface with good quads, but it decides by itself where its rows run. They cross a rim at an angle, wind through the whole mesh as one spiral, and end in irregular vertices where nothing in the shape asks for one. ADR 0018 puts close rows beside the strong corners afterwards. It cannot change where the rows go.
+
+Three facts limit any answer:
+
+- Telling the engine to follow every line it could makes the rest worse (ADR 0018). A few clean lines make it better.
+- The engine is chaotic. A change of one part in a hundred million in the clean surface gives other quads in one place out of twenty, and moves the mark of the mesh by about two points.
+- The user waits for the result, so a piece has to stay near one minute.
+
+## Decision
+
+The layer `addons/wf_create/reflow/` takes a mesh from its triangles to the final quads, with the engine in the middle. The steps, in order:
+
+| Step | Folder | What it does |
+|---|---|---|
+| Surface | `services/`, `runtime/` | The surface is cleaned and its corner lines are found, as before (ADR 0016) |
+| Thin tubes | `tubes/` | A wire, a rod or a peg of a few quads round is taken off and laid as closed rings of its own |
+| Guides | `guides/` | The lines that lead the rows. A smooth shape with two alike sides gets a few strong ones, any other shape its corner lines: the strong ones first, weaker ones where there is room |
+| Quads | the engine | It lays the first quads with the guides as if the user had drawn them (ADR 0013) |
+| Rows | `rows/` | Openings and crossing walls are mended, irregular vertices taken out, the spiral is cut into rows, every guide without a row gets one, thin cloth is laid parallel to its hem |
+| Polish | `polish/` | Small areas that hold more irregular vertices than they need are filled again. It stands only when the mark does not fall |
+| Limbs | `limbs/` | A limb gets level closed rows and straight columns, where that takes irregular vertices away |
+| Rings | `rings/` | Closed rows round what stands out softly or is small and busy, such as an eye or a knob |
+| Round bodies | `tubes/` | Only on a shape with thin tubes: what turns round an axis is laid as level rows, and the tubes come back |
+
+These rules hold for all of them:
+
+- **Everything comes from the shape.** No step knows what the piece is, and no number is made for one piece.
+- **A step hands back the mesh it got when it wins nothing.** Folds, crossing walls and openings count before looks. A step that breaks raises an error. Only the path decides to go on without it, and it keeps the reason.
+- **The same input gives the same mesh**, with any number of threads. No limit is a time: each one counts work.
+- **Two alike sides get the same quads**, edit by edit.
+- **The slow parts are C++** in `retopology_engine/native/`, compiled into the library `reflow` (`.claude/rules/native.md`). It has no copy in Python: without the library the layer does not run.
+- **It runs in a process of its own.** The Blender of the user starts `reflow_worker.py` through `runtime/reflow.py`. If the worker fails or a program crashes, `runtime/reflow.py` makes the quads as before this decision, and the reason stays beside the work folders.
+- **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over.
+
+A mesh the user painted, or drew lines on, and one with Smooth above zero still take the older way, because the layer does not read those yet.
+
+## What was measured
+
+The strict mark (`polish/marks.py`) goes from 0 to 100. It looks at the mesh patch by patch, the worst faults first: slanted and uneven quads, rows that wave, irregular vertices, guides without a row. It was compared on the same lines for both ways, when the steps were first put together:
+
+| Piece | Older way | With the layer |
+|---|---|---|
+| Sword | 66.6 | 90.4 |
+| Body | 64 | 80.1 |
+| Boot | 53 | 77 |
+| Head | 51 | 72.7 |
+| Shorts | 43.7 | 62.1 |
+
+None of these five had walls that cross. The mark was close to what people said about the same meshes, but not equal to it: rings round the eyes and the mouth made a head look better and its mark fall. So a change of the rows is also looked at.
+
+Time on the computer of a user: 25 to 52 seconds for most pieces and for a car of 49 parts, 88 seconds for an armour of 18,500 quads and a lantern of 16,500. A necklace with an anchor takes 74.
+
+## Alternatives considered
+
+### Every corner line leads the flow, however close to the next
+
+- **Pros:** each line gets its row from the start.
+- **Cons:** lines that lie close or cross pull the flow apart. On a helmet, all lines together were worse than six clean ones.
+- **Why not:** a line that got no row is given one later, by small rebuilds round it that are judged there.
+
+### Lay the areas of a shape one by one
+
+- **What it is:** cut the shape into tubes, cloths, straps and discs, and fill each with a pattern of its own.
+- **Pros:** the rows inside an area are calm.
+- **Cons:** the areas meet badly: an armour got 77 folded quads and a dented collar.
+- **Why not:** the pieces that were found did not match what a person sees either. Only tubes, limbs and thin sheets, which can be told from the shape for sure, are laid that way.
+
+### Let an image model find the parts
+
+- **Pros:** it knows what a belt or a buckle is.
+- **Cons:** it needs the AI engine. The names came back vague or meant the same part twice, and one mask covered both a cloth and the plates beside it.
+- **Why not:** the retopology has to work right after the plugin is installed (ADR 0009).
+
+### Judge by the angles and sides of the quads alone
+
+- **Pros:** simple, and known from other tools.
+- **Cons:** a mesh with calmer rows can have more slanted quads. A head that was turned down had fewer of them.
+- **Why not:** the mark also has to see rows, guides and irregular vertices.
+
+### Faster compiler switches
+
+- **Pros:** `-ffast-math` and joined operations save a little time.
+- **Cons:** another compiler or processor gives other last digits, and so another mesh.
+- **Why not:** on nine pieces the exact switches cost no quality.
+
+### Do nothing
+
+The rows keep crossing the lines of the shape, and the user straightens them by hand.
+
+## Consequences
+
+- **Positive:** rows follow the lines of the shape, close round limbs and forms, and hold fewer irregular vertices. Nothing has to be drawn for it.
+- **Positive:** a failure costs time and not the result.
+- **Negative:** the layer is large, with its own C++, and there are two ways to a mesh to maintain.
+- **Negative:** when the layer fails or its result is very wrong, both ways run and the user waits for both.
+- **Negative:** pieces with very many quads take longer than one minute.
+- **Negative:** loose hair, feathers and torn cloth gain little, because their lines are many and short.
+- **Negative:** thin cloth is laid again only on a mesh without any open border.
+- **Negative:** a few small systems are still solved by numpy, whose last digit depends on the processor. Where one of them decides, two computers can give slightly different meshes.
+- **Negative:** the library needs a processor with AVX2. On an older one the older way makes the quads.
+
+## How to revert
+
+Remove `reflow/`, `reflow_worker.py` and `runtime/reflow.py` from `addons/wf_create/`, call `retopologize` of `runtime/retopology.py` where `retopologize_best` is called, and delete every file of `retopology_engine/native/` that is neither `engine_*.cpp` nor `solid_*.cpp`, nor a header one of those includes.

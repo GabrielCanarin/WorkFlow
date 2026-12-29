@@ -19,12 +19,15 @@ One rule per file type in the repository. Each one states **where the file lives
 | `performance.md` | `services/*.py`, `core/*.py` | large meshes, loops, numpy |
 | `anatomy.md` | `addons/**` | folders of the add-on and the marks it leaves on its meshes |
 
+`reflow/` has no rule of its own: it follows `python.md`, `services.md` and `performance.md`.
+
 ## Support
 
 | Rule | File |
 |---|---|
 | `tests.md` | `tests/**/*.py` |
 | `scripts.md` | `scripts/*.py` |
+| `native.md` | `retopology_engine/native/**` |
 | `markdown-docs.md` | `**/*.md` |
 
 ## File header
@@ -47,7 +50,7 @@ Apart from the header and the **why** comment (a Blender bug workaround with a l
 Applies to every file. Each rule's checklist only adds what is specific to it.
 
 - [ ] Test written first and seen failing on the assertion, not on an import error
-- [ ] Dependencies follow `ui → operators → services → core`; `core/` has no Blender
+- [ ] Dependencies follow `ui → operators → services → core`; `core/` has no Blender; only `reflow_worker.py` imports `reflow/`
 - [ ] Relative imports inside the add-on
 - [ ] Header where the table requires it; no comment repeating the code; no commented-out code
 - [ ] Simplest solution for today's problem, without speculative abstraction or dead code
