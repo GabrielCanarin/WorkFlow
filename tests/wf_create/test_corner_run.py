@@ -18,7 +18,8 @@ class Recorder:
         self.steps.append(arguments[0])
         *_, plain, output = arguments
         if arguments[0] == "reinforce":
-            save_quads(self._work / output, round(1.2 * count(self._work / plain)))
+            fifth = round(1.2 * count(self._work / plain))
+            save_quads(self._work / output, min(int(arguments[1]), fifth))
         elif arguments[0] == "choose":
             numpy.save(self._work / output, self._better)
         elif arguments[0] == "finish":
@@ -125,6 +126,41 @@ def test_held_finishes_the_plain_quads_while_the_others_are_made(tmp_path):
     # Once, before anybody knows which are better.
     assert recorder.steps.index("finish") < recorder.steps.index("choose")
     assert recorder.steps.count("finish") == 1
+
+
+@pytest.mark.parametrize(("asked", "share"), [(None, 1.0), (1_170, 1.0), (900, 0.765)])
+def test_share_of_a_side_leaves_room_for_the_thinner_rows(tmp_path, asked, share):
+    recorder = Recorder(tmp_path, better=False)
+    run = PartRun(recorder, None, tmp_path, lambda: False, Idle([recorder]))
+    side = run.inside("above")
+    save_quads(side.path(PLAIN), 1_000)
+
+    with Beside(run, recorder) as beside:
+        corners = CornerRun(run, beside, asked)
+        corners.on_side(side, 1)
+        found = corners.share_of(side)
+
+    assert found == pytest.approx(share)
+
+
+# The second is a few more than the mesh may end with once it has all its thinner rows.
+@pytest.mark.parametrize("share", [0.75, 0.79])
+def test_held_lays_the_quads_once_when_the_share_is_known(tmp_path, share):
+    laid = []
+
+    def lay(share: float, output: str) -> None:
+        laid.append(share)
+        save_quads(tmp_path / output, round(share * 1_000))
+
+    recorder = Recorder(tmp_path, better=False)
+    run = PartRun(recorder, None, tmp_path, lambda: False, Idle([recorder]))
+    with Beside(run, recorder) as beside:
+        corners = CornerRun(run, beside, 900)
+        corners.read()
+        corners.held(lay, lambda: None, done(), share)
+
+    assert laid == [share]
+    assert count(tmp_path / FIRM) <= 1.04 * 900
 
 
 def test_read_takes_the_corners_somebody_else_reads(tmp_path):

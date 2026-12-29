@@ -1,5 +1,6 @@
 # A mesh whose two sides are nearly alike: both are made, the better one is
 # reflected, and the parts that differ get quads of their own.
+import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -21,6 +22,8 @@ _TRIES = ((1.0, 1.2), (1.4, 0.75), (1.8, 0.6))
 # So few flaws that no other layout is tried: those of any closed shape, and a share of the quads.
 _ANYWHERE, _GOOD = 8, 0.03
 _FEWEST = 16
+# How many layouts are made at the same time, where there are so many processors.
+_MOST_FILLED = 12
 # A part a row off turns the loops that go through it into a helix: so many quads of one are as bad
 # as an irregular vertex.
 _WINDING = 0.25
@@ -68,7 +71,8 @@ class Filling:
 
 
 def _good(filling: Filling, room: float) -> bool:
-    return filling.disorder <= _ANYWHERE + _GOOD * room
+    # Not by its winding: the rows of the whole mesh count there, and later steps cut a helix.
+    return filling.flaws <= _ANYWHERE + _GOOD * room
 
 
 def _silent(_message: str) -> None:
@@ -140,7 +144,7 @@ class TwinRun:
             if side.path(FOLLOWED).is_file():
                 self._sewn(side, name, CORNERS, FOLLOWED)
 
-        return corners.held(lay, follow, following)
+        return corners.held(lay, follow, following, corners.share_of(side))
 
     def _unwanted(self) -> bool:
         return self._failed.is_set() or self._run.cancelled()
@@ -247,7 +251,8 @@ class TwinRun:
         self._run.step("sew", 0, *map(self._run.file, names), *fillings)
 
     def _best(self, rooms: dict[int, float]) -> dict[int, Filling]:
-        # The layout with the fewest flaws for each part, but those the engine finds no way to fill.
+        # The layout with the least disorder for each part among those with few flaws, or the one
+        # with the fewest. None for a part the engine finds no way to fill.
         tries, asked = {}, []
         for turn, shares in enumerate(_TRIES):
             for part, room in rooms.items():
@@ -264,30 +269,35 @@ class TwinRun:
             found: list[Filling] = []
             for turn in range(len(_TRIES)):
                 found += filter(None, (made.get((part, quads)) for quads in tries[turn, part]))
-                if any(_good(filling, room) for filling in found):
+                # A helix is only worth something between those: next to a hole it is nothing.
+                fit = [filling for filling in found if _good(filling, room)]
+                if fit:
+                    best[part] = min(fit, key=lambda filling: filling.disorder)
                     break
-            if found:
-                best[part] = min(found, key=lambda filling: filling.disorder)
+            else:
+                if found:
+                    best[part] = min(found, key=lambda filling: filling.flaws)
         return best
 
     def _all_filled(
         self, asked: list[tuple[int, int, int]], rooms: dict[int, float]
     ) -> dict[tuple[int, int], Filling | None]:
-        # Each with the first worker that is free. Those of a later turn are left out once an
-        # earlier one of the same part is good.
+        # As many at once as there are processors: most of the time they wait for the engine, and
+        # share the workers. Those of a later turn are left out once an earlier one of the same part
+        # is good.
         good: dict[int, int] = {}
         made: dict[tuple[int, int], Filling | None] = {}
 
         def fill(each: tuple[int, int, int]) -> None:
             turn, part, quads = each
-            with self._second.idle.one(self._second) as run:
-                if good.get(part, turn) < turn:
-                    return
-                filling = made[part, quads] = self._filled(run, part, quads)
-                if filling and _good(filling, rooms[part]):
-                    good[part] = min(turn, good.get(part, turn))
+            if good.get(part, turn) < turn:
+                return
+            filling = made[part, quads] = self._filled(run, part, quads)
+            if filling and _good(filling, rooms[part]):
+                good[part] = min(turn, good.get(part, turn))
 
-        with ThreadPoolExecutor(self._run.idle.count) as beside:
+        run = replace(self._second, worker=self._second.idle)
+        with ThreadPoolExecutor(min(os.cpu_count() or 1, _MOST_FILLED)) as beside:
             # The largest take the longest.
             for _ in beside.map(fill, sorted(asked, key=lambda each: (each[0], -each[2]))):
                 pass

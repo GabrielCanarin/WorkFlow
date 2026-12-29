@@ -28,7 +28,6 @@ SPARE_FOR_SIZES = (1.4, 1.6, 1.8, 2.0)
 class Idle:
     # The workers with nothing to do, for what can be done at the same time.
     def __init__(self, workers: Sequence[GeometryWorker]) -> None:
-        self.count = len(workers)
         self._free: Queue[GeometryWorker] = Queue()
         for worker in workers:
             self._free.put(worker)
@@ -41,10 +40,18 @@ class Idle:
         finally:
             self._free.put(worker)
 
+    def run(self, arguments: Sequence[str], cancelled: Cancelled) -> None:
+        # As one worker: each step goes to the first that is free, which waits for no program.
+        worker = self._free.get()
+        try:
+            worker.run(arguments, cancelled)
+        finally:
+            self._free.put(worker)
+
 
 @dataclass(frozen=True)
 class PartRun:
-    worker: GeometryWorker
+    worker: "GeometryWorker | Idle"
     engine: QuadEngine
     # Of the whole retopology, where the worker looks for files, and the folder inside it.
     work: Path

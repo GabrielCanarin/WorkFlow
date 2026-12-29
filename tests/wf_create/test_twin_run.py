@@ -1,5 +1,5 @@
 import threading
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy
 import pytest
@@ -7,7 +7,7 @@ import pytest
 from wf_create.runtime.corner_run import FOLLOWED, PLAIN
 from wf_create.runtime.programs import ProgramError
 from wf_create.runtime.retopology_part import Idle, PartRun
-from wf_create.runtime.twin_run import Asked, Twin, TwinRun
+from wf_create.runtime.twin_run import Asked, Filling, Twin, TwinRun
 
 
 class Recorder:
@@ -37,14 +37,17 @@ class Corners:
     def on_side(self, _side, _name) -> None:
         pass
 
+    def share_of(self, _side) -> float:
+        return 0.8
+
     def follow(self, side, _quads) -> Future:
         numpy.savez(side.path(FOLLOWED))
         done = Future()
         done.set_result(None)
         return done
 
-    def held(self, lay, follow, _following) -> str:
-        lay(1.0, PLAIN)
+    def held(self, lay, follow, _following, share) -> str:
+        lay(share, PLAIN)
         follow()
         return FOLLOWED
 
@@ -100,3 +103,64 @@ def test_made_turns_the_guides_with_the_shape(tmp_path, monkeypatch):
     assert len(turned) == 2
     assert designed == turned
     assert divided < turned
+
+
+def test_held_lays_as_many_quads_as_the_thinner_rows_leave_room_for(tmp_path, monkeypatch):
+    _, recorder = made(tmp_path, monkeypatch, room=5)
+
+    fits = [step[-1] for step in recorder.steps if step[0] == "fit"]
+    assert fits == ["0.8"]
+
+
+class Meeting:
+    # Its step ends once as many others have begun.
+    def __init__(self, gate: threading.Barrier) -> None:
+        self._gate = gate
+
+    def run(self, _arguments, _cancelled) -> None:
+        self._gate.wait(timeout=5)
+
+
+def test_idle_does_as_many_steps_at_once_as_it_has_workers():
+    gate = threading.Barrier(2)
+    idle = Idle([Meeting(gate), Meeting(gate)])
+
+    with ThreadPoolExecutor(2) as beside:
+        steps = [beside.submit(idle.run, ["fit"], lambda: False) for _ in range(4)]
+
+    assert [step.exception() for step in steps] == [None] * 4
+
+
+def test_made_stops_at_a_part_with_few_flaws_whatever_the_rows_of_the_whole_mesh(
+    tmp_path, monkeypatch
+):
+    tried = []
+
+    def filled(_self, _whole, part: int, quads: int) -> Filling:
+        tried.append(quads)
+        return Filling(flaws=2, winding=9_000.0, file=f"part{part}_{quads}")
+
+    monkeypatch.setattr("os.cpu_count", lambda: 1)
+    monkeypatch.setattr(TwinRun, "_filled", filled)
+    _, recorder = made(tmp_path, monkeypatch, room=100)
+
+    sewn = [step[-2:] for step in recorder.steps if step[0] == "sew"]
+    assert set(tried) == {100, 120}
+    assert len(sewn) == 2
+
+
+@pytest.mark.parametrize(
+    ("flaws", "chosen"),
+    # One with a hole and shorter rows, and then two that are both bad.
+    [({100: 2, 120: 86}, "part0_100"), ({100: 60, 120: 86}, "part0_100")],
+)
+def test_made_takes_no_part_with_a_hole_for_its_shorter_rows(tmp_path, monkeypatch, flaws, chosen):
+    def filled(_self, _whole, part: int, quads: int) -> Filling:
+        winding = 9_000.0 if quads == 100 else 8_000.0
+        return Filling(flaws.get(quads, 99), winding, f"part{part}_{quads}")
+
+    monkeypatch.setattr(TwinRun, "_filled", filled)
+    _, recorder = made(tmp_path, monkeypatch, room=100)
+
+    sewn = [step[-1] for step in recorder.steps if step[0] == "sew"]
+    assert sewn == [chosen, chosen]
