@@ -1,0 +1,82 @@
+# The retopology of a mesh nobody drew on: a Blender of its own runs the whole path of the reflow
+# folder, which leads the rows along the lines it finds in the shape. Where the path does not go,
+# or breaks, the engine alone makes the quads.
+import shutil
+from pathlib import Path
+
+from .files import Cancelled
+from .jobs import Report
+from .path_run import PathTask, Stage, run_path
+from .programs import ProgramError
+from .progress import Progress
+from .retopology import Quads, Retopology, retopologize
+
+_MESSAGES = {
+    Stage.CLEAN: "Cleaning the mesh",
+    Stage.LINES: "Finding the lines of the shape",
+    Stage.QUADS: "Placing the quads",
+    Stage.ROWS: "Straightening the rows",
+    Stage.CHECK: "Checking the result",
+}
+# Where on the bar each stage ends.
+_ENDS = {
+    Stage.CLEAN: 0.25,
+    Stage.LINES: 0.4,
+    Stage.QUADS: 0.6,
+    Stage.ROWS: 0.95,
+    Stage.CHECK: 1.0,
+}
+
+
+def retopologize_best(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
+    if can_reflow(task):
+        try:
+            return _reflow(task, report, cancelled)
+        except ProgramError as error:
+            _keep(task.work, str(error))
+    return retopologize(task, report, cancelled)
+
+
+def can_reflow(task: Retopology) -> bool:
+    drawn = task.strokes is not None or task.drawing is not None
+    return not drawn and not task.smooth
+
+
+def _reflow(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
+    progress = Progress(report, cancelled, _steps())
+    progress.enter(_MESSAGES[Stage.CLEAN])
+    asked = PathTask(
+        task.points,
+        task.triangles,
+        task.target_quads,
+        task.blender,
+        task.engine_files,
+        task.planes,
+        task.detail,
+        task.relief,
+    )
+    task.work.mkdir(parents=True)
+    try:
+        made = run_path(
+            asked,
+            task.work,
+            progress.cancelled,
+            lambda stage: progress.enter(_MESSAGES[stage]),
+        )
+    finally:
+        shutil.rmtree(task.work, ignore_errors=True)
+    _keep(task.work, made.notes)
+    return Quads(made.points, made.faces, None)
+
+
+def _steps() -> dict[str, tuple[float, float]]:
+    starts = [0.0, *_ENDS.values()]
+    return {
+        _MESSAGES[stage]: (start, end)
+        for start, (stage, end) in zip(starts, _ENDS.items(), strict=False)
+    }
+
+
+def _keep(work: Path, notes: str) -> None:
+    # The user gets quads all the same, so what went wrong stays beside the folders of the runs.
+    work.with_name("reflow-last.txt").write_text(notes, encoding="utf-8")

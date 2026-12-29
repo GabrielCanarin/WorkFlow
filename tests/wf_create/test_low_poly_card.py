@@ -90,8 +90,8 @@ def test_generate_asks_for_what_the_card_says_whatever_is_on_the_mesh(canvas, sc
     generate(canvas)
     finish_job()
 
-    # The engine starts with more than the 30,000 asked for, up to its limit.
-    assert asked.read_text().strip() == "40000"
+    # No detail is smaller than these, so the engine starts with no more.
+    assert asked.read_text().strip() == "30000"
     assert (settings.auto_quads, settings.quads, settings.hard_edges) == (False, 30_000, True)
 
 

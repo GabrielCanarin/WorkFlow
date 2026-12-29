@@ -1,0 +1,209 @@
+import sys
+from pathlib import Path
+
+import numpy
+import pytest
+from quad_doubles import ENGINE_FILES, needs_engine
+from reflow_blocks import block_of, cells
+from surface_shapes import flat, ring
+
+from wf_create.core.mirror import Plane
+from wf_create.reflow import path
+from wf_create.reflow.faults import faults
+from wf_create.reflow.maker import Made
+from wf_create.reflow.notes import Notes
+from wf_create.reflow.path import finished_quads, run
+from wf_create.reflow.quad_mesh import QuadMesh, edge_uses
+from wf_create.runtime.path_run import PathQuads, PathTask
+from wf_create.runtime.programs import ProgramError
+from wf_create.runtime.retopology import Quads
+from wf_create.services.polylines import point_tree, reflected
+from wf_create.services.surface_topology import halves
+
+# A block of quads one unit wide, around the origin.
+BLOCK = block_of(cells((-2, 2), (-2, 2), (-2, 2)))
+NO_BORDERS = numpy.zeros((0, 3))
+
+
+def task(mesh: QuadMesh = BLOCK, **more) -> PathTask:
+    given = {
+        "count": len(mesh.quads),
+        "blender": (sys.executable,),
+        "engine_files": Path("engine"),
+        "detail": 0.75,
+        "relief": 0.5,
+    }
+    return PathTask(mesh.points, halves(mesh.quads), **given | more)
+
+
+@pytest.fixture
+def maker(monkeypatch):
+    # Stands in for everything between the sound mesh and the check of the quads.
+    asked = []
+
+    def that_gives(quads_for, *, hard: bool = False) -> list[PathTask]:
+        class StandIn:
+            def __init__(self, task, *_) -> None:
+                asked.append(task)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_) -> None:
+                pass
+
+            def made(self) -> Made:
+                mesh = quads_for(asked[-1])
+                tubes = numpy.zeros(len(mesh.quads), dtype=int)
+                return Made(mesh, tubes, len(BLOCK.quads), NO_BORDERS, apart=False, hard=hard)
+
+        monkeypatch.setattr(path, "Maker", StandIn)
+        return asked
+
+    return that_gives
+
+
+def on_the_shape(task: PathTask) -> QuadMesh:
+    return QuadMesh(task.points, BLOCK.quads)
+
+
+def with_a_hole(task: PathTask) -> QuadMesh:
+    return QuadMesh(task.points, BLOCK.quads[1:])
+
+
+def quads_of(asked: PathTask, folder: Path, notes: Notes | None = None) -> QuadMesh:
+    return finished_quads(asked, folder, notes or Notes(lambda _: None))
+
+
+def test_finished_quads_lie_where_the_mesh_was(tmp_path, maker):
+    asked = maker(on_the_shape)
+    far = QuadMesh(BLOCK.points * 1000 + 1e6, BLOCK.quads)
+
+    made = quads_of(task(far), tmp_path)
+
+    assert made.points == pytest.approx(far.points)
+    # The steps saw it in the middle and about one unit large.
+    assert numpy.abs(asked[0].points).max() < 1
+
+
+def test_finished_quads_of_a_mirrored_mesh_are_alike_to_the_last_digit(tmp_path, maker):
+    random = numpy.random.default_rng(1)
+
+    def shaken(task: PathTask) -> QuadMesh:
+        moves = random.uniform(-0.02, 0.02, BLOCK.points.shape)
+        nearest = point_tree(task.points).nearest(BLOCK.points[:, [1, 2, 0]] / 4)[0]
+        return QuadMesh(task.points[nearest] + moves, BLOCK.quads)
+
+    asked = maker(shaken)
+    plane = Plane(1, 0.0)
+
+    made = quads_of(task(planes=(plane,)), tmp_path)
+
+    assert asked[0].planes == (Plane(0, 0.0),)
+    assert point_tree(made.points).nearest(reflected(made.points, plane))[1].max() < 1e-12
+    assert numpy.ptp(made.points, axis=0) == pytest.approx((4, 4, 4), abs=0.4)
+
+
+def test_finished_quads_leave_out_two_quads_on_the_same_corners(tmp_path, maker):
+    def with_a_flake(task: PathTask) -> QuadMesh:
+        first = len(task.points)
+        flake = numpy.array([[0, 1, 2, 3], [3, 2, 1, 0]]) + first
+        points = numpy.concatenate((task.points, task.points[BLOCK.quads[0]] * 1.01))
+        return QuadMesh(points, numpy.concatenate((BLOCK.quads, flake)))
+
+    maker(with_a_flake)
+    notes = Notes(lambda _: None)
+
+    made = quads_of(task(), tmp_path, notes)
+
+    assert len(made.quads) == len(BLOCK.quads)
+    assert len(made.points) == len(BLOCK.points)
+    assert "2 loose flakes" in notes.text
+
+
+def test_finished_quads_with_a_hole_are_compared_with_the_engine_alone(
+    tmp_path, maker, monkeypatch
+):
+    maker(with_a_hole)
+    plain = []
+
+    def alone(asked, *_):
+        plain.append(asked)
+        return Quads(asked.points, BLOCK.quads, None)
+
+    monkeypatch.setattr(path, "retopologize", alone)
+
+    made = quads_of(task(), tmp_path)
+
+    assert len(made.quads) == len(BLOCK.quads)
+    assert plain[0].target_quads == len(BLOCK.quads)
+    assert (plain[0].detail, plain[0].relief) == (0.75, 0.5)
+
+
+def test_finished_quads_with_a_hole_stay_when_the_engine_alone_breaks(tmp_path, maker, monkeypatch):
+    maker(with_a_hole)
+
+    def broken(*_):
+        raise ProgramError("no quads")
+
+    monkeypatch.setattr(path, "retopologize", broken)
+    notes = Notes(lambda _: None)
+
+    made = quads_of(task(), tmp_path, notes)
+
+    assert len(made.quads) == len(BLOCK.quads) - 1
+    assert "the engine alone broke: no quads" in notes.text
+
+
+def test_finished_quads_of_a_part_are_not_compared(tmp_path, maker, monkeypatch):
+    asked = maker(with_a_hole)
+    monkeypatch.setattr(path, "retopologize", None)
+
+    made = quads_of(task(middle=5.0), tmp_path)
+
+    assert len(made.quads) == len(BLOCK.quads) - 1
+    assert asked[0].points == pytest.approx(BLOCK.points)
+
+
+def test_finished_quads_of_nothing_say_why(tmp_path):
+    flat_mesh = PathTask(
+        numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 100, (sys.executable,), Path("engine")
+    )
+
+    with pytest.raises(ValueError, match="no surface"):
+        quads_of(flat_mesh, tmp_path)
+
+
+@needs_engine
+def test_run_gives_a_ring_quads_with_nothing_wrong(tmp_path, few_dense_quads):
+    surface = ring(48, 24)
+    asked = PathTask(
+        surface.points, surface.triangles, 500, (sys.executable,), ENGINE_FILES, detail=0.75
+    )
+    asked.save(tmp_path)
+
+    run(tmp_path)
+
+    made = PathQuads.load(tmp_path)
+    assert not faults(QuadMesh(made.points, made.faces)).any()
+    assert 400 < len(made.faces) < 650
+    from_middle = numpy.linalg.norm(made.points[:, :2], axis=1)
+    assert numpy.hypot(from_middle - 1, made.points[:, 2]) == pytest.approx(0.4, abs=0.05)
+    assert "try 1: 0 wrong" in made.notes
+
+
+@needs_engine
+def test_run_of_two_sheets_keeps_them_apart(tmp_path):
+    points, triangles = flat(20, 20)
+    both = numpy.concatenate((points, numpy.add(points, (0, 0, 0.5))))
+    numbers = numpy.concatenate((triangles, triangles + len(points)))
+    PathTask(both, numbers, 200, (sys.executable,), ENGINE_FILES).save(tmp_path)
+
+    run(tmp_path)
+
+    made = PathQuads.load(tmp_path)
+    heights = made.points[made.faces][:, :, 2]
+    assert numpy.ptp(heights, axis=1).max() < 0.1
+    assert sorted(numpy.unique(numpy.round(heights, 1))) == [0, 0.5]
+    assert (edge_uses(made.faces)[1] <= 2).all()
+    assert "worked as 2 pieces in 2 groups" in made.notes

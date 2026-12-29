@@ -1,0 +1,137 @@
+# The whole path of one mesh, from its triangles to its finished quads.
+from collections.abc import Sequence
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+
+import bpy
+import numpy
+
+from ..core.mirror import Plane
+from ..core.quads import dense_quads
+from ..runtime.path_run import PathQuads, PathTask, Stage, tell_stage
+from ..runtime.programs import ProgramError
+from ..runtime.retopology import Retopology, retopologize
+from ..services.surface_needs import needed_by
+from .alike import exactly_alike, with_other_sides
+from .faults import faults
+from .groups import groups_at_once, quads_of_groups
+from .maker import Made, Maker
+from .notes import Notes
+from .pieces import Pieces
+from .quad_mesh import QuadMesh
+from .seat import Seat
+from .sound import sound
+from .verdict import Verdict
+
+# Whether a shape is one of loose pieces is asked for so many quads when nobody said how many.
+_ABOUT = 5_000
+# How wrong a mesh is when it is looked at more closely, and when the engine alone is asked too. Of
+# loose pieces only what is torn counts: narrow and slanted ones have quads that look bad anyway.
+_DOUBTFUL, _BAD, _TORN = 8.0, 35.0, 6.0
+
+
+def run(folder: Path) -> None:
+    # As `runtime/path_run.py` asks for it.
+    notes = Notes(partial(tell_stage, folder))
+    made = finished_quads(PathTask.load(folder), folder, notes)
+    notes.add(f"{len(made.quads)} quads")
+    PathQuads(made.points, made.quads, notes.text).save(folder)
+
+
+def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
+    notes.begin(Stage.CLEAN)
+    points, triangles = sound(task.points.astype(numpy.float64), task.triangles)
+    # A part of a larger mesh has its seat already.
+    seat = Seat() if task.middle is not None else Seat.of(points, task.planes)
+    points, planes = seat.placed(points), tuple(map(seat.plane, task.planes))
+    if planes:
+        points, triangles = with_other_sides(points, triangles, planes)
+    task = replace(task, points=points, triangles=triangles, planes=planes)
+    made = _without_flakes(_made(task, folder, notes), notes)
+    if planes and not made.apart:
+        made = _with_exact_sides(made, planes, notes)
+    if task.middle is None:
+        notes.begin(Stage.CHECK)
+        made = replace(made, mesh=_checked(made, task, folder, notes))
+    return QuadMesh(seat.back(made.mesh.points), made.mesh.quads)
+
+
+def _made(task: PathTask, folder: Path, notes: Notes) -> Made:
+    if task.middle is None and groups_at_once() > 1:
+        pieces = Pieces(task.points, task.triangles, task.count or _ABOUT, None)
+        if pieces.apart:
+            count = task.count or needed_by(
+                task.points, task.triangles, dense_quads(None), bpy.data.scenes[0]
+            )
+            mesh = quads_of_groups(pieces, task, count, folder, notes)
+            tubes = numpy.zeros(len(mesh.quads), dtype=numpy.int64)
+            borders = pieces.rims.reshape(-1, 3)
+            return Made(mesh, tubes, count, borders, apart=True, hard=True)
+    with Maker(task, folder, notes) as maker:
+        return maker.made()
+
+
+def _without_flakes(made: Made, notes: Notes) -> Made:
+    # Two quads on the same four corners that nothing else holds have no volume: a scrap that is
+    # left where a hole was closed.
+    quads = made.mesh.quads
+    uses = numpy.bincount(quads.ravel(), minlength=len(made.mesh.points))
+    same, alike = numpy.unique(
+        numpy.sort(quads, axis=1), axis=0, return_inverse=True, return_counts=True
+    )[1:]
+    flakes = (alike[same.ravel()] == 2) & (uses[quads] == 2).all(axis=1)
+    if not flakes.any():
+        return made
+    notes.add(f"{flakes.sum()} loose flakes taken out")
+    used, left = numpy.unique(quads[~flakes], return_inverse=True)
+    mesh = QuadMesh(made.mesh.points[used], left.reshape(-1, 4))
+    return replace(made, mesh=mesh, tubes=made.tubes[~flakes])
+
+
+def _with_exact_sides(made: Made, planes: Sequence[Plane], notes: Notes) -> Made:
+    mesh = exactly_alike(made.mesh, min(planes, key=lambda plane: plane.axis))
+    before, after = (faults(each, made.borders, made.tubes) for each in (made.mesh, mesh))
+    if after.no_worse_than(before):
+        return replace(made, mesh=mesh)
+    notes.add("without sides alike to the last digit")
+    return made
+
+
+def _checked(made: Made, task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
+    # A result that went badly is compared with what the engine alone makes of the shape, and the
+    # less wrong one is handed over.
+    verdict = Verdict(task.points, task.triangles, made.count, made.borders)
+    if not _went_badly(made, verdict):
+        return made.mesh
+    notes.add("it went badly: the engine alone is asked too")
+    plain = Retopology(
+        task.points,
+        task.triangles,
+        made.count,
+        task.blender,
+        task.engine_files,
+        folder / "plain",
+        task.planes,
+        detail=task.detail,
+        relief=task.relief,
+    )
+    try:
+        quads = retopologize(plain, lambda *_: None, lambda: False)
+    except ProgramError as error:
+        notes.add(f"the engine alone broke: {error}")
+        return made.mesh
+    other = QuadMesh(numpy.asarray(quads.points, dtype=numpy.float64), quads.faces)
+    wrong = verdict.wrong(made.mesh), verdict.wrong(other)
+    notes.add(f"wrong: {wrong[0]:.1f}, of the engine alone {wrong[1]:.1f}")
+    return other if wrong[1] < wrong[0] else made.mesh
+
+
+def _went_badly(made: Made, verdict: Verdict) -> bool:
+    if made.apart:
+        return verdict.torn(made.mesh) > _TORN
+    wrong = verdict.wrong(made.mesh, strays=made.hard)
+    if wrong > _DOUBTFUL and not made.hard:
+        wrong = verdict.wrong(made.mesh)
+    has_holes = faults(made.mesh, made.borders, made.tubes).open > 0
+    return wrong > _BAD or (has_holes and not made.hard)

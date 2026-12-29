@@ -85,7 +85,8 @@ def finish_quads(pending: Pending, finished: JobState) -> None:
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     quads = pending.run.result
-    heat_reader.keep_surface(pending.mesh, pending.purpose, quads.prepared)
+    if quads.prepared is not None:
+        heat_reader.keep_surface(pending.mesh, pending.purpose, quads.prepared)
     result = place_quads(
         source,
         quads.points,
