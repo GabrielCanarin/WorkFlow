@@ -51,3 +51,11 @@ def test_carried_over_brings_the_part_to_the_finer_surface():
 
     assert (apart == on_the_knob(surface.points)).mean() > 0.97
     assert not apart[numpy.linalg.norm(surface.points - copy.points[0], axis=1) < 0.05].any()
+
+
+def test_without_counterpart_takes_a_single_triangle():
+    triangle = Surface.of(
+        numpy.array([(-1.0, 0, 0), (1, 0, 0), (0, 0, 1)]), numpy.array([(0, 1, 2)])
+    )
+
+    assert not without_counterpart(triangle, MIRROR, 0.1).any()

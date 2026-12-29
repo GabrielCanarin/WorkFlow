@@ -86,6 +86,8 @@ def spread_out(
     values: numpy.ndarray, sure: numpy.ndarray, mesh: Mesh, width: float
 ) -> numpy.ndarray:
     # The mean around each vertex of what is known, from 0 to 1, to be right.
+    if not len(mesh.pairs):
+        return values
     ends = mesh.points[mesh.pairs]
     edge = float(numpy.median(numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)))
     whole = numpy.column_stack((values * sure[:, None], sure))
