@@ -1,11 +1,20 @@
 # What every later step counts on: places that are numbers, triangles with three corners and each of
-# them once, no point without a triangle, and neighbours that look out of the same side.
+# them once, no seam that splits the surface, no point without a triangle, and neighbours that look
+# out of the same side.
 import numpy
 
-from ..services.surface_topology import connected_labels, cross, told_apart, vertex_sum
+from ..services.surface_topology import (
+    connected_labels,
+    counted_edges,
+    cross,
+    told_apart,
+    vertex_sum,
+)
 
 # How far both sides of a cut go back from it: a share of the way to the middle of their triangles.
 _BACK = 0.05
+# Points this near are in one place, as a share of the longest side of the mesh.
+_SAME_PLACE = 1e-6
 
 
 def sound(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
@@ -14,10 +23,7 @@ def sound(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarra
     finite = numpy.isfinite(points).all(axis=1)
     if not finite.all():
         triangles = triangles[finite[triangles].all(axis=1)]
-    first, second, third = triangles.T
-    flat = (first == second) | (second == third) | (third == first)
-    if flat.any():
-        triangles = triangles[~flat]
+    triangles = _without_seams(points, _with_three_corners(triangles))
     if not _areas(points, triangles).sum() > 0:
         raise ValueError("The mesh has no surface.")
     if not _runs_once(triangles, len(points)):
@@ -27,6 +33,37 @@ def sound(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarra
     if used.all():
         return points, triangles
     return points[used], (numpy.cumsum(used) - 1)[triangles].astype(triangles.dtype)
+
+
+def each_place_once(points: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The first point of every place, and the place of every point.
+    size = max(float(numpy.ptp(points, axis=0).max()), 1e-30) * _SAME_PLACE
+    return told_apart(numpy.round((points - points.min(axis=0)) / size).astype(numpy.int64))
+
+
+def _with_three_corners(triangles: numpy.ndarray) -> numpy.ndarray:
+    first, second, third = triangles.T
+    flat = (first == second) | (second == third) | (third == first)
+    return triangles[~flat] if flat.any() else triangles
+
+
+def _without_seams(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
+    # A seam of the texture, or a file that keeps every triangle by itself, leaves two borders in
+    # one place. Points that only touch elsewhere stay two: they belong to walls of their own.
+    used = numpy.unique(triangles)
+    if not len(used):
+        return triangles
+    first, place = each_place_once(points[used])
+    if len(first) == len(used):
+        return triangles
+    names = numpy.zeros(len(points), dtype=triangles.dtype)
+    names[used] = used[first[place]]
+    triangles = triangles[numpy.sort(told_apart(numpy.sort(names[triangles], axis=1))[0])]
+    edges, uses = counted_edges(triangles)
+    joined = numpy.arange(len(points), dtype=triangles.dtype)
+    border = numpy.unique(edges[uses == 1])
+    joined[border] = names[border]
+    return _with_three_corners(joined[triangles])
 
 
 def _areas(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:

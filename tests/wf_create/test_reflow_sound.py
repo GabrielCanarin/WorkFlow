@@ -3,7 +3,7 @@ import pytest
 from surface_shapes import cube, flat
 
 from wf_create.reflow.sound import sound
-from wf_create.services.surface_topology import cross
+from wf_create.services.surface_topology import counted_edges, cross
 
 
 def volume(points: numpy.ndarray, triangles: numpy.ndarray) -> float:
@@ -56,6 +56,35 @@ def test_sound_takes_out_flat_triangles_and_places_that_are_no_numbers():
     assert len(kept) == len(points) - 1
     assert len(left) == (triangles != 0).all(axis=1).sum()
     assert sorted(numpy.unique(left)) == list(range(len(kept)))
+
+
+def test_sound_joins_triangles_that_have_points_of_their_own():
+    box = cube(3)
+    apart = box.points[box.triangles].reshape(-1, 3)
+
+    points, triangles = sound(apart, numpy.arange(len(apart)).reshape(-1, 3))
+
+    assert len(points) == len(box.points)
+    assert (counted_edges(triangles)[1] == 2).all()
+    assert volume(points, triangles) == pytest.approx(8)
+
+
+def test_sound_keeps_closed_walls_that_only_touch_apart():
+    box = cube(3)
+    points = numpy.concatenate((box.points, box.points + numpy.array([2, 2, 0])))
+    triangles = numpy.concatenate((box.triangles, box.triangles + len(box.points)))
+
+    assert len(sound(points, triangles)[0]) == len(points)
+
+
+def test_sound_keeps_a_sheet_once_that_is_there_twice_with_points_of_its_own():
+    points, triangles = flat(4, 4)
+    twice = numpy.concatenate((points, points))
+
+    kept = sound(twice, numpy.concatenate((triangles, triangles[:, ::-1] + len(points))))
+
+    assert len(kept[0]) == len(points)
+    assert kept[1].tolist() == triangles.tolist()
 
 
 def test_sound_takes_out_points_without_a_triangle():

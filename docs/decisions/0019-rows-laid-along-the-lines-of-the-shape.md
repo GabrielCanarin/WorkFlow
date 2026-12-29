@@ -29,6 +29,8 @@ The layer `addons/wf_create/reflow/` takes a mesh from its triangles to the fina
 | Rings | `rings/` | Closed rows round what stands out softly or is small and busy, such as an eye or a knob |
 | Round bodies | `tubes/` | Only on a shape with thin tubes: what turns round an axis is laid as level rows, and the tubes come back |
 
+Before the first step `sound.py` mends what the others count on: triangles that are there twice or face the other way, and the seams of an imported file, where one surface has two borders in one place.
+
 A mesh of loose sheets, such as the panels of a car, goes through the same steps piece by piece:
 
 - The pieces are laid out apart, a left one beside its right one, so that no step takes one for the other (`pieces.py`). They are worked in up to four groups at once, each in a process of its own (`groups.py`).

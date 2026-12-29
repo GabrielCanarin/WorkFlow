@@ -8,11 +8,10 @@ from functools import cached_property
 import numpy
 from mathutils.bvhtree import BVHTree
 
-from ..services.surface_topology import connected_labels, counted_edges, face_normals, told_apart
+from ..services.surface_topology import connected_labels, counted_edges, face_normals
 from .quad_mesh import QuadMesh
+from .sound import each_place_once
 
-# As a share of the size of the shape: places this close are one.
-_SAME_PLACE = 1e-6
 # In quads: the borders that make a shape one of sheets, and the least that counts as a sheet.
 _BORDERS, _SHEET = 8.0, 4.0
 # In quads: how far the boxes of a left and a right piece may differ.
@@ -252,8 +251,7 @@ def _each_place_once(
     points: numpy.ndarray, triangles: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Where a seam splits the mesh there are several points in one place.
-    cells = numpy.round((points - points.min(axis=0)) / (_size(points) * _SAME_PLACE))
-    place = told_apart(cells.astype(numpy.int64))[1]
+    place = each_place_once(points)[1]
     places = numpy.zeros((int(place.max()) + 1, 3))
     places[place] = points
     return places, place[triangles]
@@ -282,7 +280,3 @@ def _most_common(values: numpy.ndarray, groups: numpy.ndarray) -> numpy.ndarray:
     order = numpy.lexsort((value, -counts, group))
     named, first = numpy.unique(group[order], return_index=True)
     return value[order][first][numpy.searchsorted(named, groups)]
-
-
-def _size(points: numpy.ndarray) -> float:
-    return float(numpy.ptp(points, axis=0).max())
