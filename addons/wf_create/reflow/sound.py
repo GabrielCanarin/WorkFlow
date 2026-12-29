@@ -2,7 +2,7 @@
 # them once, no point without a triangle, and neighbours that look out of the same side.
 import numpy
 
-from ..services.surface_topology import connected_labels, cross, vertex_sum
+from ..services.surface_topology import connected_labels, cross, told_apart, vertex_sum
 
 # How far both sides of a cut go back from it: a share of the way to the middle of their triangles.
 _BACK = 0.05
@@ -44,8 +44,7 @@ def _runs_once(triangles: numpy.ndarray, count: int) -> bool:
 
 
 def _each_once(triangles: numpy.ndarray) -> numpy.ndarray:
-    once = numpy.unique(numpy.sort(triangles, axis=1), axis=0, return_index=True)[1]
-    return triangles[numpy.sort(once)]
+    return triangles[numpy.sort(told_apart(numpy.sort(triangles, axis=1))[0])]
 
 
 def _facing_alike(

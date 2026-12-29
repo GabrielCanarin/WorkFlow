@@ -6,10 +6,11 @@ import numpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+from ...services.surface_topology import triangle_tree
 from ..quad_mesh import QuadMesh
 from ..shape import Shape
 from ..vectors import soft_unit
-from .sheets import Sheets, quad_normals
+from .sheets import ENDLESS, Sheets, quad_normals
 
 # In quads: how far round the sheet its walls are looked for, how near a quad they lie, and what a
 # quad that looks the other way counts farther.
@@ -37,24 +38,34 @@ class SheetPlane:
         away = places - self.middle
         return numpy.stack((away @ self.across, away @ self.down), axis=-1)
 
-    def real(self, place: numpy.ndarray) -> numpy.ndarray:
-        return self.middle + place[0] * self.across + place[1] * self.down
+    def real(self, places: numpy.ndarray) -> numpy.ndarray:
+        return self.middle + places[..., :1] * self.across + places[..., 1:] * self.down
 
 
 class SheetWalls:
     # Only the walls of this sheet, seen from both sides. `side`: 1 from the front, -1 from behind.
     def __init__(self, plane: SheetPlane, points: numpy.ndarray, triangles: numpy.ndarray) -> None:
         self.plane = plane
-        self._tree = BVHTree.FromPolygons(points.tolist(), triangles.tolist())
+        self._tree = triangle_tree(points, triangles)
 
     def seen(self, place: numpy.ndarray, side: int) -> numpy.ndarray | None:
         # The first wall at a place of the plane.
-        start = self.plane.real(place) + side * self.plane.normal * self.plane.far * 0.5
-        hit = self._tree.ray_cast(Vector(start), Vector(-side * self.plane.normal))[0]
+        start, way = self._look(place, side)
+        hit = self._tree.ray_cast(Vector(start), Vector(way))[0]
         return None if hit is None else numpy.array(hit)
 
-    def has(self, place: numpy.ndarray) -> bool:
-        return self.seen(place, 1) is not None and self.seen(place, -1) is not None
+    def has(self, places: numpy.ndarray) -> numpy.ndarray:
+        # Whether there are walls on both sides, for many places at once.
+        there = numpy.ones(len(places), dtype=bool)
+        for side in (1, -1):
+            starts, way = self._look(places[there], side)
+            ways = numpy.broadcast_to(way, starts.shape)
+            there[there] = self._tree.cast(starts, ways, ENDLESS)[1]
+        return there
+
+    def _look(self, places: numpy.ndarray, side: int) -> tuple[numpy.ndarray, numpy.ndarray]:
+        start = self.plane.real(places) + side * self.plane.normal * self.plane.far * 0.5
+        return start, -side * self.plane.normal
 
     def nearest(self, place: numpy.ndarray) -> numpy.ndarray:
         return numpy.array(self._tree.find_nearest(place)[0])
@@ -70,22 +81,21 @@ def own_triangles(
         near |= {other for number in near for other in sheets.beside[number]}
     corners = mesh.points[mesh.quads[inside]].reshape(-1, 3)
     low, high = corners.min(axis=0) - _ROUND * quad, corners.max(axis=0) + _ROUND * quad
-    a, b, c = shape.points[shape.triangles].transpose(1, 0, 2)
-    middles = shape.points[shape.triangles].mean(axis=1)
-    facing, normals = soft_unit(numpy.cross(b - a, c - a)), quad_normals(mesh)
+    middles = shape.middles
     chosen = numpy.flatnonzero(((middles > low) & (middles < high)).all(axis=1))
+    a, b, c = shape.points[shape.triangles[chosen]].transpose(1, 0, 2)
+    facing, normals = soft_unit(numpy.cross(b - a, c - a)), quad_normals(mesh)
     tree = BVHTree.FromPolygons(mesh.points.tolist(), mesh.quads.tolist())
-    own = []
-    for number, middle in zip(chosen.tolist(), middles[chosen].tolist(), strict=True):
-        found = tree.find_nearest_range(middle, _NEAR * quad)
-        if not found:
-            continue
-        quads = [one[2] for one in found]
-        away = numpy.array([one[3] for one in found])
-        away[normals[quads] @ facing[number] <= _FACING] += _OTHER_WAY * quad
-        if quads[int(away.argmin())] in near:
-            own.append(number)
-    return shape.triangles[own]
+    found = [tree.find_nearest_range(middle, _NEAR * quad) for middle in middles[chosen].tolist()]
+    quads = numpy.array([one[2] for each in found for one in each], dtype=numpy.int64)
+    away = numpy.array([one[3] for each in found for one in each])
+    triangle = numpy.repeat(numpy.arange(len(chosen)), [len(each) for each in found])
+    other_way = (normals[quads] * facing[triangle]).sum(axis=1) <= _FACING
+    away[other_way] += _OTHER_WAY * quad
+    # The nearest one of each triangle, the first of those that are as near.
+    order = numpy.lexsort((away, triangle))
+    own, first = numpy.unique(triangle[order], return_index=True)
+    return shape.triangles[chosen[own[numpy.isin(quads[order][first], list(near))]]]
 
 
 @dataclass(frozen=True)
@@ -126,9 +136,8 @@ def edge_of(walls: SheetWalls, hanging: numpy.ndarray, quad: float) -> Edge | No
     cell = CELL * quad
     rows, columns = numpy.ceil((high - low) / cell).astype(int) + 3
     filled = numpy.zeros((rows, columns), dtype=bool)
-    for i in range(1, rows - 1):
-        for j in range(1, columns - 1):
-            filled[i, j] = walls.has(low + cell * (numpy.array([i, j]) - 1))
+    inner = numpy.moveaxis(numpy.indices((rows - 2, columns - 2)), 0, -1)
+    filled[1:-1, 1:-1] = walls.has((low + cell * inner).reshape(-1, 2)).reshape(inner.shape[:2])
     if not filled.any():
         return None
     corners = max(_loops(_largest(filled)), key=len)
@@ -190,14 +199,10 @@ def _on_true_edge(walls: SheetWalls, points: numpy.ndarray, cell: float) -> nump
     following = numpy.roll(points, -1, axis=0)
     sides = following - points
     out = numpy.stack((sides[:, 1], -sides[:, 0]), axis=1) / cell
-    moved = []
-    for middle, way in zip((points + following) / 2, out, strict=True):
-        inside, outside = -0.5 * cell, 0.5 * cell
-        for _ in range(_HALVES):
-            half = (inside + outside) / 2
-            if walls.has(middle + half * way):
-                inside = half
-            else:
-                outside = half
-        moved.append(middle + inside * way)
-    return numpy.array(moved)
+    middles = (points + following) / 2
+    inside, outside = (numpy.full(len(points), share * cell) for share in (-0.5, 0.5))
+    for _ in range(_HALVES):
+        half = (inside + outside) / 2
+        there = walls.has(middles + half[:, None] * out)
+        inside, outside = numpy.where(there, half, inside), numpy.where(there, outside, half)
+    return middles + inside[:, None] * out

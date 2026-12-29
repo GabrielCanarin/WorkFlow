@@ -1,6 +1,7 @@
 // Edges by their cost, the cheapest on top. Equal costs come out in the order Blender's BLI_heap
 // gives them, which depends on every step they took through it.
 #pragma once
+#include <cfloat>
 #include <vector>
 
 namespace {
@@ -11,6 +12,12 @@ class EdgeHeap {
 
     bool empty() const { return heap_.empty(); }
     float least() const { return heap_[0].cost; }
+
+    // Whether the edge has a cost that lets it collapse.
+    bool knows(int edge) const {
+        const int at = places_[edge];
+        return at >= 0 && heap_[at].cost != FLT_MAX;
+    }
 
     void set(int edge, float cost) {
         const int at = places_[edge];

@@ -2,6 +2,7 @@
 // compact arrays. After bmesh_decimate_collapse.cc of Blender (SPDX-FileCopyrightText: 2023 Blender
 // Authors, SPDX-License-Identifier: GPL-2.0-or-later). Every list and every sum keeps its order, so
 // points and triangles come out the same, bit for bit.
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -42,23 +43,31 @@ Quadric planeThrough(const double* normal, Single place) {
 
 class Decimation {
   public:
-    Decimation(Single* points, int64_t pointCount, int32_t* triangles, int64_t triangleCount)
+    Decimation(Single* points, int64_t pointCount, int32_t* triangles, int64_t triangleCount,
+               int threads)
         : points_(points),
           triangles_(triangles),
           pointCount_(pointCount),
           triangleCount_(triangleCount),
+          threads_(threads),
           numbers_(triangles, triangleCount, pointCount),
           vertexAt_(placesInSpace(points, pointCount)),
-          edgeAt_(placesOfGroups(vertexAt_, numbers_.ends.data(), numbers_.count(), 2)),
-          triangleAt_(placesOfGroups(vertexAt_, triangles, triangleCount, 3)),
+          edgeAt_(numbers_.count()),
+          triangleAt_(triangleCount),
           mesh_(pointCount, numbers_.count(), triangleCount),
           heap_(numbers_.count()) {
+        shareRanges(2, 1, threads_, [&](int64_t which, int64_t) {
+            if (which)
+                triangleAt_ = placesOfGroups(vertexAt_, triangles, triangleCount, 3);
+            else
+                edgeAt_ = placesOfGroups(vertexAt_, numbers_.ends.data(), numbers_.count(), 2);
+        });
         for (int64_t i = 0; i < pointCount; i++) vertex(int(i)).place = points[i];
         makeNormals();
         connect();
         measureTriangles();
         measureBorders();
-        for (const int edge : edgeAt_) price(edge);
+        priceAll();
     }
 
     void run(float share) {
@@ -91,9 +100,11 @@ class Decimation {
 
   private:
     using Vertex = CollapsingMesh::Vertex;
+    static constexpr int64_t kStretch = 20000;
     Single* points_;
     int32_t* triangles_;
     int64_t pointCount_, triangleCount_;
+    int threads_;
     // Where the things given lie in the mesh.
     EdgeNumbers numbers_;
     std::vector<int> vertexAt_, edgeAt_, triangleAt_;
@@ -102,20 +113,40 @@ class Decimation {
 
     Vertex& vertex(int given) { return mesh_.vertices[vertexAt_[given]]; }
 
+    // `make(i)` for so many things on all threads, and then `take(i, made)` in their order.
+    template <class Made, class Make, class Take>
+    void inOrder(int64_t count, const Make& make, const Take& take) const {
+        std::vector<Made> made(count);
+        shareRanges(count, kStretch, threads_, [&](int64_t from, int64_t to) {
+            for (int64_t i = from; i < to; i++) made[i] = make(i);
+        });
+        for (int64_t i = 0; i < count; i++) take(i, made[i]);
+    }
+
     void makeNormals() {
         std::vector<char> used(pointCount_, 0);
-        for (int64_t i = 0; i < triangleCount_; i++) {
-            const int32_t* corner = triangles_ + 3 * i;
-            const Single at[3] = {points_[corner[0]], points_[corner[1]], points_[corner[2]]};
-            const Single normal = polygonNormal(at);
-            for (int k = 0; k < 3; k++) {
-                const Single before = dividedByLength(at[(k + 2) % 3] - at[k]);
-                const Single after = dividedByLength(at[(k + 1) % 3] - at[k]);
-                Single& sum = vertex(corner[k]).normal;
-                sum = sum + normal * angleOf(dot(before, after));
-                used[corner[k]] = 1;
-            }
-        }
+        inOrder<std::array<Single, 3>>(
+            triangleCount_,
+            [&](int64_t i) {
+                const int32_t* corner = triangles_ + 3 * i;
+                const Single at[3] = {points_[corner[0]], points_[corner[1]], points_[corner[2]]};
+                const Single normal = polygonNormal(at);
+                std::array<Single, 3> shares;
+                for (int k = 0; k < 3; k++) {
+                    const Single before = dividedByLength(at[(k + 2) % 3] - at[k]);
+                    const Single after = dividedByLength(at[(k + 1) % 3] - at[k]);
+                    shares[k] = normal * angleOf(dot(before, after));
+                }
+                return shares;
+            },
+            [&](int64_t i, const std::array<Single, 3>& shares) {
+                for (int k = 0; k < 3; k++) {
+                    const int corner = triangles_[3 * i + k];
+                    Single& sum = vertex(corner).normal;
+                    sum = sum + shares[k];
+                    used[corner] = 1;
+                }
+            });
         for (int64_t i = 0; i < pointCount_; i++) {
             Vertex& at = vertex(int(i));
             at.normal = dividedByLength(used[i] ? at.normal : at.place);
@@ -152,16 +183,20 @@ class Decimation {
     }
 
     void measureTriangles() {
-        for (int64_t i = 0; i < triangleCount_; i++) {
-            const int first = 3 * triangleAt_[i];
-            const Single normal = normalOf(first / 3);
-            const Single middle =
-                ((place(first) + place(first + 1)) + place(first + 2)) * (1.0f / 3.0f);
-            const double way[3] = {normal.x, normal.y, normal.z};
-            const Quadric plane = planeThrough(way, middle);
-            for (int k = 0; k < 3; k++)
-                mesh_.vertices[mesh_.corners[first + k].vertex].quadric.add(plane);
-        }
+        inOrder<Quadric>(
+            triangleCount_,
+            [&](int64_t i) {
+                const int first = 3 * triangleAt_[i];
+                const Single normal = normalOf(first / 3);
+                const Single middle =
+                    ((place(first) + place(first + 1)) + place(first + 2)) * (1.0f / 3.0f);
+                const double way[3] = {normal.x, normal.y, normal.z};
+                return planeThrough(way, middle);
+            },
+            [&](int64_t i, const Quadric& plane) {
+                for (int k = 0; k < 3; k++)
+                    mesh_.vertices[mesh_.corners[3 * triangleAt_[i] + k].vertex].quadric.add(plane);
+            });
     }
 
     // A wall on every open edge keeps the border where it is.
@@ -196,24 +231,34 @@ class Decimation {
             place[axis] = 0.5 * (double(one.place[axis]) + double(other.place[axis]));
     }
 
+    void priceAll() {
+        inOrder<float>(
+            int64_t(edgeAt_.size()),
+            [&](int64_t i) { return mesh_.simple(edgeAt_[i]) ? costOf(edgeAt_[i]) : 0; },
+            [&](int64_t i, float cost) {
+                if (mesh_.simple(edgeAt_[i])) heap_.set(edgeAt_[i], cost);
+            });
+    }
+
     void price(int edge) {
-        constexpr float kNothing = 1e-12f;
-        if (!mesh_.simple(edge)) {
+        if (mesh_.simple(edge))
+            heap_.set(edge, costOf(edge));
+        else
             heap_.remove(edge);
-            return;
-        }
+    }
+
+    float costOf(int edge) const {
+        constexpr float kNothing = 1e-12f;
         double place[3];
         meeting(edge, place);
         const Vertex& one = mesh_.vertices[mesh_.edges[edge].ends[0]];
         const Vertex& other = mesh_.vertices[mesh_.edges[edge].ends[1]];
-        float cost = std::fabs(float(one.quadric.at(place) + other.quadric.at(place)));
-        if (cost < kNothing) {
-            // On a flat place the longest edge between vertices that face alike stays the longest.
-            const Single off = other.place - one.place;
-            const float squared = std::min(-dot(off, off), -FLT_EPSILON);
-            cost = std::fabs(dot(one.normal, other.normal)) / squared - cost;
-        }
-        heap_.set(edge, cost);
+        const float cost = std::fabs(float(one.quadric.at(place) + other.quadric.at(place)));
+        if (!(cost < kNothing)) return cost;
+        // On a flat place the longest edge between vertices that face alike stays the longest.
+        const Single off = other.place - one.place;
+        const float squared = std::min(-dot(off, off), -FLT_EPSILON);
+        return std::fabs(dot(one.normal, other.normal)) / squared - cost;
     }
 
     bool collapses(int edge) {
@@ -262,7 +307,8 @@ class Decimation {
         one.normal = normalized(one.normal * (1.0f - share) + other.normal * share);
     }
 
-    // The edges at the vertex and those across from it.
+    // The edges at the vertex and those across from it. What one across costs is known still,
+    // unless it could not collapse before.
     void priceAround(int kept) {
         const int first = mesh_.vertices[kept].edge;
         int edge = first;
@@ -272,7 +318,8 @@ class Decimation {
         mesh_.eachCorner(kept, [&](int corner) {
             const int before = mesh_.corners[CollapsingMesh::before(corner)].edge;
             const int after = mesh_.corners[CollapsingMesh::after(corner)].edge;
-            price(mesh_.ends(before, mesh_.corners[corner].vertex) ? after : before);
+            const int across = mesh_.ends(before, mesh_.corners[corner].vertex) ? after : before;
+            if (!heap_.knows(across) || !mesh_.simple(across)) price(across);
         });
     }
 };
@@ -282,13 +329,13 @@ class Decimation {
 // The triangles brought down to a share of them, in place. `sizes`: how many points and triangles
 // are left.
 API int decimated(float* points, int64_t pointCount, int32_t* triangles, int64_t count, float share,
-                  int64_t* sizes) {
+                  int64_t* sizes, int threads) {
     constexpr int64_t kFewest = 3;
     sizes[0] = pointCount;
     sizes[1] = count;
     if (share == 1.0f || count <= kFewest) return true;
     return done([&] {
-        Decimation decimation(singles(points), pointCount, triangles, count);
+        Decimation decimation(singles(points), pointCount, triangles, count, threads);
         decimation.run(share);
         decimation.write(sizes);
     });

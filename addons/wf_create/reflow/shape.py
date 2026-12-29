@@ -80,6 +80,11 @@ class Shape:
         return float(numpy.ptp(self.points, axis=0).max())
 
     @cached_property
+    def middles(self) -> numpy.ndarray:
+        # Of the triangles.
+        return self.points[self.triangles].mean(axis=1)
+
+    @cached_property
     def nearest(self) -> NearestPlaces:
         return NearestPlaces(self.points, self.triangles)
 

@@ -256,6 +256,14 @@ def connected_labels(count: int, first: numpy.ndarray, second: numpy.ndarray) ->
             label = shorter
 
 
+def told_apart(cells: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Of rows of three whole numbers the first of each kind, and which kind every row is.
+    if native.LIBRARY:
+        return native.told_apart(cells)
+    _, first, same = numpy.unique(cells, axis=0, return_index=True, return_inverse=True)
+    return first, same.reshape(-1)
+
+
 def counted_edges(faces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Every edge once, and how many faces it has. One number for each edge sorts faster than two.
     first, second = half_edges(faces).T.astype(numpy.int64)

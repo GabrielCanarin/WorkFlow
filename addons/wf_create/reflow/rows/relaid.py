@@ -4,9 +4,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ...services.polylines import length_of
+from ...services.surface_topology import Walls as Triangles
 from ...services.surface_topology import quad_vertex_normals
 from ..quad_mesh import QuadMesh, edge_uses, median_edge
 from ..shape import Shape
@@ -55,7 +55,7 @@ class _Relaid:
     used: numpy.ndarray
 
 
-def sheets_laid(shape: Shape, mesh: QuadMesh, tree: BVHTree) -> tuple[QuadMesh, list[LaidSheet]]:
+def sheets_laid(shape: Shape, mesh: QuadMesh, tree: Triangles) -> tuple[QuadMesh, list[LaidSheet]]:
     # `tree`: the triangles of the shape.
     quad = median_edge(mesh)
     thickness = Thickness(tree, quad)

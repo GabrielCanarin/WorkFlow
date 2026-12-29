@@ -2,10 +2,9 @@
 from dataclasses import dataclass, field
 
 import numpy
-from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 from ...services.surface_grid import Grid
+from ...services.surface_topology import Walls
 from ..quad_mesh import QuadMesh
 from ..vectors import soft_unit
 
@@ -19,6 +18,8 @@ _SOLID = 99.0
 # The least quads of a sheet.
 _FEWEST = 40
 _EDGE_ROUNDS = 3
+# As far as a ray of Blender goes.
+ENDLESS = float(numpy.finfo(numpy.float32).max)
 
 
 @dataclass(frozen=True)
@@ -35,26 +36,28 @@ class Sheets:
 @dataclass
 class Thickness:
     # How far the wall behind each quad is, in quads. What was measured holds until a quad moves.
-    tree: BVHTree
+    tree: Walls
     quad: float
     _known: dict[tuple[bytes, bytes], float] = field(default_factory=dict)
 
     def of(self, middles: numpy.ndarray, normals: numpy.ndarray) -> numpy.ndarray:
-        found = numpy.empty(len(middles))
-        for i, (middle, normal) in enumerate(zip(middles, normals, strict=True)):
-            key = middle.tobytes(), normal.tobytes()
-            if key not in self._known:
-                self._known[key] = self._behind(middle, normal)
-            found[i] = self._known[key]
-        return found
+        keys = [
+            (middle.tobytes(), normal.tobytes())
+            for middle, normal in zip(middles, normals, strict=True)
+        ]
+        new = [i for i, key in enumerate(keys) if key not in self._known]
+        behind = self._behind(middles[new], normals[new]).tolist()
+        self._known.update(zip((keys[i] for i in new), behind, strict=True))
+        return numpy.array([self._known[key] for key in keys])
 
-    def _behind(self, middle: numpy.ndarray, normal: numpy.ndarray) -> float:
-        place = numpy.array(self.tree.find_nearest(middle)[0])
-        start = Vector(place - normal * self.quad * _SKIN)
-        hit, facing, _, distance = self.tree.ray_cast(start, Vector(-normal))
-        if hit is None or facing @ Vector(normal) >= _OPPOSITE:
-            return _SOLID
-        return distance / self.quad
+    def _behind(self, middles: numpy.ndarray, normals: numpy.ndarray) -> numpy.ndarray:
+        places = self.tree.nearest(middles)[0].astype(numpy.float64)
+        starts = places - normals * self.quad * _SKIN
+        facing, met, away = self.tree.cast(starts, -normals, ENDLESS)
+        # Vectors of Blender are in single precision, and what they come to is not.
+        cosines = facing.astype(numpy.float64) * normals.astype(numpy.float32)
+        opposite = cosines.sum(axis=1) < _OPPOSITE
+        return numpy.where(met & opposite, away / self.quad, _SOLID)
 
 
 def sheets_of(mesh: QuadMesh, thickness: Thickness) -> Sheets:

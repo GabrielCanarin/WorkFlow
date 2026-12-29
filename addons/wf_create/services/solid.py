@@ -92,7 +92,7 @@ def decimated(points: numpy.ndarray, triangles: numpy.ndarray, ratio: float) -> 
     triangles = numpy.array(triangles, dtype=numpy.int32, order="C")
     left = (_long * 2)()
     mesh = _at(points), _long(len(points)), _at(triangles), _long(len(triangles))
-    if not LIBRARY.decimated(*mesh, _float(ratio), left):
+    if not LIBRARY.decimated(*mesh, _float(ratio), left, _THREADS):
         raise MemoryError("Not enough memory to take triangles away.")
     return points[: left[0]].copy(), triangles[: left[1]].copy()
 
