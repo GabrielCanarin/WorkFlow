@@ -49,7 +49,10 @@ class Pieces:
     ) -> None:
         # `middle`: the x between left and right, None for that of these pieces themselves.
         self.points, self.triangles = points, triangles
-        self.piece, self.rims = _pieces_of(points, triangles)
+        self.places, self.corners = _each_place_once(points, triangles)
+        self.piece, self._borders = _pieces_of(self.corners)
+        # Both ends of every edge on a border.
+        self.rims = self.places[self._borders]
         self._areas = face_normals(points, triangles)[1]
         self.areas = numpy.bincount(self.piece, self._areas)
         self.quad = float(numpy.sqrt(self._areas.sum() / count))
@@ -62,6 +65,13 @@ class Pieces:
         borders = numpy.linalg.norm(self.rims[:, 0] - self.rims[:, 1], axis=1).sum()
         sheets = (self._quads_of_each >= _SHEET).sum()
         return bool(borders > _BORDERS * self.quad and sheets > 1)
+
+    @cached_property
+    def closed(self) -> numpy.ndarray:
+        # By piece, whether it has no border.
+        on_border = numpy.zeros(len(self.places), dtype=bool)
+        on_border[self._borders] = True
+        return numpy.bincount(self.piece, on_border[self.corners].any(axis=1)) == 0
 
     @property
     def _quads_of_each(self) -> numpy.ndarray:
@@ -136,13 +146,7 @@ class Pieces:
         return self.points[point] * scale + move, triangles.reshape(-1, 3)
 
     def put_back(self, mesh: QuadMesh) -> PiecedMesh:
-        # Each connected part of the quads goes with the piece it lies on.
-        points, triangles = self.laid_out
-        tree = BVHTree.FromPolygons(points.tolist(), triangles.tolist())
-        beside = numpy.concatenate((mesh.quads[:, :2], mesh.quads[:, 1:3], mesh.quads[:, 2:]))
-        part = connected_labels(len(mesh.points), *beside.T)
-        at = numpy.array([self.piece[tree.find_nearest(x)[2]] for x in mesh.points.tolist()])
-        piece = _most_common(at, part)
+        piece = piece_under(mesh, *self.laid_out, self.piece)
         scale, move = self.layout.scale[piece, None], self.layout.move[piece]
         back = QuadMesh((mesh.points - move) / scale, mesh.quads)
         return PiecedMesh(back, piece[mesh.quads[:, 0]], numpy.arange(len(mesh.quads)))
@@ -211,22 +215,36 @@ class Pieces:
         return self.points[used], triangles.reshape(-1, 3)
 
 
-def _pieces_of(
+def piece_under(
+    mesh: QuadMesh, points: numpy.ndarray, triangles: numpy.ndarray, piece: numpy.ndarray
+) -> numpy.ndarray:
+    # By vertex. Each connected part of the quads goes with the piece it lies on.
+    tree = BVHTree.FromPolygons(points.tolist(), triangles.tolist())
+    beside = numpy.concatenate((mesh.quads[:, :2], mesh.quads[:, 1:3], mesh.quads[:, 2:]))
+    part = connected_labels(len(mesh.points), *beside.T)
+    at = numpy.array([piece[tree.find_nearest(x)[2]] for x in mesh.points.tolist()])
+    return _most_common(at, part)
+
+
+def _each_place_once(
     points: numpy.ndarray, triangles: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # The connected piece of each triangle, and both ends of every edge on a border.
+    # Where a seam splits the mesh there are several points in one place.
     cells = numpy.round((points - points.min(axis=0)) / (_size(points) * _SAME_PLACE))
     _, place = numpy.unique(cells.astype(numpy.int64), axis=0, return_inverse=True)
     place = place.ravel()
-    corners = place[triangles]
+    places = numpy.zeros((int(place.max()) + 1, 3))
+    places[place] = points
+    return places, place[triangles]
+
+
+def _pieces_of(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The connected piece of each triangle, and every edge on a border.
     beside = numpy.concatenate((corners[:, :2], corners[:, 1:]))
     label = connected_labels(int(corners.max()) + 1, *beside.T)
     piece = numpy.unique(label[corners[:, 0]], return_inverse=True)[1]
     edges, uses = counted_edges(corners)
-    rims = edges[(uses == 1) & (edges[:, 0] != edges[:, 1])]
-    at = numpy.zeros((int(place.max()) + 1, 3))
-    at[place] = points
-    return piece, at[rims]
+    return piece, edges[(uses == 1) & (edges[:, 0] != edges[:, 1])]
 
 
 def _most_common(values: numpy.ndarray, groups: numpy.ndarray) -> numpy.ndarray:

@@ -15,9 +15,10 @@ from ..runtime.retopology import Retopology, retopologize
 from ..services.surface_needs import needed_by
 from .alike import exactly_alike, with_other_sides
 from .faults import faults
-from .groups import groups_at_once, quads_of_groups
+from .groups import quads_of_groups
 from .maker import Made, Maker
 from .notes import Notes
+from .panes import Panes
 from .pieces import Pieces
 from .quad_mesh import QuadMesh
 from .seat import Seat
@@ -65,18 +66,28 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
 
 
 def _made(task: PathTask, folder: Path, notes: Notes) -> Made:
-    if task.middle is None and groups_at_once() > 1:
+    if task.middle is None:
         pieces = Pieces(task.points, task.triangles, task.count or _ABOUT, None)
         if pieces.apart:
-            count = task.count or needed_by(
-                task.points, task.triangles, dense_quads(None), bpy.data.scenes[0]
-            )
-            mesh = quads_of_groups(pieces, task, count, folder, notes)
-            tubes = numpy.zeros(len(mesh.quads), dtype=numpy.int64)
-            borders = pieces.rims.reshape(-1, 3)
-            return Made(mesh, tubes, count, borders, apart=True, hard=True)
+            return _made_of_pieces(pieces, task, folder, notes)
     with Maker(task, folder, notes) as maker:
         return maker.made()
+
+
+def _made_of_pieces(pieces: Pieces, task: PathTask, folder: Path, notes: Notes) -> Made:
+    borders = pieces.rims.reshape(-1, 3)
+    mesh = task.points, task.triangles
+    count = task.count or needed_by(*mesh, dense_quads(None), bpy.data.scenes[0])
+    panes, asked = Panes(pieces), count
+    if panes:
+        notes.add(f"quads are laid on one wall of {len(panes)} panes")
+        points, triangles = panes.one_wall
+        asked = panes.count(count)
+        pieces = Pieces(points, triangles, asked, pieces.middle)
+        task = replace(task, points=points, triangles=triangles)
+    laid = panes.closed(quads_of_groups(pieces, task, asked, folder, notes))
+    tubes = numpy.zeros(len(laid.quads), dtype=numpy.int64)
+    return Made(laid, tubes, count, borders, apart=True, hard=True)
 
 
 def _without_flakes(made: Made, notes: Notes) -> Made:

@@ -1,0 +1,151 @@
+import numpy
+import pytest
+from surface_shapes import flat, plate
+
+from wf_create.reflow.faults import faults
+from wf_create.reflow.panes import Panes
+from wf_create.reflow.pieces import Pieces
+from wf_create.reflow.quad_mesh import QuadMesh, edge_uses
+from wf_create.services.surface_topology import face_normals, halves
+
+# A quad of these shapes is about one unit long.
+SIDE = 10
+THIN = 0.05
+
+
+def together(*meshes) -> Pieces:
+    first = numpy.cumsum([0, *(len(points) for points, _ in meshes)])
+    points = numpy.concatenate([points for points, _ in meshes])
+    faces = [faces + start for (_, faces), start in zip(meshes, first, strict=False)]
+    return Pieces(points, numpy.concatenate(faces), 3 * SIDE**2, None)
+
+
+def moved(mesh, by, scale=(1, 1, 1)):
+    points, faces = mesh
+    faces = faces if numpy.prod(scale) > 0 else faces[:, ::-1]
+    return points * scale + by, faces
+
+
+def sheet(height: float = -10.0):
+    return moved(flat(SIDE, SIDE), (0, 0, height))
+
+
+def squares(across: int = SIDE, along: int = SIDE) -> QuadMesh:
+    points, triangles = flat(across, along)
+    half = len(triangles) // 2
+    return QuadMesh(points, numpy.concatenate((triangles[:half], triangles[half:, 2:]), axis=1))
+
+
+def test_panes_are_plates_of_two_walls_that_nearly_touch():
+    panes = Panes(together(plate(), sheet()))
+
+    points, triangles = panes.one_wall
+
+    assert panes
+    normals, areas = face_normals(points, triangles)
+    assert areas.sum() == pytest.approx(2 * SIDE**2)
+    assert sorted(numpy.unique(points[:, 2])) == [-10, 0]
+    assert (normals[:, 2] > 0.9).all()
+
+
+@pytest.mark.parametrize("thick", [0.6, 2.0])
+def test_panes_are_not_plates_with_room_inside(thick):
+    pieces = together(plate(thick), sheet())
+
+    panes = Panes(pieces)
+
+    assert not panes
+    assert len(panes.one_wall[1]) == len(pieces.triangles)
+
+
+def test_panes_are_not_sheets_above_each_other():
+    assert not Panes(together(sheet(), sheet(-10 + THIN)))
+
+
+def test_panes_with_split_seams_are_found():
+    points, faces = plate()
+    apart = points[faces].reshape(-1, 3), numpy.arange(faces.size).reshape(-1, 3)
+
+    assert Panes(together(apart, sheet()))
+
+
+def test_panes_keep_the_wall_that_looks_out_on_both_sides():
+    # Two flat windows that stand on the left and on the right.
+    points, faces = plate()
+    window = points[:, [2, 0, 1]], faces
+    pieces = together(moved(window, (6, 0, 0)), moved(window, (-6, 0, 0), (-1, 1, 1)), sheet())
+
+    points, _ = Panes(pieces).one_wall
+
+    assert points[:, 0].min() == pytest.approx(-6)
+    x = points[numpy.abs(points[:, 0]) > 5][:, 0] if len(points) else points
+    assert numpy.isin(numpy.round(numpy.abs(x), 6), [6, *range(5, 11)]).all()
+
+
+def test_panes_count_the_quads_of_the_walls_that_come_later():
+    pieces = together(plate(), sheet())
+    panes, asked = Panes(pieces), 400
+
+    count = panes.count(asked)
+
+    side = numpy.sqrt(2 * SIDE**2 / count)
+    assert 3 * SIDE**2 / side**2 + 4 * SIDE / side == pytest.approx(asked, rel=0.02)
+
+
+def closed_plate(across: int = SIDE, along: int = SIDE, thick: float = THIN) -> QuadMesh:
+    pieces = together(plate(thick, across, along), sheet())
+    return Panes(pieces).closed(squares(across, along))
+
+
+@pytest.mark.parametrize(("across", "along"), [(SIDE, SIDE), (1, 3 * SIDE), (2, SIDE), (1, 6)])
+def test_panes_closed_have_two_walls_and_nothing_wrong(across, along):
+    made = closed_plate(across, along)
+
+    assert len(made.quads) == 2 * across * along + 2 * (across + along)
+    assert (edge_uses(made.quads)[1] == 2).all()
+    assert not faults(made).any()
+    normals, areas = face_normals(made.points, halves(made.quads))
+    upwards = areas * normals[:, 2]
+    assert upwards.sum() == pytest.approx(0)
+    assert upwards[upwards > 0].sum() == pytest.approx(across * along)
+    assert sorted(numpy.unique(numpy.round(made.points[:, 2], 6))) == [-THIN, 0]
+
+
+def test_panes_closed_leave_the_other_pieces_as_they_are():
+    pieces = together(plate(), sheet())
+    points, quads = squares().points, squares().quads
+    both = QuadMesh(
+        numpy.concatenate((points, points - (0, 0, 10))), numpy.concatenate((quads, quads + 121))
+    )
+
+    made = Panes(pieces).closed(both)
+
+    assert (made.points[: len(both.points)] == both.points).all()
+    assert (made.quads[: len(both.quads)] == both.quads).all()
+    assert (made.points[:, 2] < -1).sum() == 121
+
+
+def test_panes_closed_keep_quads_that_reach_beyond_the_wall_apart():
+    wide = squares()
+    wide.points[:, :2] = (wide.points[:, :2] - SIDE / 2) * 1.2 + SIDE / 2
+
+    made = Panes(together(plate(), sheet())).closed(wide)
+
+    assert not faults(made).any()
+
+
+def test_panes_closed_share_the_border_where_the_walls_meet():
+    # A lens: flat above, and a little deeper towards the middle below.
+    points, triangles = flat(SIDE, SIDE)
+    bulge = THIN * numpy.minimum(1, 2 * numpy.sin(points[:, :2] / SIDE * numpy.pi).prod(axis=1))
+    under = points - bulge[:, None] * (0, 0, 1)
+    lens = (
+        numpy.concatenate((points, under)),
+        numpy.concatenate((triangles, triangles[:, ::-1] + len(points))),
+    )
+
+    made = Panes(together(lens, sheet())).closed(squares())
+
+    assert len(made.quads) == 2 * SIDE**2
+    assert len(made.points) == 121 + 81
+    assert not faults(made).any()

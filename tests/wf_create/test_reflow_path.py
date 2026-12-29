@@ -5,7 +5,7 @@ import numpy
 import pytest
 from quad_doubles import ENGINE_FILES, needs_engine
 from reflow_blocks import block_of, cells
-from surface_shapes import flat, ring
+from surface_shapes import flat, plate, ring
 
 from wf_create.core.mirror import Plane
 from wf_create.reflow import path
@@ -236,3 +236,22 @@ def test_run_of_two_sheets_keeps_them_apart(tmp_path):
     assert sorted(numpy.unique(numpy.round(heights, 1))) == [0, 0.5]
     assert (edge_uses(made.faces)[1] <= 2).all()
     assert "worked as 2 pieces in 2 groups" in made.notes
+
+
+@needs_engine
+def test_run_of_a_sheet_and_a_thin_plate_gives_the_plate_both_walls(tmp_path):
+    (points, triangles), (sheet, faces) = plate(), flat(10, 10)
+    both = numpy.concatenate((points, numpy.add(sheet, (0, 0, -5))))
+    numbers = numpy.concatenate((triangles, faces + len(points)))
+    PathTask(both, numbers, 400, (sys.executable,), ENGINE_FILES).save(tmp_path)
+
+    run(tmp_path)
+
+    made = PathQuads.load(tmp_path)
+    above = made.faces[made.points[made.faces][:, :, 2].mean(axis=1) > -1]
+    assert (edge_uses(above)[1] == 2).all()
+    heights = made.points[above][:, :, 2].mean(axis=1)
+    walls = [(numpy.abs(heights - height) < 0.01).sum() for height in (0, -0.05)]
+    assert walls[0] == walls[1] > 80
+    assert 320 < len(made.faces) < 480
+    assert "quads are laid on one wall of 1 panes" in made.notes

@@ -1,0 +1,222 @@
+# Closed pieces of two walls that nearly touch, like the windows of a car. Whatever asks for the
+# nearest place takes one wall for the other, so quads are laid on one wall only and the other one
+# gets a copy of them.
+import math
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import cached_property
+from itertools import pairwise
+
+import numpy
+
+from ..services.surface_fit import folded_vertices
+from ..services.surface_gaps import border_loops
+from ..services.surface_topology import (
+    Edges,
+    Surface,
+    Walls,
+    connected_labels,
+    counted_edges,
+    cross,
+    face_normals,
+    quad_vertex_normals,
+)
+from .pieces import Pieces, piece_under
+from .quad_mesh import QuadMesh
+
+# In quads: how far apart the two walls are at most, and the least a piece measures.
+_THIN, _SMALLEST = 0.35, 4.0
+# A wall stands off the other one so many times as far as it does in most places at most.
+_UNEVEN = 2.0
+# As a cosine: how squarely the walls face each other, and how far a wall may turn over an edge.
+_FACING, _FOLD = -0.6, -0.3
+# The least of the surface that has the other wall behind it, and the share a whole wall has.
+_WALLED, _SHARES = 0.9, (0.4, 0.6)
+# As shares of how far apart the walls are: closer than the first one they meet, and what is laid
+# from the copy to the wall at least.
+_MEET, _LEAST = 0.4, 0.5
+# How often the copy comes nearer, by half of the way, where it folds.
+_SHALLOWER = 5
+# In quads: how far under the wall a look at the other one starts.
+_UNDER = 1e-4
+
+
+@dataclass(frozen=True)
+class _Pane:
+    piece: int
+    # The triangles no quads are laid on, the wall with quads and the one that gets the copy, and
+    # how far apart they are in most places.
+    left_out: numpy.ndarray
+    laid: Walls
+    other: Walls
+    usual: float
+
+    def thickness(self, places: numpy.ndarray) -> numpy.ndarray:
+        # How far the other wall is where each place is on this one.
+        return self.other.nearest(self.laid.nearest(places)[0])[3]
+
+
+class Panes:
+    def __init__(self, pieces: Pieces) -> None:
+        self._pieces = pieces
+        self._panes = list(_found(pieces))
+
+    def __len__(self) -> int:
+        return len(self._panes)
+
+    @cached_property
+    def _stays(self) -> numpy.ndarray:
+        stays = numpy.ones(len(self._pieces.triangles), dtype=bool)
+        for pane in self._panes:
+            stays[pane.left_out] = False
+        return stays
+
+    @property
+    def one_wall(self) -> tuple[numpy.ndarray, numpy.ndarray]:
+        # The whole mesh with a single wall of each pane.
+        used, triangles = numpy.unique(self._pieces.triangles[self._stays], return_inverse=True)
+        return self._pieces.points[used], triangles.reshape(-1, 3)
+
+    def count(self, asked: int) -> int:
+        # How many quads that mesh gets to have about `asked` with the other walls.
+        whole, rims = float(self._pieces.areas.sum()), sum(map(self._around, self._panes))
+        side = (rims + math.sqrt(rims**2 + 4 * asked * whole)) / (2 * asked)
+        return max(1, round(float(face_normals(*self.one_wall)[1].sum()) / side**2))
+
+    def _around(self, pane: _Pane) -> float:
+        own = self._stays & (self._pieces.piece == pane.piece)
+        edges, uses = counted_edges(self._pieces.corners[own])
+        ends = self._pieces.places[edges[uses == 1]]
+        return float(numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).sum())
+
+    def closed(self, mesh: QuadMesh) -> QuadMesh:
+        # `mesh`: quads on the single walls. The same with the other walls.
+        if not self._panes:
+            return mesh
+        pieces, stays = self._pieces, self._stays
+        under = piece_under(mesh, pieces.points, pieces.triangles[stays], pieces.piece[stays])
+        piece = under[mesh.quads[:, 0]]
+        points, quads, count = [mesh.points], [mesh.quads], len(mesh.points)
+        for pane in self._panes:
+            own = mesh.quads[piece == pane.piece]
+            if len(own):
+                copied, faces = _other_wall(mesh.points, own, pane, count)
+                points.append(copied)
+                quads.append(faces)
+                count += len(copied)
+        return QuadMesh(numpy.concatenate(points), numpy.concatenate(quads))
+
+
+def _found(pieces: Pieces) -> Iterator[_Pane]:
+    middle = (pieces.places.min(axis=0) + pieces.places.max(axis=0)) / 2
+    thin = _thickness(pieces, middle) < _THIN * pieces.quad
+    large = pieces.areas > _SMALLEST * pieces.quad**2
+    for piece in numpy.flatnonzero(pieces.closed & thin & large).tolist():
+        own = numpy.flatnonzero(pieces.piece == piece)
+        used, triangles = numpy.unique(pieces.corners[own], return_inverse=True)
+        surface = Surface.of(pieces.places[used] - middle, triangles.reshape(-1, 3))
+        walls = _two_walls(surface, pieces.quad)
+        if walls is not None:
+            laid, other, usual = walls
+            sides = (Walls(surface.points + middle, surface.triangles[at]) for at in (laid, other))
+            yield _Pane(piece, own[~laid], *sides, usual)
+
+
+def _thickness(pieces: Pieces, middle: numpy.ndarray) -> numpy.ndarray:
+    # By piece, for a closed one of two walls: how far apart they are all in all.
+    first, second, third = (pieces.places[pieces.corners[:, at]] - middle for at in range(3))
+    volumes = numpy.einsum("ni,ni->n", first, cross(second, third)) / 6
+    return 2 * numpy.abs(numpy.bincount(pieces.piece, volumes)) / numpy.maximum(pieces.areas, 1e-30)
+
+
+def _two_walls(surface: Surface, quad: float) -> tuple[numpy.ndarray, numpy.ndarray, float] | None:
+    # The triangles of the wall that looks away from the origin, those of the other one, and how far
+    # apart the walls are. What joins them is on neither.
+    (backed, usual), edges = _backed(surface, quad), surface.edges
+    if surface.areas[backed].sum() < _WALLED * surface.areas.sum():
+        return None
+    one, other = edges.left, edges.right
+    turns = numpy.einsum("ni,ni->n", surface.normals[one], surface.normals[other])
+    goes_on = backed[one] & backed[other] & (turns > _FOLD)
+    part = connected_labels(len(backed), one[goes_on], other[goes_on])
+    share = numpy.bincount(part, surface.areas) / surface.areas.sum()
+    whole = numpy.flatnonzero((share > _SHARES[0]) & (share < _SHARES[1]))
+    if not len(whole):
+        return None
+    # The other wall may be in several parts.
+    outwards = numpy.einsum("ni,ni->n", surface.middles(), surface.normals) * surface.areas
+    outer = part == max(whole, key=numpy.bincount(part, outwards).__getitem__)
+    inner = backed & ~outer
+    return _spread(edges, outer, inner), _spread(edges, inner, outer), usual
+
+
+def _backed(surface: Surface, quad: float) -> tuple[numpy.ndarray, float]:
+    # Whether the other wall is right behind each triangle, and how far behind most of them.
+    starts = surface.middles() - _UNDER * quad * surface.normals
+    facing, met, away = surface.tree().cast(starts, -surface.normals, _THIN * quad)
+    met = met & (numpy.einsum("ni,ni->n", facing, surface.normals) < _FACING)
+    if not met.any():
+        return met, 0.0
+    order = numpy.flatnonzero(met)[numpy.argsort(away[met], kind="stable")]
+    reached = numpy.cumsum(surface.areas[order])
+    usual = float(away[order[numpy.searchsorted(reached, reached[-1] / 2)]])
+    return met & (away <= _UNEVEN * usual), usual
+
+
+def _spread(edges: Edges, wall: numpy.ndarray, other: numpy.ndarray) -> numpy.ndarray:
+    # The wall with what hangs on it and does not touch the other one.
+    one, two = edges.left, edges.right
+    rest = ~(wall | other)
+    beside = rest[one] & rest[two]
+    part = connected_labels(len(rest), one[beside], two[beside])
+    touches = numpy.zeros((2, len(rest)), dtype=bool)
+    for own, side in zip(touches, (wall, other), strict=True):
+        own[part[one[side[two]]]] = True
+        own[part[two[side[one]]]] = True
+    return wall | (rest & touches[0][part] & ~touches[1][part])
+
+
+def _other_wall(
+    points: numpy.ndarray, quads: numpy.ndarray, pane: _Pane, first: int
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Copies of the points of the quads, numbered from `first` on, and the quads that close them.
+    used, own = numpy.unique(quads, return_inverse=True)
+    own, places = own.reshape(-1, 4), points[used]
+    apart, loops = pane.thickness(places), border_loops(own)
+    joined = _where_walls_meet(own, loops, apart < _MEET * pane.usual)
+    names = numpy.where(joined, used, first - 1 + numpy.cumsum(~joined))
+    depth = numpy.clip(apart, _LEAST * pane.usual, _UNEVEN * pane.usual)
+    copies = _behind(places, own, depth)
+    one, two = numpy.array([side for loop in loops for side in pairwise((*loop, loop[0]))]).T
+    open_side = ~(joined[one] & joined[two])
+    one, two = one[open_side], two[open_side]
+    between = numpy.stack((used[one], used[two], names[two], names[one]), axis=1)
+    # Turned over round the same diagonal, a quad that is not flat does not cross its copy.
+    return copies[~joined], numpy.concatenate((names[own[:, [0, 3, 2, 1]]], between))
+
+
+def _behind(places: numpy.ndarray, quads: numpy.ndarray, depth: numpy.ndarray) -> numpy.ndarray:
+    # The points so far behind the quads, and less where small quads in a bend would fold.
+    inwards, depth = -quad_vertex_normals(places, quads), depth.copy()
+    for _ in range(_SHALLOWER):
+        copies = places + depth[:, None] * inwards
+        folded = folded_vertices(copies, quads)
+        if not folded.any():
+            break
+        depth[folded] /= 2
+    return copies
+
+
+def _where_walls_meet(
+    quads: numpy.ndarray, loops: list[list[int]], close: numpy.ndarray
+) -> numpy.ndarray:
+    # The vertices of the borders along which both walls run together: they need no copy. None at
+    # all where a quad would end up on the same corners as its copy.
+    meets = [numpy.median(close[loop]) > 0 for loop in loops]
+    joined = numpy.zeros(len(close), dtype=bool)
+    for loop, together in zip(loops, meets, strict=True):
+        joined[loop] |= together
+    split = any(
+        joined[loop].any() and not together for loop, together in zip(loops, meets, strict=True)
+    )
+    return joined & (not split and not joined[quads].all(axis=1).any())
