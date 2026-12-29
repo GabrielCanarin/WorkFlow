@@ -12,6 +12,7 @@ from .surface_topology import (
     surface_edges,
     unit,
 )
+from .systems import solved
 
 # A border counts as a wall across the surface, this much heavier than the surface itself.
 _BORDER = 3.0
@@ -88,7 +89,7 @@ class Quadrics:
         # Quads the engine left without any area hold nothing by themselves.
         firm = numpy.maximum(hold * self.areas, _LEAST)
         wanted = firm[:, None] * near - self.forms[:, :3, 3]
-        places = numpy.linalg.solve(
+        places = solved(
             self.forms[:, :3, :3] + firm[:, None, None] * numpy.eye(3), wanted[:, :, None]
         )[:, :, 0]
         return places, self.loss(places)

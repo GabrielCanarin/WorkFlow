@@ -62,10 +62,23 @@ index f05452f..6f6061b 100644
          ScalarType A=m.Area();
          ScalarType FaceA=A/TargetSph;
 diff --git a/components/field_computation/mesh_manager.h b/components/field_computation/mesh_manager.h
-index 39a7b04..c95a32b 100644
+index 39a7b04..a8b8d1d 100644
 --- a/components/field_computation/mesh_manager.h
 +++ b/components/field_computation/mesh_manager.h
-@@ -719,6 +719,8 @@ public:
+@@ -403,7 +403,11 @@ class MeshPrepocess
+                 std::pair<CoordType,CoordType> Key(std::min(P0,P1),std::max(P0,P1));
+                 if (EdgePos.count(Key)==1){Num++;continue;}
+ 
+-                ToBeSplitted[Key]=(P0+P1)/2;
++                CoordType Middle=(P0+P1)/2;
++                // An edge without a middle would be split again and again, into twice as many.
++                if (Middle==P0 || Middle==P1)continue;
++
++                ToBeSplitted[Key]=Middle;
+             }
+             assert(Num<=2);//this should be already solved
+         }
+@@ -719,6 +723,8 @@ public:
          ScalarType remesher_termination_delta = 10000;
          // The edge length the remesh aims at; 0 lets it choose (ExpectedEdgeL).
          ScalarType remesher_edge_length = 0;
@@ -74,7 +87,7 @@ index 39a7b04..c95a32b 100644
      };
  
      static void BatchProcess(MeshType &mesh,BatchParam &BPar,
-@@ -774,6 +776,9 @@ public:
+@@ -774,6 +780,9 @@ public:
  //            MeshPrepocess<MeshType>::InitSharpFeatures(mesh,BPar.sharp_feature_thr,BPar.feature_erode_dilate);
  //        mesh.ErodeDilate(BPar.feature_erode_dilate);
  

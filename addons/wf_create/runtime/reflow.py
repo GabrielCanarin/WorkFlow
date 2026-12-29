@@ -8,8 +8,9 @@ from pathlib import Path
 
 from .files import Cancelled
 from .jobs import Report
+from .machine import nearest_existing
 from .path_run import PathTask, Stage, run_path
-from .programs import ProgramCancelled
+from .programs import ProgramCancelled, ProgramError
 from .progress import Progress
 from .retopology import Quads, Retopology, retopologize
 
@@ -20,6 +21,8 @@ _MESSAGES = {
     Stage.ROWS: "Straightening the rows",
     Stage.CHECK: "Checking the result",
 }
+# A mesh of a million triangles writes less than half of this.
+_ROOM = 1024**3
 # Where on the bar each stage ends.
 _ENDS = {
     Stage.CLEAN: 0.25,
@@ -31,6 +34,9 @@ _ENDS = {
 
 
 def retopologize_best(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
+    # What a program says when the disk fills up in the middle explains nothing.
+    if shutil.disk_usage(nearest_existing(task.work)).free < _ROOM:
+        raise ProgramError("The disk is almost full. Free 1 GB of it and try again.")
     if can_reflow(task):
         try:
             return _reflow(task, report, cancelled)

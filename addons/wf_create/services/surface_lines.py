@@ -18,6 +18,7 @@ from .surface_topology import (
     unit,
     vertex_sum,
 )
+from .systems import solved
 
 _CURVATURE_BLUR = 4
 _CLEAR_SHARE = 0.4
@@ -122,7 +123,7 @@ def _triangle_bends(surface: Surface, at_vertex: numpy.ndarray) -> numpy.ndarray
     normal_equations = numpy.einsum("fki,fkj->fij", equations, equations)
     normal_equations += 1e-9 * (surface.areas.mean() + 1e-30) * numpy.eye(3)
     right_side = numpy.einsum("fki,fk->fi", equations, results)[..., None]
-    a, b, c = numpy.linalg.solve(normal_equations, right_side)[..., 0].T
+    a, b, c = solved(normal_equations, right_side)[..., 0].T
     flat = numpy.stack((a, b, b, c), axis=1).reshape(-1, 2, 2)
     frame = numpy.stack((across, along), axis=2)
     return numpy.einsum("fai,fij,fbj->fab", frame, flat, frame).reshape(-1, 9)

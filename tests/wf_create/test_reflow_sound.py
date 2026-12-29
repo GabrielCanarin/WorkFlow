@@ -76,6 +76,8 @@ def test_sound_cuts_a_strip_with_one_side_where_its_ways_meet():
     assert len(left) == len(triangles)
     assert len(cut) == len(points) + 2
     assert len(set(ways(left))) == 3 * len(left)
+    # Taken for one place again, the points of the cut would close it.
+    assert len(numpy.unique(numpy.round(cut, 3), axis=0)) == len(cut)
 
 
 def strip_with_one_side(length: int = 12) -> tuple[numpy.ndarray, numpy.ndarray]:

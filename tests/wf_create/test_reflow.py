@@ -1,3 +1,4 @@
+import shutil
 import sys
 from dataclasses import replace
 
@@ -166,3 +167,13 @@ def test_retopologize_best_leaves_the_folder_of_the_engine_alone_to_it(tmp_path,
     monkeypatch.setattr(reflow, "retopologize", lambda job, *_: job.work.mkdir(parents=True))
 
     retopologize_best(task(tmp_path), silent, never)
+
+
+def test_retopologize_best_on_a_full_disk_says_so(tmp_path, asked, monkeypatch):
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(reflow.shutil, "disk_usage", lambda _: usage._replace(free=10**8))
+
+    with pytest.raises(ProgramError, match="disk is almost full"):
+        retopologize_best(task(tmp_path), silent, never)
+
+    assert not asked

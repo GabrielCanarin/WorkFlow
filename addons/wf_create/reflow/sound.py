@@ -2,7 +2,10 @@
 # them once, no point without a triangle, and neighbours that look out of the same side.
 import numpy
 
-from ..services.surface_topology import connected_labels, cross
+from ..services.surface_topology import connected_labels, cross, vertex_sum
+
+# How far both sides of a cut go back from it: a share of the way to the middle of their triangles.
+_BACK = 0.05
 
 
 def sound(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
@@ -106,4 +109,13 @@ def _cut(
     kept, renamed = numpy.unique(own, return_inverse=True)
     faced = renamed.reshape(-1, 3).astype(triangles.dtype)
     faced[turn] = faced[turn][:, ::-1]
-    return points[corner[kept]], faced
+    return _apart(points[corner[kept]], faced, corner[kept]), faced
+
+
+def _apart(points: numpy.ndarray, triangles: numpy.ndarray, was: numpy.ndarray) -> numpy.ndarray:
+    # Both sides of a cut a little back from it: later steps take points on one place for one.
+    doubled = numpy.bincount(was)[was] > 1
+    corners, middles = triangles.ravel(), points[triangles].mean(axis=1).repeat(3, axis=0)
+    uses = numpy.bincount(corners, minlength=len(points))
+    back = vertex_sum(len(points), corners, middles) / uses[:, None] - points
+    return points + numpy.where(doubled[:, None], _BACK * back, 0)
