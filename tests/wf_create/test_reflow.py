@@ -125,8 +125,12 @@ def test_retopologize_best_cancelled_deletes_the_files(tmp_path, monkeypatch):
     assert not job.work.exists()
 
 
-def test_can_reflow_a_mesh_with_mirrors(tmp_path):
-    assert can_reflow(task(tmp_path, planes=(Plane(0, 0.0, 1), Plane(1, 0.0, 1))))
+def test_can_reflow_a_mesh_with_one_mirror(tmp_path):
+    assert can_reflow(task(tmp_path, planes=(Plane(1, 0.0, 1),)))
+
+
+def test_can_reflow_not_a_mesh_with_more_mirrors(tmp_path):
+    assert not can_reflow(task(tmp_path, planes=(Plane(0, 0.0, 1), Plane(1, 0.0, 1))))
 
 
 @pytest.mark.parametrize(

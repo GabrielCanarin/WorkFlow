@@ -44,8 +44,9 @@ def retopologize_best(task: Retopology, report: Report, cancelled: Cancelled) ->
 
 
 def can_reflow(task: Retopology) -> bool:
+    # The path makes only two sides alike: of more mirrors it would keep the first one.
     drawn = task.strokes is not None or task.drawing is not None
-    return not drawn and not task.smooth
+    return not drawn and not task.smooth and len(task.planes) <= 1
 
 
 def _reflow(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
