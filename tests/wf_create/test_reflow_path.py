@@ -155,6 +155,35 @@ def test_finished_quads_with_a_hole_stay_when_the_engine_alone_breaks(tmp_path, 
     assert "the engine alone broke: no quads" in notes.text
 
 
+@pytest.mark.parametrize("step", ["_without_flakes", "_with_exact_sides", "_checked"])
+def test_finished_quads_are_kept_when_a_step_after_them_breaks(tmp_path, maker, monkeypatch, step):
+    maker(on_the_shape)
+
+    def broken(*_):
+        raise ZeroDivisionError("nothing there")
+
+    monkeypatch.setattr(path, step, broken)
+    notes = Notes(lambda _: None)
+
+    made = quads_of(task(planes=(Plane(0, 0.0),)), tmp_path, notes)
+
+    assert len(made.quads) == len(BLOCK.quads)
+    assert "ZeroDivisionError: nothing there" in notes.text
+
+
+@pytest.mark.parametrize("kind", ["no quads", "no places"])
+def test_finished_quads_that_cannot_be_used_are_refused(tmp_path, maker, kind):
+    def useless(task: PathTask) -> QuadMesh:
+        if kind == "no quads":
+            return QuadMesh(task.points, BLOCK.quads[:0])
+        return QuadMesh(task.points * numpy.nan, BLOCK.quads)
+
+    maker(useless)
+
+    with pytest.raises(ProgramError, match="no quads that can be used"):
+        quads_of(task(middle=0.0), tmp_path)
+
+
 def test_finished_quads_of_a_part_are_not_compared(tmp_path, maker, monkeypatch):
     asked = maker(with_a_hole)
     monkeypatch.setattr(path, "retopologize", None)

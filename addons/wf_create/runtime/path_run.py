@@ -1,5 +1,6 @@
 # One run of the reflow path in a Blender of its own: what it is asked, how it is started, how far
 # it is and what it gives back, all of it as files in a folder.
+import contextlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ from typing import Self
 import numpy
 
 from ..core.mirror import Plane
-from .files import Cancelled, replace_file, temporary_path
+from .files import Cancelled, write_text_atomic
 from .programs import ProgramError, run_program
 
 _WORKER = Path(__file__).resolve().parents[1] / "reflow_worker.py"
@@ -95,11 +96,9 @@ class PathQuads:
 
 
 def tell_stage(folder: Path, stage: Stage) -> None:
-    # Whoever reads it never sees half of it.
-    file = folder / _STAGE
-    unfinished = temporary_path(file)
-    unfinished.write_text(stage, encoding="ascii")
-    replace_file(unfinished, file)
+    # Whoever reads it never sees half of it. It only moves a bar: a run is not lost over it.
+    with contextlib.suppress(OSError):
+        write_text_atomic(folder / _STAGE, stage)
 
 
 def told_stage(folder: Path) -> Stage:

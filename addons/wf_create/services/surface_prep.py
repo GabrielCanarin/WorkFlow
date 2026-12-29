@@ -33,6 +33,8 @@ def prepare_surface(
 def reduced(
     points: numpy.ndarray, triangles: numpy.ndarray, limit: int, scene: bpy.types.Scene
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
+    if not numpy.isfinite(points).all():
+        raise ValueError("Some points of the mesh have no place. Delete them and try again.")
     points, triangles = _welded(points, triangles)
     if not len(triangles):
         raise ValueError("The mesh has no surface, only loose points or lines.")

@@ -94,9 +94,10 @@ def test_retopologize_best_moves_the_bar_with_the_stages_of_the_path(tmp_path, m
     ]
 
 
-def test_retopologize_best_when_the_path_fails_uses_the_engine_alone(tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", [ProgramError, OSError, KeyError])
+def test_retopologize_best_when_the_path_fails_uses_the_engine_alone(tmp_path, monkeypatch, kind):
     def broken(*_):
-        raise ProgramError("a step broke")
+        raise kind("a step broke")
 
     plain, asked = Quads(numpy.zeros((4, 3)), numpy.array([[3, 2, 1, 0]]), None), []
     monkeypatch.setattr(reflow, "run_path", broken)
@@ -107,8 +108,8 @@ def test_retopologize_best_when_the_path_fails_uses_the_engine_alone(tmp_path, m
 
     assert result is plain
     assert asked == [job]
-    assert not job.work.exists()
-    assert (job.work.parent / "reflow-last.txt").read_text() == "a step broke"
+    assert [file.name for file in job.work.parent.iterdir()] == ["reflow-last.txt"]
+    assert (job.work.parent / "reflow-last.txt").read_text().strip("'") == "a step broke"
 
 
 def test_retopologize_best_cancelled_deletes_the_files(tmp_path, monkeypatch):
@@ -139,3 +140,25 @@ def test_can_reflow_a_mesh_with_mirrors(tmp_path):
 )
 def test_can_reflow_not_what_the_user_drew_or_changed(tmp_path, asked):
     assert not can_reflow(task(tmp_path, **asked))
+
+
+def test_retopologize_best_keeps_the_quads_when_the_notes_cannot_be_written(tmp_path, asked):
+    job = task(tmp_path)
+    (job.work.parent / "reflow-last.txt").mkdir(parents=True)
+
+    result = retopologize_best(job, silent, never)
+
+    assert result.faces is MADE.faces
+
+
+def test_retopologize_best_leaves_the_folder_of_the_engine_alone_to_it(tmp_path, monkeypatch):
+    # Windows may hold on to the folder of a run that broke.
+    def broken(_task, folder, *_):
+        (folder / "held").touch()
+        raise ProgramError("a step broke")
+
+    monkeypatch.setattr(reflow, "run_path", broken)
+    monkeypatch.setattr(reflow.shutil, "rmtree", lambda *_, **__: None)
+    monkeypatch.setattr(reflow, "retopologize", lambda job, *_: job.work.mkdir(parents=True))
+
+    retopologize_best(task(tmp_path), silent, never)

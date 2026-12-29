@@ -31,7 +31,9 @@ def finished_body(shape: Shape, laid: QuadMesh, forms: Future[Forms], notes: Not
         "limbs": lambda mesh: ringed_limbs(one_by_one, mesh),
         "rings": lambda mesh: ringed_forms(shape, mesh, forms.result()),
     }
-    stood = [straightened(one_by_one, laid)]
+    stood = [laid]
+    with notes.without("laying the rows again"):
+        stood = [straightened(one_by_one, laid)]
     notes.add("rows laid again")
     for name, step in steps.items():
         with notes.without(name):

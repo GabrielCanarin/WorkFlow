@@ -15,6 +15,8 @@ from wf_create.reflow.maker import Maker
 from wf_create.reflow.notes import Notes
 from wf_create.reflow.quad_mesh import QuadMesh
 from wf_create.reflow.steps import Body
+from wf_create.reflow.tubes.bare import Bare
+from wf_create.reflow.tubes.lay import LaidTube
 from wf_create.runtime.path_run import PathTask
 from wf_create.runtime.programs import ProgramError
 from wf_create.runtime.shape_run import CleanShape
@@ -39,9 +41,13 @@ class Engine:
 
     def __init__(self) -> None:
         self.asked: list[tuple[int, Drawn]] = []
+        self.stopped = False
 
     def begin(self, *_) -> None:
         pass
+
+    def stop(self) -> None:
+        self.stopped = True
 
     def laid(self, _job, asked: int, guides: Drawn) -> QuadMesh:
         self.asked.append((asked, guides))
@@ -78,7 +84,7 @@ def made(tmp_path, monkeypatch):
     # What comes out when the tries leave so many things wrong, or break.
     engine = Engine()
 
-    def of(*wrong: int | Exception, closed: float | None = None):
+    def of(*wrong: int | Exception, closed: float | None = None, bare: Bare | None = None):
         left = list(wrong)
 
         def body(shape, mesh, _forms, _notes) -> Body:
@@ -92,7 +98,7 @@ def made(tmp_path, monkeypatch):
         monkeypatch.setattr(maker, "WarmEngine", lambda *_: Opened(engine))
         monkeypatch.setattr(maker, "Laying", lambda *_: engine)
         monkeypatch.setattr(maker, "ShapeRun", lambda *_: Opened(KnownShape(tmp_path, closed)))
-        monkeypatch.setattr(maker, "without_tubes", lambda *_: None)
+        monkeypatch.setattr(maker, "without_tubes", lambda *_: bare)
         monkeypatch.setattr(maker, "few_lines", lambda *_: FEW)
         monkeypatch.setattr(maker, "all_lines", lambda *_, **__: Drawn([], [], []))
         task = PathTask(BLOCK.points, halves(BLOCK.quads), COUNT, (sys.executable,), Path("engine"))
@@ -145,6 +151,17 @@ def test_maker_goes_on_after_a_try_that_breaks(made):
 def test_maker_whose_tries_all_break_says_why(made):
     with pytest.raises(ProgramError, match="no flow"):
         made(*[ProgramError("no flow")] * 3)
+
+
+def test_maker_keeps_tubes_that_would_take_all_the_quads_in_the_body(made, monkeypatch):
+    points = BLOCK.points
+    bare = Bare(points, halves(BLOCK.quads), points, (points, halves(BLOCK.quads)), [])
+    monkeypatch.setattr(maker, "laid_tubes", lambda *_: [LaidTube(BLOCK, *[None] * 2)])
+
+    result = made(0, bare=bare)
+
+    assert not result.tubes.any()
+    assert not made.engine.stopped
 
 
 @needs_engine

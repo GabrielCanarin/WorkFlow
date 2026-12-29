@@ -63,3 +63,12 @@ def test_prepare_surface_closes_only_the_tears_a_quad_would_miss(clean_scene, qu
     )
 
     assert tunnels(points, triangles) == left
+
+
+def test_prepare_surface_with_a_point_that_has_no_place_says_so(clean_scene):
+    points, triangles = loose_triangles(4)
+    points = points.copy()
+    points[3, 1] = numpy.nan
+
+    with pytest.raises(ValueError, match="no place"):
+        prepare_surface(points, triangles, 0.06, clean_scene, limit=20_000)

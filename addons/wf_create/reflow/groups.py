@@ -37,7 +37,7 @@ def quads_of_groups(
     tasks = []
     for own, share in groups:
         points, triangles = pieces.only(own)
-        asked = round(count * share), pieces.middle, task.exact and task.count is not None
+        asked = max(1, round(count * share)), pieces.middle, task.exact and task.count is not None
         given = dict(zip(("count", "middle", "exact"), asked, strict=True))
         tasks.append(replace(task, points=points, triangles=triangles, **given))
     made = _all_run(tasks, folder, notes)

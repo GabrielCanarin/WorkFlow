@@ -124,3 +124,12 @@ def test_run_path_cancelled_stops_the_worker(folder, worker):
     while not pid_gone(pid) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert pid_gone(pid)
+
+
+def test_tell_stage_that_cannot_be_written_is_let_go(folder):
+    tell_stage(folder, Stage.LINES)
+    (folder / "stage.txt.tmp").mkdir()
+
+    tell_stage(folder, Stage.ROWS)
+
+    assert told_stage(folder) is Stage.LINES

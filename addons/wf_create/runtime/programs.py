@@ -36,10 +36,11 @@ def run_program(
     longest: float = math.inf,
 ) -> None:
     # File names relative to the work folder: the programs misread paths with accents on Windows.
-    # One that takes more than the `longest` seconds is given up.
+    # One that takes more than the `longest` seconds is given up. What it could read stays open and
+    # empty for as long as this process is there.
     log = work / "log.txt"
     with log.open("wb") as output:
-        process = _started(command, work, output, settings)
+        process = _started(command, work, output, settings, stdin=subprocess.PIPE)
         given_up = time.monotonic() + longest
 
         def late() -> bool:
@@ -51,6 +52,7 @@ def run_program(
             _wait(process, late, log, cancelled)
         finally:
             _close(process)
+            process.stdin.close()
 
 
 class GeometryWorker:

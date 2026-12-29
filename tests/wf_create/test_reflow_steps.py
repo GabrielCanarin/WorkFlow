@@ -83,11 +83,15 @@ def test_finished_body_counts_what_is_wrong(step):
     assert finished().wrong == 4
 
 
-def test_finished_body_of_rows_that_break_has_no_quads(step):
+def test_finished_body_of_rows_that_break_keeps_the_quads_of_the_engine(step):
     def broken(*_):
         raise ValueError("no rows")
 
     step("straightened", broken)
+    step("polished", lambda _, mesh: grown(mesh, 2))
+    notes = Notes(lambda _: None)
 
-    with pytest.raises(ValueError, match="no rows"):
-        finished()
+    body = finished(notes)
+
+    assert body.mesh.points == pytest.approx(BLOCK.points * 2)
+    assert "without laying the rows again: ValueError: no rows" in notes.text

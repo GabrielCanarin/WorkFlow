@@ -141,10 +141,10 @@ class Maker:
             return None
         quad = quad_side(*whole, job.count)
         tubes = laid_tubes(bare.points, bare.triangles, bare.tubes, quad)
-        if not tubes:
+        in_tubes = sum(len(tube.mesh.quads) for tube in tubes)
+        if not tubes or in_tubes >= job.count:
             return None
         self._engine.stop()
-        in_tubes = sum(len(tube.mesh.quads) for tube in tubes)
         self._notes.add(f"{len(tubes)} thin tubes of {in_tubes} quads")
         body = self._body(self._bare_job(bare, clean, job, job.count - in_tubes), hard)
         return self._joined(body, tubes, in_tubes, job.count)

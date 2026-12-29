@@ -1,13 +1,15 @@
 # The retopology of a mesh nobody drew on: a Blender of its own runs the whole path of the reflow
 # folder, which leads the rows along the lines it finds in the shape. Where the path does not go,
 # or breaks, the engine alone makes the quads.
+import contextlib
 import shutil
+import traceback
 from pathlib import Path
 
 from .files import Cancelled
 from .jobs import Report
 from .path_run import PathTask, Stage, run_path
-from .programs import ProgramError
+from .programs import ProgramCancelled
 from .progress import Progress
 from .retopology import Quads, Retopology, retopologize
 
@@ -32,7 +34,11 @@ def retopologize_best(task: Retopology, report: Report, cancelled: Cancelled) ->
     if can_reflow(task):
         try:
             return _reflow(task, report, cancelled)
-        except ProgramError as error:
+        except ProgramCancelled:
+            raise
+        except Exception as error:
+            # Whatever broke there, the engine alone does not need it.
+            traceback.print_exc()
             _keep(task.work, str(error))
     return retopologize(task, report, cancelled)
 
@@ -55,16 +61,18 @@ def _reflow(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
         task.detail,
         task.relief,
     )
-    task.work.mkdir(parents=True)
+    # Not the folder of the engine alone: Windows may hold on to it after a run that broke.
+    folder = task.work.with_name(f"{task.work.name}-path")
+    folder.mkdir(parents=True)
     try:
         made = run_path(
             asked,
-            task.work,
+            folder,
             progress.cancelled,
             lambda stage: progress.enter(_MESSAGES[stage]),
         )
     finally:
-        shutil.rmtree(task.work, ignore_errors=True)
+        shutil.rmtree(folder, ignore_errors=True)
     _keep(task.work, made.notes)
     return Quads(made.points, made.faces, None)
 
@@ -79,4 +87,5 @@ def _steps() -> dict[str, tuple[float, float]]:
 
 def _keep(work: Path, notes: str) -> None:
     # The user gets quads all the same, so what went wrong stays beside the folders of the runs.
-    work.with_name("reflow-last.txt").write_text(notes, encoding="utf-8")
+    with contextlib.suppress(OSError):
+        work.with_name("reflow-last.txt").write_text(notes, encoding="utf-8")

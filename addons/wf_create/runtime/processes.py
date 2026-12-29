@@ -1,10 +1,16 @@
 # Process-group helpers shared by the engine session and the installer: spawn options and kill-tree.
 import contextlib
+import ctypes
 import os
 import signal
 import subprocess
+import threading
 
 _GRACE_SECONDS = 3.0
+# Of a Windows job: the kind of limits it is given, how many numbers they are, which one holds the
+# flags, and the flag that ends all of its processes with the last hold on it.
+_LIMITS, _NUMBERS, _FLAGS, _END_ON_CLOSE = 9, 36, 4, 0x2000
+_THIS_PROCESS = -1
 
 PYTHON_VARIABLES = ("PYTHONHOME", "PYTHONPATH")
 
@@ -22,13 +28,7 @@ def process_options() -> dict:
 
 def kill_tree(process: subprocess.Popen[bytes]) -> None:
     if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-            check=False,
-        )
+        _taskkill(process.pid)
     else:
         _signal_group(process.pid, signal.SIGTERM)
         with contextlib.suppress(subprocess.TimeoutExpired):
@@ -37,6 +37,40 @@ def kill_tree(process: subprocess.Popen[bytes]) -> None:
         _signal_group(process.pid, signal.SIGKILL)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(_GRACE_SECONDS)
+
+
+def hold_this_tree() -> None:
+    # On Windows the programs this process starts from now on end with it, however it ends.
+    # Elsewhere those that outlive a killed one end once their work is done.
+    if os.name != "nt":
+        return
+    system = ctypes.WinDLL("kernel32")
+    system.CreateJobObjectW.restype = ctypes.c_void_p
+    limits = (ctypes.c_uint32 * _NUMBERS)()
+    limits[_FLAGS] = _END_ON_CLOSE
+    # Nobody closes it: this process has the only hold on it.
+    job = ctypes.c_void_p(system.CreateJobObjectW(None, None))
+    system.SetInformationJobObject(job, _LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
+    system.AssignProcessToJobObject(job, ctypes.c_void_p(_THIS_PROCESS))
+
+
+def end_this_tree() -> None:
+    # This process and the programs it started, from any of its threads.
+    if os.name == "nt":
+        # A signal would be heard only once the main thread waits for nothing.
+        _taskkill(os.getpid())
+        os._exit(1)
+    signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+
+
+def _taskkill(process: int) -> None:
+    subprocess.run(
+        ["taskkill", "/PID", str(process), "/T", "/F"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        check=False,
+    )
 
 
 def _signal_group(group: int, number: int) -> None:

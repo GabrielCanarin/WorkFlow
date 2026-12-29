@@ -1,11 +1,20 @@
 # Run by a second Blender in the background: the whole reflow path of the mesh in the folder it is
 # started in.
 import importlib
+import os
 import signal
 import sys
+import threading
 from pathlib import Path
+from types import ModuleType
 
 ADDON = Path(__file__).resolve().parent
+
+
+def _end_with_the_other(processes: ModuleType) -> None:
+    # Nobody writes there: reading ends when the process that started this one is gone.
+    os.read(0, 1)
+    processes.end_this_tree()
 
 
 def main() -> None:
@@ -14,6 +23,9 @@ def main() -> None:
     # The add-on is a package inside a folder this Blender knows nothing about.
     if str(ADDON.parent) not in sys.path:
         sys.path.append(str(ADDON.parent))
+    processes = importlib.import_module(f"{ADDON.name}.runtime.processes")
+    processes.hold_this_tree()
+    threading.Thread(target=_end_with_the_other, args=(processes,), daemon=True).start()
     importlib.import_module(f"{ADDON.name}.reflow.path").run(Path.cwd())
 
 

@@ -48,12 +48,19 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
     if planes:
         points, triangles = with_other_sides(points, triangles, planes)
     task = replace(task, points=points, triangles=triangles, planes=planes)
-    made = _without_flakes(_made(task, folder, notes), notes)
+    made = _made(task, folder, notes)
+    # There are quads by now: nothing after them may cost them.
+    with notes.without("taking loose flakes out"):
+        made = _without_flakes(made, notes)
     if planes and not made.apart:
-        made = _with_exact_sides(made, planes, notes)
+        with notes.without("sides alike to the last digit"):
+            made = _with_exact_sides(made, planes, notes)
     if task.middle is None:
         notes.begin(Stage.CHECK)
-        made = replace(made, mesh=_checked(made, task, folder, notes))
+        with notes.without("a check"):
+            made = replace(made, mesh=_checked(made, task, folder, notes))
+    if not len(made.mesh.quads) or not numpy.isfinite(made.mesh.points).all():
+        raise ProgramError("The path made no quads that can be used.")
     return QuadMesh(seat.back(made.mesh.points), made.mesh.quads)
 
 

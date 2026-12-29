@@ -68,6 +68,21 @@ def test_quads_of_groups_are_those_of_all_of_them(tmp_path, monkeypatch):
     assert "200 quads" in notes.text
 
 
+def test_quads_of_groups_ask_for_one_quad_at_least(tmp_path, monkeypatch):
+    # None at all would be read as as many as the shape needs.
+    tasks = []
+    monkeypatch.setattr(
+        groups, "run_path", lambda asked, *_: tasks.append(asked) or one_quad(asked)
+    )
+    asked = task()
+    points = asked.points * numpy.where(numpy.arange(len(asked.points)) < 121, 0.01, 1)[:, None]
+    pieces = Pieces(points, asked.triangles, 400, None)
+
+    quads_of_groups(pieces, asked, 1, tmp_path, Notes(lambda _: None))
+
+    assert min(each.count for each in tasks) == 1
+
+
 def test_quads_of_groups_nobody_asked_a_number_for_are_free(tmp_path, monkeypatch):
     tasks = []
     monkeypatch.setattr(
