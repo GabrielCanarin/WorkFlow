@@ -3,10 +3,13 @@
 import bpy
 import numpy
 
+from . import native, solid
 from .mesh_data import fill_triangles, triangle_corners, vertex_positions
 from .surface_repair import repaired
 from .surface_tears import close_tears
 
+# A copy with so many triangles is enough to compare the sides of a mesh and to count its bends.
+PLAIN_COPY = 24_000
 # Vertices closer than this share of the mesh's size are the same one, split along a seam.
 _WELD = 1e-7
 # The loop around the largest tear to close and the distance between searches, in quads.
@@ -42,7 +45,10 @@ def _welded(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndar
     low = points.min(axis=0)
     step = max(float((points.max(axis=0) - low).max()), 1e-30) * _WELD
     cells = numpy.round((points - low) / step).astype(numpy.int64)
-    _, first, same = numpy.unique(cells, axis=0, return_index=True, return_inverse=True)
+    if native.LIBRARY:
+        first, same = native.told_apart(cells)
+    else:
+        _, first, same = numpy.unique(cells, axis=0, return_index=True, return_inverse=True)
     triangles = same.reshape(-1)[triangles]
     a, b, c = triangles.T
     return points[first], triangles[(a != b) & (b != c) & (c != a)]
@@ -51,6 +57,8 @@ def _welded(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndar
 def _decimated(
     points: numpy.ndarray, triangles: numpy.ndarray, ratio: float, scene: bpy.types.Scene
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
+    if solid.LIBRARY:
+        return solid.decimated(points, triangles, ratio)
     mesh = bpy.data.meshes.new("surface")
     obj = bpy.data.objects.new("surface", mesh)
     scene.collection.objects.link(obj)

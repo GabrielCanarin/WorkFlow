@@ -5,11 +5,10 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from .polylines import Line, point_tree, resampled, tangents
 from .surface_grid import Grid
-from .surface_topology import neighbour_lists, quad_vertex_normals
+from .surface_topology import Walls, neighbour_lists, quad_vertex_normals
 
 # How far from the line a vertex may be, in the quads around it, and how much the row runs the way
 # of the line, as a cosine.
@@ -50,7 +49,7 @@ class _Mesh:
 
 
 def rows_along(
-    points: numpy.ndarray, quads: numpy.ndarray, lines: Sequence[Line], walls: BVHTree
+    points: numpy.ndarray, quads: numpy.ndarray, lines: Sequence[Line], walls: Walls
 ) -> list[Row]:
     # Each row belongs to one line, the best match first, and hardly any vertex to two rows.
     mesh = mesh_of(points, quads)
@@ -93,7 +92,7 @@ def mesh_of(points: numpy.ndarray, quads: numpy.ndarray) -> _Mesh:
     )
 
 
-def _beside(mesh: _Mesh, number: int, line: Line, walls: BVHTree) -> list[_Found]:
+def _beside(mesh: _Mesh, number: int, line: Line, walls: Walls) -> list[_Found]:
     ways, near = tangents(line), _near(mesh, line, walls)
 
     def follows(one: int, other: int) -> bool:
@@ -136,12 +135,12 @@ def _beside(mesh: _Mesh, number: int, line: Line, walls: BVHTree) -> list[_Found
     return found
 
 
-def _near(mesh: _Mesh, line: Line, walls: BVHTree) -> dict[int, tuple[int, float]]:
+def _near(mesh: _Mesh, line: Line, walls: Walls) -> dict[int, tuple[int, float]]:
     # The vertices beside the line on the wall it is on: the nearest sample, and how far it is.
     points, reach = mesh.points, 2 * _REACH * mesh.quad
     low, high = line.points.min(axis=0) - reach, line.points.max(axis=0) + reach
     tree = point_tree(line.points)
-    up = numpy.array([walls.find_nearest(place)[1] for place in line.points.tolist()])
+    up = walls.nearest(line.points)[1]
     near = {}
     for vertex in numpy.flatnonzero(((points > low) & (points < high)).all(axis=1)).tolist():
         _, sample, distance = tree.find(points[vertex].tolist())

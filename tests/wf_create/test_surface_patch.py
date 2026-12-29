@@ -6,7 +6,14 @@ from near_twins import egg, egg_ring, on_the_knob, ring_with_a_knob
 from test_surface_coarse import ring as ring_of_quads
 
 from wf_create.services.surface_gaps import border_loops
-from wf_create.services.surface_patch import Given, openings, patches, put_back, taken_out
+from wf_create.services.surface_patch import (
+    Given,
+    openings,
+    patches,
+    put_back,
+    taken_out,
+    with_room,
+)
 from wf_create.services.surface_topology import Surface, surface_edges
 
 pytestmark = pytest.mark.blender
@@ -40,6 +47,30 @@ def test_taken_out_leaves_an_outline_that_never_touches_itself():
 
     uses = numpy.bincount(surface_edges(quads[~out]).border.ravel())
     assert uses.max() == 2
+
+
+def block(low: int, high: int, side: int = 20) -> numpy.ndarray:
+    chosen = numpy.zeros((side, side), dtype=bool)
+    chosen[low:high, low:high] = True
+    return chosen
+
+
+@pytest.mark.parametrize(
+    ("chosen", "expected"),
+    [
+        (block(9, 11), block(7, 13)),
+        (block(3, 17) & ~block(8, 12), block(3, 17)),
+        (block(6, 14), block(6, 14)),
+    ],
+    ids=["small opening", "small island", "large opening"],
+)
+def test_with_room_leaves_openings_the_engine_can_lay_quads_round(chosen, expected):
+    quads = grid(20, 20)
+    own = numpy.isin(numpy.arange(441), border_loops(quads)[0])
+
+    out = with_room(quads, chosen.ravel(), own).reshape(20, 20)
+
+    assert (out == expected).all()
 
 
 def test_put_back_returns_only_the_part_of_that_loop():

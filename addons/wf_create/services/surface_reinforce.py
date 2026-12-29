@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from .polylines import Line, point_tree, resampled, smoothed, tangents
 from .surface_banded import banded
@@ -16,7 +15,7 @@ from .surface_matched import Row, mesh_of, rows_along
 from .surface_mirror import Seam
 from .surface_settle import unspoiled
 from .surface_support import Supported, rungs, split_at
-from .surface_topology import connected_labels, grown, neighbour_mean
+from .surface_topology import Walls, connected_labels, grown, neighbour_mean
 
 # A corner that is worth less than this keeps the quads it has.
 _SHARP = 40.0
@@ -61,7 +60,7 @@ def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they
     seam: Seam,
     corners: Sequence[Line],
     bends: Sequence[float],
-    walls: BVHTree,
+    walls: Walls,
     most_quads: int,
 ) -> Supported:
     side = side_of_quads(points, Grid.of(quads, len(points)))
@@ -90,8 +89,8 @@ def reinforced(  # noqa: PLR0913, PLR0917 - the quads, the corners and what they
     return replace(around, points=around.seam.hold(points))
 
 
-def _on(walls: BVHTree, places: numpy.ndarray) -> numpy.ndarray:
-    return numpy.array([walls.find_nearest(place)[0] for place in places.tolist()]).reshape(-1, 3)
+def _on(walls: Walls, places: numpy.ndarray) -> numpy.ndarray:
+    return walls.nearest(places)[0]
 
 
 def _carried_on(
@@ -141,7 +140,7 @@ class _Guide:
         self._tree = point_tree(self.line.points)
 
     def span(self, places: numpy.ndarray) -> numpy.ndarray:
-        near = [self._tree.find(place)[1] for place in places.tolist()]
+        near = self._tree.nearest(places)[0].tolist()
         covered = numpy.zeros(len(self.followed), dtype=bool)
         for ends in pairwise(near):
             if max(ends) - min(ends) < len(covered) / 2:
@@ -193,14 +192,14 @@ def _handed_over(
             break
         tree = point_tree(resampled(corners[line], _STEP * side).points)
         for index, row in sorted(enumerate(rows), key=lambda each: -len(each[1].vertices)):
-            away = numpy.array([tree.find(place)[2] for place in points[row.vertices].tolist()])
+            away = tree.nearest(points[row.vertices])[1]
             if worth[row.line] < worth[line] and (away < _PULLED * side).mean() > _NEAR:
                 rows[index] = replace(row, line=line)
                 break
     return rows
 
 
-def _seated(mesh: Supported, corners: Sequence[Line], walls: BVHTree, side: float) -> numpy.ndarray:
+def _seated(mesh: Supported, corners: Sequence[Line], walls: Walls, side: float) -> numpy.ndarray:
     # The rows go to their corners, without the small waves of the line, and what is around them
     # makes room.
     points, pairs = mesh.points, Grid.of(mesh.quads, len(mesh.points)).pairs

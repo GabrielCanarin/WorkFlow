@@ -25,7 +25,7 @@ def on_loop(places: numpy.ndarray, loop: numpy.ndarray) -> tuple[numpy.ndarray, 
     # Where along the loop the nearest place of it is, in vertices, and how far away.
     dense, after = dense_loop(loop, float(numpy.linalg.norm(loop[1] - loop[0])) / _SEARCH)
     tree = point_tree(dense)
-    near = after[[tree.find(place)[1] for place in places.tolist()]]
+    near = after[tree.nearest(places)[0]]
     best, away = numpy.zeros(len(places)), numpy.full(len(places), numpy.inf)
     for step in (-1, 0, 1):
         start = (near + step) % len(loop)

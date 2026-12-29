@@ -4,16 +4,16 @@
 from collections.abc import Mapping, Sequence
 
 import numpy
-from mathutils.bvhtree import BVHTree
-from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled, samples
+from . import native
+from .polylines import Line, Spots, point_tree, resampled, samples
 from .surface_fit import Hold, folded_vertices, on_surface, unfolded
 from .surface_flow import row_edges
 from .surface_grid import Grid, side_of_quads
 from .surface_matched import Row, rows_along
 from .surface_squares import along_edges, edge_vertices
 from .surface_topology import (
+    Walls,
     corner_shape,
     grown,
     halves,
@@ -39,12 +39,15 @@ _SHARPEST, _SHARPER, _TURN = 0.3, 0.98, 0.3
 _NOTHING = 1e-4
 _BACK_ROUNDS, _UNSPOIL_ROUNDS = 5, 25
 
+# The normal of each quad and the sines of its corners.
+Shape = tuple[numpy.ndarray, numpy.ndarray]
+
 
 def settled(  # noqa: PLR0913, PLR0917 - the quads, the corners and what holds them
     points: numpy.ndarray,
     quads: numpy.ndarray,
     corners: Sequence[Line],
-    walls: BVHTree,
+    walls: Walls,
     hold: Hold,
     drawn: Sequence[Line] = (),
 ) -> numpy.ndarray:
@@ -63,9 +66,9 @@ def settled(  # noqa: PLR0913, PLR0917 - the quads, the corners and what holds t
 def arranged(  # noqa: PLR0913, PLR0917 - the quads, where some of them go and what holds them
     points: numpy.ndarray,
     grid: Grid,
-    seats: Mapping[int, KDTree],
+    seats: Mapping[int, Spots],
     kept: numpy.ndarray,
-    walls: BVHTree,
+    walls: Walls,
     hold: Hold,
 ) -> numpy.ndarray:
     # Every vertex with a seat goes to its line little by little, and the others make room.
@@ -73,6 +76,7 @@ def arranged(  # noqa: PLR0913, PLR0917 - the quads, where some of them go and w
     seated = numpy.zeros(len(points), dtype=bool)
     seated[list(seats)] = True
     straightened = _Straightened(points, grid, seated, kept)
+    shape = corner_shape(points[quads])
     for number in range(_ROUNDS):
         moved = points + straightened.shift(points)
         moved = on_surface(moved, straightened.free & ~kept, quads, walls, quad)
@@ -80,13 +84,13 @@ def arranged(  # noqa: PLR0913, PLR0917 - the quads, where some of them go and w
         for vertex, line in seats.items():
             seat = numpy.array(line.find(moved[vertex].tolist())[0])
             moved[vertex] = points[vertex] + share * (seat - points[vertex])
-        points = unspoiled(points, hold(moved), quads)
+        points, shape = _unspoiled(points, hold(moved), quads, shape)
     return points
 
 
 def seats_of(
     points: numpy.ndarray, grid: Grid, corners: Sequence[Line], rows: Sequence[Row], room: float
-) -> dict[int, KDTree]:
+) -> dict[int, Spots]:
     # The line each vertex of a matched row goes to. Where two lines are closer than `room` quads,
     # the row that matched worse stays free.
     quad = side_of_quads(points, grid)
@@ -178,18 +182,32 @@ def _rows_away(kept: numpy.ndarray, pairs: numpy.ndarray) -> numpy.ndarray:
 
 def unspoiled(before: numpy.ndarray, moved: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
     # Nobody goes where a quad would be spoiled.
-    normals, sines = corner_shape(before[quads])
+    return _unspoiled(before, moved, quads, corner_shape(before[quads]))[0]
+
+
+def _unspoiled(
+    before: numpy.ndarray, moved: numpy.ndarray, quads: numpy.ndarray, shape: Shape
+) -> tuple[numpy.ndarray, Shape]:
+    # `shape` is what the quads were like before. What they are like after comes along.
+    if native.LIBRARY:
+        limits = _SHARPEST, _SHARPER, _NOTHING, _TURN
+        return native.unspoiled(before, moved, quads, shape, limits, _UNSPOIL_ROUNDS)
+    normals, sines = shape
     allowed = numpy.minimum(_SHARPEST, _SHARPER * sines.min(axis=1) - _NOTHING)
     back = numpy.zeros(len(before), dtype=bool)
+    turned, sharp = corner_shape(moved[quads])
     for _ in range(_UNSPOIL_ROUNDS):
-        turned, sharp = corner_shape(moved[quads])
         spoiled = (sharp.min(axis=1) < allowed) | ((turned * normals).sum(axis=1) < _TURN)
         spoiled &= ~back[quads].all(axis=1)
         if not spoiled.any():
             break
+        known = back.copy()
         back[quads[spoiled]] = True
         moved = numpy.where(back[:, None], before, moved)
-    return moved
+        # Only the quads around those that went back have changed.
+        again = (back & ~known)[quads].any(axis=1)
+        turned[again], sharp[again] = corner_shape(moved[quads[again]])
+    return moved, (turned, sharp)
 
 
 def kept_apart(
@@ -211,12 +229,10 @@ def kept_apart(
 def tangled(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
     triangles = halves(quads)
     tree = triangle_tree(points, triangles)
-    crossing = [
-        index
-        for pair in tree.overlap(tree)
-        if not {*triangles[pair[0]].tolist()} & {*triangles[pair[1]].tolist()}
-        for index in pair
-    ]
+    pairs = numpy.array(tree.overlap(tree), dtype=numpy.int64).reshape(-1, 2)
+    one, other = triangles[pairs].transpose(1, 0, 2)
+    # Those with a corner in common touch there anyway.
+    crossing = pairs[~(one[:, :, None] == other[:, None]).any(axis=(1, 2))].ravel()
     found = folded_vertices(points, quads)
     found[triangles[crossing]] = True
     return found

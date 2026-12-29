@@ -1,13 +1,13 @@
 # Turns the rows of quads the way the flow was planned. The engine and the thinning keep which quad
 # is beside which, but leave the rows slanted and wavy.
 import numpy
-from mathutils.bvhtree import BVHTree
 
+from . import native
 from .surface_fit import Hold
 from .surface_grid import Grid, side_of_quads
 from .surface_settle import kept_apart, unspoiled
 from .surface_springs import settled_springs
-from .surface_topology import Surface, nearest_on, quad_vertex_normals, unit
+from .surface_topology import Surface, Walls, quad_vertex_normals, unit
 
 # How hard a vertex holds on to its place, and one that has to stay.
 _ANCHOR, _FIRM = 0.02, 1e3
@@ -53,7 +53,7 @@ def aligned(  # noqa: PLR0913, PLR0917 - the quads, the plan and what holds them
 
 
 def planned_ways(  # noqa: PLR0913, PLR0917 - the plan and the edges
-    walls: BVHTree,
+    walls: Walls,
     surface: Surface,
     directions: numpy.ndarray,
     middles: numpy.ndarray,
@@ -63,9 +63,10 @@ def planned_ways(  # noqa: PLR0913, PLR0917 - the plan and the edges
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Of the four ways the quads run at the middle of each edge, the closest to it, and whether the
     # plan says anything there.
-    face = numpy.array(
-        [nearest_on(walls, place, _CLOSE_BY * quad)[2] for place in middles.tolist()]
-    )
+    face = walls.nearest(middles)[2]
+    if native.LIBRARY:
+        given = directions, surface.normals, edges, up
+        return native.planned_ways(face, *given, _FLAT, _SAME_WALL)
     along = directions[face] - (directions[face] * up).sum(axis=1)[:, None] * up
     clear = numpy.linalg.norm(along, axis=1) > _FLAT
     along = unit(along)
@@ -80,11 +81,10 @@ def planned_ways(  # noqa: PLR0913, PLR0917 - the plan and the edges
 
 
 def laid_beside(
-    walls: BVHTree, places: numpy.ndarray, facing: numpy.ndarray, least: float, quad: float
+    walls: Walls, places: numpy.ndarray, facing: numpy.ndarray, least: float, quad: float
 ) -> numpy.ndarray:
     # The nearest place of the surface to each one, or nothing where it faces another way.
-    hits = [nearest_on(walls, place, _CLOSE_BY * quad)[:2] for place in places.tolist()]
-    found, normals = numpy.array(hits).reshape(-1, 2, 3).transpose(1, 0, 2)
+    found, normals = walls.nearest(places)[:2]
     away = (normals * facing).sum(axis=1) <= least
     return numpy.where(away[:, None], numpy.nan, found)
 

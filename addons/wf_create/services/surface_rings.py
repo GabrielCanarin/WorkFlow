@@ -4,9 +4,9 @@
 from dataclasses import dataclass, field
 
 import numpy
-from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled, smoothed, tangents
+from .polylines import Line, Spots, point_tree, resampled, smoothed, tangents
+from .surface_drawn import stretches
 from .surface_topology import Surface, cross, unit
 from .surface_walks import Walkers
 
@@ -15,11 +15,13 @@ _SHORTEST = 9.0
 _BLUR = 8
 _FROM_IRREGULAR = 1.2
 # One ring is enough for the rows beside it; a thin rod has shorter stretches than a wide one.
-_SPACING, _SPACING_SHARE, _MIN_SPACING = 14.0, 0.35, 4.0
+_SPACING, _SPACING_SHARE, _MIN_SPACING = 7.0, 0.2, 4.0
 _FROM_LINES = 2.5
 _PARALLEL, _SQUARE = 0.8, 0.35
 _CROSSING_ROOM, _OWN_ROOM = 1.5, 1.5
-_MAX_RINGS = 60
+_MAX_RINGS = 120
+# The least share of a ring that is held for the rows to close along it.
+_MOSTLY_FREE = 0.6
 
 
 @dataclass
@@ -28,7 +30,7 @@ class Kept:
     points: list[list[float]] = field(default_factory=list)
     along: list[list[float]] = field(default_factory=list)
     is_ring: list[bool] = field(default_factory=list)
-    tree: KDTree | None = None
+    tree: Spots | None = None
 
     def add(self, line: Line, is_ring: bool) -> None:
         self.points += line.points.tolist()
@@ -45,18 +47,23 @@ class Kept:
             self.is_ring += [True] * len(ends)
             self.tree = point_tree(numpy.array(self.points))
 
-    def leaves_room_for(self, line: Line, spacing: float, quad: float) -> bool:
+    def room_for(self, line: Line, spacing: float, quad: float) -> numpy.ndarray:
+        # Where along the line nothing is in its way. Nowhere when another ring is close.
+        free = numpy.ones(len(line.points), dtype=bool)
         if self.tree is None:
-            return True
-        for place, (x, y, z) in zip(line.points.tolist(), tangents(line).tolist(), strict=True):
+            return free
+        ways = tangents(line).tolist()
+        for number, (place, (x, y, z)) in enumerate(zip(line.points.tolist(), ways, strict=True)):
             for _, index, distance in self.tree.find_range(place, spacing):
                 u, v, w = self.along[index]
                 alike = abs(x * u + y * v + z * w)
-                if alike > _PARALLEL and (self.is_ring[index] or distance < _FROM_LINES * quad):
-                    return False
-                if alike > _SQUARE and distance < _CROSSING_ROOM * quad:
-                    return False
-        return True
+                if alike > _PARALLEL and self.is_ring[index]:
+                    return numpy.zeros(len(free), dtype=bool)
+                if (alike > _PARALLEL and distance < _FROM_LINES * quad) or (
+                    alike > _SQUARE and distance < _CROSSING_ROOM * quad
+                ):
+                    free[number] = False
+        return free
 
 
 def closed_rings(
@@ -77,16 +84,16 @@ def closed_rings(
         ring = smoothed(resampled(walk, quad / 2), _BLUR)
         if ring.length < _SHORTEST * quad:
             continue
-        if apart and any(
-            apart.find(place)[2] < _FROM_IRREGULAR * quad for place in ring.points.tolist()
-        ):
+        if apart and (apart.nearest(ring.points)[1] < _FROM_IRREGULAR * quad).any():
             continue
         spacing = max(_MIN_SPACING * quad, min(_SPACING * quad, _SPACING_SHARE * ring.length))
-        if not kept.leaves_room_for(ring, spacing, quad) or _meets_itself(ring, quad):
+        # Beside a line the ring gives way: the row there is the line itself.
+        free = kept.room_for(ring, spacing, quad)
+        if free.mean() < _MOSTLY_FREE or _meets_itself(ring, quad):
             continue
-        rings.append(ring)
+        rings += [part for part in stretches(ring, free) if part.length > _FROM_LINES * quad]
         kept.add(ring, is_ring=True)
-        if len(rings) == _MAX_RINGS:
+        if len(rings) >= _MAX_RINGS:
             break
     return rings
 

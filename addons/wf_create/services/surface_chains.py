@@ -5,13 +5,12 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 import numpy
-from mathutils.bvhtree import BVHTree
-from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled
+from .polylines import Line, Spots, point_tree, resampled
 from .surface_paths import Roads, cheapest_path
 from .surface_topology import (
     Surface,
+    Walls,
     grown,
     neighbour_lists,
     neighbour_mean,
@@ -103,7 +102,7 @@ def _with_room(
     chains: list[_Chain],
     pinned: numpy.ndarray,
     movable: numpy.ndarray,
-    tree: BVHTree,
+    tree: Walls,
 ) -> numpy.ndarray:
     points, edges = surface.points, surface.edges
     targets: dict[int, numpy.ndarray] = {}
@@ -121,7 +120,7 @@ def _with_room(
     pairs = edges.pairs[around[edges.pairs].any(axis=1)]
     around[fixed] = around[edges.border] = False
     around &= movable
-    moved, nothing = points.copy(), 1e-5 * float(numpy.ptp(points, axis=0).max())
+    moved = points.copy()
     laid = moved[around]
     for step in range(1, _ROOM_ROUNDS + 1):
         share = min(1.0, 2 * step / _ROOM_ROUNDS)
@@ -129,10 +128,7 @@ def _with_room(
         moved[around] = 0.5 * (moved[around] + neighbour_mean(moved, pairs)[around])
         if step % _LAID_BACK_EVERY:
             continue
-        # They were on the surface, so it is never farther than they went.
-        reach = 1.01 * numpy.linalg.norm(moved[around] - laid, axis=1) + nothing
-        nearest = map(tree.find_nearest, moved[around].tolist(), reach.tolist())
-        laid = numpy.array([hit[0] for hit in nearest]).reshape(-1, 3)
+        laid = tree.nearest(moved[around])[0]
         moved[around] = laid
     return moved
 
@@ -167,7 +163,9 @@ class _Layer:
         route = _without_detours(walked[:-1] if line.closed else walked)
         if len(route) < (_MIN_RING if line.closed else _MIN_CHAIN):
             return None
-        along = numpy.array([on_line.find(self._places[vertex])[1] for vertex in route], float)
+        along = on_line.nearest(numpy.array([self._places[vertex] for vertex in route]))[0].astype(
+            float
+        )
         spread = _spread_evenly(along, len(fine.points) - 1, line.closed)
         if spread is None:
             return None
@@ -176,7 +174,7 @@ class _Layer:
         columns = [numpy.interp(spread, index, fine.points[:, axis]) for axis in range(3)]
         return _Chain(route, numpy.stack(columns, axis=1), line.closed)
 
-    def _walk(self, line: Line, on_line: KDTree) -> list[int] | None:
+    def _walk(self, line: Line, on_line: Spots) -> list[int] | None:
         def cost(vertex: int) -> float:
             away = on_line.find(self._places[vertex])[2] / self._edge
             return 1 + _AWAY_COST * away**2 + (_TAKEN_COST if vertex in self._taken else 0)

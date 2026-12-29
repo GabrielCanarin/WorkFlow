@@ -38,3 +38,15 @@ def on_the_knob(points: numpy.ndarray, reach: float = 0.9) -> numpy.ndarray:
     # And around it, or around its reflection.
     here = numpy.column_stack((numpy.abs(points[:, 0]), points[:, 1:]))
     return numpy.linalg.norm(here - _PLACE, axis=1) < reach
+
+
+def egg_quads(around: int = 48, across: int = 24) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Quads all over the ring without its knob.
+    turn, tilt = (2 * numpy.pi * numpy.arange(count) / count for count in (around, across))
+    turn, tilt = (each.ravel() for each in numpy.meshgrid(turn, tilt, indexing="ij"))
+    away = 1 + 0.4 * numpy.cos(tilt)
+    points = (away * numpy.cos(turn), away * numpy.sin(turn), 0.4 * numpy.sin(tilt))
+    number = numpy.arange(around * across).reshape(around, across)
+    ahead = numpy.roll(number, -1, axis=0)
+    corners = number, ahead, numpy.roll(ahead, -1, axis=1), numpy.roll(number, -1, axis=1)
+    return egg(numpy.stack(points, axis=1)), numpy.stack(corners, axis=-1).reshape(-1, 4)

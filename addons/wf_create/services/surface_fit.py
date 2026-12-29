@@ -3,14 +3,15 @@
 from collections.abc import Callable
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
-from .surface_flow import nearest_facing
+from . import native
 from .surface_squares import squared_up
 from .surface_topology import (
+    Walls,
     connected_labels,
     grown,
     neighbour_mean,
+    quad_across,
     quad_edges,
     quad_vertex_normals,
 )
@@ -23,6 +24,8 @@ _UNFOLD_STEP = 0.6
 # An edge this many times longer than the median means a vertex the engine threw away.
 _STRAY_EDGE = 4.0
 _STRAY_ROUNDS = 6
+# How much smaller or larger a loose piece may come out of a move, as a share of it.
+_OFF, _OFF_UNFOLDED = 0.05, 0.15
 # The plane and the surface pull a vertex of the seam in turns until it lies on both.
 _SEAM_ROUNDS = 4
 
@@ -35,10 +38,10 @@ def _free(points: numpy.ndarray) -> numpy.ndarray:
 
 
 def fit_quads(
-    vertices: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
+    vertices: numpy.ndarray, quads: numpy.ndarray, surface: Walls, hold: Hold = _free
 ) -> numpy.ndarray:
     edges = quad_edges(quads)
-    points = _without_strays(vertices, edges)
+    points = _without_strays(vertices, edges, surface)
     reach = float(numpy.median(_lengths(points, edges)))
     everything = numpy.ones(len(points), dtype=bool)
     laid = on_surface(points, everything, quads, surface, reach)
@@ -49,14 +52,37 @@ def fit_quads(
             break
         laid = on_surface(points, pulled, quads, surface, reach)
         points = hold(laid)
-    points = squared_up(
+    squared = squared_up(
         points, quads, lambda moved: hold(on_surface(moved, everything, quads, surface, reach))
     )
-    return unfolded(points, quads, surface, hold)
+    points = _taken_back(squared, points, quads, _OFF)
+    return _taken_back(unfolded(points, quads, surface, hold), points, quads, _OFF_UNFOLDED)
+
+
+def _taken_back(
+    points: numpy.ndarray, before: numpy.ndarray, quads: numpy.ndarray, off: float
+) -> numpy.ndarray:
+    # A move can eat up a thin loose piece, or fold it: there it is taken back.
+    edges = quad_edges(quads)
+    labels = connected_labels(len(points), edges[:, 0], edges[:, 1])
+    pieces = numpy.unique(labels, return_inverse=True)[1]
+    if not pieces.any():
+        return points
+
+    def covered(places: numpy.ndarray) -> numpy.ndarray:
+        areas = numpy.linalg.norm(quad_across(places[quads]), axis=1)
+        return numpy.bincount(pieces[quads[:, 0]], areas)
+
+    def folds(places: numpy.ndarray) -> numpy.ndarray:
+        return numpy.bincount(pieces, folded_vertices(places, quads))
+
+    changed = numpy.abs(covered(points) / numpy.maximum(covered(before), 1e-30) - 1)
+    worse = (changed > off) | (folds(points) > folds(before))
+    return numpy.where(worse[pieces][:, None], before, points)
 
 
 def unfolded(
-    points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree, hold: Hold = _free
+    points: numpy.ndarray, quads: numpy.ndarray, surface: Walls, hold: Hold = _free
 ) -> numpy.ndarray:
     edges, given = quad_edges(quads), points
     reach = float(numpy.median(_lengths(points, edges)))
@@ -75,12 +101,12 @@ def unfolded(
     return given if worse else points
 
 
-def split_like(points: numpy.ndarray, quads: numpy.ndarray, surface: BVHTree) -> numpy.ndarray:
+def split_like(points: numpy.ndarray, quads: numpy.ndarray, surface: Walls) -> numpy.ndarray:
     # A quad is drawn as two triangles, split from its first corner: it starts at the one whose
     # diagonal is closer to the surface, or a corner that crosses it is drawn as a notch.
     corners = points[quads]
     away = [
-        [surface.find_nearest(place)[3] for place in middles.tolist()]
+        surface.nearest(middles)[3]
         for middles in (
             (corners[:, 0] + corners[:, 2]) / 2,
             (corners[:, 1] + corners[:, 3]) / 2,
@@ -107,6 +133,8 @@ def without_crumbs(
 
 def folded_vertices(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
     # The vertices of quads with a corner that turns against the quad itself.
+    if native.exact(points):
+        return native.folded_vertices(points, quads)
     corners = points[quads]
     normals = numpy.cross(corners[:, 2] - corners[:, 0], corners[:, 3] - corners[:, 1])
     after = numpy.roll(corners, -1, axis=1) - corners
@@ -125,27 +153,26 @@ def on_surface(
     points: numpy.ndarray,
     moving: numpy.ndarray,
     quads: numpy.ndarray,
-    surface: BVHTree,
+    surface: Walls,
     reach: float,
 ) -> numpy.ndarray:
     if not moving.any():
         return points
     facing = quad_vertex_normals(points, quads)[moving]
     laid = points.copy()
-    laid[moving] = [
-        nearest_facing(surface, place, ahead, reach)[0]
-        for place, ahead in zip(points[moving].tolist(), facing.tolist(), strict=True)
-    ]
+    laid[moving] = surface.nearest(points[moving], facing, reach)[0]
     return laid
 
 
-def _without_strays(points: numpy.ndarray, edges: numpy.ndarray) -> numpy.ndarray:
+def _without_strays(points: numpy.ndarray, edges: numpy.ndarray, surface: Walls) -> numpy.ndarray:
     for _ in range(_STRAY_ROUNDS):
         lengths = _lengths(points, edges)
-        long = lengths > _STRAY_EDGE * numpy.median(lengths)
-        if not long.any():
-            break
+        quad = numpy.median(lengths)
+        ends = numpy.unique(edges[lengths > _STRAY_EDGE * quad])
+        # The quads of a thin frame are long too, and lie where they should.
         stray = numpy.zeros(len(points), dtype=bool)
-        stray[edges[long]] = True
+        stray[ends[surface.nearest(points[ends])[3] > quad]] = True
+        if not stray.any():
+            break
         points = numpy.where(stray[:, None], neighbour_mean(points, edges), points)
     return points

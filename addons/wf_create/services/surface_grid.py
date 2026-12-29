@@ -6,6 +6,7 @@ from typing import Self
 
 import numpy
 
+from . import native
 from .surface_topology import connected_labels
 
 
@@ -24,6 +25,9 @@ class Grid:
 
     @classmethod
     def of(cls, quads: numpy.ndarray, count: int) -> Self:
+        if native.LIBRARY:
+            pairs, edge, uses, across = native.grid_of(quads, count)
+            return cls._whole(quads, pairs, edge, uses, across, count)
         start, end = quads.ravel(), numpy.roll(quads, -1, axis=1).ravel()
         keys = numpy.minimum(start, end) * count + numpy.maximum(start, end)
         keys, edge, uses = numpy.unique(keys, return_inverse=True, return_counts=True)
@@ -32,6 +36,18 @@ class Grid:
         same = numpy.flatnonzero(edge[order][1:] == edge[order][:-1])
         across = numpy.full(len(start), -1)
         across[order[same]], across[order[same + 1]] = order[same + 1], order[same]
+        return cls._whole(quads, pairs, edge, uses, across, count)
+
+    @classmethod
+    def _whole(  # noqa: PLR0913, PLR0917 - what `of` found
+        cls,
+        quads: numpy.ndarray,
+        pairs: numpy.ndarray,
+        edge: numpy.ndarray,
+        uses: numpy.ndarray,
+        across: numpy.ndarray,
+        count: int,
+    ) -> Self:
         border = numpy.zeros(count, dtype=bool)
         border[pairs[uses == 1]] = True
         valence = numpy.bincount(pairs.ravel(), minlength=count)

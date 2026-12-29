@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
+from . import native
 from .polylines import Line
 from .surface_align import laid_beside, planned_ways
 from .surface_cover import covering
@@ -14,7 +14,7 @@ from .surface_settle import kept_apart, seats_of, unspoiled
 from .surface_springs import settled_springs
 from .surface_squares import along_edges, edge_vertices
 from .surface_support import Supported, widths
-from .surface_topology import Surface, quad_vertex_normals, unit, vertex_sum
+from .surface_topology import Surface, Walls, quad_vertex_normals, unit, vertex_sum
 
 # How much each wish counts for the way of an edge: to make its quads square, to go on from the
 # edges before and after, to follow the plan of the flow and to stay as it is.
@@ -34,7 +34,7 @@ class Ground:
     # its triangles, the walls they go back to, the points they have to cover and the corners.
     surface: Surface
     directions: numpy.ndarray
-    walls: BVHTree
+    walls: Walls
     skin: numpy.ndarray
     corners: Sequence[Line]
 
@@ -142,24 +142,35 @@ class _Eased:
         return numpy.exp((1 - _EVEN) * free + _EVEN * around / self._total) * self._wide
 
     def _ways(self, points: numpy.ndarray, ways: numpy.ndarray, up: numpy.ndarray) -> numpy.ndarray:
-        count, ground = len(ways), self._ground
-        square = vertex_sum(count, self._side, self._along[:, None] * _squares(points[self._quads]))
-        # The edges before and after, laid on the surface here.
-        come = self._turn[:, None] * ways[self._from]
-        here = up[self._to]
-        come = unit(come - (come * here).sum(axis=1)[:, None] * here)
-        rise = (ways * up).sum(axis=1)[self._to]
-        come = come * numpy.sqrt(numpy.maximum(1 - rise**2, 0))[:, None] + rise[:, None] * here
+        ground = self._ground
+        square, straight = self._asked(points[self._quads], ways, up)
         middles = points[self._grid.pairs].mean(axis=1)
         planned, clear = planned_ways(
             self._tree, ground.surface, ground.directions, middles, ways, up, self._quad
         )
         return unit(
             _SQUARE * square
-            + _STRAIGHT * vertex_sum(count, self._to, come)
+            + _STRAIGHT * straight
             + _PLANNED * planned * clear[:, None]
             + _SAME * ways
         )
+
+    def _asked(
+        self, corners: numpy.ndarray, ways: numpy.ndarray, up: numpy.ndarray
+    ) -> tuple[numpy.ndarray, numpy.ndarray]:
+        # The way each edge would run in square quads, and the ones before and after it, laid on
+        # the surface here.
+        if native.LIBRARY:
+            links = self._to, self._from, self._turn
+            return native.asked_ways(corners, self._side, self._along, *links, ways, up)
+        count = len(ways)
+        square = vertex_sum(count, self._side, self._along[:, None] * _squares(corners))
+        come = self._turn[:, None] * ways[self._from]
+        here = up[self._to]
+        come = unit(come - (come * here).sum(axis=1)[:, None] * here)
+        rise = (ways * up).sum(axis=1)[self._to]
+        come = come * numpy.sqrt(numpy.maximum(1 - rise**2, 0))[:, None] + rise[:, None] * here
+        return square, vertex_sum(count, self._to, come)
 
     def _anchors(self, points: numpy.ndarray, much: float) -> dict[str, numpy.ndarray]:
         goal, anchor = points.copy(), numpy.where(self._kept, _FIRM, _ANCHOR)

@@ -4,15 +4,21 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
+from .polylines import Line
 from .surface_coarse import coarsened
 from .surface_fit import fit_quads, folded_vertices
-from .surface_flow import nearest_facing
 from .surface_gaps import border_loops
 from .surface_mirror import Seam
 from .surface_rim import monotonic, on_loop
-from .surface_topology import grown, neighbour_mean, quad_edges, quad_vertex_normals, surface_edges
+from .surface_topology import (
+    Walls,
+    grown,
+    neighbour_mean,
+    quad_edges,
+    quad_vertex_normals,
+    surface_edges,
+)
 
 # Rounds that take the quads along with their border, and the share of the way they go in each.
 _ALONG_ROUNDS, _ALONG = 8, 0.4
@@ -74,7 +80,7 @@ def sewn(
     quads: numpy.ndarray,
     kept: numpy.ndarray,
     openings: Sequence[numpy.ndarray],
-    walls: BVHTree,
+    walls: Walls,
 ) -> Sewn | None:
     # `kept` are the points of the mesh with the openings.
     # None when a border of the quads has not as many vertices as the opening it goes into.
@@ -128,8 +134,13 @@ def flaws(points: numpy.ndarray, quads: numpy.ndarray) -> int:
     return int((irregular | folded_vertices(points, quads)).sum()) + len(border)
 
 
-def thinned_out(
-    points: numpy.ndarray, quads: numpy.ndarray, first: int, target_quads: int, walls: BVHTree
+def thinned_out(  # noqa: PLR0913, PLR0917 - the quads, how many and what guides them
+    points: numpy.ndarray,
+    quads: numpy.ndarray,
+    first: int,
+    target_quads: int,
+    walls: Walls,
+    guides: Sequence[Line] = (),
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # The quads with a vertex from `first` on and the rows beside them become as few as the rest of
     # the mesh leaves room for, and as regular as the shape allows. The others stay as they are.
@@ -148,6 +159,7 @@ def thinned_out(
         Seam([], numpy.zeros((len(used), 0), dtype=bool)),
         surface=walls,
         held=numpy.arange(len(used)) < len(shared),
+        guides=guides,
     )
     added = placed[len(shared) :]
     names = numpy.concatenate((shared, len(points) + numpy.arange(len(added))))
@@ -157,7 +169,7 @@ def thinned_out(
 
 
 def relaxed(
-    points: numpy.ndarray, quads: numpy.ndarray, first: int, walls: BVHTree, quad: float
+    points: numpy.ndarray, quads: numpy.ndarray, first: int, walls: Walls, quad: float
 ) -> numpy.ndarray:
     # The vertices from `first` on and the rows beside them, along the surface.
     pairs = quad_edges(quads)
@@ -169,10 +181,7 @@ def relaxed(
         shift -= (shift * facing).sum(axis=1)[:, None] * facing
         moved = points.copy()
         moved[moving] += _RELAX * shift[moving]
-        moved[moving] = [
-            nearest_facing(walls, place, ahead, quad)[0]
-            for place, ahead in zip(moved[moving].tolist(), facing[moving].tolist(), strict=True)
-        ]
+        moved[moving] = walls.nearest(moved[moving], facing[moving], quad)[0]
         folds = folded_vertices(moved, quads) & ~folded_vertices(points, quads)
         points = numpy.where(grown(folds, pairs)[:, None], points, moved)
     return points

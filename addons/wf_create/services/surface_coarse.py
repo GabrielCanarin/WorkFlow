@@ -1,10 +1,11 @@
 # Fewer quads from many. The engine makes them alike, so that no detail is missed, and here they
 # go where the shape does not need them: large on a plain wall, small along its rims.
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
+from .polylines import Line
 from .surface_grid import Grid
 from .surface_mirror import Seam
 from .surface_quadrics import Quadrics
@@ -18,7 +19,16 @@ from .surface_rows import (
     narrowed_rows,
     turned_edges,
 )
-from .surface_topology import corner_shape, counted_edges, quad_across, quad_vertex_normals
+from .surface_topology import (
+    Walls,
+    connected_labels,
+    corner_shape,
+    counted_edges,
+    quad_across,
+    quad_edges,
+    quad_vertex_normals,
+)
+from .surface_widths import Widths
 
 # What a quad less is worth goes up from the first to the last, against the shape lost for it, on
 # a mesh whose quads end up one unit wide. Past the last the shape falls apart, so a mesh that
@@ -31,6 +41,8 @@ _WORTHWHILE = 0.03
 # When the best place folds a quad, places closer to where the vertices were are tried.
 _FIRMER = (0.1, 3.0)
 _MOST_EDGES = 5
+# What the least of the loose pieces is left with, and the share of its surface each may lose.
+_FEWEST, _LOST = 6, 0.07
 # How far a quad may turn, and the sine of the sharpest corner it may be left with.
 _TURN, _SHARP, _SHARPER = 0.2, 0.15, 0.8
 _EVEN_ROUNDS, _LAST_ROUNDS, _EVEN_HOLD, _EVEN_STEP = 2, 5, 1.0, 0.5
@@ -59,23 +71,26 @@ def coarsened(  # noqa: PLR0913 - the quads, how many and what guides them
     target_quads: int,
     seam: Seam,
     *,
-    surface: BVHTree,
+    surface: Walls,
     sizes: numpy.ndarray | None = None,
     rows: numpy.ndarray | None = None,
     held: numpy.ndarray | None = None,
+    guides: Sequence[Line] = (),
     stretch: Stretch = FREE,
 ) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
     # `sizes` is the side wanted at each vertex, where the mean one is 1. `rows` are the edges the
-    # user asked for, and `held` the vertices of the border that other quads go on from.
+    # user asked for, `held` the vertices of the border that other quads go on from, and `guides`
+    # the lines with thin quads beside them.
     if held is None and len(quads) <= _CLOSE * target_quads:
         return points, quads, seam
     sheet = _Sheet(points, quads, target_quads, seam, sizes, rows, stretch)
+    sheet.make_room(guides)
     if held is not None:
         sheet.held = held
     worth = _FIRST_WORTH
-    while len(sheet.quads) > target_quads and worth < stretch.last_worth:
+    while (sheet.spare > 0).any() and worth < stretch.last_worth:
         before = len(sheet.quads)
-        sheet.thin(worth, target_quads)
+        sheet.thin(worth)
         if before - len(sheet.quads) < _WORTHWHILE * before:
             worth *= _GROWTH
     sheet.reweave(surface)
@@ -96,6 +111,17 @@ class _Sheet:
         corners = points[quads]
         area = numpy.linalg.norm(quad_across(corners), axis=1).sum() / 2
         self._unit = float(numpy.sqrt(area / target_quads))
+        # Loose pieces give quads up to their own share, or the plain ones would pay for the others.
+        edges = quad_edges(quads)
+        self._piece = numpy.unique(
+            connected_labels(len(points), edges[:, 0], edges[:, 1]), return_inverse=True
+        )[1]
+        areas = numpy.bincount(
+            self._piece[quads[:, 0]], numpy.linalg.norm(quad_across(corners), axis=1) / 2
+        )
+        self._shares = numpy.maximum(target_quads * areas / area, _FEWEST)
+        # What each of them may lose: a small one can go down to a sliver, row by row.
+        self._room = _LOST * areas / self._unit**2 if len(areas) > 1 else areas + numpy.inf
         self.points = points / self._unit
         self.quads = quads.astype(numpy.int64)
         self.seam = replace(
@@ -108,6 +134,11 @@ class _Sheet:
         self.quadrics = Quadrics.of(self.points, self.quads, weights, rows)
         self._names = numpy.arange(len(points))
         self.held = numpy.zeros(len(points), dtype=bool)
+        self._widths: Widths | None = None
+
+    def make_room(self, guides: Sequence[Line]) -> None:
+        lines = [Line(line.points / self._unit, line.closed) for line in guides]
+        self._widths = Widths.beside(lines, self.seam.planes)
 
     def result(self) -> tuple[numpy.ndarray, numpy.ndarray, Seam]:
         self.grid = Grid.of(self.quads, len(self.points))
@@ -117,12 +148,11 @@ class _Sheet:
         seam = Seam(planes, self.seam.on[used])
         return seam.hold(self.points[used] * self._unit), quads.reshape(-1, 4), seam
 
-    def reweave(self, surface: BVHTree) -> None:
+    def reweave(self, surface: Walls) -> None:
         unit = self._unit
 
         def on_surface(places: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
-            hits = [surface.find_nearest(place)[:2] for place in (places * unit).tolist()]
-            found, along = numpy.array(hits).reshape(-1, 2, 3).transpose(1, 0, 2)
+            found, along = surface.nearest(places * unit)[:2]
             return found / unit, along
 
         cloth = Cloth(self.points, self.quads, self.quadrics, on_surface)
@@ -132,12 +162,21 @@ class _Sheet:
         self.seam = self.seam.reaching(len(self.points))
         self._names = numpy.arange(len(self.points))
 
-    def thin(self, worth: float, target_quads: int) -> None:
+    @property
+    def spare(self) -> numpy.ndarray:
+        # How many quads each piece has more than its share.
+        return numpy.bincount(self._piece[self.quads[:, 0]], minlength=len(self._shares)) - (
+            self._shares
+        )
+
+    def thin(self, worth: float) -> None:
         # Makes the changes worth their cost, the best first, each away from the others.
         self.grid = Grid.of(self.quads, len(self.points))
         self._even_out(_EVEN_ROUNDS)
         self._normals, sines = corner_shape(self.points[self.quads])
         self._corners = sines.min(axis=1)
+        if self._widths is not None:
+            self.quadrics.wide, self.quadrics.ways = self._widths.at(self.points)
         given = self.points, self.grid, self.quadrics, worth
         changes = [
             change
@@ -146,27 +185,34 @@ class _Sheet:
         ]
         changes.sort(key=lambda change: change.gain, reverse=True)
         busy = self.held.copy()
-        kept, added, left = numpy.ones(len(self.quads), dtype=bool), [], len(self.quads)
+        kept, added, spare = numpy.ones(len(self.quads), dtype=bool), [], self.spare
         for change in changes:
-            if left <= target_quads:
-                break
             vertices = change.vertices
+            piece = self._piece[vertices[0]]
+            if spare[piece] <= 0:
+                if (spare <= 0).all():
+                    break
+                continue
             if busy[vertices].any() or len(numpy.unique(vertices)) != len(vertices):
                 continue
             around = self.grid.quads_around(vertices)
-            after = self._changed(change, around)
+            # A piece with far more than its share gives rows up whatever they cover.
+            room = self._room[piece] if spare[piece] < self._shares[piece] else numpy.inf
+            after = self._changed(change, around, room)
             if after is None:
                 continue
             busy[after] = True
             busy[vertices] = True
             kept[around] = False
+            self._room[piece] -= self._shrunk
             added.append(after)
-            left += len(after) - len(around)
+            spare[piece] += len(after) - len(around)
         if added:
             self.quads = numpy.concatenate((self.quads[kept], *added))
 
-    def _changed(self, change: Change, around: numpy.ndarray) -> numpy.ndarray | None:
-        # The quads around it once it is made, or None when it cannot be.
+    def _changed(self, change: Change, around: numpy.ndarray, room: float) -> numpy.ndarray | None:
+        # The quads around it once it is made, or None when it cannot be or takes more than `room`
+        # of the surface.
         staying = around[~numpy.isin(around, change.lost)]
         kept, gone, into = change.kept, change.gone, change.into
         self._names[gone] = kept[into]
@@ -177,10 +223,12 @@ class _Sheet:
         if not self._holds_together(after, change, on):
             return None
         together, before = self.quadrics.merged(kept, gone, into), self.points[kept]
+        held = _covered(self.points[self.quads[around]])
         for hold in (HOLD, *_FIRMER) if len(kept) else (HOLD,):
             places, _ = together.best_places(change.near, hold)
             self.points[kept] = self._on_seam(places, on)
-            if self._well_shaped(after, staying, change):
+            self._shrunk = held - _covered(self.points[after])
+            if self._shrunk <= room and self._well_shaped(after, staying, change):
                 self.quadrics.join(kept[into], gone)
                 self.seam.on[kept] = on
                 return after
@@ -272,3 +320,7 @@ class _Sheet:
             corners = self.quads[sharp]
             self.points[corners] = before[corners]
         self.points = before
+
+
+def _covered(corners: numpy.ndarray) -> float:
+    return float(numpy.linalg.norm(quad_across(corners), axis=1).sum()) / 2

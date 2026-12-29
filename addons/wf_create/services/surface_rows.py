@@ -229,7 +229,12 @@ def _joined(
 def _stretch(
     quadrics: Quadrics, groups: tuple[numpy.ndarray, ...], apart: numpy.ndarray
 ) -> numpy.ndarray:
-    return _LENGTH * sum(quadrics.areas[group] for group in groups) * (apart**2).sum(axis=1)
+    size = (apart**2).sum(axis=1)
+    if quadrics.ways is not None:
+        wide = numpy.minimum(quadrics.wide[groups[0]], quadrics.wide[groups[-1]])
+        along = (apart * quadrics.ways[groups[-1]]).sum(axis=1) ** 2
+        size = along + (size - along) / wide**3
+    return _LENGTH * sum(quadrics.areas[group] for group in groups) * size
 
 
 def narrowed_rows(

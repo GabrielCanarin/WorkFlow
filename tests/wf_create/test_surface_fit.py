@@ -2,7 +2,6 @@ import math
 
 import numpy
 import pytest
-from mathutils.bvhtree import BVHTree
 
 from wf_create.core.mirror import Plane
 from wf_create.services.surface_fit import (
@@ -13,6 +12,7 @@ from wf_create.services.surface_fit import (
     without_crumbs,
 )
 from wf_create.services.surface_mirror import Seam
+from wf_create.services.surface_topology import Walls, halves, triangle_tree
 
 pytestmark = pytest.mark.blender
 
@@ -30,9 +30,9 @@ def dome(points: numpy.ndarray) -> numpy.ndarray:
     return numpy.column_stack((points[:, :2], height))
 
 
-def dome_surface() -> BVHTree:
+def dome_surface() -> Walls:
     points, quads = grid(80)
-    return BVHTree.FromPolygons(dome(points).tolist(), quads.tolist())
+    return triangle_tree(dome(points), halves(quads))
 
 
 def test_fit_quads_lays_every_vertex_on_the_surface():
@@ -41,7 +41,7 @@ def test_fit_quads_lays_every_vertex_on_the_surface():
 
     fitted = fit_quads(points, quads, surface)
 
-    assert max(surface.find_nearest(point)[3] for point in fitted.tolist()) < 1e-5
+    assert surface.nearest(fitted)[3].max() < 1e-5
     assert not folded_vertices(fitted, quads).any()
 
 
@@ -61,7 +61,7 @@ def test_fit_quads_keeps_the_seam_on_its_plane_and_on_the_surface():
 def test_split_like_starts_each_quad_at_the_diagonal_on_the_surface():
     # A roof whose top runs from the second corner to the fourth.
     points = numpy.array([(0.0, 0, 0), (1, 0, 1), (1, 1, 0), (0, 1, 1)])
-    roof = BVHTree.FromPolygons(points.tolist(), [(1, 2, 3), (1, 3, 0)])
+    roof = triangle_tree(points, numpy.array([(1, 2, 3), (1, 3, 0)]))
 
     assert split_like(points, numpy.array([(0, 1, 2, 3)]), roof).tolist() == [[1, 2, 3, 0]]
     assert split_like(points, numpy.array([(1, 2, 3, 0)]), roof).tolist() == [[1, 2, 3, 0]]
@@ -129,7 +129,7 @@ def test_unfolded_opens_a_vertex_pushed_over_its_neighbours():
     pushed = points.copy()
     pushed[4 * 9 + 4, 0] += 0.35
 
-    opened = unfolded(pushed, quads, BVHTree.FromPolygons(points.tolist(), quads.tolist()))
+    opened = unfolded(pushed, quads, triangle_tree(points, halves(quads)))
 
     assert folded_vertices(pushed, quads).any()
     assert not folded_vertices(opened, quads).any()

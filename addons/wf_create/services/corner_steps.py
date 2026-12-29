@@ -4,15 +4,22 @@
 from collections.abc import Callable, Sequence
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane, part_quads
 from .polylines import Line
-from .step_files import Saved, lines_of, loaded, saved_lines
-from .step_meshes import Mesh, drawn_lines, painted_on, planes_of, side_of, whole_mesh, written
+from .step_files import WIDTH_GUIDES, Saved, lines_of, loaded, saved_lines
+from .step_meshes import (
+    Mesh,
+    drawn_lines,
+    painted_on,
+    planes_of,
+    side_of,
+    whole_mesh,
+    written,
+)
 from .surface_align import aligned
 from .surface_apart import walls_apart
-from .surface_corners import bend_of, broad_corners, held, nearness, strong_corners
+from .surface_corners import Shape, bend_of, broad_corners, held, nearness, strong_corners
 from .surface_cover import covering
 from .surface_drawn import drawn_on_part, on_part, on_the_side, rings_apart
 from .surface_edged import edged
@@ -28,7 +35,7 @@ from .surface_relax import Ground
 from .surface_relief import without_relief
 from .surface_rims import rims_among
 from .surface_settle import settled
-from .surface_topology import Surface, quad_vertex_normals, triangle_tree
+from .surface_topology import Surface, Walls, quad_vertex_normals, triangle_tree
 
 # The corners are read in the side of a quad of so many over the whole mesh, however many are asked
 # for.
@@ -55,8 +62,9 @@ def corners(_dense_quads: int, clean: str, output: str) -> None:
     given = loaded(clean)
     detailed, triangles = given["detailed"], given["triangles"]
     shape, side = Surface.of(detailed, triangles), side_of((detailed, triangles), READ_IN)
-    strong = strong_corners(shape, side)
-    broad = broad_corners(shape, side, strong)
+    seen = Shape(shape)
+    strong = strong_corners(seen, side)
+    broad = broad_corners(seen, side, strong)
     plain = without_relief(shape, _CALM * side).points
     share = nearness(detailed, strong, side, _KEPT, _GONE)[:, None]
     given["points"] = plain + share * (detailed - plain)
@@ -147,7 +155,7 @@ def _read_in(whole: Saved) -> float:
     return side_of((whole["points"], whole["triangles"]), READ_IN)
 
 
-def _seats(whole: Saved) -> tuple[list[Line], list[float], BVHTree]:
+def _seats(whole: Saved) -> tuple[list[Line], list[float], Walls]:
     side, real = _read_in(whole), triangle_tree(whole["detailed"], whole["triangles"])
     seats = held(lines_of(whole, "corner"), real, side)
     return seats, [bend_of(line, real, side) for line in seats], real
@@ -169,7 +177,7 @@ def _worth_following(whole: Saved, side: float) -> bool:
     return long >= max(_LEAST * wide, _SHARE * sum(line.length for line in lines))
 
 
-def _unbroken(mesh: Mesh, lines: Sequence[Line], walls: BVHTree) -> float:
+def _unbroken(mesh: Mesh, lines: Sequence[Line], walls: Walls) -> float:
     # The length of the longest row on each line, added up.
     points, quads = mesh
     longest = [0.0] * len(lines)
@@ -206,9 +214,8 @@ def _dense(  # noqa: PLR0913, PLR0917 - the flow, its quads and what they lie on
     ):
         points = covering(points, move(points), quads, ground.skin)
     rows = row_edges(laid_out, quads, flow["rows"], flow["row_ways"])
-    return Dense(points, quads, seam, sizes, rows)
+    return Dense(points, quads, seam, sizes, rows, lines_of(flow, WIDTH_GUIDES))
 
 
-def _laid_on(walls: BVHTree, line: Line) -> Line:
-    places = [walls.find_nearest(place)[0] for place in line.points.tolist()]
-    return Line(numpy.array(places), line.closed)
+def _laid_on(walls: Walls, line: Line) -> Line:
+    return Line(walls.nearest(line.points)[0], line.closed)

@@ -63,14 +63,25 @@ def filled(lengths: Sequence[int], filling: Filling) -> tuple[list[Quad], int]:
 def _spokes(lengths: Sequence[int], cut: int | None = None) -> _Spokes:
     # Each side is as long as the spokes to the sides beside it together. The middle may lie on the
     # `cut` side, which is not a border.
-    count = len(lengths)
-    twice = [
-        sum((-1) ** turn * lengths[(side + 1 + 2 * turn) % count] for turn in range(count))
-        for side in range(count)
-    ]
-    if any(two % 2 or two < (0 if side == cut else 2) for side, two in enumerate(twice)):
+    if len(lengths) == 3:
+        one, two, three = lengths
+        twice = two + three - one, one + three - two, one + two - three
+    else:
+        one, two, three, four, five = lengths
+        twice = (
+            one + two + five - three - four,
+            one + two + three - four - five,
+            two + three + four - one - five,
+            three + four + five - one - two,
+            one + four + five - two - three,
+        )
+    # They are all even or all odd.
+    if twice[0] % 2 or min(twice) < 0:
         return ()
-    return tuple(two // 2 for two in twice)
+    for side, each in enumerate(twice):
+        if each == 0 and side != cut:
+            return ()
+    return tuple(each // 2 for each in twice)
 
 
 def _cuts(lengths: tuple[int, ...]) -> Iterator[Cut]:

@@ -7,6 +7,7 @@ import numpy
 from mathutils import Vector
 from mathutils.interpolate import poly_3d_calc
 
+from . import solid
 from .surface_topology import Surface, triangle_tree, unit, vertex_sum
 
 # In quads: the width of what goes, and how far a place may drift from where it was.
@@ -40,8 +41,8 @@ def with_relief(
     # Places on the plain shape, moved as far as the shape under them had moved.
     tree, gone = triangle_tree(plain, triangles), detailed - plain
     moved = numpy.empty_like(places)
-    for index, place in enumerate(places.tolist()):
-        nearest, _, triangle, _ = tree.find_nearest(place)
+    found, _, faces, _ = tree.nearest(places)
+    for index, (nearest, triangle) in enumerate(zip(found.tolist(), faces.tolist(), strict=True)):
         corners = triangles[triangle]
         shares = poly_3d_calc([Vector(corner) for corner in plain[corners].tolist()], nearest)
         moved[index] = numpy.array(shares) @ gone[corners]
@@ -57,6 +58,19 @@ def _calm_normals(surface: Surface, width: float) -> numpy.ndarray | None:
         values.astype(numpy.float32)
         for values in (surface.middles(), surface.normals, surface.areas)
     )
+    # With a width that is a number of numpy's own numpy adds up in doubles: the library does not.
+    if solid.LIBRARY and type(width) is float:
+        return solid.calm_normals(
+            middles,
+            given,
+            areas,
+            width=width,
+            reach=_REACH * width,
+            same_side=_SAME_SIDE,
+            corner=_CORNER,
+            rounds=_ROUNDS,
+            most=_MOST,
+        )
     with ThreadPoolExecutor(_THREADS) as threads:
         pairs = _pairs_within(middles, _REACH * width, threads)
         if pairs is None:
@@ -172,6 +186,8 @@ def _laid_on(surface: Surface, normals: numpy.ndarray, drift: float) -> numpy.nd
     side = numpy.linalg.norm(sides, axis=1).mean()
     sides = sides - (sides * facing).sum(axis=1)[:, None] * facing
     hold = 6 * (side / drift) ** 2
+    if solid.LIBRARY:
+        return solid.laid(points, triangles, sides, hold, steps=_STEPS, enough=_ENOUGH)
     uses = (numpy.bincount(start, minlength=count) + numpy.bincount(end, minlength=count))[:, None]
 
     def pulled(places: numpy.ndarray) -> numpy.ndarray:

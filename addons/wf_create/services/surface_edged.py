@@ -4,15 +4,13 @@ from collections.abc import Sequence
 from itertools import pairwise
 
 import numpy
-from mathutils.bvhtree import BVHTree
-from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled, smoothed
+from .polylines import Line, Spots, point_tree, resampled, smoothed
 from .surface_fit import Hold
 from .surface_grid import Grid, side_of_quads
 from .surface_paths import Roads, cheapest_path
 from .surface_settle import arranged
-from .surface_topology import grown, neighbour_lists
+from .surface_topology import Walls, grown, neighbour_lists
 
 # In quads: how closely a rim is sampled, how far from it its row may be, and the shortest one.
 _STEP, _REACH, _SHORTEST = 1 / 8, 2.0, 6.0
@@ -27,7 +25,7 @@ _ROOM = 8
 
 
 def edged(
-    points: numpy.ndarray, quads: numpy.ndarray, rims: Sequence[Line], walls: BVHTree, hold: Hold
+    points: numpy.ndarray, quads: numpy.ndarray, rims: Sequence[Line], walls: Walls, hold: Hold
 ) -> numpy.ndarray:
     # The most important rims first.
     grid = Grid.of(quads, len(points))
@@ -39,7 +37,7 @@ def edged(
     ]
     trees = [point_tree(line.points) for line in lines]
     for _ in range(_TURNS):
-        seats: dict[int, KDTree] = {}
+        seats: dict[int, Spots] = {}
         for line, tree in zip(lines, trees, strict=True):
             for vertex in _row(points, neighbours, line, tree, side):
                 seats.setdefault(vertex, tree)
@@ -52,14 +50,14 @@ def edged(
 
 
 def _row(
-    points: numpy.ndarray, neighbours: list[list[int]], line: Line, tree: KDTree, side: float
+    points: numpy.ndarray, neighbours: list[list[int]], line: Line, tree: Spots, side: float
 ) -> list[int]:
     # The vertices of the row along a rim, or none.
     samples = line.points
     low, high = samples.min(axis=0) - _REACH * side, samples.max(axis=0) + _REACH * side
     near = numpy.flatnonzero(((points > low) & (points < high)).all(axis=1))
     away = numpy.full(len(points), _REACH)
-    away[near] = [tree.find(place)[2] / side for place in points[near].tolist()]
+    away[near] = tree.nearest(points[near])[1] / side
     close = near[away[near] < _REACH]
     if not len(close):
         return []

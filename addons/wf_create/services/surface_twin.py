@@ -4,14 +4,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from .polylines import point_tree, reflected
-from .surface_flow import nearest_facing
 from .surface_gaps import border_loops
 from .surface_topology import (
     Surface,
+    Walls,
     connected_labels,
     neighbour_mean,
     unit,
@@ -62,7 +61,7 @@ def vertex_facing(surface: Surface) -> numpy.ndarray:
 
 def brought_over(
     mesh: Mesh,
-    tree: BVHTree,
+    tree: Walls,
     quad: float,
     *,
     rounds: Sequence[tuple[float, float]] = _ROUNDS,
@@ -133,8 +132,8 @@ def _outlined(
     if not part.any():
         return part
     opposite = point_tree(places[part])
-    near = [opposite.find(place)[2] < _OPPOSITE * quad for place in points.tolist()]
-    part = _calm(surface, part | numpy.array(near), quad)
+    near = opposite.nearest(points)[1] < _OPPOSITE * quad
+    part = _calm(surface, part | near, quad)
     part = _inside_only(surface, _large_enough(surface, part, _SMALLEST * quad**2), quad)
     return _with_loose_pieces(surface, part, quad)
 
@@ -172,7 +171,7 @@ def carried_over(
     # From the points of a lighter copy of the surface to its vertices, without the specks it leaves
     # where two walls touch.
     near = point_tree(copy)
-    chosen = apart[[near.find(place)[1] for place in surface.points.tolist()]]
+    chosen = apart[near.nearest(surface.points)[0]]
     chosen = _large_enough(surface, chosen, _SMALLEST * quad**2)
     return ~_large_enough(surface, ~chosen, _SMALLEST * quad**2)
 
@@ -211,11 +210,6 @@ def _within(
 
 
 def _nearest(
-    tree: BVHTree, points: numpy.ndarray, facing: numpy.ndarray, reach: float
+    tree: Walls, points: numpy.ndarray, facing: numpy.ndarray, reach: float
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    hits = [
-        nearest_facing(tree, place, ahead, reach)[:2]
-        for place, ahead in zip(points.tolist(), facing.tolist(), strict=True)
-    ]
-    found = numpy.array(hits).reshape(-1, 2, 3)
-    return found[:, 0], found[:, 1]
+    return tree.nearest(points, facing, reach)[:2]

@@ -1,11 +1,21 @@
 import numpy
 import pytest
-from near_twins import egg_ring, on_the_knob, ring_with_a_knob
+from near_twins import egg_quads, egg_ring, on_the_knob, ring_with_a_knob
 from surface_shapes import cube, flat, ring
 from test_surface_coarse import sheet
 
+from wf_create.services import twin_steps
+from wf_create.services.polylines import Line
+from wf_create.services.step_files import WIDTH_GUIDES, lines_of, saved_lines
 from wf_create.services.surface_topology import Surface
-from wf_create.services.twin_steps import compare, count_flaws, sew
+from wf_create.services.twin_steps import (
+    compare,
+    count_flaws,
+    design_part,
+    divide,
+    sew,
+    turn_guides,
+)
 
 pytestmark = pytest.mark.blender
 
@@ -96,3 +106,87 @@ def test_sew_refuses_quads_that_lose_too_much_of_the_shape(tmp_path):
     names = ("surface.npz", "clean.npz", "twin.npz", "divided.npz", "fitted.npz")
     with pytest.raises(ValueError, match="do not fit"):
         sew(0, *(str(tmp_path / name) for name in names))
+
+
+def half_turned(points: numpy.ndarray, here: numpy.ndarray, reach: float) -> numpy.ndarray:
+    # On the spot, so that the quads around it go through each other.
+    near = numpy.linalg.norm(points - here, axis=1) < reach
+    return numpy.where(near[:, None], 2 * here - points, points)
+
+
+def divided(folder, points: numpy.ndarray) -> dict[str, numpy.ndarray]:
+    # The quads of one side of an egg and their reflection, on an egg.
+    shape, (_, quads) = egg_ring(), egg_quads()
+    detailed = {"points": shape.points, "detailed": shape.points, "triangles": shape.triangles}
+    numpy.savez(folder / "clean.npz", **detailed)
+    numpy.savez(
+        folder / "twin.npz", turn=0.0, place=0.0, apart=numpy.zeros(len(shape.points), bool)
+    )
+    closing = numpy.zeros(len(shape.triangles), dtype=bool)
+    numpy.savez(folder / "shape.npz", closing=closing, **detailed)
+    numpy.savez(folder / "fitted.npz", points=points, quads=quads)
+    names = (f"{name}.npz" for name in ("clean", "twin", "shape", "fitted"))
+    divide(0, "-1", *(str(folder / name) for name in names), "", str(folder / "divided.npz"))
+    with numpy.load(folder / "divided.npz") as found:
+        return dict(found)
+
+
+def test_divide_leaves_quads_that_fit_the_other_side_whole(tmp_path):
+    assert divided(tmp_path, egg_quads()[0])["parts"] == 0
+
+
+def test_divide_opens_the_place_where_the_brought_over_quads_go_through_each_other(
+    tmp_path, monkeypatch
+):
+    points = egg_quads()[0]
+    here = points[5 * 24 + 12]
+    monkeypatch.setattr(
+        twin_steps, "_on_own_side", lambda points, *_: half_turned(points, here, 0.2)
+    )
+
+    found = divided(tmp_path, points)
+
+    assert found["parts"] == 1
+    # Reason enough to look for quads that fit.
+    assert found["lost0"] > 8
+    part = found["points0"]
+    assert numpy.linalg.norm(part - here, axis=1).max() < 1
+    assert (part[:, 0] > 0).all()
+
+
+def test_divide_leaves_knots_no_larger_than_those_of_the_side_that_was_made(tmp_path, monkeypatch):
+    points = egg_quads()[0]
+    here, there = points[5 * 24 + 12], points[19 * 24 + 12]
+    monkeypatch.setattr(
+        twin_steps, "_on_own_side", lambda points, *_: half_turned(points, here, 0.2)
+    )
+
+    assert divided(tmp_path, half_turned(points, there, 0.3))["parts"] == 0
+
+
+def test_turn_guides_turns_them_like_the_shape(tmp_path):
+    ring_of_three = Line(numpy.array([(1.0, 0, 0), (0, 1, 0), (1, 0, 3)]), closed=True)
+    numpy.savez(tmp_path / "guides.npz", **saved_lines(WIDTH_GUIDES, [ring_of_three]))
+    numpy.savez(tmp_path / "twin.npz", turn=90.0)
+
+    turn_guides(0, *(str(tmp_path / f"{name}.npz") for name in ("guides", "twin", "turned")))
+
+    with numpy.load(tmp_path / "turned.npz") as turned:
+        (line,) = lines_of(turned, WIDTH_GUIDES)
+    assert line.closed
+    assert line.points == pytest.approx(numpy.array([(0.0, 1, 0), (-1, 0, 0), (0, 1, 3)]))
+
+
+def test_design_part_lays_rows_along_the_guides_of_the_whole_mesh(tmp_path):
+    points, triangles = flat(20, 20)
+    numpy.savez(tmp_path / "part.npz", points=points / 20, triangles=triangles)
+    along = numpy.linspace(0, 1, 40)
+    line = numpy.stack((along, numpy.full(40, 0.52), numpy.zeros(40)), axis=1)
+    guides = {"whole_points": line, "whole_ends": [40], "whole_closed": [False]}
+    numpy.savez(tmp_path / "divided.npz", **guides)
+
+    design_part(100, *(str(tmp_path / f"{name}.npz") for name in ("part", "divided", "flow")))
+
+    with numpy.load(tmp_path / "flow.npz") as flow:
+        assert len(flow["rows"]) > 10
+        assert flow["rows"][:, 1] == pytest.approx(0.52, abs=0.03)

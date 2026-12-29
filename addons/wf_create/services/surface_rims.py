@@ -3,14 +3,12 @@
 from collections.abc import Sequence
 
 import numpy
-from mathutils.bvhtree import BVHTree
-from mathutils.kdtree import KDTree
 
-from .polylines import Line, point_tree, resampled, smoothed, tangents
+from .polylines import Line, Spots, point_tree, resampled, smoothed, tangents
 from .surface_chained import chained
-from .surface_corners import bend_of, held, strong_corners
+from .surface_corners import Shape, bend_of, held, strong_corners
 from .surface_drawn import beside_guides
-from .surface_topology import Surface, unit
+from .surface_topology import Surface, Walls, unit
 
 # In degrees: how much a corner bends that may be part of a rim.
 _BEND = 60.0
@@ -29,8 +27,9 @@ _AROUND, _ROUNDS, _RIDGE_BLUR = 1.5, 3, 2
 
 
 def rims_of(shape: Surface, quad: float) -> list[Line]:
-    walls = shape.tree()
-    corners = held(strong_corners(shape, quad), walls, quad)
+    seen = Shape(shape)
+    walls = seen.walls
+    corners = held(strong_corners(seen, quad), walls, quad)
     return rims_among(corners, [bend_of(line, walls, quad) for line in corners], shape, quad)
 
 
@@ -84,9 +83,7 @@ def on_the_ridge(rims: Sequence[Line], surface: Surface, quad: float) -> list[Li
     return found
 
 
-def _turn(
-    line: Line, points: numpy.ndarray, walls: BVHTree, vertices: KDTree, quad: float
-) -> float:
+def _turn(line: Line, points: numpy.ndarray, walls: Walls, vertices: Spots, quad: float) -> float:
     # In degrees, from the wall on one side of the line to the one on the other.
     even = resampled(line, quad)
     turns = []
@@ -100,7 +97,7 @@ def _turn(
 
 
 def _outwards(
-    line: Line, points: numpy.ndarray, vertices: KDTree, reach: float
+    line: Line, points: numpy.ndarray, vertices: Spots, reach: float
 ) -> list[numpy.ndarray]:
     # Away from the surface around each point of the line, and straight across the line.
     ways, found = tangents(line), []

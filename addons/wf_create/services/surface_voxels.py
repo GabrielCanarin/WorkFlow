@@ -1,9 +1,11 @@
-# Turns a mesh into voxels and back with Geometry Nodes, on a mesh of its own that is gone after.
+# Turns a mesh into voxels and back: with the library of solid.py, or with Geometry Nodes on a mesh
+# of its own that is gone after.
 from collections.abc import Callable, Sequence
 
 import bpy
 import numpy
 
+from . import solid
 from .mesh_data import fill_triangles, vertex_positions
 
 _BAND = 4
@@ -23,15 +25,22 @@ def grown_and_shrunk(
     scene: bpy.types.Scene,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # The quads of the surface after it moves out by each of the offsets, or in where negative.
+    moves = []
+    for offset in offsets:
+        steps = max(1, int(numpy.ceil(abs(offset) / (_STEP * voxel) - 1e-6)))
+        moves += [offset / steps] * steps
+    if solid.LIBRARY:
+        made = solid.moved(points, triangles, voxel, _BAND, moves)
+        if made is not None:
+            return made
+
     def build(tree: bpy.types.NodeTree, mesh: bpy.types.NodeSocket) -> bpy.types.NodeSocket:
         grid = _grid(tree, mesh, voxel)
-        for offset in offsets:
-            steps = max(1, int(numpy.ceil(abs(offset) / (_STEP * voxel) - 1e-6)))
-            for _ in range(steps):
-                moved = tree.nodes.new("GeometryNodeSDFGridOffset")
-                moved.inputs["Distance"].default_value = offset / steps
-                tree.links.new(grid, moved.inputs["Grid"])
-                grid = moved.outputs[0]
+        for move in moves:
+            moved = tree.nodes.new("GeometryNodeSDFGridOffset")
+            moved.inputs["Distance"].default_value = move
+            tree.links.new(grid, moved.inputs["Grid"])
+            grid = moved.outputs[0]
         return grid
 
     return _made(points, triangles, build, scene)
@@ -46,6 +55,10 @@ def near_places(  # noqa: PLR0913, PLR0917 - the surface, the balls around the p
     scene: bpy.types.Scene,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # The part of the solid that is this close to one of the places, closed where it was cut.
+    if solid.LIBRARY:
+        made = solid.near(points, triangles, places, reach, voxel, _BAND)
+        if made is not None:
+            return made
     mesh = bpy.data.meshes.new("places")
     held = bpy.data.objects.new("places", mesh)
 

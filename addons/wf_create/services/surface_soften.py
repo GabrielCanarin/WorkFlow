@@ -22,6 +22,9 @@ def softened(surface: Surface, waves: numpy.ndarray, seam: Seam | None = None) -
     points, pairs = whole.points, whole.edges.pairs
     first, second = pairs.T
     neighbours = numpy.bincount(pairs.ravel(), minlength=len(points))[:, None]
+    # Loose triangles share no edge: there is nothing to even out.
+    if not len(pairs):
+        return surface.points
     edge = numpy.linalg.norm(points[first] - points[second], axis=1).mean()
     stiffness = (waves[:, None] / (2 * numpy.pi)) ** 4 / (_BEND_OF_SIX * edge**2) ** 2
     free = numpy.ones((len(points), 1))

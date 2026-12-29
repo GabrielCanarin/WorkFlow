@@ -5,7 +5,13 @@ from typing import Self
 
 import numpy
 
-from .surface_topology import cross, quad_across, quad_vertex_normals, surface_edges, unit
+from .surface_topology import (
+    cross,
+    quad_across,
+    quad_vertex_normals,
+    surface_edges,
+    unit,
+)
 
 # A border counts as a wall across the surface, this much heavier than the surface itself.
 _BORDER = 3.0
@@ -22,6 +28,9 @@ class Quadrics:
     # For each vertex, the sum of its planes and the area they stand for.
     forms: numpy.ndarray
     areas: numpy.ndarray
+    # How wide the quads may be across the way of the nearest guide. None without guides.
+    wide: numpy.ndarray | None = None
+    ways: numpy.ndarray | None = None
 
     @classmethod
     def of(

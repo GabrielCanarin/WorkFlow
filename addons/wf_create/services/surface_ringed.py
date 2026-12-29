@@ -51,7 +51,7 @@ def _away_from(places: numpy.ndarray, others: numpy.ndarray, reach: float) -> nu
     if not len(others):
         return numpy.ones(len(places), dtype=bool)
     tree = point_tree(others)
-    return numpy.array([tree.find(place)[2] > reach for place in places.tolist()])
+    return tree.nearest(places)[1] > reach
 
 
 def outline(grid: Grid, chosen: numpy.ndarray) -> numpy.ndarray:
