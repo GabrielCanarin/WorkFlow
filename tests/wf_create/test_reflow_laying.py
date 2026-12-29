@@ -138,6 +138,15 @@ def test_laying_pieces_with_far_too_many_quads_asks_for_fewer(tmp_path):
     assert len(mesh.quads) == 1_040
 
 
+def test_laying_strips_that_cannot_do_with_fewer_quads_asks_once(tmp_path):
+    engine = StandIn(1_900)
+
+    mesh = laying(engine, tmp_path).laid(job(apart=True), ASKED, GUIDES)
+
+    assert len(engine.asked) == 1
+    assert len(mesh.quads) == 1_900
+
+
 def test_laying_a_part_nobody_asked_a_number_for_asks_for_fewer_too(tmp_path):
     engine = StandIn(1_250, 1_040)
 

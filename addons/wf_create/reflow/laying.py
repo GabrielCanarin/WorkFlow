@@ -23,6 +23,8 @@ _STRIPS = 1.15
 # With so many times the quads the user asked for, or those the shape needs, the engine is asked
 # again for that much less.
 _TOO_MANY, _FAR_TOO_MANY = 1.05, 1.2
+# With more than so many times, it is the strips: they take as many whatever is asked for.
+_ALL_STRIPS = 1.5
 
 
 @dataclass(frozen=True)
@@ -109,7 +111,9 @@ class Laying:
             return None
         task = self._task
         most = _TOO_MANY if task.exact and task.count else _FAR_TOO_MANY
-        return round(asked * asked / came) if came > most * asked else None
+        if not most * asked < came < _ALL_STRIPS * asked:
+            return None
+        return round(asked * asked / came)
 
     def _saved(self, guides: Drawn) -> Path:
         file = self._folder / "guides.npz"
