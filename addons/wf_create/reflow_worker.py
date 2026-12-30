@@ -11,9 +11,9 @@ from types import ModuleType
 ADDON = Path(__file__).resolve().parent
 
 
-def _end_with_the_other(processes: ModuleType) -> None:
+def _end_with_the_other(processes: ModuleType, told: int) -> None:
     # Nobody writes there: reading ends when the process that started this one is gone.
-    os.read(0, 1)
+    os.read(told, 1)
     processes.end_this_tree()
 
 
@@ -25,7 +25,8 @@ def main() -> None:
         sys.path.append(str(ADDON.parent))
     processes = importlib.import_module(f"{ADDON.name}.runtime.processes")
     processes.hold_this_tree()
-    threading.Thread(target=_end_with_the_other, args=(processes,), daemon=True).start()
+    told = processes, processes.moved_input()
+    threading.Thread(target=_end_with_the_other, args=told, daemon=True).start()
     importlib.import_module(f"{ADDON.name}.reflow.path").run(Path.cwd())
 
 

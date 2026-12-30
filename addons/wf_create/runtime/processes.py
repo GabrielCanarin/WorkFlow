@@ -6,11 +6,16 @@ import signal
 import subprocess
 import threading
 
+if os.name == "nt":
+    import msvcrt
+
 _GRACE_SECONDS, _TASKKILL_SECONDS = 3.0, 10.0
 # Of a Windows job: the kind of limits it is given, how many numbers they are, which one holds the
 # flags, and the flag that ends all of its processes with the last hold on it.
 _LIMITS, _NUMBERS, _FLAGS, _END_ON_CLOSE = 9, 36, 4, 0x2000
 _THIS_PROCESS = -1
+# How Windows calls the place a process reads from.
+_INPUT = 0xFFFFFFF6
 
 PYTHON_VARIABLES = ("PYTHONHOME", "PYTHONPATH")
 
@@ -52,6 +57,20 @@ def hold_this_tree() -> None:
     job = ctypes.c_void_p(system.CreateJobObjectW(None, None))
     system.SetInformationJobObject(job, _LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
     system.AssignProcessToJobObject(job, ctypes.c_void_p(_THIS_PROCESS))
+
+
+def moved_input() -> int:
+    # What this process reads from, in another place. A read that waits there holds up whoever asks
+    # Windows about it, as many libraries do of the usual place while they are loaded.
+    moved = os.dup(0)
+    nothing = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nothing, 0)
+    os.close(nothing)
+    if os.name == "nt":
+        system = ctypes.WinDLL("kernel32")
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(0))
+        system.SetStdHandle(ctypes.c_uint32(_INPUT), handle)
+    return moved
 
 
 def end_this_tree() -> None:

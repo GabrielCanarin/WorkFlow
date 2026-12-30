@@ -84,6 +84,17 @@ def test_reflow_worker_runs_the_path_in_its_folder(tmp_path, addon):
     assert (tmp_path / "made").is_file()
 
 
+def test_reflow_worker_leaves_the_path_nothing_to_wait_for(tmp_path, addon):
+    # It listens there itself: on Windows a library that only asks what that place is would wait.
+    worker = addon(
+        "import os\ndef run(folder):\n    os.read(0, 1)\n    (folder / 'made').touch()\n"
+    )
+
+    run_program((sys.executable, worker, "--"), tmp_path, never, longest=10)
+
+    assert (tmp_path / "made").is_file()
+
+
 def test_reflow_worker_can_end_a_program_while_it_listens_for_its_own_end(tmp_path, addon):
     worker = addon(CLOSES)
 
