@@ -8,7 +8,9 @@ from ..core.mirror import Plane
 from ..services.polylines import point_tree, reflected
 from ..services.surface_fit import folded_vertices
 from ..services.surface_mirror import Seam, cut, joined
-from .quad_mesh import QuadMesh
+from .mates import mates
+from .quad_mesh import QuadMesh, median_edge
+from .shape import Shape
 
 # On a shape one unit large: this close to a plane a point is on it.
 _ON_PLANE = 1e-9
@@ -16,6 +18,7 @@ _ON_PLANE = 1e-9
 _IMAGE = 0.5
 # What folds goes back to its own place, with so many rings of quads, and is looked at again.
 _ROUNDS, _RINGS = 4, 2
+_NO_TRIANGLES = numpy.zeros((0, 3), dtype=numpy.int64)
 
 
 def with_other_sides(
@@ -28,18 +31,28 @@ def with_other_sides(
 
 
 def exactly_alike(mesh: QuadMesh, plane: Plane) -> QuadMesh:
-    # The kept side as it is and the other one its image. A point without a clear image stays.
-    images = reflected(mesh.points, plane)
-    image, away = point_tree(mesh.points).nearest(images)
-    shortest = _shortest_edges(mesh)
-    number = numpy.arange(len(mesh.points))
-    clear = (image[image] == number) & (away < _IMAGE * numpy.minimum(shortest, shortest[image]))
-    points = mesh.points.copy()
+    # The kept side as it is and the other one its image. A point without an image stays.
+    number, image = numpy.arange(len(mesh.points)), _images(mesh, plane)
     behind = plane.side * (mesh.points[:, plane.axis] - plane.place) < 0
-    made = clear & behind & (image != number)
-    points[made] = images[image[made]]
-    points[clear & (image == number), plane.axis] = plane.place
+    points = mesh.points.copy()
+    made = (image >= 0) & behind & (image != number)
+    points[made] = reflected(mesh.points, plane)[image[made]]
+    points[image == number, plane.axis] = plane.place
     return QuadMesh(_without_new_folds(mesh, points), mesh.quads)
+
+
+def _images(mesh: QuadMesh, plane: Plane) -> numpy.ndarray:
+    # For every point the one that is its image, or -1: the nearest where that is clear everywhere.
+    # Between small quads, as on a finger, it is not: there the quads lead from one to the next.
+    image, away = point_tree(mesh.points).nearest(reflected(mesh.points, plane))
+    shortest, number = _shortest_edges(mesh), numpy.arange(len(mesh.points))
+    clear = (image[image] == number) & (away < _IMAGE * numpy.minimum(shortest, shortest[image]))
+    if clear.all() or plane.axis != 0:
+        return numpy.where(clear, image, -1)
+    quad = median_edge(mesh)
+    led = mates(mesh, Shape(mesh.points, _NO_TRIANGLES, quad, [], plane.place), quad)
+    found = numpy.where(led >= 0, led, numpy.where(clear, image, -1))
+    return numpy.where((found >= 0) & (found[found] == number), found, -1)
 
 
 def _shortest_edges(mesh: QuadMesh) -> numpy.ndarray:

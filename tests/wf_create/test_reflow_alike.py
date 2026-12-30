@@ -44,14 +44,32 @@ def test_exactly_alike_makes_nearly_alike_sides_one_the_image_of_the_other():
     assert (after.quads == mesh.quads).all()
 
 
-def test_exactly_alike_leaves_what_has_no_clear_image():
+def test_exactly_alike_leaves_a_point_whose_quad_is_not_there_on_the_other_side():
     mesh = sheet()
-    lone = mesh.points.copy()
-    lone[0] += [0.0, -0.9, 0.0]
+    middles = mesh.points[mesh.quads].mean(axis=1)
+    used, quads = numpy.unique(
+        mesh.quads[(middles[:, 0] < 3) | (middles[:, 1] > -2)], return_inverse=True
+    )
+    points = mesh.points[used]
+    lone = (points == [-4, -3, 0]).all(axis=1)
+    points[lone] += [-0.2, -0.1, 0.0]
 
-    after = exactly_alike(QuadMesh(lone, mesh.quads), Plane(0, 0.0))
+    after = exactly_alike(QuadMesh(points, quads.reshape(-1, 4)), Plane(0, 0.0))
 
-    assert (after.points[0] == lone[0]).all()
+    assert (after.points[lone] == points[lone]).all()
+
+
+def test_exactly_alike_goes_by_the_quads_where_another_point_is_nearer():
+    # Rows a tenth as wide, as on a finger, and a few points of one side most of a row away.
+    mesh = sheet()
+    narrow = mesh.points * [1, 0.1, 1]
+    points = narrow.copy()
+    moved = (mesh.points[:, 0] == -2) & (numpy.abs(mesh.points[:, 1]) < 2)
+    points[moved, 1] += 0.07
+
+    after = exactly_alike(QuadMesh(points, mesh.quads), Plane(0, 0.0))
+
+    assert after.points == pytest.approx(narrow)
 
 
 def test_exactly_alike_never_folds_what_was_not_folded():

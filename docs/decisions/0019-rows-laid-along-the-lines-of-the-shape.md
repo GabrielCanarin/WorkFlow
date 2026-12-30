@@ -44,7 +44,7 @@ These rules hold for all of them:
 - **Everything comes from the shape.** No step knows what the piece is, and no number is made for one piece.
 - **A step hands back the mesh it got when it wins nothing.** Folds, crossing walls and openings count before looks. A step that breaks raises an error. Only the path decides to go on without it, and it keeps the reason.
 - **The same input gives the same mesh**, with any number of threads. No limit is a time: each one counts work.
-- **Two alike sides get the same quads**, edit by edit.
+- **Two alike sides get the same quads**, edit by edit. At the end the one side becomes the exact image of the other (`alike.py`). Between small quads, as on a finger, the nearest point across the mirror may be another one, so there the quads lead from each point to its image.
 - **The slow parts are C++** in `retopology_engine/native/`, compiled into the library `reflow` (`.claude/rules/native.md`). It has no copy in Python: without the library the layer does not run.
 - **It runs in a process of its own.** The Blender of the user starts `reflow_worker.py` through `runtime/reflow.py`. If the worker fails or a program crashes, `runtime/reflow.py` makes the quads as before this decision, and the reason stays beside the work folders.
 - **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over. A result with a hundred things wrong gets no second try, because that never mended one.
