@@ -17,9 +17,9 @@ from .alike import exactly_alike, with_other_sides
 from .crumbs import crumbs_of
 from .faults import faults
 from .groups import quads_of_groups
-from .maker import Made, Maker
+from .maker import Made, Maker, no_tubes
 from .notes import Notes
-from .panes import Panes
+from .panes import Panes, may_be_panes
 from .pieces import Pieces
 from .quad_mesh import QuadMesh, put_together
 from .seat import Seat
@@ -28,6 +28,11 @@ from .verdict import Verdict
 
 # Whether a shape is one of loose pieces is asked for so many quads when nobody said how many.
 _ABOUT = 5_000
+# A shape of thin plates gets so many quads at least. Those are the largest, so nothing that is too
+# thick for them is a plate.
+_FEWEST = 100
+# In quads: how much surface a loose piece has that is worth a quad.
+_SPECK = 0.01
 # How wrong a mesh is when it is looked at more closely, and when the engine alone is asked too. Of
 # loose pieces only what is torn counts: narrow and slanted ones have quads that look bad anyway.
 _DOUBTFUL, _BAD, _TORN = 8.0, 35.0, 6.0
@@ -69,35 +74,37 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
 def _made(task: PathTask, folder: Path, notes: Notes) -> Made:
     if task.middle is None:
         pieces = Pieces(task.points, task.triangles, task.count or _ABOUT, None)
-        # A thin plate has no room for the voxels that make a closed mesh one skin.
-        if pieces.apart or len(Panes(pieces)) == len(pieces.areas):
-            return _made_of_pieces(pieces, task, folder, notes)
+        if pieces.apart or may_be_panes(pieces, _FEWEST):
+            count = task.count or needed_by(*pieces.mesh, dense_quads(None), bpy.data.scenes[0])
+            own = Pieces(*pieces.mesh, count, None)
+            # A thin plate has no room for the voxels that make a closed mesh one skin.
+            if pieces.apart or len(Panes(own, alike=bool(task.planes))) == len(own.areas):
+                return _made_of_pieces(own, task, folder, notes)
     with Maker(task, folder, notes) as maker:
         return maker.made()
 
 
 def _made_of_pieces(pieces: Pieces, task: PathTask, folder: Path, notes: Notes) -> Made:
-    borders, middle = pieces.rims.reshape(-1, 3), pieces.middle
-    count = task.count or needed_by(*pieces.mesh, dense_quads(None), bpy.data.scenes[0])
-    pieces = Pieces(*pieces.mesh, count, middle)
-    numbers, crumbs = crumbs_of(pieces)
+    borders, count = pieces.rims.reshape(-1, 3), pieces.count
+    numbers, crumbs = crumbs_of(pieces, alike=bool(task.planes))
     laid = [crumbs]
     if len(numbers):
         notes.add(f"{len(numbers)} tiny pieces of {len(crumbs.quads)} quads")
-    if len(numbers) < len(pieces.areas):
+    nothing = numpy.flatnonzero(pieces.areas < _SPECK * pieces.quad**2)
+    done = numpy.union1d(numbers, nothing)
+    if len(done) < len(pieces.areas):
         # What was asked for holds all of them. A count of our own is for the ones worth looking at.
         rest = max(count - len(crumbs.quads), count // 2) if task.count else count
-        others = Pieces(*pieces.without(numbers), rest, middle)
+        others = Pieces(*pieces.without(done), rest, pieces.middle)
         laid.append(_on_single_walls(others, task, rest, folder, notes))
     mesh = put_together(laid)
-    tubes = numpy.zeros(len(mesh.quads), dtype=numpy.int64)
-    return Made(mesh, tubes, count, borders, apart=True, hard=True)
+    return Made(mesh, no_tubes(mesh), count, borders, apart=True, hard=True)
 
 
 def _on_single_walls(
     pieces: Pieces, task: PathTask, count: int, folder: Path, notes: Notes
 ) -> QuadMesh:
-    panes = Panes(pieces)
+    panes = Panes(pieces, alike=bool(task.planes))
     if panes:
         notes.add(f"quads are laid on one wall of {len(panes)} panes")
         count = panes.count(count)

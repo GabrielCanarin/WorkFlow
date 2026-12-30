@@ -86,3 +86,56 @@ def test_a_crumb_is_neither_large_nor_far_from_its_quads(shape, size):
 
     assert not len(numbers)
     assert not len(mesh.quads)
+
+
+def leaning_screw(around: int) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Closed, alike on both sides of x = 0, and aslant in the plane between them.
+    turn = (numpy.arange(around) + 0.5) * 2 * numpy.pi / around
+    ring = numpy.stack((numpy.cos(turn), numpy.sin(turn)), axis=1)
+    ends = [numpy.column_stack((ring, numpy.full(around, end))) for end in (-1.0, 1.0)]
+    points = numpy.concatenate((*ends, [(0, 0, -1), (0, 0, 1)]))
+    one = numpy.arange(around)
+    two, last = numpy.roll(one, -1), numpy.full(around, len(points) - 1)
+    sides = ((one, two, two + around), (one, two + around, one + around))
+    caps = ((two, one, last - 1), (one + around, two + around, last))
+    faces = numpy.concatenate([numpy.stack(corners, axis=1) for corners in (*sides, *caps)])
+    return points @ ((1, 0, 0), (0, 0.8, 0.6), (0, -0.6, 0.8)), faces
+
+
+@pytest.mark.parametrize("around", [6, 10, 14, 22])
+def test_a_crumb_between_two_alike_sides_has_alike_sides(around):
+    points, faces = leaning_screw(around)
+    sheet, triangles = flat(SIDE, SIDE)
+    both = numpy.concatenate((sheet - (SIDE / 2, SIDE / 2, 9), points * 0.7))
+    triangles = numpy.concatenate((triangles, faces + len(sheet)))
+
+    numbers, mesh = crumbs_of(Pieces(both, triangles, SIDE**2, 0.0), alike=True)
+
+    assert len(numbers) == 1
+    images = mesh.points * (-1, 1, 1)
+    away = numpy.linalg.norm(images[:, None] - mesh.points, axis=2).min(axis=1)
+    assert away.max() < 1e-6
+
+
+def test_a_crumb_has_its_corners_on_the_piece():
+    box = cube(8)
+    ball = Surface.of(box.points / numpy.linalg.norm(box.points, axis=1)[:, None], box.triangles)
+
+    mesh = crumbs_of(beside_a_sheet(ball, (2, 2, 2)))[1]
+
+    assert numpy.linalg.norm(mesh.points - (5, 5, 9), axis=1) == pytest.approx(1, abs=0.05)
+
+
+def test_a_crumb_whose_tip_would_be_cut_off_gets_quads_around_it():
+    # The upper corners of a box go to the sides of a cone, far below its tip.
+    box = cube(8)
+    narrower = (1.01 - box.points[:, 2:]) / 2
+    cone = Surface.of(
+        box.points * numpy.column_stack((narrower, narrower, narrower**0)), box.triangles
+    )
+
+    numbers, mesh = crumbs_of(beside_a_sheet(cone, (1.3, 1.3, 1.0)))
+
+    assert len(numbers) == 1
+    assert not faults(mesh).any()
+    assert numpy.ptp(mesh.points, axis=0) == pytest.approx((1.3, 1.3, 1.0), abs=0.02)

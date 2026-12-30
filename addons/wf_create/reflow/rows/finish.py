@@ -87,7 +87,7 @@ def _moved(shape: Shape, mesh: QuadMesh, twins: Twins, how: _Pass) -> QuadMesh:
     thin_beside = guides if how.wishes.thin_rows else None
     solve = Solve(shape, mesh, grid, twins.vertices, quad)
     # The border of a part runs over the shape.
-    held = guides if how.part else with_hems(guides, shape.hems, mesh, quad)
+    held = guides if how.part else with_hems(guides, shape.hems, mesh, quad, twins.vertices)
     solve.follow(held, how.wishes.guides)
     solve.want(wanted_widths(mesh.points, grid, quad, thin_beside), how.wishes.straight)
     if how.part:

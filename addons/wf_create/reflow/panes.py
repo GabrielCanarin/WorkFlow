@@ -55,6 +55,8 @@ class _Pane:
     laid: Walls
     other: Walls
     usual: float
+    # Whether its triangles look at each other instead of away.
+    inside_out: bool
 
     def thickness(self, places: numpy.ndarray) -> numpy.ndarray:
         # How far the other wall is where each place is on this one.
@@ -62,9 +64,11 @@ class _Pane:
 
 
 class Panes:
-    def __init__(self, pieces: Pieces) -> None:
+    def __init__(self, pieces: Pieces, *, alike: bool = False) -> None:
+        # `alike`: whether left and right are made each other's image. Two walls that already are,
+        # one on each side of the middle, stay as they are.
         self._pieces = pieces
-        self._panes = list(_found(pieces))
+        self._panes = list(_found(pieces, alike))
 
     def __len__(self) -> int:
         return len(self._panes)
@@ -89,8 +93,8 @@ class Panes:
         return max(1, round(float(face_normals(*self.one_wall)[1].sum()) / side**2))
 
     def _around(self, pane: _Pane) -> float:
-        own = self._stays & (self._pieces.piece == pane.piece)
-        edges, uses = counted_edges(self._pieces.corners[own])
+        own = self._pieces.triangles_of[pane.piece]
+        edges, uses = counted_edges(self._pieces.corners[own[self._stays[own]]])
         ends = self._pieces.places[edges[uses == 1]]
         return float(numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).sum())
 
@@ -105,33 +109,57 @@ class Panes:
         for pane in self._panes:
             own = mesh.quads[piece == pane.piece]
             if len(own):
-                copied, faces = _other_wall(mesh.points, own, pane, count)
+                turned = -1 if pane.inside_out else 1
+                copied, faces = _other_wall(mesh.points, own[:, ::turned], pane, count)
                 points.append(copied)
-                quads.append(faces)
+                quads.append(faces[:, ::turned])
                 count += len(copied)
         return QuadMesh(numpy.concatenate(points), numpy.concatenate(quads))
 
 
-def _found(pieces: Pieces) -> Iterator[_Pane]:
-    middle = (pieces.places.min(axis=0) + pieces.places.max(axis=0)) / 2
-    thin = _thickness(pieces, middle) < _THIN * pieces.quad
+def may_be_panes(pieces: Pieces, count: int) -> bool:
+    # Whether all of them are thin enough for it where so many quads are asked for.
+    quad = math.sqrt(pieces.areas.sum() / count)
+    return bool(pieces.closed.all() and (numpy.abs(_thickness(pieces)) < _THIN * quad).all())
+
+
+def _found(pieces: Pieces, alike: bool) -> Iterator[_Pane]:
+    middle, thickness = _middle(pieces), _thickness(pieces)
+    thin = numpy.abs(thickness) < _THIN * pieces.quad
     large = pieces.areas > _SMALLEST * pieces.quad**2
     for piece in numpy.flatnonzero(pieces.closed & thin & large).tolist():
-        own = numpy.flatnonzero(pieces.piece == piece)
+        own, inside_out = pieces.triangles_of[piece], bool(thickness[piece] < 0)
         used, triangles = numpy.unique(pieces.corners[own], return_inverse=True)
-        surface = Surface.of(pieces.places[used] - middle, triangles.reshape(-1, 3))
+        triangles = triangles.reshape(-1, 3)[:, :: -1 if inside_out else 1]
+        surface = Surface.of(pieces.places[used] - middle, triangles)
         walls = _two_walls(surface, pieces.quad)
-        if walls is not None:
-            laid, other, usual = walls
-            sides = (Walls(surface.points + middle, surface.triangles[at]) for at in (laid, other))
-            yield _Pane(piece, own[~laid], *sides, usual)
+        if walls is None:
+            continue
+        laid, other, usual = walls
+        if alike and _is_between(surface, laid, usual, pieces.middle - middle[0]):
+            continue
+        sides = (Walls(surface.points + middle, surface.triangles[at]) for at in (laid, other))
+        yield _Pane(piece, own[~laid], *sides, usual, inside_out)
 
 
-def _thickness(pieces: Pieces, middle: numpy.ndarray) -> numpy.ndarray:
-    # By piece, for a closed one of two walls: how far apart they are all in all.
+def _is_between(surface: Surface, laid: numpy.ndarray, usual: float, middle: float) -> bool:
+    # Whether the shape reaches over both sides of the middle and the laid wall over one of them.
+    whole = surface.points[:, 0] - middle
+    wall = surface.points[surface.triangles[laid], 0] - middle
+    return whole.min() < 0 < whole.max() and min(-wall.min(), wall.max()) < usual / 2
+
+
+def _middle(pieces: Pieces) -> numpy.ndarray:
+    return (pieces.places.min(axis=0) + pieces.places.max(axis=0)) / 2
+
+
+def _thickness(pieces: Pieces) -> numpy.ndarray:
+    # By piece, for a closed one of two walls: how far apart they are all in all, less than nothing
+    # for one that is inside out.
+    middle = _middle(pieces)
     first, second, third = (pieces.places[pieces.corners[:, at]] - middle for at in range(3))
     volumes = numpy.einsum("ni,ni->n", first, cross(second, third)) / 6
-    return 2 * numpy.abs(numpy.bincount(pieces.piece, volumes)) / numpy.maximum(pieces.areas, 1e-30)
+    return 2 * numpy.bincount(pieces.piece, volumes) / numpy.maximum(pieces.areas, 1e-30)
 
 
 def _two_walls(surface: Surface, quad: float) -> tuple[numpy.ndarray, numpy.ndarray, float] | None:
@@ -212,8 +240,8 @@ def _behind(
     # The points so far behind the first `laid` quads. Less where quads are small in a bend or
     # near an edge, so that nothing folds or goes through the wall in front.
     inwards, depth, count = _inwards(places, closed[:laid]), depth.copy(), len(places)
+    copies = places + depth[:, None] * inwards
     for _ in range(_SHALLOWER):
-        copies = places + depth[:, None] * inwards
         whole = QuadMesh(numpy.concatenate((places, copies)), closed)
         wrong = folded_vertices(whole.points, closed)
         through = numpy.array([pair for pair in crossing_quads(whole) if max(pair) >= laid], int)
@@ -221,6 +249,7 @@ def _behind(
         if not wrong.any():
             break
         depth[wrong[:count] | wrong[count:]] /= 2
+        copies = places + depth[:, None] * inwards
     return copies
 
 

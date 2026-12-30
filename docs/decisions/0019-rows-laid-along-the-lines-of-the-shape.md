@@ -49,7 +49,7 @@ These rules hold for all of them:
 - **It runs in a process of its own.** The Blender of the user starts `reflow_worker.py` through `runtime/reflow.py`. If the worker fails or a program crashes, `runtime/reflow.py` makes the quads as before this decision, and the reason stays beside the work folders.
 - **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over. A result with a hundred things wrong gets no second try, because that never mended one.
 
-A mesh the user painted, or drew lines on, and one with Smooth above zero still take the older way, because the layer does not read those yet.
+A mesh the user painted or drew lines on, one with more than one mirror and one with Smooth above zero still take the older way, because the layer does not read those yet.
 
 ## What was measured
 

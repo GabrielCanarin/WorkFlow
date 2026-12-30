@@ -18,7 +18,7 @@ from wf_create.runtime.path_run import PathQuads, PathTask
 from wf_create.runtime.programs import ProgramError
 from wf_create.runtime.retopology import Quads
 from wf_create.services.polylines import point_tree, reflected
-from wf_create.services.surface_topology import halves
+from wf_create.services.surface_topology import face_normals, halves
 
 # A block of quads one unit wide, around the origin.
 BLOCK = block_of(cells((-2, 2), (-2, 2), (-2, 2)))
@@ -236,6 +236,51 @@ def test_run_of_two_sheets_keeps_them_apart(tmp_path):
     assert sorted(numpy.unique(numpy.round(heights, 1))) == [0, 0.5]
     assert (edge_uses(made.faces)[1] <= 2).all()
     assert "worked as 2 pieces in 2 groups" in made.notes
+
+
+def test_finished_quads_of_loose_pieces_leave_out_one_without_a_surface(tmp_path, monkeypatch):
+    # Two sheets, and a triangle whose corners lie in a row.
+    (points, triangles), row = flat(20, 20), numpy.array([(0, 0, 9), (1, 0, 9), (2, 0, 9)])
+    both = numpy.concatenate((points, numpy.add(points, (0, 0, 5)), row))
+    numbers = [triangles + at for at in (0, len(points))]
+    numbers = numpy.concatenate((*numbers, numpy.array([(0, 1, 2)]) + 2 * len(points)))
+    asked = PathTask(both, numbers, 200, (sys.executable,), Path("engine"))
+    seen = []
+
+    def laid(pieces, *_) -> QuadMesh:
+        seen.append(pieces)
+        return BLOCK
+
+    monkeypatch.setattr(path, "quads_of_groups", laid)
+
+    quads_of(asked, tmp_path)
+
+    assert len(seen[0].areas) == 2
+
+
+@needs_engine
+def test_run_of_two_alike_sides_with_a_fin_between_them_gives_the_fin_two_walls(tmp_path):
+    (points, triangles), (sheet, faces) = plate(), flat(20, 20)
+    fin = points[:, [2, 0, 1]] + (0.025, -5, 2)
+    sheets = [sheet - (10, 10, below) for below in (0, 6)]
+    first = numpy.cumsum([0, len(sheet), len(sheet)])
+    numbers = [part + at for part, at in zip((faces, faces, triangles), first, strict=True)]
+    PathTask(
+        numpy.concatenate((*sheets, fin)),
+        numpy.concatenate(numbers),
+        900,
+        (sys.executable,),
+        ENGINE_FILES,
+        (Plane(0, 0.0),),
+    ).save(tmp_path)
+
+    run(tmp_path)
+
+    made = PathQuads.load(tmp_path)
+    above = made.faces[made.points[made.faces][:, :, 2].min(axis=1) > 1]
+    area = face_normals(made.points, halves(above))[1].sum()
+    assert area == pytest.approx(2 * 100, rel=0.1)
+    assert not faults(QuadMesh(made.points, above)).crossings
 
 
 @needs_engine
