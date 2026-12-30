@@ -17,9 +17,9 @@ _ANCHORS = 8
 # How far, on a mesh one unit large, the vertices may be from where one transform takes them all.
 _MOVED_TOGETHER = 1e-4
 _CALM = 6
-# How far outside the mesh, beside how large it is, the surface under a reflection is looked for:
-# more than the sides of one that is mirrored differ.
-_OUTSIDE = 0.02
+# How far outside the mesh, beside how large it is, the surface under a reflection is looked for, up
+# to more than the sides of one that is mirrored differ.
+_OUTSIDE = (0, 0.0025, 0.005, 0.01, 0.02)
 
 
 @dataclass(frozen=True)
@@ -168,17 +168,26 @@ def reflections(
 
 
 def _laid(line: Line, copy: numpy.ndarray, seen: bpy.types.Object) -> numpy.ndarray:
-    # From outside, so that on a thin cloth it stays on the wall that faces the same way.
-    away = _OUTSIDE * float(numpy.ptp(numpy.array(seen.bound_box), axis=0).max())
-    facing = numpy.array([seen.closest_point_on_mesh(at)[2][:] for at in line.points.tolist()])
-    # Along the axes it was reflected across, it faces the other way. Evened out along the line,
-    # because the wall of a small step would push it sideways.
-    facing *= numpy.where(numpy.isclose(line.points, copy).all(axis=0), 1, -1)
-    even = smoothed(Line(facing, line.closed), _CALM).points
-    if not line.closed and len(even) > 2:
-        even[[0, -1]] = even[[1, -2]]
-    outside = copy + away * even
-    return numpy.array([seen.closest_point_on_mesh(place)[1][:] for place in outside.tolist()])
+    # Along the axes it was reflected across, its surface faces the other way.
+    turned = Vector(numpy.where(numpy.isclose(line.points, copy).all(axis=0), 1, -1))
+    size = float(numpy.ptp(numpy.array(seen.bound_box), axis=0).max())
+    places = []
+    for drawn, here in zip(line.points.tolist(), copy.tolist(), strict=True):
+        facing = seen.closest_point_on_mesh(drawn)[2] * turned
+        places.append(_nearest_facing(Vector(here), facing, size, seen))
+    return numpy.array(places)
+
+
+def _nearest_facing(
+    here: Vector, facing: Vector, size: float, seen: bpy.types.Object
+) -> tuple[float, ...]:
+    # The other wall of a thin cloth may be the closest one: then it is looked for from outside, and
+    # from no farther than it takes, because what is near there may be another part of the mesh.
+    for share in _OUTSIDE:
+        found, place, normal, _ = seen.closest_point_on_mesh(here + share * size * facing)
+        if found and normal.dot(facing) > 0:
+            return place[:]
+    return here[:]
 
 
 def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: Reach) -> numpy.ndarray:

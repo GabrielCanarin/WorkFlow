@@ -309,6 +309,37 @@ def seen(obj: bpy.types.Object) -> bpy.types.Object:
     return obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
 
 
+def folded(profile: list[tuple[float, float]]) -> bpy.types.Object:
+    # A strip along Y with this outline, seen from the front, that is alike on both sides.
+    corners = [(x, y, z) for x, z in profile for y in (-1, 1)]
+    faces = [(2 * at + 2, 2 * at + 3, 2 * at + 1, 2 * at) for at in range(len(profile) - 1)]
+    mesh = bpy.data.meshes.new("Folded")
+    mesh.from_pydata(corners, [], [tuple(reversed(face)) for face in faces])
+    strip = bpy.data.objects.new("Folded", mesh)
+    bpy.context.collection.objects.link(strip)
+    mirror(strip, True, False, False)
+    bpy.context.view_layer.update()
+    return strip
+
+
+@pytest.mark.parametrize(
+    ("profile", "x", "z"),
+    [
+        # Under a ceiling, right beside the wall it ends at.
+        ([(-0.5, -0.5), (-0.5, 0), (0.5, 0), (0.5, -0.5)], 0.49, 0),
+        # Between two legs, closer to each other than what is looked for around.
+        ([(-0.5, 0), (-0.01, 0), (-0.01, 1), (0.01, 1), (0.01, 0), (0.5, 0)], 0.01, 0.5),
+    ],
+)
+def test_the_reflection_on_a_mesh_that_is_alike_is_exact(profile, x, z):
+    strip = folded(profile)
+    add_line(strip, across((x, -0.5, z), (x, 0.5, z)), Reach(1e-3, numpy.eye(3)))
+
+    drawn, other = shown_on(strip, seen(strip))
+
+    assert other == pytest.approx(drawn * (-1, 1, 1), abs=1e-5)
+
+
 @pytest.mark.parametrize("other", [0.02, 0.015, -0.02])
 def test_a_reflection_lies_on_the_wall_that_faces_the_same_way(other):
     walls = two_walls((other, 0.0))
