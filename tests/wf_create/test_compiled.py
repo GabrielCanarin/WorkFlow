@@ -2,9 +2,12 @@
 import numpy
 import pytest
 from quad_doubles import needs_engine
+from reflow_tubes import capsule, ring_at, shape_of
 from surface_shapes import cube, cylinder, flat, ring
 from test_surface_coarse import sheet
 
+from wf_create.reflow.quad_mesh import QuadMesh
+from wf_create.reflow.rows import lines
 from wf_create.services import native, solid
 from wf_create.services.polylines import point_tree
 from wf_create.services.surface_clean import cleaned
@@ -134,6 +137,23 @@ def test_fewer_triangles_are_the_same_with_any_number_of_threads(monkeypatch):
     assert len(alone[1]) == 4800
     for one, other in zip(alone, together, strict=True):
         assert one.tobytes() == other.tobytes()
+
+
+def test_rows_on_guides_are_the_same_with_any_number_of_threads(monkeypatch):
+    # On Windows a new thread rounds powers and exponentials in another way unless it is told.
+    tube = capsule()
+    shape = shape_of(tube, (ring_at(6.3), ring_at(12.4)))
+    rough = tube.points + numpy.random.default_rng(0).normal(0, 0.12, tube.points.shape)
+
+    def with_threads(count: int) -> QuadMesh:
+        monkeypatch.setattr(lines, "THREADS", count)
+        return lines.with_lines(shape, QuadMesh(rough, tube.quads))
+
+    alone, together = with_threads(1), with_threads(8)
+
+    assert alone.points.tobytes() != rough.tobytes()
+    assert together.points.tobytes() == alone.points.tobytes()
+    assert together.quads.tobytes() == alone.quads.tobytes()
 
 
 def test_the_clean_surface_is_the_same(both, clean_scene):

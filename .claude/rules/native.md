@@ -30,7 +30,7 @@ The quads depend on the last digit (ADR 0009), so a mesh may not depend on the c
 - A sum is always added in the same order. Threads write each result to a place of its own, and one thread adds them up.
 - Nothing depends on the clock, on an address, on the order of a hash table or on chance. A limit counts work, never time.
 - Equal candidates have a rule for which one wins: a comparison ends with a number of its own for each.
-- Work is shared out with `parallel.h`.
+- Work is shared out with `parallel.h`. A thread is started with `helper_thread.h` and nothing else: on Windows a new one rounds powers and exponentials in another way.
 - A change made for speed gives the same mesh, bit for bit, on real pieces.
 
 ## Required standard

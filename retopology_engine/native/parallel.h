@@ -6,6 +6,8 @@
 #include <thread>
 #include <vector>
 
+#include "helper_thread.h"
+
 namespace {
 
 // Each piece is called with its own number and the number of the thread that does it.
@@ -20,7 +22,8 @@ void shareOutAmong(int count, int threads, Work work) {
         for (int i; (i = next++) < count;) work(i, thread);
     };
     std::vector<std::thread> helpers;
-    for (int i = 1; i < std::min(threads, count); i++) helpers.emplace_back(help, i);
+    for (int i = 1; i < std::min(threads, count); i++)
+        helpers.push_back(helperThread([&help, i] { help(i); }));
     help(0);
     for (auto& helper : helpers) helper.join();
 }

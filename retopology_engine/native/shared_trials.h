@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+#include "helper_thread.h"
+
 namespace {
 
 class SharedTrials {
@@ -28,7 +30,7 @@ class SharedTrials {
                 if (!helpOut()) std::this_thread::yield();
         };
         std::vector<std::thread> helpers;
-        for (int i = 1; i < threads; i++) helpers.emplace_back(help, i);
+        for (int i = 1; i < threads; i++) helpers.push_back(helperThread([&help, i] { help(i); }));
         help(0);
         for (std::thread& helper : helpers) helper.join();
         shared = false;

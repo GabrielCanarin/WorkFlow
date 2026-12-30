@@ -5,12 +5,14 @@
 #include <thread>
 #include <vector>
 
+#include "helper_thread.h"
+
 namespace {
 
 class Crew {
   public:
     explicit Crew(int threads) {
-        for (int i = 1; i < threads; i++) helpers_.emplace_back([this] { help(); });
+        for (int i = 1; i < threads; i++) helpers_.push_back(helperThread([this] { help(); }));
     }
     ~Crew() {
         over_ = true;
