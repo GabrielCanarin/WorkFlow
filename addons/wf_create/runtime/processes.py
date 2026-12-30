@@ -6,7 +6,7 @@ import signal
 import subprocess
 import threading
 
-_GRACE_SECONDS = 3.0
+_GRACE_SECONDS, _TASKKILL_SECONDS = 3.0, 10.0
 # Of a Windows job: the kind of limits it is given, how many numbers they are, which one holds the
 # flags, and the flag that ends all of its processes with the last hold on it.
 _LIMITS, _NUMBERS, _FLAGS, _END_ON_CLOSE = 9, 36, 4, 0x2000
@@ -64,13 +64,17 @@ def end_this_tree() -> None:
 
 
 def _taskkill(process: int) -> None:
-    subprocess.run(
-        ["taskkill", "/PID", str(process), "/T", "/F"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        check=False,
-    )
+    # What this process reads from is not for it: it would wait for a read that goes on there.
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        subprocess.run(
+            ["taskkill", "/PID", str(process), "/T", "/F"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=_TASKKILL_SECONDS,
+            check=False,
+        )
 
 
 def _signal_group(group: int, number: int) -> None:

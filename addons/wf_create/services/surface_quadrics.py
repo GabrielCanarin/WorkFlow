@@ -89,9 +89,8 @@ class Quadrics:
         # Quads the engine left without any area hold nothing by themselves.
         firm = numpy.maximum(hold * self.areas, _LEAST)
         wanted = firm[:, None] * near - self.forms[:, :3, 3]
-        places = solved(
-            self.forms[:, :3, :3] + firm[:, None, None] * numpy.eye(3), wanted[:, :, None]
-        )[:, :, 0]
+        held = self.forms[:, :3, :3] + firm[:, None, None] * numpy.eye(3)
+        places = solved(held, wanted[:, :, None], near[:, :, None])[:, :, 0]
         return places, self.loss(places)
 
     def loss(self, places: numpy.ndarray) -> numpy.ndarray:

@@ -31,6 +31,9 @@ class Recorder:
         elif step == "open_part":
             raise ProgramError("Nothing fits.")
 
+    def ready_again(self) -> None:
+        pass
+
 
 class Corners:
     # Lays the plain quads once, and the ones that follow the corners after them.
@@ -129,6 +132,38 @@ def test_idle_does_as_many_steps_at_once_as_it_has_workers():
         steps = [beside.submit(idle.run, ["fit"], lambda: False) for _ in range(4)]
 
     assert [step.exception() for step in steps] == [None] * 4
+
+
+class Closing:
+    # Closes in its first step and goes on once it is opened again.
+    def __init__(self) -> None:
+        self._open, self.done = False, 0
+
+    def run(self, _arguments, _cancelled) -> None:
+        if not self._open:
+            raise ProgramError("Blender closed before the end.")
+        self.done += 1
+
+    def ready_again(self) -> None:
+        self._open = True
+
+
+@pytest.mark.parametrize("way", ["run", "one"])
+def test_idle_opens_a_worker_that_closed_before_the_next_step(tmp_path, way):
+    worker = Closing()
+    idle = Idle([worker])
+
+    def step() -> None:
+        if way == "run":
+            return idle.run(["fit"], lambda: False)
+        with idle.one(PartRun(worker, None, tmp_path, lambda: False, idle)) as run:
+            return run.step("fit", 0)
+
+    with pytest.raises(ProgramError, match="closed before the end"):
+        step()
+    step()
+
+    assert worker.done == 1
 
 
 def test_made_stops_at_a_part_with_few_flaws_whatever_the_rows_of_the_whole_mesh(

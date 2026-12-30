@@ -34,17 +34,23 @@ class Idle:
 
     @contextlib.contextmanager
     def one(self, run: "PartRun") -> Iterator["PartRun"]:
-        worker = self._free.get()
-        try:
+        with self._next() as worker:
             yield replace(run, worker=worker)
-        finally:
-            self._free.put(worker)
 
     def run(self, arguments: Sequence[str], cancelled: Cancelled) -> None:
         # As one worker: each step goes to the first that is free, which waits for no program.
+        with self._next() as worker:
+            worker.run(arguments, cancelled)
+
+    @contextlib.contextmanager
+    def _next(self) -> Iterator[GeometryWorker]:
         worker = self._free.get()
         try:
-            worker.run(arguments, cancelled)
+            yield worker
+        except ProgramError:
+            # One that closed is free at once, and every step would go to it and break.
+            worker.ready_again()
+            raise
         finally:
             self._free.put(worker)
 

@@ -71,7 +71,7 @@ jobs:
       - name: Test the programs and the libraries
         env:
           WF_REQUIRE_QUAD_ENGINE: "1"
-        run: uv run pytest tests/wf_create/test_quad_engine.py tests/wf_create/test_compiled.py --durations=5
+        run: uv run pytest tests/wf_create/test_quad_engine.py tests/wf_create/test_compiled.py tests/wf_create/test_reflow_worker.py --durations=5
       - uses: actions/cache@v6
         id: blender
         if: runner.os == 'Windows'

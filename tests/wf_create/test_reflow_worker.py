@@ -34,6 +34,16 @@ def run(folder):
         finally:
             stopped.set()
 """
+# The path of an add-on whose own Blender does not end by itself.
+CLOSES = f"""{FINDS}
+from wf_create.runtime.programs import GeometryWorker
+
+def run(folder):
+    waits = (sys.executable, "-c", "import time; time.sleep(60)")
+    with GeometryWorker(waits, folder) as worker:
+        pid = worker._process.pid
+    (folder / "ended").write_text(str(pid))
+"""
 STARTS = f"""{FINDS}
 run_program((sys.executable, sys.argv[1], "--"), Path.cwd(), lambda: False)
 """
@@ -72,6 +82,14 @@ def test_reflow_worker_runs_the_path_in_its_folder(tmp_path, addon):
     run_program((sys.executable, worker, "--"), tmp_path, never)
 
     assert (tmp_path / "made").is_file()
+
+
+def test_reflow_worker_can_end_a_program_while_it_listens_for_its_own_end(tmp_path, addon):
+    worker = addon(CLOSES)
+
+    run_program((sys.executable, worker, "--"), tmp_path, never, longest=30)
+
+    assert (tmp_path / "ended").is_file()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="asks the system about a process the Linux way")
