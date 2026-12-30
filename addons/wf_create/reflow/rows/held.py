@@ -60,11 +60,9 @@ class _Border:
 
     def at_corner(self, corner: numpy.ndarray) -> int | None:
         away = numpy.linalg.norm(self.points - corner / self.quad, axis=1)
-        near = away[self.vertices] < _REACH
-        if not near.any():
+        vertex = int(self.vertices[(away[self.vertices] - _SINGLE * self.single).argmin()])
+        if away[vertex] >= _REACH:
             return None
-        near, single = self.vertices[near], self.single[near]
-        vertex = int(near[(away[near] - _SINGLE * single).argmin()])
         mate = int(self.mates[vertex])
         # Held by one of the two it would pull the sides apart.
         between = mate not in (-1, vertex) and abs(away[mate] - away[vertex]) < _AS_NEAR

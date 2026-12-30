@@ -72,16 +72,16 @@ def corners_held(mesh: QuadMesh, hems: Hems, mates: numpy.ndarray) -> dict[tuple
     return {corners[tuple(on)]: vertex for vertex, on in held.on.items() if len(on) == 2}
 
 
-def test_a_corner_is_held_by_a_vertex_within_reach():
-    # The one of a single quad is too far away, and the next one is not.
+def test_a_corner_too_far_from_its_vertex_takes_no_other():
+    # The one of a single quad is out of reach. The next one would fold the quads of a small sheet.
     mesh, hems = squares(8), Hems.of(*flat(8, 8), quad=1.0)
     mesh.points[0] = (0.92, 0.92, 0)
     mesh.points[1] = (0, 0.95, 0)
 
     held = corners_held(mesh, hems, numpy.full(len(mesh.points), -1))
 
-    assert held[0, 0, 0] == 1
-    assert len(held) == 4
+    assert (0, 0, 0) not in held
+    assert len(held) == 3
 
 
 def test_a_corner_between_two_alike_sides_is_held_by_neither_of_them():
