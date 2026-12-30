@@ -35,6 +35,8 @@ _ON_A_WALL, _LOOKS, _AROUND = 0.45, 48, 0.1
 _SMALL, _SHARED, _CLOSE, _MEETS = 5.0, 1 / 3, 2.5, 0.1
 # Two closed lines are one when they are this close, beside how large they are.
 _SAME_LINE = 0.25
+# Beside how long a line is: this close to a mirror its end lies on it.
+_ON_MIRROR = 1e-3
 
 
 def small_rings(
@@ -130,6 +132,24 @@ def with_reflections(line: Line, planes: Sequence[Plane]) -> list[Line]:
     return _once(_mirrored_too([line], planes))
 
 
+def repeated(line: Line, plane: Plane) -> list[Line]:
+    # The line and its reflection, as one line where they meet.
+    above = _above(line, plane)
+    other = reflected(line.points[::-1], plane)
+    if line.closed:
+        crossing = above.min() < 0 < above.max()
+        ring = _alike(line, (plane,)) if crossing else None
+        return [line, Line(other, True)] if ring is None else [ring]
+    first, last = numpy.abs(above[[0, -1]]) < _ON_MIRROR * line.length
+    if first and last:
+        return [Line(numpy.concatenate((line.points, other[1:-1], line.points[:1])), True)]
+    if last:
+        return [Line(numpy.concatenate((line.points, other[1:])))]
+    if first:
+        return [Line(numpy.concatenate((other, line.points[1:])))]
+    return [line, Line(other[::-1])]
+
+
 def _mirrored_too(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
     lines = list(lines)
     for plane in planes:
@@ -142,7 +162,7 @@ def _alike(line: Line, planes: Sequence[Plane]) -> Line | None:
         if _above(line, plane).mean() < 0:
             line = Line(reflected(line.points, plane), True)
         if (_above(line, plane) < 0).any():
-            half = max(_kept(line, plane), key=lambda part: part.length, default=None)
+            half = max(kept_part(line, plane), key=lambda part: part.length, default=None)
             if half is None:
                 return None
             other = reflected(half.points[::-1], plane)
@@ -173,7 +193,7 @@ def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
     # Every reflection, as the user sees them, cut at the planes.
     lines = _mirrored_too(lines, planes)
     for plane in planes:
-        lines = [part for line in lines for part in _kept(line, plane)]
+        lines = [part for line in lines for part in kept_part(line, plane)]
     return lines
 
 
@@ -197,7 +217,7 @@ def snapped(
 def on_part(lines: Sequence[Line], planes: Sequence[Plane], quad: float) -> list[Line]:
     # What of the lines is on the part that is made, but for what runs beside its cuts.
     for plane in planes:
-        lines = [part for line in lines for part in _kept(line, plane)]
+        lines = [part for line in lines for part in kept_part(line, plane)]
     return [part for line in lines for part in _off_the_planes(line, planes, quad)]
 
 
@@ -272,7 +292,7 @@ def stretches(line: Line, chosen: numpy.ndarray) -> list[Line]:
     return [Line(points[start:end]) for start, end in changes.reshape(-1, 2) if end - start > 1]
 
 
-def _kept(line: Line, plane: Plane) -> list[Line]:
+def kept_part(line: Line, plane: Plane) -> list[Line]:
     above = _above(line, plane)
     if (above >= 0).all():
         return [line]

@@ -1,5 +1,5 @@
-# Over the selected mesh, a light tint on the part that is kept and mirrored, in the mixed colours
-# of the axes, with a fine line where each mirror divides it.
+# Over the selected mesh, a fine line where each mirror divides it and, beside the settings, a light
+# tint on the part that is kept and mirrored, in the mixed colours of the axes.
 from collections.abc import Sequence
 
 import bpy
@@ -9,14 +9,15 @@ from mathutils import Color
 
 from .. import redraw, sides_check
 from ..core.mirror import AXES
-from ..on_screen import heat_is_wanted, panel_is_open
+from ..on_screen import panel_is_open, seam_is_wanted, tint_is_wanted
 from ..selection import selected_source, shown_mesh
 from ..services.mesh_data import triangle_corners, vertex_positions
 from ..services.retopology import few_places
 
 Shade = tuple[float, float, float]
 
-_TINT_ALPHA = 0.28
+# Enough to tell the sides apart, and faint enough to still see the model.
+_TINT_ALPHA, _LINE_ALPHA = 0.1, 0.5
 _LINE_PIXELS = 1.5
 _FOLLOW_SECONDS = 0.2
 _handle: object | None = None
@@ -40,9 +41,9 @@ void main() {
     }
     vec3 lines = (1.0 - smoothstep(middle.w - 0.5, middle.w + 0.5, pixels)) * abs(side);
     float edge = max(lines.x, max(lines.y, lines.z));
-    FragColor = vec4(tint.rgb, mix(tint.a, 1.0, edge) * inside);
+    FragColor = vec4(tint.rgb, mix(tint.a, LINE_ALPHA, edge) * inside);
 }
-"""
+""".replace("LINE_ALPHA", str(_LINE_ALPHA))
 
 
 def _tint_shader() -> gpu.types.GPUShader:
@@ -140,8 +141,7 @@ def draw() -> None:
         # The mesh may be about to change.
         _surface.forget_mesh()
         return
-    wanted = context.window_manager.wf_create.show_mirror and panel_is_open(context.area, scale)
-    if not (wanted and context.space_data.overlay.show_overlays):
+    if not seam_is_wanted(context):
         return
     try:
         source = selected_source(context)
@@ -172,8 +172,7 @@ def _draw_tint(
     shader.uniform_float("to_screen", context.region_data.perspective_matrix @ shown.matrix_world)
     shader.uniform_float("middle", (*settings.mirror_at, width))
     shader.uniform_float("side", side)
-    # The colours of the heat map would change under a tint: there only the line stays.
-    shader.uniform_float("tint", (*tint, 0 if heat_is_wanted(context) else _TINT_ALPHA))
+    shader.uniform_float("tint", (*tint, _TINT_ALPHA if tint_is_wanted(context) else 0))
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
     # It lies in front of the mesh, where it would hide the lines drawn over it.

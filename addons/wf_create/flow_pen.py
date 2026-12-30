@@ -16,8 +16,9 @@ from .services.flow_lines import (
     calmed,
     cut_at,
     landing,
-    line_near,
-    remove_line,
+    lines_near,
+    reflections,
+    remove_lines,
 )
 from .services.heat_stroke import can_be_painted
 
@@ -37,10 +38,12 @@ class Sight:
     # Where the string to it is held, only while it draws.
     mouse: Place | None = None
     erasing: bool = False
-    # The line that would be erased.
-    chosen: int | None = None
-    # What was drawn so far, in the space of the mesh, and whether it would close now.
+    # Of the lines shown, the ones that would be erased.
+    chosen: frozenset[int] = frozenset()
+    # What was drawn so far, in the space of the mesh, its reflections, and whether it would close
+    # now.
     drawn: tuple[numpy.ndarray, ...] = ()
+    reflected: tuple[numpy.ndarray, ...] = ()
     closing: bool = False
     # Where the line would start or end on another one, or on a mirror.
     landing: numpy.ndarray | None = None
@@ -68,6 +71,7 @@ class Pen:
             raise ValueError("This mesh belongs to another file and cannot be drawn on.")
         self._shown = target = shown_mesh(context)
         self._scale = context.preferences.system.ui_scale
+        self._mirrored = context.window_manager.wf_create.pen_mirror
         if not target.matrix_world.determinant():
             raise ValueError("The scale of this mesh is 0, so it cannot be drawn on.")
         # Both meshes share one space, also when the quads were moved away from the original.
@@ -80,16 +84,16 @@ class Pen:
         self._pieces: list[list[tuple[float, float, float]]] = []
 
     def aim(self, context: bpy.types.Context, mouse: Place, erasing: bool) -> None:
-        chosen = self._line_under(context, mouse) if erasing else None
+        chosen = self._lines_under(context, mouse) if erasing else frozenset()
         landed = None if erasing else self._landing(context, mouse)
         _seen.sight = Sight(mouse, erasing=erasing, chosen=chosen, landing=landed)
 
     def erase(self, context: bpy.types.Context, mouse: Place) -> bool:
-        number = self._line_under(context, mouse)
-        if number is not None:
-            remove_line(self._source, number)
+        chosen = self._lines_under(context, mouse)
+        if chosen:
+            remove_lines(self._source, chosen)
         self.aim(context, mouse, erasing=True)
-        return number is not None
+        return bool(chosen)
 
     def start(self, context: bpy.types.Context, mouse: Place) -> bool:
         self._start = self._pen = mouse
@@ -126,7 +130,7 @@ class Pen:
                 lines.append(calmed(points, whole, spacing, seen))
         # Only now: the first one kept changes the original, which frees the mesh that is read.
         for line in lines:
-            add_line(self._source, line, self._reach)
+            add_line(self._source, line, self._reach, mirrored=self._mirrored)
         return bool(lines)
 
     def _mesh(self, context: bpy.types.Context) -> bpy.types.Object:
@@ -155,7 +159,16 @@ class Pen:
     def _look(self, context: bpy.types.Context, mouse: Place) -> None:
         landed = self._end(context, mouse)
         drawn = tuple(piece for piece in self._drawn(landed) if len(piece) > 1)
-        _seen.sight = Sight(self._pen, mouse, drawn=drawn, closing=self._closing(), landing=landed)
+        pieces, seen = drawn if self._mirrored else (), self._mesh(context)
+        others = [other for piece in pieces for other in reflections(self._source, piece, seen)]
+        _seen.sight = Sight(
+            self._pen,
+            mouse,
+            drawn=drawn,
+            reflected=tuple(others),
+            closing=self._closing(),
+            landing=landed,
+        )
 
     def _drawn(self, landed: numpy.ndarray | None) -> list[numpy.ndarray]:
         pieces = [numpy.array(piece) for piece in self._pieces if piece]
@@ -173,7 +186,7 @@ class Pen:
         spot = self._spot(context, mouse, _JOIN)
         if spot is None:
             return None
-        return landing(self._source, spot.place, self._reach_of(spot))
+        return landing(self._source, spot.place, self._reach_of(spot), mirrored=self._mirrored)
 
     def _closing(self) -> bool:
         # Not over a gap, which would leave the ring open.
@@ -181,11 +194,12 @@ class Pen:
             self._start, self._pen, self._travelled, self._scale
         )
 
-    def _line_under(self, context: bpy.types.Context, mouse: Place) -> int | None:
+    def _lines_under(self, context: bpy.types.Context, mouse: Place) -> frozenset[int]:
         spot = self._spot(context, mouse, _PICK)
         if spot is None:
-            return None
-        return line_near(self._source, spot.place, self._reach_of(spot))
+            return frozenset()
+        reach = self._reach_of(spot)
+        return frozenset(lines_near(self._source, spot.place, reach, mirrored=self._mirrored))
 
     def _spot(self, context: bpy.types.Context, place: Place, pixels: float) -> Spot | None:
         eye = context.region, context.region_data

@@ -17,8 +17,10 @@ pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "regis
 @pytest.fixture
 def view():
     settings = bpy.context.window_manager.wf_create
+    settings.retopology_tab = "HEAT"
     yield settings
     settings.property_unset("heat_brush")
+    settings.property_unset("retopology_tab")
 
 
 def looking_at(mode: str = "OBJECT", tab: str = "WorkFlow", meshes: int = 1) -> SimpleNamespace:

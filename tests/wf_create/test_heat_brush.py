@@ -32,7 +32,7 @@ def view():
     settings = bpy.context.window_manager.wf_create
     settings.brush_size, settings.brush_strength = 10, 100
     yield settings
-    for name in ("brush_size", "brush_strength", "heat_brush"):
+    for name in ("brush_size", "brush_strength", "brush_mirror", "heat_brush"):
         settings.property_unset(name)
     heat_reader.end_stroke()
     heat_brush.put_away()
@@ -68,6 +68,30 @@ def test_aim_reaches_the_area_under_the_brush_and_its_reflections(sheet, view, m
     assert aim.dabs[0].radius == pytest.approx(0.2, abs=1e-3)
     assert aim.dabs[0].heat == 0
     assert not aim.painting
+
+
+def test_each_stroke_follows_the_mirror_button_of_the_moment_it_is_painted(
+    sheet, view, monkeypatch
+):
+    sheet.wf_create_retopology.mirror = (True, False, False)
+    context = from_above(monkeypatch)
+
+    def stroke(place: tuple[int, int]) -> None:
+        hand = heat_brush.Hand(context)
+        hand.paint(context, [place], fewer=False, pressure=1.0)
+        assert hand.keep(context)
+
+    stroke((60, 65))
+    view.brush_mirror = False
+    stroke((60, 35))
+    sheet.wf_create_retopology.mirror = (False, False, False)
+
+    places = numpy.array([vertex.co[:2] for vertex in sheet.data.vertices])
+    covered = places[read_paint(sheet.data)[:, 0] > 0]
+    above, below = covered[covered[:, 1] > 0], covered[covered[:, 1] < 0]
+    assert above[:, 0].min() == pytest.approx(-above[:, 0].max())
+    assert len(below)
+    assert below[:, 0].min() >= 0
 
 
 def test_aim_beside_the_mesh_reaches_nothing(sheet, view, monkeypatch):

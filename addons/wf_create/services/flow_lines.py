@@ -1,8 +1,8 @@
 # The lines the user draws over a mesh for its quads to follow. They are saved on the original, in
 # its own space, together with where a few of its vertices were: a new origin or an applied
 # transform moves those, and the lines go along.
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
 
 import bpy
 import numpy
@@ -11,11 +11,15 @@ from mathutils import Matrix, Vector
 from ..core.mirror import Plane
 from .mesh_data import vertex_positions
 from .polylines import Line, reflected, resampled, smoothed
+from .surface_drawn import kept_part, repeated
 
 _ANCHORS = 8
 # How far, on a mesh one unit large, the vertices may be from where one transform takes them all.
 _MOVED_TOGETHER = 1e-4
 _CALM = 6
+# How far outside the mesh, beside how large it is, the surface under a reflection is looked for:
+# more than the sides of one that is mirrored differ.
+_OUTSIDE = 0.02
 
 
 @dataclass(frozen=True)
@@ -28,70 +32,111 @@ class Reach:
         return numpy.linalg.norm(ways @ self.to_scene.T, axis=-1)
 
 
-def read_lines(source: bpy.types.Object) -> list[Line]:
+@dataclass(frozen=True)
+class Drawn(Line):
+    # The axes of the mirrors that reflect it: the ones that were on when it was drawn. Turning a
+    # mirror off later does not take the other side away.
+    axes: tuple[int, ...] = ()
+
+
+def read_lines(source: bpy.types.Object) -> list[Drawn]:
     settings = source.wf_create_retopology
     if not settings.lines:
         return []
     moved = _movement(settings, source.data)
     return [
-        Line(_places(line) @ moved[:3, :3].T + moved[:3, 3], line.closed) for line in settings.lines
+        Drawn(
+            _places(line) @ moved[:3, :3].T + moved[:3, 3],
+            line.closed,
+            # Lines saved before each one had its own mirror follow the one of the mesh.
+            _axes(line.mirror if line.is_property_set("mirror") else settings.mirror),
+        )
+        for line in settings.lines
     ]
 
 
-def shown_lines(source: bpy.types.Object) -> list[tuple[int, Line]]:
-    # With their number, the reflections too: they are the same line.
-    lines = list(enumerate(read_lines(source)))
-    for plane in _mirrors(source):
-        lines += [
-            (number, Line(reflected(line.points, plane), line.closed)) for number, line in lines
-        ]
-    return lines
+def shown_lines(source: bpy.types.Object) -> list[Drawn]:
+    # As they were drawn, and then the reflections.
+    return [line for _, line in _numbered(source)]
 
 
 def lines_in_engine(source: bpy.types.Object, to_local: Matrix) -> list[Line]:
+    # The quads of a mirror that is on are made on the side it keeps and reflected. What was drawn
+    # with it is reflected there; what was drawn on one side alone counts only where quads are made.
+    settings = source.wf_create_retopology
     to_engine = numpy.array(to_local.inverted())
+    found: list[Line] = []
+    for line in read_lines(source):
+        parts: list[Line] = [line]
+        for plane in _planes(source):
+            if settings.mirror[plane.axis] == (plane.axis in line.axes):
+                continue
+            change = kept_part if settings.mirror[plane.axis] else repeated
+            parts = [part for each in parts for part in change(each, plane)]
+        found += parts
     return [
-        Line(line.points @ to_engine[:3, :3].T + to_engine[:3, 3], line.closed)
-        for line in read_lines(source)
+        Line(line.points @ to_engine[:3, :3].T + to_engine[:3, 3], line.closed) for line in found
     ]
 
 
-def add_line(source: bpy.types.Object, line: Line, reach: Reach) -> None:
+def add_line(source: bpy.types.Object, line: Line, reach: Reach, *, mirrored: bool = True) -> None:
     # An end this close to a mirror reaches it, and one this close to another line continues it.
-    line = line if line.closed else _to_the_mirrors(source, line, reach)
+    planes = _mirrors(source) if mirrored else []
+    line = line if line.closed else _to_the_mirrors(line, planes, reach)
+    axes = tuple(plane.axis for plane in planes)
     others = read_lines(source)
     for number in range(len(others) - 1, -1, -1):
-        together = _continued(others[number], line, reach)
+        together = _continued(others[number], line, reach) if others[number].axes == axes else None
         if together is not None:
             line = together
             del others[number]
-    _store(source, [*others, line])
+    _store(source, [*others, Drawn(line.points, line.closed, axes)])
 
 
-def remove_line(source: bpy.types.Object, number: int) -> None:
-    lines = read_lines(source)
-    del lines[number]
-    _store(source, lines)
+def remove_lines(source: bpy.types.Object, chosen: Collection[int]) -> None:
+    # Of the ones shown. What is left of a line goes on alone, on its own side.
+    numbered = _numbered(source)
+    taken = {numbered[index][0] for index in chosen}
+    left = []
+    for number, line in enumerate(read_lines(source)):
+        if number not in taken:
+            left.append(line)
+            continue
+        left += [
+            replace(copy, axes=())
+            for index, (of, copy) in enumerate(numbered)
+            if of == number and index not in chosen
+        ]
+    _store(source, left)
 
 
 def clear_lines(source: bpy.types.Object) -> None:
     _store(source, [])
 
 
-def line_near(source: bpy.types.Object, place: Vector, reach: Reach) -> int | None:
-    lines, here = shown_lines(source), numpy.array(place)
-    found = _nearest([_foot(line.points, here, reach) for _, line in lines], here, reach)
-    return None if found is None else lines[found][0]
+def lines_near(
+    source: bpy.types.Object, place: Vector, reach: Reach, *, mirrored: bool = True
+) -> set[int]:
+    # Of the ones shown, the one that passes here with its reflections, or alone.
+    numbered, here = _numbered(source), numpy.array(place)
+    found = _nearest([_foot(line.points, here, reach) for _, line in numbered], here, reach)
+    if found is None:
+        return set()
+    if not mirrored:
+        return {found}
+    return {index for index, (number, _) in enumerate(numbered) if number == numbered[found][0]}
 
 
-def landing(source: bpy.types.Object, place: Vector, reach: Reach) -> numpy.ndarray | None:
+def landing(
+    source: bpy.types.Object, place: Vector, reach: Reach, *, mirrored: bool = True
+) -> numpy.ndarray | None:
     # Where a line that starts or ends here meets one already drawn, or a mirror. The open end of a
     # line comes first, because the new one goes on from there.
     here = numpy.array(place)
-    lines = [line for _, line in shown_lines(source)]
+    lines = shown_lines(source)
     ends = [line.points[end] for line in lines if not line.closed for end in (0, -1)]
     feet = [_foot(line.points, here, reach) for line in lines]
-    for plane in _mirrors(source):
+    for plane in _mirrors(source) if mirrored else []:
         foot = here.copy()
         foot[plane.axis] = plane.place
         feet.append(foot)
@@ -100,6 +145,40 @@ def landing(source: bpy.types.Object, place: Vector, reach: Reach) -> numpy.ndar
         if found is not None:
             return places[found]
     return None
+
+
+def shown_on(source: bpy.types.Object, seen: bpy.types.Object) -> list[numpy.ndarray]:
+    # The places of the lines shown, with the reflections on the mesh on screen. The sides of a mesh
+    # are seldom exact reflections, and a line would sink into the other one.
+    lines = read_lines(source)
+    places = [line.points for line in lines]
+    for number, line in _numbered(source)[len(lines) :]:
+        places.append(_laid(lines[number], line.points, seen))
+    return places
+
+
+def reflections(
+    source: bpy.types.Object, points: numpy.ndarray, seen: bpy.types.Object
+) -> list[numpy.ndarray]:
+    # What the mirrors that are on repeat of a line that is still being drawn.
+    copies = [points]
+    for plane in _mirrors(source):
+        copies += [reflected(copy, plane) for copy in copies]
+    return [_laid(Line(points), copy, seen) for copy in copies[1:]]
+
+
+def _laid(line: Line, copy: numpy.ndarray, seen: bpy.types.Object) -> numpy.ndarray:
+    # From outside, so that on a thin cloth it stays on the wall that faces the same way.
+    away = _OUTSIDE * float(numpy.ptp(numpy.array(seen.bound_box), axis=0).max())
+    facing = numpy.array([seen.closest_point_on_mesh(at)[2][:] for at in line.points.tolist()])
+    # Along the axes it was reflected across, it faces the other way. Evened out along the line,
+    # because the wall of a small step would push it sideways.
+    facing *= numpy.where(numpy.isclose(line.points, copy).all(axis=0), 1, -1)
+    even = smoothed(Line(facing, line.closed), _CALM).points
+    if not line.closed and len(even) > 2:
+        even[[0, -1]] = even[[1, -2]]
+    outside = copy + away * even
+    return numpy.array([seen.closest_point_on_mesh(place)[1][:] for place in outside.tolist()])
 
 
 def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: Reach) -> numpy.ndarray:
@@ -136,17 +215,42 @@ def calmed(points: numpy.ndarray, closed: bool, spacing: float, seen: bpy.types.
     return Line(numpy.array(on_mesh), closed)
 
 
-def _mirrors(source: bpy.types.Object) -> list[Plane]:
+def _numbered(source: bpy.types.Object) -> list[tuple[int, Drawn]]:
+    # A reflection has the number of its line.
+    lines = list(enumerate(read_lines(source)))
+    for plane in _planes(source):
+        lines += [
+            (number, replace(line, points=reflected(line.points, plane)))
+            for number, line in lines
+            if plane.axis in line.axes
+        ]
+    return lines
+
+
+def _planes(source: bpy.types.Object) -> list[Plane]:
     settings = source.wf_create_retopology
-    return [Plane(axis, settings.mirror_at[axis]) for axis in range(3) if settings.mirror[axis]]
+    return [
+        Plane(axis, settings.mirror_at[axis], -1 if settings.mirror_below[axis] else 1)
+        for axis in range(3)
+    ]
 
 
-def _store(source: bpy.types.Object, lines: Sequence[Line]) -> None:
+def _mirrors(source: bpy.types.Object) -> list[Plane]:
+    on = _axes(source.wf_create_retopology.mirror)
+    return [plane for plane in _planes(source) if plane.axis in on]
+
+
+def _axes(mirror: Sequence[bool]) -> tuple[int, ...]:
+    return tuple(axis for axis, on in enumerate(mirror) if on)
+
+
+def _store(source: bpy.types.Object, lines: Sequence[Drawn]) -> None:
     settings = source.wf_create_retopology
     settings.lines.clear()
     for line in lines:
         saved = settings.lines.add()
         saved.closed = line.closed
+        saved.mirror = [axis in line.axes for axis in range(3)]
         for _ in line.points:
             saved.places.add()
         saved.places.foreach_set("place", line.points.astype(numpy.float32).ravel())
@@ -197,9 +301,9 @@ def _movement(settings: bpy.types.PropertyGroup, mesh: bpy.types.Mesh) -> numpy.
     return whole
 
 
-def _to_the_mirrors(source: bpy.types.Object, line: Line, reach: Reach) -> Line:
+def _to_the_mirrors(line: Line, planes: Sequence[Plane], reach: Reach) -> Line:
     points = line.points
-    for plane in _mirrors(source):
+    for plane in planes:
         for order in (slice(None), slice(None, None, -1)):
             tip = points[order][0].copy()
             tip[plane.axis] = plane.place

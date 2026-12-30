@@ -60,13 +60,14 @@ class Hand:
             failed = heat_reader.has_failed(self._key)
             state = "could not be read" if failed else "is still being read"
             raise ValueError(f"The heat map {state}.")
+        mirrored = context.window_manager.wf_create.brush_mirror
         shares = level_shares(source.wf_create_retopology.relief / 100)
         self._to_local = shown.to_local
         self._stroke = Stroke(
             shown.ground(),
             heat_reader.paint_of(self._key, self._seen.data),
             lambda chosen: shown.levels[chosen] @ shares,
-            mirror_planes(source, shown.to_local),
+            mirror_planes(source, shown.to_local) if mirrored else (),
         )
 
     def aim(
