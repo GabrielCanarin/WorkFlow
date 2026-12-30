@@ -7,8 +7,10 @@ import numpy
 import pytest
 
 from wf_create.core.mirror import Plane
+from wf_create.reflow.by_hand import ByHand
 from wf_create.reflow.guides.drawn import Drawn
 from wf_create.reflow.laying import Job, Laying
+from wf_create.runtime.heat import Strokes
 from wf_create.runtime.path_run import PathTask
 from wf_create.runtime.retopology import Quads, Retopology
 from wf_create.services.polylines import Line
@@ -178,3 +180,17 @@ def test_laying_lets_some_more_quads_pass(tmp_path, more, apart):
     laying(engine, tmp_path, **more).laid(job(apart=apart), ASKED, GUIDES)
 
     assert len(engine.asked) == 1
+
+
+def test_laying_tells_the_engine_what_the_user_drew(tmp_path):
+    engine, strokes = StandIn(900, 900), Strokes(numpy.eye(3), numpy.ones((3, 2)), numpy.eye(3))
+    laid = laying(engine, tmp_path)
+
+    laid.laid(job(), ASKED, GUIDES)
+    laid.laid(job(by_hand=ByHand([line(5)], strokes)), ASKED, GUIDES)
+
+    plain, drawn = engine.asked
+    assert plain.strokes is None
+    assert plain.drawing is None
+    assert drawn.strokes is strokes
+    assert (drawn.drawing.points == line(5).points).all()

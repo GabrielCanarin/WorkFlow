@@ -41,7 +41,7 @@ class Twin:
     place: float
     # The vertices without a counterpart on the other side.
     apart: numpy.ndarray
-    # The side that was made, once it is known.
+    # The side that was made, once it is known, or the one that has to be.
     side: int | None = None
 
 
@@ -89,7 +89,8 @@ def saved_twin(run: PartRun) -> Twin | None:
     with numpy.load(run.path("twin.npz")) as found:
         if not found["alike"]:
             return None
-        return Twin(float(found["turn"]), float(found["place"]), found["apart"])
+        side = int(found["side"]) if "side" in found else None
+        return Twin(float(found["turn"]), float(found["place"]), found["apart"], side)
 
 
 def save_twin(run: PartRun, twin: Twin) -> None:
@@ -118,8 +119,8 @@ class TwinRun:
         # One side and its reflection, in a folder of their own.
         if twin.side is not None:
             self._corners.on_side(self._run.inside(_FOLDERS[twin.side]), twin.side)
-            self._reflected(twin.side, self._run, rebuilt, heat)
-            return twin, rebuilt
+            _, made = self._reflected(twin.side, self._run, rebuilt, heat)
+            return twin, made
         for side, folder in _FOLDERS.items():
             self._corners.on_side(self._run.inside(folder), side)
         with ThreadPoolExecutor(1) as beside:

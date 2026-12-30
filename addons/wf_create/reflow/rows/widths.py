@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy
 
 from ...services.surface_grid import Grid, lengths_of
+from ..sizes import Sizes
 from .followed import Followed
 
 _WEIGHT = 1.2
@@ -25,7 +26,11 @@ class Widths:
 
 
 def wanted_widths(
-    points: numpy.ndarray, grid: Grid, quad: float, thin_beside: Followed | None
+    points: numpy.ndarray,
+    grid: Grid,
+    quad: float,
+    thin_beside: Followed | None,
+    sizes: Sizes | None = None,
 ) -> Widths:
     goes_on = numpy.flatnonzero(grid.straight_on >= 0)
     side = grid.edge.ravel()
@@ -34,7 +39,8 @@ def wanted_widths(
     pairs = tuple(numpy.concatenate(both) for both in zip(opposite, ahead, strict=True))
     logs = numpy.log(lengths_of(points, grid) + 1e-9)
     logs = numpy.maximum(logs, numpy.log(_SHORTEST * quad))
-    lengths = numpy.exp(_evened(logs, pairs, _EVEN_ROUNDS, _EVEN_SHARE))
+    given, wanted = (0.0, 0.0) if sizes is None else _painted(points, grid, logs, sizes)
+    lengths = numpy.exp(_evened(logs - given, pairs, _EVEN_ROUNDS, _EVEN_SHARE) + wanted)
     if thin_beside is None:
         return Widths(lengths, _WEIGHT / lengths)
     # The narrowing starts and ends little by little along the strip.
@@ -45,6 +51,17 @@ def wanted_widths(
     lengths = numpy.where(narrow < 0.995, thin, lengths)
     more = 1 + (_THIN_WEIGHT - 1) * numpy.minimum(1, -beside / _FULLY_THIN)
     return Widths(lengths, _WEIGHT / lengths * more)
+
+
+def _painted(
+    points: numpy.ndarray, grid: Grid, logs: numpy.ndarray, sizes: Sizes
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # How much of each length is there already because it was painted, which is not to be evened
+    # out, and how much of it there should be: the engine gives less than it is asked for.
+    growth = sizes.at(points[grid.pairs].mean(axis=1))
+    apart = growth - growth.mean()
+    share = max(float(apart @ logs) / max(float(apart @ apart), 1e-12), 0.0)
+    return share * growth, max(share, 1.0) * growth
 
 
 def _evened(

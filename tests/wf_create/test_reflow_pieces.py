@@ -146,3 +146,12 @@ def test_pieces_go_with_one_other_piece_each():
     pair = pieces_of(sheets(*here, *there), middle=0.0).layout.pair
 
     assert numpy.unique(pair, return_counts=True)[1].tolist() == [2, 2]
+
+
+def test_pieces_move_what_lies_on_them_to_where_they_are_laid_out():
+    pieces = pieces_of(sheets((0, 0, 0), (0, 0, 1)))
+
+    piece, point = pieces.own_points
+
+    assert sorted(set(piece.tolist())) == [0, 1]
+    assert (pieces.moved(pieces.points[point], piece) == pieces.laid_out[0]).all()

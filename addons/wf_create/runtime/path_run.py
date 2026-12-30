@@ -12,7 +12,9 @@ import numpy
 
 from ..core.mirror import Plane
 from .files import Cancelled, write_text_atomic
+from .heat import Strokes
 from .programs import ProgramError, run_program
+from .retopology import Drawing
 
 _WORKER = Path(__file__).resolve().parents[1] / "reflow_worker.py"
 _MESH, _ASKED, _STAGE, _NOTES, _QUADS = (
@@ -52,9 +54,16 @@ class PathTask:
     middle: float | None = None
     # Whether the user asked for so many quads.
     exact: bool = True
+    # From 0 to 1: how many of the bumps to take out of the quads.
+    smooth: float = 0.0
+    strokes: Strokes | None = None
+    drawing: Drawing | None = None
 
     def save(self, folder: Path) -> None:
-        numpy.savez(folder / _MESH, points=self.points, triangles=self.triangles)
+        given = {"points": self.points, "triangles": self.triangles}
+        for asked in (self.strokes, self.drawing):
+            given |= {} if asked is None else asked.named()
+        numpy.savez(folder / _MESH, **given)
         told = {
             "count": self.count,
             "blender": self.blender,
@@ -64,6 +73,7 @@ class PathTask:
             "relief": self.relief,
             "middle": self.middle,
             "exact": self.exact,
+            "smooth": self.smooth,
         }
         (folder / _ASKED).write_text(json.dumps(told), encoding="utf-8")
 
@@ -74,7 +84,8 @@ class PathTask:
         told["engine_files"] = Path(told["engine_files"])
         told["planes"] = tuple(Plane(*plane) for plane in told["planes"])
         with numpy.load(folder / _MESH) as mesh:
-            return cls(mesh["points"], mesh["triangles"], **told)
+            drawn = {"strokes": Strokes.of(mesh), "drawing": Drawing.read(mesh)}
+            return cls(mesh["points"], mesh["triangles"], **told, **drawn)
 
 
 @dataclass(frozen=True)
@@ -83,16 +94,19 @@ class PathQuads:
     faces: numpy.ndarray
     # What the run did and when, and what it had to leave out.
     notes: str
+    # What was painted on the mesh, on each point of the quads.
+    paint: numpy.ndarray | None = None
 
     def save(self, folder: Path) -> None:
         (folder / _NOTES).write_text(self.notes, encoding="utf-8")
-        numpy.savez(folder / _QUADS, points=self.points, faces=self.faces)
+        painted = {} if self.paint is None else {"paint": self.paint}
+        numpy.savez(folder / _QUADS, points=self.points, faces=self.faces, **painted)
 
     @classmethod
     def load(cls, folder: Path) -> Self:
         with numpy.load(folder / _QUADS) as made:
             notes = (folder / _NOTES).read_text(encoding="utf-8")
-            return cls(made["points"], made["faces"], notes)
+            return cls(made["points"], made["faces"], notes, made.get("paint"))
 
 
 def tell_stage(folder: Path, stage: Stage) -> None:

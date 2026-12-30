@@ -1,8 +1,10 @@
 # The heat map of a mesh, read by a background Blender: where it asks for small quads and where for
 # large ones.
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import numpy
 
@@ -23,6 +25,19 @@ class Strokes:
     # What was painted over the map on each point of the mesh, and which way the point faces.
     facing: numpy.ndarray
     paint: numpy.ndarray
+    # Where it was painted, when that is not on the points of the mesh.
+    places: numpy.ndarray | None = None
+
+    @classmethod
+    def of(cls, saved: Mapping[str, numpy.ndarray]) -> Self | None:
+        if "paint" not in saved:
+            return None
+        return cls(saved["facing"], saved["paint"], saved.get("paint_places"))
+
+    def named(self) -> dict[str, numpy.ndarray]:
+        # As `of` and `services/step_files.py` read it.
+        given = {"facing": self.facing, "paint": self.paint}
+        return given if self.places is None else given | {"paint_places": self.places}
 
 
 @dataclass(frozen=True)

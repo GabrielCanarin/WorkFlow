@@ -7,7 +7,7 @@ import pytest
 from wf_create.runtime.corner_run import FOLLOWED, PLAIN
 from wf_create.runtime.programs import ProgramError
 from wf_create.runtime.retopology_part import Idle, PartRun
-from wf_create.runtime.twin_run import Asked, Filling, Twin, TwinRun
+from wf_create.runtime.twin_run import Asked, Filling, Twin, TwinRun, saved_twin
 
 
 class Recorder:
@@ -55,7 +55,9 @@ class Corners:
         return FOLLOWED
 
 
-def made(tmp_path, monkeypatch, room: float, guides: str = "") -> tuple[Twin, Recorder]:
+def made(
+    tmp_path, monkeypatch, room: float, guides: str = "", side: int | None = None
+) -> tuple[Twin, Recorder]:
     monkeypatch.setattr(PartRun, "rebuilt", lambda *_: _Nothing())
     for name in ("layout", "traced", "place_calmest"):
         monkeypatch.setattr(PartRun, name, lambda *_: None)
@@ -64,7 +66,8 @@ def made(tmp_path, monkeypatch, room: float, guides: str = "") -> tuple[Twin, Re
     asked = Asked(dense=100, side=50, final=0, sizes=(), guides=lambda: guides)
 
     sides = TwinRun(run, recorder, asked, lambda _: None, Corners())
-    twin, _ = sides.made(Twin(0.0, 0.0, numpy.zeros(1, dtype=bool)), None, None)
+    twin, rebuilt = sides.made(Twin(0.0, 0.0, numpy.zeros(1, dtype=bool), side), None, None)
+    assert isinstance(rebuilt, _Nothing)
     sides.held(twin.side)
     return twin, recorder
 
@@ -78,6 +81,23 @@ def test_made_keeps_the_side_with_the_fewest_flaws(tmp_path, monkeypatch):
 
     assert twin.side == -1
     assert [step[2] for step in recorder.steps if step[0] == "divide"] == ["-1", "-1"]
+
+
+def test_made_makes_only_the_side_it_has_to(tmp_path, monkeypatch):
+    twin, recorder = made(tmp_path, monkeypatch, room=100, side=1)
+
+    assert twin.side == 1
+    assert [step[2] for step in recorder.steps if step[0] == "even"] == ["1"]
+
+
+@pytest.mark.parametrize(("told", "side"), [({}, None), ({"side": -1}, -1)])
+def test_saved_twin_knows_the_side_that_has_to_be_made(tmp_path, told, side):
+    apart = numpy.zeros(1, dtype=bool)
+    numpy.savez(tmp_path / "twin.npz", alike=True, turn=0.0, place=0.5, apart=apart, **told)
+
+    twin = saved_twin(PartRun(None, None, tmp_path, lambda: False, Idle([])))
+
+    assert (twin.place, twin.side) == (0.5, side)
 
 
 @pytest.mark.parametrize(("room", "tries"), [(100, 6), (5, 1)])

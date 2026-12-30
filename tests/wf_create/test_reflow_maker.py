@@ -8,6 +8,7 @@ from quad_doubles import ENGINE_FILES, needs_engine
 from reflow_blocks import block_of, cells
 from reflow_wires import ball_with_ring
 
+from wf_create.core.heat import RELIEF_HEIGHTS
 from wf_create.reflow import maker
 from wf_create.reflow.faults import faults
 from wf_create.reflow.guides.drawn import Drawn
@@ -17,11 +18,13 @@ from wf_create.reflow.quad_mesh import QuadMesh
 from wf_create.reflow.steps import Body
 from wf_create.reflow.tubes.bare import Bare
 from wf_create.reflow.tubes.lay import LaidTube
+from wf_create.runtime.heat import Strokes
 from wf_create.runtime.path_run import PathTask
 from wf_create.runtime.programs import ProgramError
+from wf_create.runtime.retopology import Drawing
 from wf_create.runtime.shape_run import CleanShape
 from wf_create.services.polylines import Line
-from wf_create.services.step_files import saved_lines
+from wf_create.services.step_files import loaded, saved_lines
 from wf_create.services.surface_topology import halves
 
 BLOCK = block_of(cells((-2, 2), (-2, 2), (-2, 2)))
@@ -39,9 +42,13 @@ class Engine:
     # Lays the quads the block is made of, and remembers how it was asked.
     workers = (None, None, None)
 
-    def __init__(self) -> None:
+    def __init__(self, folder: Path) -> None:
         self.asked: list[tuple[int, Drawn]] = []
         self.stopped = False
+        self.heat = folder / "heat.npz"
+        levels = numpy.full((len(BLOCK.points), len(RELIEF_HEIGHTS)), 0.5)
+        mesh = {"points": BLOCK.points, "triangles": halves(BLOCK.quads)}
+        numpy.savez(self.heat, levels=levels, **mesh)
 
     def begin(self, *_) -> None:
         pass
@@ -82,12 +89,13 @@ class KnownShape:
 @pytest.fixture
 def made(tmp_path, monkeypatch):
     # What comes out when the tries leave so many things wrong, or break.
-    engine = Engine()
+    engine, shapes = Engine(tmp_path), []
 
-    def of(*wrong: int | Exception, closed: float | None = None, bare: Bare | None = None):
+    def of(*wrong: int | Exception, closed: float | None = None, bare: Bare | None = None, **drawn):
         left = list(wrong)
 
         def body(shape, mesh, _forms, _notes) -> Body:
+            shapes.append(shape)
             now = left.pop(0)
             if isinstance(now, Exception):
                 raise now
@@ -101,11 +109,12 @@ def made(tmp_path, monkeypatch):
         monkeypatch.setattr(maker, "without_tubes", lambda *_: bare)
         monkeypatch.setattr(maker, "few_lines", lambda *_: FEW)
         monkeypatch.setattr(maker, "all_lines", lambda *_, **__: Drawn([], [], []))
-        task = PathTask(BLOCK.points, halves(BLOCK.quads), COUNT, (sys.executable,), Path("engine"))
+        mesh = BLOCK.points, halves(BLOCK.quads)
+        task = PathTask(*mesh, COUNT, (sys.executable,), Path("engine"), detail=0.5, **drawn)
         with Maker(task, tmp_path, Notes(lambda _: None)) as opened:
             return opened.made()
 
-    of.engine = engine
+    of.engine, of.shapes = engine, shapes
     return of
 
 
@@ -158,6 +167,29 @@ def test_maker_goes_on_after_a_try_that_breaks(made):
 def test_maker_whose_tries_all_break_says_why(made):
     with pytest.raises(ProgramError, match="no flow"):
         made(*[ProgramError("no flow")] * 3)
+
+
+def test_maker_leads_the_rows_along_the_line_of_the_user_and_knows_its_side(made, tmp_path):
+    line = numpy.array([(1.0, -1.5, 2), (1, 1.5, 2)])
+
+    made(0, drawing=Drawing.of([(line, False)]))
+
+    ((_, guides),) = made.engine.asked
+    assert guides.lines[0].points[:, 0] == pytest.approx(numpy.ones(len(guides.lines[0].points)))
+    # Most of so small a block is beside the line, so its sides are not alike any more.
+    assert not loaded(str(tmp_path / "twin.npz"))["alike"]
+
+
+def test_maker_lays_rows_of_the_sizes_the_user_painted(made):
+    ways = BLOCK.points / 2
+    paint = numpy.ones((len(ways), 2))
+
+    made(0)
+    made(0, strokes=Strokes(ways, paint))
+
+    plain, painted = made.shapes
+    assert plain.sizes is None
+    assert (painted.sizes.at(BLOCK.points) < 0).all()
 
 
 def test_maker_keeps_tubes_that_would_take_all_the_quads_in_the_body(made, monkeypatch):

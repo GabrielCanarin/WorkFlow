@@ -4,7 +4,7 @@
 import contextlib
 import os
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -79,6 +79,20 @@ class Drawing:
             numpy.cumsum([len(points) for points, _ in lines]),
             numpy.array([closed for _, closed in lines]),
         )
+
+    @classmethod
+    def read(cls, saved: Mapping[str, numpy.ndarray]) -> Self | None:
+        if "line_ends" not in saved:
+            return None
+        return cls(saved["line_points"], saved["line_ends"], saved["line_closed"])
+
+    def named(self) -> dict[str, numpy.ndarray]:
+        # As `read` and `services/step_files.py` read it.
+        return {
+            "line_points": self.points,
+            "line_ends": self.ends,
+            "line_closed": self.closed,
+        }
 
 
 @dataclass(frozen=True)
@@ -192,9 +206,10 @@ class _Run:
 
     def _twin(self) -> Twin | None:
         # Asked only of a mesh without a mirror and with nothing drawn on it: what is drawn on one
-        # side is meant for that side.
+        # side is meant for that side. Who knows the shape already says whether both have the same.
         task = self._task
-        if task.planes or task.strokes is not None or task.drawing is not None:
+        drawn = task.strokes is not None or task.drawing is not None
+        if task.planes or (drawn and task.shape is None):
             return None
         if task.shape is not None:
             return self._given_twin(task.shape)
@@ -225,14 +240,8 @@ class _Run:
         task = self._task
         given = {"points": task.points, "triangles": task.triangles, "planes": _planes(task)}
         given["smooth"] = numpy.array(task.smooth)
-        if task.strokes is not None:
-            given |= {"facing": task.strokes.facing, "paint": task.strokes.paint}
-        if task.drawing is not None:
-            given |= {
-                "line_points": task.drawing.points,
-                "line_ends": task.drawing.ends,
-                "line_closed": task.drawing.closed,
-            }
+        for asked in (task.strokes, task.drawing):
+            given |= {} if asked is None else asked.named()
         numpy.savez(task.work / "surface.npz", **given)
         if task.heat is not None:
             save_heat(task.work / "heat.npz", task.heat)

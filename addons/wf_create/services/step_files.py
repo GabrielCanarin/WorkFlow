@@ -22,7 +22,8 @@ def paint_on(original: Saved, places: numpy.ndarray, facing: numpy.ndarray) -> n
     # What the user painted on the original, or None.
     if "paint" not in original:
         return None
-    painted = (original[name] for name in ("points", "facing", "paint"))
+    where = "paint_places" if "paint_places" in original else "points"
+    painted = (original[name] for name in (where, "facing", "paint"))
     return sampled_paint(*painted, places, facing)
 
 

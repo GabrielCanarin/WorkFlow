@@ -14,9 +14,10 @@ from wf_create.reflow.maker import Made
 from wf_create.reflow.notes import Notes
 from wf_create.reflow.path import finished_quads, run
 from wf_create.reflow.quad_mesh import QuadMesh, edge_uses
+from wf_create.runtime.heat import Strokes
 from wf_create.runtime.path_run import PathQuads, PathTask
 from wf_create.runtime.programs import ProgramError
-from wf_create.runtime.retopology import Quads
+from wf_create.runtime.retopology import Drawing, Quads
 from wf_create.services.polylines import point_tree, reflected
 from wf_create.services.surface_topology import face_normals, halves
 
@@ -102,6 +103,53 @@ def test_finished_quads_of_a_mirrored_mesh_are_alike_to_the_last_digit(tmp_path,
     assert asked[0].planes == (Plane(0, 0.0),)
     assert point_tree(made.points).nearest(reflected(made.points, plane))[1].max() < 1e-12
     assert numpy.ptp(made.points, axis=0) == pytest.approx((4, 4, 4), abs=0.4)
+
+
+def test_finished_quads_know_what_was_drawn_where_the_shape_is_worked(tmp_path, maker):
+    # The shape is moved, turned and made smaller, and what is on the kept side is on both.
+    asked, far = maker(on_the_shape), BLOCK.points * 1000 + 1e6
+    line = numpy.array([(2.0, 1, -1), (2, 1, 1)]) * 1000 + 1e6
+    ways = numpy.tile((0.0, 1.0, 0.0), (len(far), 1))
+    strokes = Strokes(ways, numpy.ones((len(far), 2)))
+    drawn = {"drawing": Drawing.of([(line, False)]), "strokes": strokes}
+
+    quads_of(task(QuadMesh(far, BLOCK.quads), planes=(Plane(1, 1e6, 1),), **drawn), tmp_path)
+
+    (told,) = asked
+    size = numpy.ptp(told.points, axis=0).max() / 4
+    ends = told.drawing.points / size
+    assert sorted(ends[:, 0].round(6).tolist()) == [-1, -1, 1, 1]
+    assert numpy.abs(ends[:, 2]) == pytest.approx(numpy.full(4, 2.0))
+    assert (told.strokes.facing[:, 0] == numpy.sign(told.strokes.places[:, 0] + 1e-9)).mean() > 0.5
+    assert set(numpy.abs(told.strokes.facing[:, 0]).tolist()) == {1.0}
+
+
+def test_finished_quads_are_smoothed_as_much_as_the_user_asked(tmp_path, maker):
+    maker(on_the_shape)
+    bumpy = BLOCK.points * (1 + 0.1 * (numpy.arange(len(BLOCK.points)) % 2))[:, None]
+    mesh = QuadMesh(bumpy, BLOCK.quads)
+
+    plain, smooth = (quads_of(task(mesh, smooth=share), tmp_path).points for share in (0.0, 1.0))
+
+    def bumps(points: numpy.ndarray) -> float:
+        edges = points[BLOCK.quads] - points[numpy.roll(BLOCK.quads, 1, axis=1)]
+        return float(numpy.linalg.norm(edges, axis=2).std())
+
+    assert plain == pytest.approx(bumpy)
+    assert bumps(smooth) < 0.8 * bumps(plain)
+
+
+def test_run_leaves_the_paint_on_the_quads(tmp_path, maker):
+    maker(on_the_shape)
+    heat = (BLOCK.points[:, 0] > 0).astype(float)
+    ways = BLOCK.points / numpy.linalg.norm(BLOCK.points, axis=1).clip(1e-9)[:, None]
+    strokes = Strokes(ways, numpy.stack((numpy.ones_like(heat), heat), axis=1))
+    task(strokes=strokes).save(tmp_path)
+
+    run(tmp_path)
+
+    found = PathQuads.load(tmp_path)
+    assert (found.paint[:, 1] == (found.points[:, 0] > 0)).all()
 
 
 def test_finished_quads_leave_out_two_quads_on_the_same_corners(tmp_path, maker):

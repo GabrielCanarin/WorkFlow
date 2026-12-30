@@ -129,15 +129,16 @@ def sampled_paint(
     wanted_facing: numpy.ndarray,
 ) -> numpy.ndarray:
     # The paint of a mesh, read at the places of another one that lies over it.
-    step = len(places) // _READ + 1
-    known, known_facing = places[::step], facing[::step]
+    # In no order: the tree takes a hundred times longer to build from places that are sorted.
+    order = numpy.random.default_rng(0).permutation(len(places))[:_READ]
+    known, known_facing = places[order], facing[order]
     tree, count = point_tree(known), min(_NEAREST, len(known))
     near = numpy.array(
         [[index for _, index, _ in tree.find_n(place, count)] for place in wanted.tolist()]
     ).reshape(-1, count)
     # They come from the nearest to the farthest. When none faces the same way, the nearest does.
     first = ((known_facing[near] * wanted_facing[:, None]).sum(axis=2) > 0).argmax(axis=1)
-    return paint[::step][near[numpy.arange(len(near)), first]]
+    return paint[order[near[numpy.arange(len(near)), first]]]
 
 
 def read_paint(mesh: bpy.types.Mesh) -> numpy.ndarray | None:

@@ -127,7 +127,7 @@ def even(
     if "paint" not in original and "line_ends" not in original:
         # Only what was painted or drawn is read from the original again.
         original = {}
-    for name in ("points", "facing", "line_points"):
+    for name in ("points", "facing", "paint_places", "line_points"):
         if name in original:
             original[name] = turned(original[name], turn)
     for output in new_given:
@@ -187,6 +187,9 @@ def divide(  # noqa: PLR0913, PLR0917 - the side and the files
     chosen = even_shape["closing"][walls.nearest(points[quads].mean(axis=1))[2]]
     points = _on_own_side(points, quads, plane, real, quad)
     tangled = _newly_crossing(laid["points"], points, quads, plane)
+    if "alone" in found:
+        # Asked for on this side only, so what was made for the other one is of no use here.
+        tangled |= _over(found["alone"], points[quads].mean(axis=1), real)
     chosen |= _with_rows(tangled, quads, _ROWS_TANGLED)
     own = numpy.zeros(len(points), dtype=bool)
     own[surface_edges(quads).border] = True
@@ -401,6 +404,12 @@ def _newly_crossing(
     middles = points[quads].mean(axis=1)[:, plane.axis]
     other_side = plane.side * (middles - plane.place) < 0
     return (sizes > known.max()) & (known == 0) & other_side
+
+
+def _over(marked: numpy.ndarray, places: numpy.ndarray, real: Surface) -> numpy.ndarray:
+    # Which places lie on a triangle with a marked vertex.
+    triangle = triangle_tree(real.points, real.triangles).nearest(places)[2]
+    return marked[real.triangles[triangle]].any(axis=1)
 
 
 def _with_rows(chosen: numpy.ndarray, quads: numpy.ndarray, rows: int) -> numpy.ndarray:

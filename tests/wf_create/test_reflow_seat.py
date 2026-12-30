@@ -53,3 +53,14 @@ def test_seat_never_turns_a_shape_inside_out():
     seat = Seat.of(POINTS, (Plane(1, 0.0),))
 
     assert numpy.linalg.det(seat.placed(numpy.eye(3))) > 0
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_seat_turns_the_way_a_point_faces_with_the_point(axis):
+    seat = Seat.of(POINTS * 40 + 3, (Plane(axis, 3.0, 1),))
+    ways = numpy.eye(3)
+
+    turned = seat.turned(ways)
+
+    start = seat.placed(POINTS[:3])
+    assert seat.placed(POINTS[:3] + ways) - start == pytest.approx(turned * seat.scale)

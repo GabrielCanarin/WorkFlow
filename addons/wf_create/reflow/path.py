@@ -12,8 +12,12 @@ from ..core.quads import dense_quads
 from ..runtime.path_run import PathQuads, PathTask, Stage, tell_stage
 from ..runtime.programs import ProgramError
 from ..runtime.retopology import Retopology, retopologize
+from ..services.step_files import paint_on
 from ..services.surface_needs import needed_by
+from ..services.surface_smooth import smoothed_quads
+from ..services.surface_topology import quad_vertex_normals
 from .alike import exactly_alike, with_other_sides
+from .by_hand import ByHand
 from .crumbs import crumbs_of
 from .faults import faults
 from .groups import quads_of_groups
@@ -41,9 +45,10 @@ _DOUBTFUL, _BAD, _TORN = 8.0, 35.0, 6.0
 def run(folder: Path) -> None:
     # As `runtime/path_run.py` asks for it.
     notes = Notes(partial(tell_stage, folder))
-    made = finished_quads(PathTask.load(folder), folder, notes)
+    task = PathTask.load(folder)
+    made = finished_quads(task, folder, notes)
     notes.add(f"{len(made.quads)} quads")
-    PathQuads(made.points, made.quads, notes.text).save(folder)
+    PathQuads(made.points, made.quads, notes.text, _painted(task, made)).save(folder)
 
 
 def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
@@ -52,9 +57,10 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
     # A part of a larger mesh has its seat already.
     seat = Seat() if task.middle is not None else Seat.of(points, task.planes)
     points, planes = seat.placed(points), tuple(map(seat.plane, task.planes))
+    asked = ByHand.of(task).seated(seat, planes).asked
     if planes:
         points, triangles = with_other_sides(points, triangles, planes)
-    task = replace(task, points=points, triangles=triangles, planes=planes)
+    task = replace(task, points=points, triangles=triangles, planes=planes, **asked)
     made = _made(task, folder, notes)
     # There are quads by now: nothing after them may cost them.
     with notes.without("taking loose flakes out"):
@@ -68,7 +74,16 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
             made = replace(made, mesh=_checked(made, task, folder, notes))
     if not len(made.mesh.quads) or not numpy.isfinite(made.mesh.points).all():
         raise ProgramError("The path made no quads that can be used.")
-    return QuadMesh(seat.back(made.mesh.points), made.mesh.quads)
+    points = smoothed_quads(made.mesh.points, made.mesh.quads, task.smooth)
+    return QuadMesh(seat.back(points), made.mesh.quads)
+
+
+def _painted(task: PathTask, made: QuadMesh) -> numpy.ndarray | None:
+    # What was painted stays on the quads, to be seen and changed there too.
+    if task.strokes is None:
+        return None
+    facing = quad_vertex_normals(made.points, made.quads)
+    return paint_on({"points": task.points} | task.strokes.named(), made.points, facing)
 
 
 def _made(task: PathTask, folder: Path, notes: Notes) -> Made:
@@ -110,7 +125,7 @@ def _on_single_walls(
         count = panes.count(count)
         pieces = Pieces(*panes.one_wall, count, pieces.middle)
     points, triangles = pieces.mesh
-    own = replace(task, points=points, triangles=triangles)
+    own = replace(task, points=points, triangles=triangles, smooth=0.0)
     return panes.closed(quads_of_groups(pieces, own, count, folder, notes))
 
 
@@ -157,6 +172,8 @@ def _checked(made: Made, task: PathTask, folder: Path, notes: Notes) -> QuadMesh
         task.planes,
         detail=task.detail,
         relief=task.relief,
+        strokes=task.strokes,
+        drawing=task.drawing,
     )
     try:
         quads = retopologize(plain, lambda *_: None, lambda: False)

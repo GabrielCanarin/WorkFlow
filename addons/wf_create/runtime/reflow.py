@@ -1,6 +1,6 @@
-# The retopology of a mesh nobody drew on: a Blender of its own runs the whole path of the reflow
-# folder, which leads the rows along the lines it finds in the shape. Where the path does not go,
-# or breaks, the engine alone makes the quads.
+# The retopology of a mesh: a Blender of its own runs the whole path of the reflow folder, which
+# leads the rows along the lines the user drew and those it finds in the shape. Where the path does
+# not go, or breaks, the engine alone makes the quads.
 import contextlib
 import shutil
 import traceback
@@ -51,8 +51,7 @@ def retopologize_best(task: Retopology, report: Report, cancelled: Cancelled) ->
 
 def can_reflow(task: Retopology) -> bool:
     # The path makes only two sides alike: of more mirrors it would keep the first one.
-    drawn = task.strokes is not None or task.drawing is not None
-    return not drawn and not task.smooth and len(task.planes) <= 1
+    return len(task.planes) <= 1
 
 
 def _reflow(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
@@ -67,6 +66,9 @@ def _reflow(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
         task.planes,
         task.detail,
         task.relief,
+        smooth=task.smooth,
+        strokes=task.strokes,
+        drawing=task.drawing,
     )
     # Not the folder of the engine alone: Windows may hold on to it after a run that broke.
     folder = task.work.with_name(f"{task.work.name}-path")
@@ -81,7 +83,7 @@ def _reflow(task: Retopology, report: Report, cancelled: Cancelled) -> Quads:
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     _keep(task.work, made.notes)
-    return Quads(made.points, made.faces, None)
+    return Quads(made.points, made.faces, None, made.paint)
 
 
 def _steps() -> dict[str, tuple[float, float]]:

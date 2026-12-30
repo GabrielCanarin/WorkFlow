@@ -76,7 +76,7 @@ def all_lines(surface: Surface, count: int, *, fine: bool) -> Drawn:
     ]
     lines = [_calmed(line, walls) for line in _with_weaker(lines, weak, quad)]
     field = [part for line in lines for part in _cut_at_turns(line, quad)]
-    shared = _off_unlike(field, surface, quad) or field
+    shared = off_unlike(field, surface, quad) or field
     return Drawn(lines, field or lines, shared or lines)
 
 
@@ -200,7 +200,7 @@ def _cut_at_turns(line: Line, quad: float) -> list[Line]:
     return _parts_of(line, straight, step, _PART * quad)
 
 
-def _off_unlike(lines: list[Line], surface: Surface, quad: float) -> list[Line]:
+def off_unlike(lines: list[Line], surface: Surface, quad: float) -> list[Line]:
     if not surface.unlike.any():
         return lines
     unlike, parts = Taken([surface.clean[surface.unlike]]), []

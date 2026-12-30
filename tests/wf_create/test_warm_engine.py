@@ -1,5 +1,6 @@
 import sys
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 
 import numpy
@@ -8,8 +9,9 @@ from quad_doubles import ENGINE_FILES, needs_engine
 from surface_shapes import ring
 
 from wf_create.core import quads as quad_numbers
+from wf_create.runtime import retopology
 from wf_create.runtime.programs import ProgramCancelled
-from wf_create.runtime.retopology import Retopology
+from wf_create.runtime.retopology import Drawing, Retopology
 from wf_create.runtime.shape_files import ShapeFiles
 from wf_create.runtime.warm_engine import WarmEngine
 from wf_create.services.corner_steps import corners
@@ -74,6 +76,22 @@ def test_warm_engine_makes_the_same_quads_one_run_after_the_other(engine, tmp_pa
     assert (first.faces == second.faces).all()
 
 
+@needs_engine
+def test_warm_engine_asks_the_known_shape_of_a_drawn_mesh_for_its_sides(
+    engine, tmp_path, monkeypatch
+):
+    # It says already what was drawn on one side only.
+    asked = []
+    monkeypatch.setattr(retopology, "saved_twin", lambda *_: asked.append(True))
+    shape = replace(files_of(tmp_path / "shape", []), twin=known(tmp_path / "twin.npz"))
+    (tmp_path / "twin.npz").touch()
+    line = numpy.array([(1.4, 0, 0), (1.38, 0.2, 0), (1.35, 0.35, 0)])
+
+    engine.start(replace(task(shape), drawing=Drawing.of([(line, False)]))).result()
+
+    assert asked
+
+
 def test_warm_engine_begun_again_drops_the_run_before(engine, tmp_path):
     shape = files_of(tmp_path / "shape", [])
     waiting = ShapeFiles(Future(), shape.corners, None, shape.guides)
@@ -90,3 +108,19 @@ def test_warm_engine_closed_stops_what_it_runs(tmp_path):
         running = engine.start(task(ShapeFiles(never, never, None, never)))
 
     assert isinstance(running.exception(), ProgramCancelled)
+
+
+def test_warm_engine_leaves_its_blenders_open_for_the_first_run(engine, tmp_path, monkeypatch):
+    # Somebody else may be at work in them until then.
+    opened = []
+    for worker in engine.workers:
+        monkeypatch.setattr(worker, "ready_again", lambda: opened.append(True))
+    never = Future()
+    waiting = task(ShapeFiles(never, never, None, never))
+
+    engine.start(waiting)
+    before = len(opened)
+    engine.start(waiting)
+
+    assert before == 0
+    assert len(opened) == len(engine.workers)

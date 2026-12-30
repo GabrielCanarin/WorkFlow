@@ -15,6 +15,7 @@ from .native import NearestPlaces
 from .quad_mesh import QuadMesh, median_edge
 from .rows.hems import Hems
 from .rows.walls import ShapeWalls
+from .sizes import Sizes
 
 # In degrees: the steps know no plane that is turned more than this.
 _UPRIGHT = 1.0
@@ -44,6 +45,7 @@ class Surface:
         corners, clean = loaded(str(folder / "corners.npz")), loaded(str(folder / "clean.npz"))
         twin = loaded(str(folder / "twin.npz"))
         upright = bool(twin["alike"]) and abs(float(twin["turn"])) < _UPRIGHT
+        unlike = twin["apart"] | twin.get("alone", False)
         return cls(
             corners["detailed"].astype(numpy.float64),
             corners["triangles"].astype(numpy.int64),
@@ -51,7 +53,7 @@ class Surface:
             corners["points"].astype(numpy.float64),
             lines_of(corners, "corner"),
             Plane(0, float(twin["place"])) if upright else None,
-            twin["apart"] if upright else numpy.zeros(len(clean["points"]), dtype=bool),
+            unlike if upright else numpy.zeros(len(clean["points"]), dtype=bool),
         )
 
 
@@ -66,6 +68,8 @@ class Shape:
     # The x of the plane between two alike sides, and the places without an equal beyond it.
     mirror: float | None = None
     unlike: numpy.ndarray | None = None
+    # What the user painted on it.
+    sizes: Sizes | None = None
 
     @classmethod
     def of(cls, surface: Surface, guides: Sequence[Line], mesh: QuadMesh) -> Self:

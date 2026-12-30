@@ -13,6 +13,7 @@ from wf_create.services.twin_steps import (
     count_flaws,
     design_part,
     divide,
+    even,
     sew,
     turn_guides,
 )
@@ -114,14 +115,13 @@ def half_turned(points: numpy.ndarray, here: numpy.ndarray, reach: float) -> num
     return numpy.where(near[:, None], 2 * here - points, points)
 
 
-def divided(folder, points: numpy.ndarray) -> dict[str, numpy.ndarray]:
+def divided(folder, points: numpy.ndarray, **told: numpy.ndarray) -> dict[str, numpy.ndarray]:
     # The quads of one side of an egg and their reflection, on an egg.
     shape, (_, quads) = egg_ring(), egg_quads()
     detailed = {"points": shape.points, "detailed": shape.points, "triangles": shape.triangles}
     numpy.savez(folder / "clean.npz", **detailed)
-    numpy.savez(
-        folder / "twin.npz", turn=0.0, place=0.0, apart=numpy.zeros(len(shape.points), bool)
-    )
+    apart = numpy.zeros(len(shape.points), dtype=bool)
+    numpy.savez(folder / "twin.npz", turn=0.0, place=0.0, apart=apart, **told)
     closing = numpy.zeros(len(shape.triangles), dtype=bool)
     numpy.savez(folder / "shape.npz", closing=closing, **detailed)
     numpy.savez(folder / "fitted.npz", points=points, quads=quads)
@@ -154,6 +154,19 @@ def test_divide_opens_the_place_where_the_brought_over_quads_go_through_each_oth
     assert (part[:, 0] > 0).all()
 
 
+def test_divide_opens_the_place_where_something_was_asked_for_on_one_side_only(tmp_path):
+    points = egg_quads()[0]
+    here = points[5 * 24 + 12]
+    alone = numpy.linalg.norm(egg_ring().points - here, axis=1) < 0.3
+
+    found = divided(tmp_path, points, alone=alone)
+
+    assert found["parts"] == 1
+    # Even quads that fit are better than those of the other side.
+    assert found["lost0"] > 8
+    assert (found["points0"][:, 0] > 0).all()
+
+
 def test_divide_leaves_knots_no_larger_than_those_of_the_side_that_was_made(tmp_path, monkeypatch):
     points = egg_quads()[0]
     here, there = points[5 * 24 + 12], points[19 * 24 + 12]
@@ -162,6 +175,24 @@ def test_divide_leaves_knots_no_larger_than_those_of_the_side_that_was_made(tmp_
     )
 
     assert divided(tmp_path, half_turned(points, there, 0.3))["parts"] == 0
+
+
+def test_even_turns_the_paint_like_the_shape(tmp_path):
+    ring_of_quads, names = ring(48, 24), ("given", "clean", "twin", "even", "surface")
+    points = ring_of_quads.points
+    shape = {"points": points, "detailed": points, "triangles": ring_of_quads.triangles}
+    places, ways = numpy.array([(1.4, 0.0, 0.1)]), numpy.array([(1.0, 0.0, 0.0)])
+    paint = {"facing": ways, "paint": numpy.ones((1, 2)), "paint_places": places}
+    numpy.savez(tmp_path / "given.npz", points=points, **paint)
+    numpy.savez(tmp_path / "clean.npz", **shape, **saved_lines("corner", []))
+    apart = numpy.zeros(len(points), dtype=bool)
+    numpy.savez(tmp_path / "twin.npz", turn=90.0, place=0.0, apart=apart)
+
+    even(0, "1", *(str(tmp_path / f"{name}.npz") for name in names))
+
+    with numpy.load(tmp_path / "surface.npz") as turned:
+        assert turned["paint_places"] == pytest.approx(numpy.array([(0, 1.4, 0.1)]))
+        assert turned["facing"] == pytest.approx(numpy.array([(0, 1.0, 0)]))
 
 
 def test_turn_guides_turns_them_like_the_shape(tmp_path):

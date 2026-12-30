@@ -147,13 +147,25 @@ class Pieces:
         return pair
 
     @cached_property
-    def laid_out(self) -> tuple[numpy.ndarray, numpy.ndarray]:
-        # Every piece has points of its own.
+    def _own(self) -> tuple[numpy.ndarray, numpy.ndarray]:
         corners = numpy.stack((numpy.repeat(self.piece, 3), self.triangles.ravel()), axis=1)
         own, triangles = numpy.unique(corners, axis=0, return_inverse=True)
-        piece, point = own.T
-        scale, move = self.layout.scale[piece, None], self.layout.move[piece]
-        return self.points[point] * scale + move, triangles.reshape(-1, 3)
+        return own, triangles.reshape(-1, 3)
+
+    @property
+    def own_points(self) -> tuple[numpy.ndarray, numpy.ndarray]:
+        # Every piece has points of its own: which piece, and which point of the mesh.
+        piece, point = self._own[0].T
+        return piece, point
+
+    @cached_property
+    def laid_out(self) -> tuple[numpy.ndarray, numpy.ndarray]:
+        piece, point = self.own_points
+        return self.moved(self.points[point], piece), self._own[1]
+
+    def moved(self, places: numpy.ndarray, piece: numpy.ndarray) -> numpy.ndarray:
+        # To where the piece of each place is laid out.
+        return places * self.layout.scale[piece, None] + self.layout.move[piece]
 
     def put_back(self, mesh: QuadMesh) -> PiecedMesh:
         piece = piece_under(mesh, *self.laid_out, self.piece)

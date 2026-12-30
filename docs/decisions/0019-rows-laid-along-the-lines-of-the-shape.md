@@ -49,7 +49,14 @@ These rules hold for all of them:
 - **It runs in a process of its own.** The Blender of the user starts `reflow_worker.py` through `runtime/reflow.py`. If the worker fails or a program crashes, `runtime/reflow.py` makes the quads as before this decision, and the reason stays beside the work folders.
 - **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over. A result with a hundred things wrong gets no second try, because that never mended one.
 
-A mesh the user painted or drew lines on, one with more than one mirror and one with Smooth above zero still take the older way, because the layer does not read those yet.
+What the user asked for by hand goes through every step (`by_hand.py`). A mesh nobody painted or drew on, with the settings as they are at first, gives the same quads to the last digit with this code or without it.
+
+- **The lines of the Flow tab** are the first guides, before those of the shape (`guides/hand_lines.py`). A line close to one of the shape moves onto it, and lines of the shape that run beside it go. The rows follow the way of a line. No row has to lie exactly on it.
+- **The paint of the Heat Map** reaches the engine, and the steps after it keep the sizes that were painted (`sizes.py`, `rows/widths.py`). Without that the rows evened them out again. The engine changes the sizes less than it is asked to, so the paint counts twice as much as the map there. The number of quads stays as asked: what one place gets more, the others get less.
+- **Something asked for on one side only**, with the mirror off, changes that side only. The other side is made as if nothing was asked for, and its quads go to both. Five quads round the line or the paint are then filled in again (ADR 0017). When that is more than 15% of the surface, or on both sides in different places, neither side is made for the other in those places.
+- **Smooth** works on the finished quads, and **Hard Edges** marks them (ADR 0014).
+
+A mesh with more than one mirror still takes the older way, because the layer makes only two sides alike.
 
 ## What was measured
 
@@ -108,6 +115,7 @@ The rows keep crossing the lines of the shape, and the user straightens them by 
 
 - **Positive:** rows follow the lines of the shape, close round limbs and forms, and hold fewer irregular vertices. Nothing has to be drawn for it.
 - **Positive:** a failure costs time and not the result.
+- **Negative:** a line on one side only, without a mirror, is followed less closely than one on both sides: about 80% of its way instead of 86 to 91%, because the quads round it have to meet the others.
 - **Negative:** the layer is large, with its own C++, and there are two ways to a mesh to maintain.
 - **Negative:** when the layer fails or its result is very wrong, both ways run and the user waits for both.
 - **Negative:** pieces with very many quads take longer than one minute.
