@@ -19,6 +19,26 @@ def _split(quads: numpy.ndarray) -> numpy.ndarray:
     return numpy.concatenate((quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]))
 
 
+def plate(
+    thick: float = 0.05, across: int = 10, along: int = 10
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Closed: two sheets, the upper one from the origin on, and the rim between them.
+    points, triangles = flat(across, along)
+    under = points - (0, 0, thick)
+    starts = [(i, 0) for i in range(across)] + [(across, j) for j in range(along)]
+    starts += [(across - i, along) for i in range(across)] + [(0, along - j) for j in range(along)]
+    around = numpy.array([x * (along + 1) + y for x, y in starts])
+    ends, below = numpy.roll(around, -1), len(points)
+    rim = numpy.concatenate(
+        (
+            numpy.stack((ends, around, around + below), axis=1),
+            numpy.stack((ends, around + below, ends + below), axis=1),
+        )
+    )
+    faces = numpy.concatenate((triangles, triangles[:, ::-1] + below, rim))
+    return numpy.concatenate((points, under)), faces
+
+
 def welded(points: numpy.ndarray, triangles: numpy.ndarray) -> Surface:
     _, first, same = numpy.unique(
         numpy.round(points, 6), axis=0, return_index=True, return_inverse=True

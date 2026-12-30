@@ -7,14 +7,13 @@ from dataclasses import dataclass
 from typing import Self
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quad_fillings import filled, fillings
 from .polylines import Line, point_tree, reflected, resampled, smoothed
 from .surface_drawn import with_reflections
-from .surface_flow import nearest_facing
 from .surface_topology import (
+    Walls,
     corner_shape,
     cross,
     outline_of,
@@ -60,13 +59,12 @@ class _Loop:
     flat: numpy.ndarray
 
     @classmethod
-    def of(cls, line: Line, surface: BVHTree) -> Self:
+    def of(cls, line: Line, surface: Walls) -> Self:
         points = smoothed(resampled(line, line.length / _SAMPLES), _BLUR).points[:-1]
         middle = points.mean(axis=0)
         around = cross(points - middle, numpy.roll(points, -1, axis=0) - middle).sum(axis=0)
-        hits = [surface.find_nearest(place) for place in points.tolist()]
-        points = numpy.array([hit[0] for hit in hits])
-        if (numpy.array([hit[1] for hit in hits]) @ around).sum() < 0:
+        points, ways, _, _ = surface.nearest(points)
+        if (ways @ around).sum() < 0:
             points, around = points[::-1], -around
         facing = around / (numpy.linalg.norm(around) + 1e-20)
         side = numpy.cross(facing, numpy.eye(3)[numpy.abs(facing).argmin()])
@@ -93,7 +91,7 @@ class _Patch:
 
 
 def with_loops(
-    points: numpy.ndarray, quads: numpy.ndarray, lines: Sequence[Line], surface: BVHTree
+    points: numpy.ndarray, quads: numpy.ndarray, lines: Sequence[Line], surface: Walls
 ) -> tuple[numpy.ndarray, numpy.ndarray, list[Line]]:
     # Also the lines that found no room. The vertices that stay keep their places in `points`,
     # those no longer used too, and the new ones come after them.
@@ -112,7 +110,7 @@ def with_mirrored_loops(
     quads: numpy.ndarray,
     lines: Sequence[Line],
     planes: Sequence[Plane],
-    surface: BVHTree,
+    surface: Walls,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # On a mesh that is the same on both sides of every plane, and stays so: a line and its
     # reflections are made together, or not at all.
@@ -135,7 +133,7 @@ def _evened(points: numpy.ndarray, quads: numpy.ndarray, plane: Plane) -> numpy.
     used = numpy.unique(quads)
     other, tree = reflected(points[used], plane), point_tree(points[used])
     twin = numpy.arange(len(points))
-    twin[used] = used[[tree.find(place)[1] for place in other.tolist()]]
+    twin[used] = used[tree.nearest(other)[0]]
     if (twin[twin] != numpy.arange(len(points))).any():
         return None
     if not numpy.array_equal(_sorted_quads(quads), _sorted_quads(twin[quads])):
@@ -152,7 +150,7 @@ def _sorted_quads(quads: numpy.ndarray) -> numpy.ndarray:
 
 
 def _with_loop(
-    points: numpy.ndarray, quads: numpy.ndarray, loop: _Loop, surface: BVHTree
+    points: numpy.ndarray, quads: numpy.ndarray, loop: _Loop, surface: Walls
 ) -> tuple[numpy.ndarray, numpy.ndarray] | None:
     best, sharpest = None, _SHARPEST
     patches = _patches(points, quads, loop)
@@ -234,7 +232,7 @@ def _inset(  # noqa: PLR0913, PLR0917 - one try at one loop
     quads: numpy.ndarray,
     patch: _Patch,
     loop: _Loop,
-    surface: BVHTree,
+    surface: Walls,
     slack: float = 0.0,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     first, count = len(points), len(patch.outline)
@@ -288,7 +286,7 @@ def _eased(  # noqa: PLR0913, PLR0917 - the mesh of one try and what holds it
     on_line: numpy.ndarray,
     firm: numpy.ndarray,
     loop: _Loop,
-    surface: BVHTree,
+    surface: Walls,
     slack: float,
 ) -> numpy.ndarray:
     # Every vertex goes between its neighbours along the surface: first those inside the line,
@@ -323,15 +321,10 @@ def _eased(  # noqa: PLR0913, PLR0917 - the mesh of one try and what holds it
 
 
 def _laid(
-    places: numpy.ndarray, facing: numpy.ndarray, surface: BVHTree, reach: float
+    places: numpy.ndarray, facing: numpy.ndarray, surface: Walls, reach: float
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # On the wall that faces the same way, and the way it faces there.
-    hits = [
-        nearest_facing(surface, place, ahead, reach)[:2]
-        for place, ahead in zip(places.tolist(), facing.tolist(), strict=True)
-    ]
-    found, normals = numpy.array(hits).reshape(-1, 2, 3).transpose(1, 0, 2)
-    return found, normals
+    return surface.nearest(places, facing, reach)[:2]
 
 
 def _on_edges(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:

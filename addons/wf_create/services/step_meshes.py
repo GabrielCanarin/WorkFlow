@@ -1,7 +1,6 @@
 # What the steps of a retopology share: how large the quads are, the mirrors and the drawn lines of
 # a file, and the whole mesh out of the part that was made.
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
@@ -14,22 +13,24 @@ from .surface_loops import with_loops, with_mirrored_loops
 from .surface_mirror import Seam, joined
 from .surface_relief import with_relief
 from .surface_smooth import smoothed_quads
-from .surface_topology import Surface, face_normals, quad_vertex_normals, triangle_tree
+from .surface_topology import (
+    Surface,
+    Walls,
+    face_normals,
+    quad_vertex_normals,
+    triangle_tree,
+)
 
 # The points of a mesh and its faces.
 Mesh = tuple[numpy.ndarray, numpy.ndarray]
 
 
-def whole_mesh(  # noqa: PLR0913, PLR0917 - the part and what goes on it
-    mesh: Mesh, seam: Seam, clean: Saved, drawn: list[Line], own: list[Line], walls: BVHTree
-) -> Mesh:
-    # The part with loops inside the small rings the user drew and those of the shape itself, and
-    # its reflections. The quads were laid out on the plain shape, and those that are left follow
-    # the real one.
+def whole_mesh(mesh: Mesh, seam: Seam, clean: Saved, drawn: list[Line], walls: Walls) -> Mesh:
+    # The part with loops inside the small rings the user drew, and its reflections. The quads were
+    # laid out on the plain shape, and those that are left follow the real one.
     planes = seam.planes
     apart, crossing = on_the_side(drawn, planes)
     points, faces, missed = with_loops(*mesh, apart, walls)
-    points, faces, _ = with_loops(points, faces, on_the_side(own, planes)[0], walls)
     seam = seam.reaching(len(points))
     points = with_relief(points, clean["points"], clean["triangles"], clean["detailed"])
     points, faces = joined(seam.hold(points), faces, seam)

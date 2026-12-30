@@ -4,6 +4,7 @@ import bmesh
 import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, ring
+from thin_tube import rim_at, thin_tube
 
 from wf_create.core.mirror import Plane
 from wf_create.services import surface_chains
@@ -19,7 +20,7 @@ from wf_create.services.surface_lines import crease_lines, surface_curvature
 from wf_create.services.surface_mirror import Seam, cut, joined
 from wf_create.services.surface_rings import closed_rings
 from wf_create.services.surface_soften import softened
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_topology import Surface, halves
 
 pytestmark = pytest.mark.blender
 
@@ -176,13 +177,15 @@ def test_closed_rings_keep_away_from_borders_and_creases():
     low, high = pipe.points[:, 2].min(), pipe.points[:, 2].max()
     nothing = numpy.zeros(0, dtype=numpy.int64)
 
-    (ring,) = closed_rings(pipe, around, nothing, [], 0.3)
-    beside = [circle(1.0, ring.points[0, 2] + 0.1)]
+    rings = closed_rings(pipe, around, nothing, [], 0.3)
+    beside = [circle(1.0, rings[0].points[0, 2] + 0.1)]
     others = closed_rings(pipe, around, nothing, beside, 0.3)
 
-    assert low + 2 < ring.points[:, 2].min()
-    assert ring.points[:, 2].max() < high - 2
-    assert all(abs(other.points[0, 2] - ring.points[0, 2]) > 0.6 for other in others)
+    places = sorted(ring.points[:, 2].mean() for ring in rings)
+    assert low + 0.6 < places[0]
+    assert places[-1] < high - 0.6
+    assert min(numpy.diff(places), default=6.0) > 1.0
+    assert all(abs(other.points[0, 2] - beside[0].points[0, 2]) > 0.6 for other in others)
 
 
 def test_lay_lines_turns_a_ring_into_edges_without_folding():
@@ -242,6 +245,20 @@ def test_design_flow_marks_both_sides_of_every_crease_of_a_cube():
     assert len(flow.directions) == len(box.triangles)
 
 
+def test_design_flow_holds_a_rim_as_edges_right_where_the_walls_meet():
+    points, quads = thin_tube(200, 60)
+
+    flow = design_flow(points, halves(quads), 2_400, 600, rims=[rim_at(1.96)])
+
+    _, faces, corners = flow.sharp.T
+    held = halves(quads)[faces, corners]
+    on_rim = points[held, 2] > 1.9
+    turn = numpy.arctan2(*flow.points[held[on_rim], :2].T)
+    top = flow.soft[:, 2].max()
+    assert flow.points[held[on_rim], 2] == pytest.approx(top, abs=0.01)
+    assert numpy.diff(numpy.sort(turn)).max() < 0.2
+
+
 def test_design_flow_holds_a_drawn_line_as_edges():
     box = cube(40)
     turn = numpy.linspace(0, math.tau, 80)
@@ -289,6 +306,32 @@ def test_design_flow_asks_for_smaller_quads_beside_a_drawn_line():
     assert flow.near[on_line & inside].min() == 1
     assert flow.near[far].max() == 0
     assert (flow.sizes[on_line & inside] < 0.8 * flow.sizes[far].min()).all()
+
+
+def line_on_top(place: float) -> Line:
+    x = numpy.linspace(-0.8, 0.8, 80)
+    return Line(numpy.stack((x, numpy.full(80, place), numpy.ones(80)), axis=1))
+
+
+def test_design_flow_follows_the_guides_in_place_of_what_was_drawn():
+    box = cube(20)
+    guide, drawn = (line_on_top(place) for place in (0.33, -0.47))
+
+    flow = design_flow(box.points, box.triangles, 2_400, 2_400, drawn=[drawn], guides=[guide])
+
+    held = flow.rows[:, 1]
+    assert held == pytest.approx(0.33, abs=0.02)
+    # Their quads get their widths later.
+    assert not len(flow.near)
+
+
+def test_design_flow_of_a_part_follows_only_the_guides_that_lie_on_it():
+    box = cube(20)
+    away = Line(line_on_top(0.33).points + numpy.array((0, 0, 1.0)))
+
+    flow = design_flow(box.points, box.triangles, 2_400, 2_400, guides=[away])
+
+    assert not len(flow.rows)
 
 
 def test_design_flow_twice_gives_the_same_flow():

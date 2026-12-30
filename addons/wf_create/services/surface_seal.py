@@ -3,12 +3,10 @@
 # one side of the wall to the other: folds, sleeves and rims stay open.
 import bpy
 import numpy
-from mathutils import Vector
 
 from .polylines import point_tree
 from .surface_topology import (
     connected_labels,
-    counted_edges,
     halves,
     neighbour_mean,
     quad_edges,
@@ -43,11 +41,14 @@ _SOME, _OVERLAP = 0.8, 2.5
 _ABOVE, _BELOW, _INSIDE = 0.9, 1.0, 0.3
 
 
-def is_shredded(points: numpy.ndarray, triangles: numpy.ndarray) -> bool:
-    edges, _ = counted_edges(triangles)
-    used = numpy.unique(triangles)
-    parts = len(numpy.unique(connected_labels(len(points), edges[:, 0], edges[:, 1])[used]))
-    return parts - (len(used) - len(edges) + len(triangles)) / 2 > _TUNNELS
+def is_shredded(count: int, triangles: numpy.ndarray, edges: numpy.ndarray) -> bool:
+    # Of a mesh with so many points.
+    used = numpy.zeros(count, dtype=bool)
+    used[triangles] = True
+    # Each part is known by the smallest of its vertices.
+    label = connected_labels(count, edges[:, 0], edges[:, 1])
+    parts = int((used & (label == numpy.arange(count))).sum())
+    return parts - (int(used.sum()) - len(edges) + len(triangles)) / 2 > _TUNNELS
 
 
 def sealed(
@@ -78,27 +79,21 @@ def without_grooves(
     # Fills what is too narrow for a quad and has a bottom, and nothing else.
     voxel = _FINEST * quad
     offsets = (_GROOVE * quad, -_GROOVE * quad)
-    filled, quads = grown_and_shrunk(points, triangles, voxel, offsets, scene)
+    wall = triangle_tree(points, triangles)
+    with wall.beside():
+        filled, quads = grown_and_shrunk(points, triangles, voxel, offsets, scene)
     if not len(quads):
         return points, triangles
-    wall = triangle_tree(points, triangles)
     ways, edges = -quad_vertex_normals(filled, quads), quad_edges(quads)
     # The lid over a gap is only a few voxels wide, and a small lean would hit the side of it.
     for _ in range(_CALM):
         ways = unit(neighbour_mean(ways, edges))
-    above = (filled - _ABOVE * voxel * ways).tolist()
     start = _ABOVE * voxel
-    through = numpy.zeros(len(filled), dtype=bool)
-    grooves = through.copy()
-    for vertex, inwards in enumerate(ways.tolist()):
-        _, facing, _, depth = wall.ray_cast(above[vertex], inwards, start + _THROUGH * quad)
-        through[vertex] = facing is None
-        # A look that only grazes a side of the gap has not found its bottom.
-        grooves[vertex] = (
-            facing is not None
-            and depth > start + _SOME * voxel
-            and abs(facing.dot(Vector(inwards))) > _BOTTOM
-        )
+    facing, met, depth = wall.cast(filled - start * ways, ways, start + _THROUGH * quad)
+    through = ~met
+    # A look that only grazes a side of the gap has not found its bottom.
+    leaning = numpy.abs((facing.astype(float) * ways.astype(numpy.float32)).sum(axis=1))
+    grooves = met & (depth > start + _SOME * voxel) & (leaning > _BOTTOM)
     if through.any():
         grooves[grooves] = _far_from(filled[grooves], filled[through], _KEPT_OPEN * quad)
     if not grooves.any():
@@ -114,7 +109,7 @@ def without_grooves(
 
 def _far_from(places: numpy.ndarray, others: numpy.ndarray, reach: float) -> numpy.ndarray:
     tree = point_tree(others)
-    return numpy.array([tree.find(place)[2] > reach for place in places.tolist()], dtype=bool)
+    return tree.nearest(places)[1] > reach
 
 
 def _plugs(
@@ -128,14 +123,9 @@ def _plugs(
     points, quads = filled
     wall, skin = triangle_tree(*given), triangle_tree(points, halves(quads))
     normals = quad_vertex_normals(points, quads)
-    above = (points + _ABOVE * voxel * normals).tolist()
-    inside = (points - _INSIDE * voxel * normals).tolist()
-    through = numpy.zeros(len(points), dtype=bool)
-    for vertex, inwards in enumerate((-normals).tolist()):
-        if wall.ray_cast(above[vertex], inwards, (_ABOVE + _BELOW) * voxel)[0] is not None:
-            continue
-        out = skin.ray_cast(inside[vertex], inwards, thickest)[3]
-        if out is not None:
-            reach = out + (_ABOVE + _INSIDE + _BELOW) * voxel
-            through[vertex] = wall.ray_cast(above[vertex], inwards, reach)[0] is None
-    return through
+    above, inside = points + _ABOVE * voxel * normals, points - _INSIDE * voxel * normals
+    first = wall.cast(above, -normals, thickest + (_ABOVE + _INSIDE + _BELOW) * voxel)
+    _, leaves, out = skin.cast(inside, -normals, thickest)
+    # Nothing on the way to where it leaves, nor right behind.
+    needed = numpy.maximum((_ABOVE + _BELOW) * voxel, out + (_ABOVE + _INSIDE + _BELOW) * voxel)
+    return leaves & ~(first[1] & (first[2] < needed.astype(numpy.float32)))

@@ -1,6 +1,7 @@
 # Walks over a surface that follow the direction of the quads: one triangle per step, all at once.
 import numpy
 
+from . import native
 from .polylines import Line
 from .surface_topology import Surface, cross, unit
 
@@ -43,6 +44,11 @@ class Walkers:
         self._trail = [self._place.copy()]
 
     def closing(self) -> list[tuple[float, Line]]:
+        if native.LIBRARY:
+            return [
+                (cost, Line(numpy.concatenate((path, path[:1])), True))
+                for cost, _, _, path in self._closed_natively()
+            ]
         going = numpy.arange(len(self._faces))
         closed = []
         for step in range(int(_LONGEST * _STEPS_PER_QUAD)):
@@ -61,6 +67,29 @@ class Walkers:
             (cost, Line(numpy.concatenate((path[: step + 1, walk], path[:1, walk])), True))
             for cost, walk, step in closed
         ]
+
+    def _closed_natively(self) -> list[tuple[float, int, int, numpy.ndarray]]:
+        return native.ring_walks(
+            int(_LONGEST * _STEPS_PER_QUAD),
+            corners=self._corners,
+            sides=self._sides,
+            outward=self._outward,
+            normals=self._surface.normals,
+            directions=self._directions,
+            beyond=self._beyond,
+            faces=self._faces,
+            origin=self._origin,
+            headings=self._first_heading,
+            rule=(
+                self._quad,
+                _LONGEST,
+                _MISS_SHARE,
+                _MAX_MISS,
+                _MISS_PENALTY,
+                _SAME_WAY,
+                _SOONEST,
+            ),
+        )
 
     def _leave(self, going: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
         # The side each walk leaves its triangle through, and the point on it.

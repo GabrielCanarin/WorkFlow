@@ -18,6 +18,7 @@ addons/wf_create/
 ├── preferences.py              # settings kept per user (properties.md)
 ├── state.py                    # the engine session and the background jobs (ADR 0007, ADR 0012)
 ├── geometry_worker.py          # the steps of a retopology, in a background Blender (ADR 0010)
+├── reflow_worker.py            # runs the path of reflow/ in a process of its own (ADR 0019)
 ├── texture_worker.py           # copies maps to a low poly, in one of its own (ADR 0015)
 ├── sides_check.py              # timer that compares the sides of the mesh in the panel (ADR 0011)
 ├── heat_reader.py              # timer that reads the heat map of the mesh on screen (ADR 0012)
@@ -29,6 +30,13 @@ addons/wf_create/
 ├── core/                       # pure rules, no bpy (core.md)
 ├── runtime/                    # downloads, processes, HTTP; no bpy (ADR 0007)
 ├── services/                   # Blender data API (services.md)
+├── reflow/                     # from a mesh to rows along its lines (ADR 0019)
+│   ├── guides/                 # the lines that lead the rows
+│   ├── tubes/                  # thin tubes and round bodies, laid as rings
+│   ├── rows/                   # the quads of the engine, with their rows laid again
+│   ├── polish/                 # fewer irregular vertices, and the mark of a mesh
+│   ├── limbs/                  # level rows round arms, legs and handles
+│   └── rings/                  # closed rows round forms that stand out
 ├── canvas/                     # the node tree, its sockets and its cards
 ├── operators/                  # user actions (operators.md)
 └── ui/                         # panel, menus and header (ui.md)
@@ -39,6 +47,13 @@ tests/wf_create/
 ```
 
 A new folder only appears with a concrete use.
+
+## The reflow layer
+
+- `reflow/` imports `runtime/`, `services/` and `core/`. Nothing imports `reflow/` but `reflow_worker.py`, which the user's Blender starts through `runtime/reflow.py`.
+- `path.py` takes a mesh from its triangles to the quads that are handed over, `maker.py` runs the engine in the middle, and `steps.py` knows the order of the steps after it. They decide what happens when a step fails. A step takes a shape and a mesh and gives back a mesh. It never reads a file or a setting.
+- The modules right in `reflow/` are shared by the steps. What only one step needs lives in its folder.
+- Its C++ is in `retopology_engine/native/` (`native.md`).
 
 ## Cards
 

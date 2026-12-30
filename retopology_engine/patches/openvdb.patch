@@ -1,0 +1,717 @@
+diff --git a/openvdb/openvdb/tools/LevelSetTracker.h b/openvdb/openvdb/tools/LevelSetTracker.h
+index d171cab..443b494 100644
+--- a/openvdb/openvdb/tools/LevelSetTracker.h
++++ b/openvdb/openvdb/tools/LevelSetTracker.h
+@@ -23,6 +23,7 @@
+ #include <openvdb/thread/Threading.h>
+ #include <openvdb/tree/ValueAccessor.h>
+ #include <openvdb/tree/LeafManager.h>
++#include "QuickSlopes.h"
+ #include "ChangeBackground.h"// for changeLevelSetBackground
+ #include "Morphology.h"//for dilateActiveValues
+ #include "Prune.h"// for pruneLevelSet
+@@ -654,6 +655,13 @@ euler(const LeafRange& range, Index phiBuffer, Index resultBuffer)
+ {
+     mTracker.checkInterrupter();
+ 
++    if constexpr (std::is_same_v<ValueType, float> && SpatialScheme == math::HJWENO5_BIAS && Nominator == 0) {
++        if (mMask == nullptr) {
++            quickslopes::stepOfLeaves(range, mTracker.grid().getConstAccessor(), mDt, mInvDx, resultBuffer);
++            return;
++        }
++    }
++
+     StencilT stencil(mTracker.grid());
+ 
+     for (typename LeafRange::Iterator leafIter = range.begin(); leafIter; ++leafIter) {
+diff --git a/openvdb/openvdb/tools/MeshToVolume.h b/openvdb/openvdb/tools/MeshToVolume.h
+index 6d85f23..e876eaa 100644
+--- a/openvdb/openvdb/tools/MeshToVolume.h
++++ b/openvdb/openvdb/tools/MeshToVolume.h
+@@ -26,6 +26,7 @@
+ #include <openvdb/thread/Threading.h>
+ #include <openvdb/openvdb.h>
+ 
++#include "QuickTriangles.h"
+ #include "ChangeBackground.h"
+ #include "Prune.h" // for pruneInactive and pruneLevelSet
+ #include "SignedFloodFill.h" // for signedFloodFillWithValues
+@@ -2155,6 +2156,10 @@ private:
+ 
+     static void voxelizeTriangle(const Triangle& prim, VoxelizationDataType& data, Interrupter* const interrupter)
+     {
++        if constexpr (std::is_same_v<typename TreeType::ValueType, float>) {
++            if (quicktriangles::voxelized(prim, data)) return;
++        }
++
+         std::deque<Coord> coordList;
+         Coord ijk, nijk;
+ 
+@@ -2540,7 +2545,8 @@ struct ExpandNarrowband
+ 
+             bbox.expand(1);
+ 
+-            gatherFragments(fragments, bbox, distAcc, indexAcc);
++            mHasNearby = mNearby.gather(bbox, *mMesh, distAcc, indexAcc);
++            if (!mHasNearby) gatherFragments(fragments, bbox, distAcc, indexAcc);
+ 
+ 
+             // Compute first voxel layer
+@@ -2615,6 +2621,9 @@ struct ExpandNarrowband
+ 
+ private:
+ 
++    quicktriangles::NearbyTriangles mNearby;
++    bool mHasNearby = false;
++
+     /// @note   The output fragment list is ordered by the primitive index
+     void
+     gatherFragments(std::vector<Fragment>& fragments, const CoordBBox& bbox,
+@@ -2726,7 +2735,9 @@ private:
+         LeafNodeType& distLeaf, Int32LeafNodeType& idxLeaf, bool* updatedLeafNodes = nullptr)
+     {
+         Int32 closestPrimIdx = 0;
+-        const ValueType distance = computeDistance(ijk, manhattanLimit, fragments, closestPrimIdx);
++        const ValueType distance = mHasNearby
++            ? ValueType(std::sqrt(mNearby.nearest(ijk, manhattanLimit, closestPrimIdx))) * mVoxelSize
++            : computeDistance(ijk, manhattanLimit, fragments, closestPrimIdx);
+ 
+         const Index pos = LeafNodeType::coordToOffset(ijk);
+         const bool inside = distLeaf.getValue(pos) < ValueType(0.0);
+diff --git a/openvdb/openvdb/tools/QuickSlopes.h b/openvdb/openvdb/tools/QuickSlopes.h
+new file mode 100644
+index 0000000..7d47a6b
+--- /dev/null
++++ b/openvdb/openvdb/tools/QuickSlopes.h
+@@ -0,0 +1,165 @@
++// The first step of LevelSetTracker::Normalizer (fifth-order WENO slopes, Godunov norm) for a leaf
++// of floats, four voxels at a time. The operations, their order and their widths are those of
++// FiniteDifference.h, so every value is the same to the last bit.
++#pragma once
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++
++namespace quickslopes {
++
++typedef double Doubles __attribute__((vector_size(32)));
++typedef float Floats __attribute__((vector_size(16)));
++typedef int32_t Flags __attribute__((vector_size(16)));
++
++#define QUICKSLOPES_INLINE static inline __attribute__((always_inline))
++
++constexpr int kSide = 8, kSlice = kSide * kSide, kLeaf = kSide * kSlice, kReach = 3;
++
++QUICKSLOPES_INLINE Floats loaded(const float* from) {
++    Floats values;
++    std::memcpy(&values, from, sizeof(values));
++    return values;
++}
++QUICKSLOPES_INLINE Doubles wide(Floats a) {
++    return __builtin_convertvector(a, Doubles);
++}
++QUICKSLOPES_INLINE Floats narrow(Doubles a) {
++    return __builtin_convertvector(a, Floats);
++}
++QUICKSLOPES_INLINE Floats larger(Floats a, Floats b) {
++    return a < b ? b : a;
++}
++QUICKSLOPES_INLINE Floats smaller(Floats a, Floats b) {
++    return b < a ? b : a;
++}
++
++QUICKSLOPES_INLINE Floats root(Floats a) {
++    Floats roots;
++    for (int i = 0; i < 4; i++) roots[i] = std::sqrt(a[i]);
++    return roots;
++}
++
++// math::WENO5 of five differences in a row.
++QUICKSLOPES_INLINE Floats weno(Floats v1, Floats v2, Floats v3, Floats v4, Floats v5) {
++    const double third = 13.0 / 12.0, least = 1.0e-6 * static_cast<double>(0.01f);
++    const Doubles w1 = wide(v1), w2 = wide(v2), w3 = wide(v3), w4 = wide(v4), w5 = wide(v5);
++    const Floats bend1 = v1 - 2.f * v2 + v3, bend2 = v2 - 2.f * v3 + v4, bend3 = v3 - 2.f * v4 + v5;
++    const Floats across = v2 - v4;
++    const Doubles slope1 = wide(v1 - 4.f * v2) + 3.0 * w3, slope3 = 3.0 * w3 - wide(4.f * v4) + w5;
++    const Doubles rough1 = third * wide(bend1 * bend1) + 0.25 * (slope1 * slope1) + least;
++    const Doubles rough2 = third * wide(bend2 * bend2) + 0.25 * wide(across * across) + least;
++    const Doubles rough3 = third * wide(bend3 * bend3) + 0.25 * (slope3 * slope3) + least;
++    const Doubles share1 = 0.1 / (rough1 * rough1);
++    const Doubles share2 = 0.6 / (rough2 * rough2);
++    const Doubles share3 = 0.3 / (rough3 * rough3);
++    const Floats sum =
++        narrow(share1 * (2.0 * w1 - 7.0 * w2 + 11.0 * w3) + share2 * (5.0 * w3 - w2 + 2.0 * w4) +
++               share3 * (2.0 * w3 + 5.0 * w4 - w5));
++    return narrow(wide(sum) / (6.0 * (share1 + share2 + share3)));
++}
++
++// The squared slope along one axis. `middle` is the voxels, their neighbours lie `step` apart.
++QUICKSLOPES_INLINE Floats squaredSlope(const float* middle, int step, Flags outside) {
++    Floats at[2 * kReach + 1];
++    for (int i = 0; i <= 2 * kReach; i++) at[i] = loaded(middle + (i - kReach) * step);
++    const Floats d0 = at[1] - at[0], d1 = at[2] - at[1], d2 = at[3] - at[2];
++    const Floats d3 = at[4] - at[3], d4 = at[5] - at[4], d5 = at[6] - at[5];
++    const Floats none = {0, 0, 0, 0};
++    const Floats down = weno(d0, d1, d2, d3, d4), up = weno(d5, d4, d3, d2, d1);
++    const Floats below = outside ? larger(down, none) : smaller(down, none);
++    const Floats above = outside ? smaller(up, none) : larger(up, none);
++    return larger(below * below, above * above);
++}
++
++// The leaf with three voxels more at both ends of each axis: one copy for each axis.
++struct Widened {
++    static constexpr int kWide = kSide + 2 * kReach, kRow = 2 * kSide;
++    alignas(32) float x[kWide * kSlice], y[kSide * kWide * kSide], z[kSlice * kRow];
++
++    // `beside`: the leaves before and after along x, y and z.
++    QUICKSLOPES_INLINE void fill(Widened& to, const float* leaf, const float* const* beside) {
++        const int far = kSide - kReach;
++        copy(to.x, beside[0] + far * kSlice, kReach * kSlice);
++        copy(to.x + kReach * kSlice, leaf, kLeaf);
++        copy(to.x + (kReach + kSide) * kSlice, beside[1], kReach * kSlice);
++        for (int i = 0; i < kSide; i++) {
++            float* slice = to.y + i * kWide * kSide;
++            copy(slice, beside[2] + i * kSlice + far * kSide, kReach * kSide);
++            copy(slice + kReach * kSide, leaf + i * kSlice, kSlice);
++            copy(slice + (kReach + kSide) * kSide, beside[3] + i * kSlice, kReach * kSide);
++        }
++        for (int i = 0; i < kSlice; i++) {
++            float* row = to.z + i * kRow;
++            copy(row, beside[4] + i * kSide + far, kReach);
++            copy(row + kReach, leaf + i * kSide, kSide);
++            copy(row + kReach + kSide, beside[5] + i * kSide, kReach);
++        }
++    }
++    QUICKSLOPES_INLINE void copy(float* to, const float* from, int count) {
++        std::memcpy(to, from, count * sizeof(float));
++    }
++};
++
++QUICKSLOPES_INLINE void step(const float* leaf, const float* const* beside, const uint64_t* active,
++                             float time, float perVoxel, float* result) {
++    Widened around;
++    Widened::fill(around, leaf, beside);
++    for (int start = 0; start < kLeaf; start += 4) {
++        const int x = start / kSlice, y = start / kSide % kSide, z = start % kSide;
++        const int on = int(active[x] >> (y * kSide + z)) & 15;
++        if (!on) continue;
++        const Floats value = loaded(leaf + start), none = {0, 0, 0, 0};
++        const Flags outside = value > none;
++        Floats norm = squaredSlope(around.x + kReach * kSlice + start, kSlice, outside);
++        norm = norm + squaredSlope(around.y + (x * Widened::kWide + kReach + y) * kSide + z, kSide,
++                                   outside);
++        norm = norm +
++               squaredSlope(around.z + (x * kSide + y) * Widened::kRow + kReach + z, 1, outside);
++        Floats moved = value / (root(value * value + norm) + 1e-8f);
++        moved = value - time * moved * (root(norm) * perVoxel - 1.0f);
++        for (int k = 0; k < 4; k++)
++            if (on >> k & 1) result[start + k] = moved[k];
++    }
++}
++
++__attribute__((target("avx2"))) static void stepWithAvx2(const float* leaf,
++                                                         const float* const* beside,
++                                                         const uint64_t* active, float time,
++                                                         float perVoxel, float* result) {
++    step(leaf, beside, active, time, perVoxel, result);
++}
++static void stepWithout(const float* leaf, const float* const* beside, const uint64_t* active,
++                        float time, float perVoxel, float* result) {
++    step(leaf, beside, active, time, perVoxel, result);
++}
++
++inline const bool kHasAvx2 = __builtin_cpu_supports("avx2");
++
++// A step of every leaf of the range, from the buffer 0 into the buffer `result`.
++template <class Range, class Accessor>
++void stepOfLeaves(const Range& range, Accessor values, float time, float perVoxel, size_t result) {
++    using openvdb::Coord;
++    const Coord ways[6] = {Coord(-kSide, 0, 0), Coord(kSide, 0, 0),  Coord(0, -kSide, 0),
++                           Coord(0, kSide, 0),  Coord(0, 0, -kSide), Coord(0, 0, kSide)};
++    float flat[6][kLeaf];
++    for (typename Range::Iterator leaf = range.begin(); leaf; ++leaf) {
++        const float* beside[6];
++        for (int i = 0; i < 6; ++i) {
++            const Coord at = leaf->origin() + ways[i];
++            if (const auto* found = values.probeConstLeaf(at)) {
++                beside[i] = found->buffer().data();
++            } else {
++                std::fill(flat[i], flat[i] + kLeaf, values.getValue(at));
++                beside[i] = flat[i];
++            }
++        }
++        uint64_t active[kSide];
++        for (int i = 0; i < kSide; ++i)
++            active[i] = leaf->getValueMask().template getWord<uint64_t>(i);
++        (kHasAvx2 ? stepWithAvx2 : stepWithout)(leaf.buffer(0).data(), beside, active, time,
++                                                perVoxel, leaf.buffer(result).data());
++    }
++}
++
++}  // namespace quickslopes
+diff --git a/openvdb/openvdb/tools/QuickTriangles.h b/openvdb/openvdb/tools/QuickTriangles.h
+new file mode 100644
+index 0000000..18ff83e
+--- /dev/null
++++ b/openvdb/openvdb/tools/QuickTriangles.h
+@@ -0,0 +1,460 @@
++// Distances of voxels to the triangles near them for MeshToVolume.h, several at a time. Every
++// number comes from the operations of closestPointOnTriangleToPoint in the same order, so it is the
++// same to the last bit.
++#pragma once
++#include <openvdb/math/Coord.h>
++#include <openvdb/math/Proximity.h>
++#include <openvdb/math/Vec3.h>
++
++#include <algorithm>
++#include <cfloat>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <type_traits>
++#include <vector>
++
++namespace quicktriangles {
++
++using openvdb::Coord;
++using openvdb::Vec3d;
++
++typedef double Doubles __attribute__((vector_size(32)));
++typedef int64_t Flags __attribute__((vector_size(32)));
++typedef float Floats __attribute__((vector_size(16)));
++
++#define QUICKTRIANGLES_INLINE static inline __attribute__((always_inline))
++
++constexpr int kLeafSide = 8;
++
++struct Triangle {
++    double a[3], b[3], c[3], ab[3], ac[3], bc[3];
++    // Two corners in the same place: the original function treats it apart.
++    bool flat;
++
++    Triangle() = default;
++    template <class Point>
++    Triangle(const Point& p, const Point& q, const Point& r) {
++        using openvdb::math::isApproxEqual;
++        flat = isApproxEqual(p, q) || isApproxEqual(p, r) || isApproxEqual(q, r);
++        for (int i = 0; i < 3; ++i) {
++            a[i] = p[i];
++            b[i] = q[i];
++            c[i] = r[i];
++            ab[i] = q[i] - p[i];
++            ac[i] = r[i] - p[i];
++            bc[i] = r[i] - q[i];
++        }
++    }
++};
++
++template <class T>
++QUICKTRIANGLES_INLINE T dot(const double* way, const T* from) {
++    return way[0] * from[0] + way[1] * from[1] + way[2] * from[2];
++}
++
++// The squared distances of four places at once: every case is worked out and the right one kept.
++QUICKTRIANGLES_INLINE Doubles squaredDistances(const Triangle& t, const Doubles* at) {
++    const Doubles none = {0, 0, 0, 0}, one = none + 1.0;
++    const Doubles fromA[3] = {at[0] - t.a[0], at[1] - t.a[1], at[2] - t.a[2]};
++    const Doubles fromB[3] = {at[0] - t.b[0], at[1] - t.b[1], at[2] - t.b[2]};
++    const Doubles fromC[3] = {at[0] - t.c[0], at[1] - t.c[1], at[2] - t.c[2]};
++    const Doubles d1 = dot(t.ab, fromA), d2 = dot(t.ac, fromA);
++    const Doubles d3 = dot(t.ab, fromB), d4 = dot(t.ac, fromB);
++    const Doubles d5 = dot(t.ab, fromC), d6 = dot(t.ac, fromC);
++    const Doubles vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
++    const Doubles onB = d4 - d3, onC = d5 - d6;
++
++    const Flags isA = (d1 <= 0.0) & (d2 <= 0.0);
++    Flags known = isA;
++    const Flags isB = (d3 >= 0.0) & (d4 <= d3) & ~known;
++    known = known | isB;
++    const Flags isAB = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0) & ~known;
++    known = known | isAB;
++    const Flags isC = (d6 >= 0.0) & (d5 <= d6) & ~known;
++    known = known | isC;
++    const Flags isAC = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0) & ~known;
++    known = known | isAC;
++    const Flags isBC = (va <= 0.0) & (onB >= 0.0) & (onC >= 0.0) & ~known;
++
++    const Doubles above = isAB ? d1 : isAC ? d2 : isBC ? onB : one;
++    const Doubles below = isAB ? d1 - d3 : isAC ? d2 - d6 : isBC ? onB + onC : va + vb + vc;
++    const Doubles share = above / below, v = vb * share, w = vc * share;
++    Doubles sum = none;
++    for (int i = 0; i < 3; ++i) {
++        const Doubles a = none + t.a[i], b = none + t.b[i], c = none + t.c[i];
++        const Doubles inside = (a + t.ab[i] * v) + t.ac[i] * w;
++        const Doubles nearest = isA    ? a
++                                : isB  ? b
++                                : isC  ? c
++                                : isAB ? a + share * t.ab[i]
++                                : isAC ? a + share * t.ac[i]
++                                : isBC ? b + share * t.bc[i]
++                                       : inside;
++        const Doubles gap = at[i] - nearest;
++        sum = i ? sum + gap * gap : gap * gap;
++    }
++    return sum;
++}
++
++inline double squaredLength(const double* a, const double* b) {
++    const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
++    return x * x + y * y + z * z;
++}
++
++inline double squaredDistanceAlong(const double* at, const double* from, const double* way,
++                                   double share) {
++    const double nearest[3] = {from[0] + share * way[0], from[1] + share * way[1],
++                               from[2] + share * way[2]};
++    return squaredLength(at, nearest);
++}
++
++inline double squaredDistance(const Triangle& t, const double* at) {
++    const double fromA[3] = {at[0] - t.a[0], at[1] - t.a[1], at[2] - t.a[2]};
++    const double d1 = dot(t.ab, fromA), d2 = dot(t.ac, fromA);
++    if (d1 <= 0.0 && d2 <= 0.0) return squaredLength(at, t.a);
++
++    const double fromB[3] = {at[0] - t.b[0], at[1] - t.b[1], at[2] - t.b[2]};
++    const double d3 = dot(t.ab, fromB), d4 = dot(t.ac, fromB);
++    if (d3 >= 0.0 && d4 <= d3) return squaredLength(at, t.b);
++
++    const double vc = d1 * d4 - d3 * d2;
++    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
++        return squaredDistanceAlong(at, t.a, t.ab, d1 / (d1 - d3));
++
++    const double fromC[3] = {at[0] - t.c[0], at[1] - t.c[1], at[2] - t.c[2]};
++    const double d5 = dot(t.ab, fromC), d6 = dot(t.ac, fromC);
++    if (d6 >= 0.0 && d5 <= d6) return squaredLength(at, t.c);
++
++    const double vb = d5 * d2 - d1 * d6;
++    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
++        return squaredDistanceAlong(at, t.a, t.ac, d2 / (d2 - d6));
++
++    const double va = d3 * d6 - d5 * d4, onB = d4 - d3, onC = d5 - d6;
++    if (va <= 0.0 && onB >= 0.0 && onC >= 0.0)
++        return squaredDistanceAlong(at, t.b, t.bc, onB / (onB + onC));
++
++    const double share = 1.0 / (va + vb + vc), w = vc * share, v = vb * share;
++    const double nearest[3] = {t.a[0] + t.ab[0] * v + t.ac[0] * w,
++                               t.a[1] + t.ab[1] * v + t.ac[1] * w,
++                               t.a[2] + t.ab[2] * v + t.ac[2] * w};
++    return squaredLength(at, nearest);
++}
++
++struct VoxelBox {
++    int low[3], size[3];
++};
++
++// The squared distance of every voxel of a box whose rows along z are a multiple of four long.
++QUICKTRIANGLES_INLINE void measure(const Triangle& t, const VoxelBox& box, float* to) {
++    const Doubles none = {0, 0, 0, 0}, next = {0, 1, 2, 3};
++    for (int i = 0; i < box.size[0]; ++i)
++        for (int j = 0; j < box.size[1]; ++j)
++            for (int k = 0; k < box.size[2]; k += 4, to += 4) {
++                const Doubles at[3] = {none + double(box.low[0] + i), none + double(box.low[1] + j),
++                                       none + double(box.low[2] + k) + next};
++                const Floats squared = __builtin_convertvector(squaredDistances(t, at), Floats);
++                std::memcpy(to, &squared, sizeof(squared));
++            }
++}
++__attribute__((target("avx2"))) static void measureWithAvx2(const Triangle& t, const VoxelBox& box,
++                                                            float* to) {
++    measure(t, box, to);
++}
++static void measureWithout(const Triangle& t, const VoxelBox& box, float* to) {
++    measure(t, box, to);
++}
++
++// The squared distance of a place to each of `count` boxes. `sides`: the three low ones, then the
++// three high ones.
++QUICKTRIANGLES_INLINE void measureBoxes(const float* const* sides, int count, const float* at,
++                                        float* __restrict to) {
++    const float x = at[0], y = at[1], z = at[2];
++    const float *lowX = sides[0], *lowY = sides[1], *lowZ = sides[2];
++    const float *highX = sides[3], *highY = sides[4], *highZ = sides[5];
++    for (int i = 0; i < count; ++i) {
++        const float alongX = std::max(0.f, std::max(lowX[i] - x, x - highX[i]));
++        const float alongY = std::max(0.f, std::max(lowY[i] - y, y - highY[i]));
++        const float alongZ = std::max(0.f, std::max(lowZ[i] - z, z - highZ[i]));
++        to[i] = alongX * alongX + alongY * alongY + alongZ * alongZ;
++    }
++}
++__attribute__((target("avx2"))) static void measureBoxesWithAvx2(const float* const* sides,
++                                                                 int count, const float* at,
++                                                                 float* to) {
++    measureBoxes(sides, count, at, to);
++}
++static void measureBoxesWithout(const float* const* sides, int count, const float* at, float* to) {
++    measureBoxes(sides, count, at, to);
++}
++
++inline const bool kHasAvx2 = __builtin_cpu_supports("avx2");
++
++// The voxels of a triangle's box that its walk reaches: from the voxel of its first corner to every
++// neighbour of a voxel close to the triangle. A bit for each voxel of a row along z.
++class Reached {
++  public:
++    static constexpr int kMostVoxels = 2048, kLongestRow = 32;
++
++    Reached(const float* squared, const VoxelBox& box, const Coord& first)
++        : rows_(box.size[0]), columns_(box.size[1]), wide_(box.size[1] + 2) {
++        constexpr double kClose = 0.75;
++        for (int i = 0; i < rows_ * columns_; ++i)
++            for (int k = 0; k < box.size[2]; ++k)
++                close_[i] |= uint64_t(squared[i * box.size[2] + k] <= kClose) << k;
++        walked_[place(first[0] - box.low[0], first[1] - box.low[1])] = uint64_t(1)
++                                                                       << (first[2] - box.low[2]);
++        while (spread()) continue;
++    }
++
++    uint64_t row(int i, int j) const { return beside_[place(i, j)]; }
++
++  private:
++    // Rows of at least four voxels, and one row more on every side.
++    static constexpr int kMostRows = kMostVoxels / 4, kMostPlaces = 2 * kMostRows;
++    int rows_, columns_, wide_;
++    uint64_t close_[kMostRows] = {}, walked_[kMostPlaces] = {}, beside_[kMostPlaces] = {};
++
++    int place(int i, int j) const { return (i + 1) * wide_ + j + 1; }
++
++    bool spread() {
++        for (int i = 0; i < rows_; ++i)
++            for (int j = 0; j < columns_; ++j) {
++                const int here = place(i, j);
++                uint64_t around = 0;
++                for (int row = here - wide_; row <= here + wide_; row += wide_)
++                    around |= walked_[row - 1] | walked_[row] | walked_[row + 1];
++                beside_[here] = around | around << 1 | around >> 1;
++            }
++        bool more = false;
++        for (int i = 0; i < rows_; ++i)
++            for (int j = 0; j < columns_; ++j) {
++                uint64_t& walked = walked_[place(i, j)];
++                const uint64_t now = walked | (close_[i * columns_ + j] & beside_[place(i, j)]);
++                more = more || now != walked;
++                walked = now;
++            }
++        return more;
++    }
++};
++
++// Keeps in the leaves what a row of voxels brings nearer.
++template <class Data>
++void takeRow(uint64_t reached, const float* squared, const Coord& start, int32_t index,
++             Data& data) {
++    while (reached) {
++        const int first = __builtin_ctzll(reached);
++        const int end = first + kLeafSide - ((start[2] + first) & (kLeafSide - 1));
++        uint64_t inLeaf = end >= 64 ? reached : reached & ((uint64_t(1) << end) - 1);
++        reached ^= inLeaf;
++        const Coord at = start.offsetBy(0, 0, first);
++        auto* distances = data.distAcc.touchLeaf(at);
++        auto* indices = data.indexAcc.touchLeaf(at);
++        auto* distance = distances->buffer().data();
++        auto* nearest = indices->buffer().data();
++        for (; inLeaf; inLeaf &= inLeaf - 1) {
++            const int k = __builtin_ctzll(inLeaf);
++            const auto offset = distances->coordToOffset(start.offsetBy(0, 0, k));
++            if (squared[k] < distance[offset]) {
++                distance[offset] = squared[k];
++                distances->setValueOn(offset);
++                nearest[offset] = index;
++                indices->setValueOn(offset);
++            } else if (squared[k] == distance[offset]) {
++                nearest[offset] = std::min(index, nearest[offset]);
++            }
++        }
++    }
++}
++
++// The voxels and values of VoxelizePolygons::voxelizeTriangle, from the distances of the whole box
++// at once. False where the triangle is too large for it.
++template <class Prim, class Data>
++bool voxelized(const Prim& prim, Data& data) {
++    constexpr double kFarthest = 1e6, kLargest = 24.0;
++    VoxelBox box;
++    for (int i = 0; i < 3; ++i) {
++        const double low = std::min(prim.a[i], std::min(prim.b[i], prim.c[i]));
++        const double high = std::max(prim.a[i], std::max(prim.b[i], prim.c[i]));
++        if (!(std::abs(low) < kFarthest && high - low < kLargest)) return false;
++        box.low[i] = int(std::floor(low)) - 1;
++        box.size[i] = int(std::floor(high)) + 3 - box.low[i];
++    }
++    box.size[2] = (box.size[2] + 3) & ~3;
++    if (box.size[0] * box.size[1] * box.size[2] > Reached::kMostVoxels ||
++        box.size[2] > Reached::kLongestRow)
++        return false;
++    const Triangle triangle(prim.a, prim.c, prim.b);
++    if (triangle.flat) return false;
++
++    alignas(32) float squared[Reached::kMostVoxels];
++    (kHasAvx2 ? measureWithAvx2 : measureWithout)(triangle, box, squared);
++    const Reached reached(squared, box, Coord::floor(prim.a));
++    const uint64_t whole = (uint64_t(1) << box.size[2]) - 1;
++    for (int i = 0; i < box.size[0]; ++i)
++        for (int j = 0; j < box.size[1]; ++j)
++            takeRow(reached.row(i, j) & whole, squared + (i * box.size[1] + j) * box.size[2],
++                    Coord(box.low[0] + i, box.low[1] + j, box.low[2]), prim.index, data);
++    return true;
++}
++
++// The triangles known to the voxels around one leaf, and at which voxels.
++class NearbyTriangles {
++  public:
++    // False where they are too many or are not all triangles.
++    template <class Mesh, class DistanceAccessor, class IndexAccessor>
++    bool gather(const openvdb::CoordBBox& voxels, const Mesh& mesh, DistanceAccessor& distances,
++                IndexAccessor& indices) {
++        clear(voxels.min());
++        const Coord first = voxels.min() & ~(kLeafSide - 1), last = voxels.max();
++        Coord leaf;
++        for (leaf[0] = first[0]; leaf[0] <= last[0]; leaf[0] += kLeafSide)
++            for (leaf[1] = first[1]; leaf[1] <= last[1]; leaf[1] += kLeafSide)
++                for (leaf[2] = first[2]; leaf[2] <= last[2]; leaf[2] += kLeafSide) {
++                    const auto* known = distances.probeLeaf(leaf);
++                    if (known && !addLeaf(*known, *indices.probeLeaf(leaf), leaf, voxels))
++                        return false;
++                }
++        return measureTriangles(mesh);
++    }
++
++    // The least squared distance of a voxel to a triangle known within `reach` voxels of it, and
++    // the first of the triangles at that distance.
++    double nearest(const Coord& voxel, int reach, int32_t& which) {
++        const int count = int(triangles_.size());
++        const float* sides[6];
++        for (int i = 0; i < 6; ++i) sides[i] = sides_[i].data();
++        float at[3];
++        for (int i = 0; i < 3; ++i) at[i] = float(voxel[i] - origin_[i]);
++        (kHasAvx2 ? measureBoxesWithAvx2 : measureBoxesWithout)(sides, count, at, toBoxes_.data());
++        Nearest best;
++        // The triangle of the voxel before leaves few others to measure.
++        if (latest_ >= 0 && latest_ < count) take(latest_, voxel, reach, best);
++        for (int i = 0; i < count; ++i)
++            if (toBoxes_[i] <= best.enough) take(i, voxel, reach, best);
++        latest_ = best.place;
++        if (best.place >= 0) which = best.index;
++        return best.squared;
++    }
++
++  private:
++    struct Nearest {
++        double squared = DBL_MAX;
++        // Boxes farther than this cannot hold a nearer triangle.
++        float enough = INFINITY;
++        int32_t index = 0;
++        int place = -1;
++    };
++    static constexpr int kSlotBits = 13, kSlots = 1 << kSlotBits, kMostTriangles = 6000;
++
++    std::vector<Triangle> triangles_;
++    std::vector<int32_t> indices_;
++    // The voxels of each triangle, as a list from the newest one.
++    std::vector<int32_t> newest_, before_;
++    std::vector<Coord> voxels_;
++    std::vector<float> sides_[6], toBoxes_;
++    // Triangle in each slot and its place in the lists.
++    std::vector<int32_t> inSlot_ = std::vector<int32_t>(kSlots, -1);
++    std::vector<int32_t> placeInSlot_ = std::vector<int32_t>(kSlots, 0);
++    std::vector<int32_t> usedSlots_;
++    Coord origin_;
++    int latest_ = -1;
++
++    void clear(const Coord& origin) {
++        for (const int32_t slot : usedSlots_) inSlot_[slot] = -1;
++        usedSlots_.clear();
++        indices_.clear();
++        newest_.clear();
++        before_.clear();
++        voxels_.clear();
++        origin_ = origin;
++        latest_ = -1;
++    }
++
++    template <class DistanceLeaf, class IndexLeaf>
++    bool addLeaf(const DistanceLeaf& distances, const IndexLeaf& indices, const Coord& leaf,
++                 const openvdb::CoordBBox& voxels) {
++        const int32_t* index = indices.buffer().data();
++        const Coord low = Coord::maxComponent(voxels.min(), leaf);
++        const Coord high = Coord::minComponent(voxels.max(), leaf.offsetBy(kLeafSide - 1));
++        for (int x = low[0]; x <= high[0]; ++x)
++            for (int y = low[1]; y <= high[1]; ++y)
++                for (int z = low[2]; z <= high[2]; ++z) {
++                    const Coord voxel(x, y, z);
++                    const auto offset = DistanceLeaf::coordToOffset(voxel);
++                    if (distances.isValueOn(offset) && !add(index[offset], voxel)) return false;
++                }
++        return true;
++    }
++
++    bool add(int32_t index, const Coord& voxel) {
++        uint32_t slot = (uint32_t(index) * 2654435761u) >> (32 - kSlotBits);
++        while (inSlot_[slot] != -1 && inSlot_[slot] != index) slot = (slot + 1) & (kSlots - 1);
++        if (inSlot_[slot] == -1) {
++            if (usedSlots_.size() > kMostTriangles) return false;
++            inSlot_[slot] = index;
++            placeInSlot_[slot] = int32_t(indices_.size());
++            usedSlots_.push_back(int32_t(slot));
++            indices_.push_back(index);
++            newest_.push_back(-1);
++        }
++        int32_t& newest = newest_[placeInSlot_[slot]];
++        before_.push_back(newest);
++        newest = int32_t(voxels_.size());
++        voxels_.push_back(voxel);
++        return true;
++    }
++
++    template <class Mesh>
++    bool measureTriangles(const Mesh& mesh) {
++        const size_t count = indices_.size();
++        triangles_.resize(count);
++        toBoxes_.resize(count);
++        for (auto& side : sides_) side.resize(count);
++        Vec3d a, b, c;
++        for (size_t i = 0; i < count; ++i) {
++            const size_t index = size_t(indices_[i]);
++            if (mesh.vertexCount(index) != 3) return false;
++            mesh.getIndexSpacePoint(index, 0, a);
++            mesh.getIndexSpacePoint(index, 1, b);
++            mesh.getIndexSpacePoint(index, 2, c);
++            triangles_[i] = Triangle(a, c, b);
++            for (int k = 0; k < 3; ++k) {
++                const double low = std::min(a[k], std::min(b[k], c[k]));
++                const double high = std::max(a[k], std::max(b[k], c[k]));
++                sides_[k][i] = float(low - origin_[k]);
++                sides_[k + 3][i] = float(high - origin_[k]);
++            }
++        }
++        return true;
++    }
++
++    bool knownNear(int place, const Coord& voxel, int reach) const {
++        for (int32_t i = newest_[place]; i >= 0; i = before_[i]) {
++            const Coord off = voxels_[i] - voxel;
++            if (std::abs(off[0]) + std::abs(off[1]) + std::abs(off[2]) <= reach) return true;
++        }
++        return false;
++    }
++
++    void take(int place, const Coord& voxel, int reach, Nearest& best) const {
++        if (!knownNear(place, voxel, reach)) return;
++        const Triangle& t = triangles_[place];
++        const Vec3d at(voxel[0], voxel[1], voxel[2]);
++        double squared;
++        if (t.flat) {
++            Vec3d weights;
++            squared = (at - openvdb::math::closestPointOnTriangleToPoint(Vec3d(t.a), Vec3d(t.b),
++                                                                         Vec3d(t.c), at, weights))
++                          .lengthSqr();
++        } else {
++            squared = squaredDistance(t, at.asPointer());
++        }
++        const int32_t index = indices_[place];
++        if (squared > best.squared || (squared == best.squared && index >= best.index)) return;
++        // The distances to the boxes are rounded: a little more is left for them.
++        best = {squared, float(squared) * 1.0001f + 1e-3f, index, place};
++    }
++};
++
++}  // namespace quicktriangles

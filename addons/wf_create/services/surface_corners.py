@@ -1,15 +1,15 @@
 # The strong corners and creases of a shape as lines, told from the marks of use, and how much the
 # surface bends along each one.
 from collections.abc import Sequence
+from functools import cached_property
 from itertools import pairwise
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
-from .polylines import Line, point_tree, resampled, samples, tangents
+from .polylines import Line, Spots, point_tree, resampled, samples, tangents
 from .surface_drawn import stretches
-from .surface_lines import Reading, bent_lines, surface_curvature
-from .surface_topology import Surface, unit
+from .surface_lines import Curvature, Net, Reading, bent_lines, surface_curvature
+from .surface_topology import Surface, Walls, cross, unit
 
 # Lengths are in quads. Lines are read closer than the ones that guide the flow alone: the two
 # corners of a metal plate are less than a quad apart.
@@ -53,12 +53,20 @@ _BESIDE = 0.75
 _SAME = 0.99
 
 
-def strong_corners(surface: Surface, quad: float) -> list[Line]:
+class Shape:
+    # A surface with what is known of it before its corners are read, however wide the quads are.
+    def __init__(self, surface: Surface) -> None:
+        self.net, self.walls = Net(surface), surface.tree()
+
+    @cached_property
+    def curvature(self) -> Curvature:
+        return surface_curvature(self.net.surface, _BLUR)
+
+
+def strong_corners(shape: Shape, quad: float) -> list[Line]:
     # The most important first.
-    curvature, vertices = surface_curvature(surface, _BLUR), point_tree(surface.points)
-    walls = surface.tree()
-    found = []
-    for line, bend in bent_lines(surface, curvature, quad, vertices, _READING):
+    walls, found = shape.walls, []
+    for line, bend in bent_lines(shape.net, shape.curvature, quad, _READING):
         length = _reach(line, quad) / quad
         if bend < _BEND or length < _SHORTEST:
             continue
@@ -68,14 +76,15 @@ def strong_corners(surface: Surface, quad: float) -> list[Line]:
     return _connected([line for _, line in found], quad)
 
 
-def broad_corners(surface: Surface, quad: float, known: Sequence[Line]) -> list[Line]:
+def broad_corners(shape: Shape, quad: float, known: Sequence[Line]) -> list[Line]:
     found: list[Line] = []
-    walls, places = surface.tree(), samples(known, quad / 2)[0]
+    walls, places = shape.walls, samples(known, quad / 2)[0]
+    tree = point_tree(places)
     for wide in (time * quad for time in _BROAD):
-        lines = strong_corners(surface, wide)
+        lines = strong_corners(shape, wide)
         for line in sorted(lines, key=lambda line: -line.length):
             even = resampled(line, quad / 2)
-            free = _away_from(places, even.points) > _APART * wide
+            free = _away_from(tree, even.points) > _APART * wide
             if free.mean() < _MOSTLY_FREE:
                 continue
             parts = [
@@ -84,11 +93,13 @@ def broad_corners(surface: Surface, quad: float, known: Sequence[Line]) -> list[
                 if part.length > _SHORTEST * wide and bend_of(part, walls, wide) > _BROAD_BEND
             ]
             found += parts
-            places = numpy.concatenate((places, *(part.points for part in parts)))
+            if parts:
+                places = numpy.concatenate((places, *(part.points for part in parts)))
+                tree = point_tree(places)
     return found
 
 
-def held(lines: Sequence[Line], walls: BVHTree, quad: float) -> list[Line]:
+def held(lines: Sequence[Line], walls: Walls, quad: float) -> list[Line]:
     # The straight pieces of the lines that are worth a row of their own.
     return [
         piece
@@ -100,7 +111,7 @@ def held(lines: Sequence[Line], walls: BVHTree, quad: float) -> list[Line]:
     ]
 
 
-def bend_of(line: Line, walls: BVHTree, quad: float) -> float:
+def bend_of(line: Line, walls: Walls, quad: float) -> float:
     # In degrees, from one side of the line to the other.
     bends, _ = _both_sides(walls, line, quad, _BESIDE)
     return float(numpy.median(bends))
@@ -137,12 +148,9 @@ def _cosines(points: numpy.ndarray, reach: int) -> numpy.ndarray:
     return (ahead * unit(points[reach:-reach] - points[: -2 * reach])).sum(axis=1)
 
 
-def _away_from(places: numpy.ndarray, points: numpy.ndarray) -> numpy.ndarray:
+def _away_from(places: Spots, points: numpy.ndarray) -> numpy.ndarray:
     # How far each point is from the nearest of the places.
-    if not len(places):
-        return numpy.full(len(points), numpy.inf)
-    tree = point_tree(places)
-    return numpy.array([tree.find(place)[2] for place in points.tolist()])
+    return places.nearest(points)[1] if len(places) else numpy.full(len(points), numpy.inf)
 
 
 def _reach(line: Line, quad: float) -> float:
@@ -156,39 +164,45 @@ def _reach(line: Line, quad: float) -> float:
     return line.length / 2 if beside.mean() > _MOSTLY else line.length
 
 
-def _changes_sides(walls: BVHTree, line: Line, quad: float) -> bool:
+def _changes_sides(walls: Walls, line: Line, quad: float) -> bool:
     turns, steps = _both_sides(walls, line, quad, _ASIDE)
     return bool(numpy.median(turns) > _TURN or numpy.median(steps) > _STEP * quad)
 
 
 def _both_sides(
-    walls: BVHTree, line: Line, quad: float, far: float
-) -> tuple[list[float], list[float]]:
+    walls: Walls, line: Line, quad: float, far: float
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     # How much the surface turns, in degrees, and how high it steps, so many quads to each side.
     even = resampled(line, quad / 2)
-    turns, steps = [], []
-    for place, way in zip(even.points, tangents(even), strict=True):
-        up = numpy.array(walls.find_nearest(place.tolist())[1])
-        # On the edge itself the surface may face anywhere: what counts is the ground around it.
-        for _ in range(2):
-            aside = far * quad * numpy.cross(up, way)
-            hits = [walls.find_nearest((place + shift).tolist()) for shift in (aside, -aside)]
-            (left, left_up), (right, right_up) = (map(numpy.array, hit[:2]) for hit in hits)
-            up = (left_up + right_up) / 2
-            if left_up @ right_up > _SAME:
-                # Exactly on an edge both may have found the same wall, and one looked past it.
-                up = up + _past_the_edge(place, aside, left) + _past_the_edge(place, -aside, right)
-        turns.append(float(numpy.degrees(numpy.arccos(numpy.clip(left_up @ right_up, -1, 1)))))
-        steps.append(float(abs((left - right) @ up)))
-    return turns, steps
+    places, ways = even.points, tangents(even)
+    _, up = _nearest(walls, places)
+    # On the edge itself the surface may face anywhere: what counts is the ground around it.
+    for _ in range(2):
+        aside = far * quad * cross(up, ways)
+        (left, left_up), (right, right_up) = (
+            _nearest(walls, places + shift) for shift in (aside, -aside)
+        )
+        alike = (left_up * right_up).sum(axis=1)
+        # Exactly on an edge both may have found the same wall, and one looked past it.
+        past = _past_the_edge(places, aside, left) + _past_the_edge(places, -aside, right)
+        up = (left_up + right_up) / 2 + numpy.where((alike > _SAME)[:, None], past, 0.0)
+    turns = numpy.degrees(numpy.arccos(numpy.clip(alike, -1, 1)))
+    return turns, numpy.abs(((left - right) * up).sum(axis=1))
+
+
+def _nearest(walls: Walls, places: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The nearest place of the walls to each one, and the way they face there.
+    found, ways, _, _ = walls.nearest(places)
+    return found.astype(float), ways.astype(float)
 
 
 def _past_the_edge(
-    place: numpy.ndarray, aside: numpy.ndarray, found: numpy.ndarray
+    places: numpy.ndarray, aside: numpy.ndarray, found: numpy.ndarray
 ) -> numpy.ndarray:
-    gap, reach = place + aside - found, numpy.linalg.norm(aside)
-    away = numpy.linalg.norm(gap)
-    return gap / away if away > reach / 2 else numpy.zeros(3)
+    gap, reach = places + aside - found, numpy.linalg.norm(aside, axis=1)
+    away = numpy.linalg.norm(gap, axis=1)
+    past = away > reach / 2
+    return numpy.where(past[:, None], gap / numpy.where(past, away, 1.0)[:, None], 0.0)
 
 
 def _connected(lines: list[Line], quad: float) -> list[Line]:
@@ -212,6 +226,6 @@ def nearness(
     points: numpy.ndarray, lines: Sequence[Line], quad: float, whole: float, none: float
 ) -> numpy.ndarray:
     # 1 up to `whole` quads away from the lines, and less and less until 0 at `none`.
-    away = _away_from(samples(lines, _STEP_ALONG * quad)[0], points) / quad
+    away = _away_from(point_tree(samples(lines, _STEP_ALONG * quad)[0]), points) / quad
     share = numpy.clip((none - away) / (none - whole), 0, 1)
     return share * share * (3 - 2 * share)

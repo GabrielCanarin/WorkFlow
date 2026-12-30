@@ -54,5 +54,5 @@ def _away(
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     # How far each point is from the quads, and the one closest to it.
     tree = triangle_tree(points, halves(quads))
-    hits = numpy.array([tree.find_nearest(place)[2:] for place in surface.tolist()])
-    return hits[:, 1], hits[:, 0].astype(int) % len(quads)
+    _, _, faces, away = tree.nearest(surface)
+    return away, faces % len(quads)

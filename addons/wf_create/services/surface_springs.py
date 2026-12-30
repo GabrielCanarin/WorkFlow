@@ -2,6 +2,7 @@
 # least unhappy together.
 import numpy
 
+from . import native
 from .surface_topology import vertex_sum
 
 _STEPS = 60
@@ -22,6 +23,10 @@ def settled_springs(  # noqa: PLR0913 - the edges and what each vertex holds on 
     count, (first, second) = len(points), pairs.T
     weight = numpy.ones(len(pairs)) if weight is None else weight
     full = numpy.bincount(pairs.ravel(), numpy.repeat(weight, 2), count) + anchor
+
+    if native.LIBRARY:
+        given = (points, pairs, wanted, weight, goal, anchor, full, _STEPS, enough)
+        return native.settled_springs(*given)
 
     def gathered(ways: numpy.ndarray) -> numpy.ndarray:
         pulls = weight[:, None] * ways

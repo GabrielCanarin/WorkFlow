@@ -3,11 +3,11 @@ import math
 import numpy
 import pytest
 from near_twins import egg, egg_ring, on_the_knob, ring_with_a_knob
-from surface_shapes import ring
+from surface_shapes import flat, ring
 
 from wf_create.core.mirror import Plane
 from wf_create.services.surface_topology import Surface
-from wf_create.services.surface_twin import carried_over, without_counterpart
+from wf_create.services.surface_twin import _within, carried_over, without_counterpart
 
 pytestmark = pytest.mark.blender
 
@@ -51,3 +51,23 @@ def test_carried_over_brings_the_part_to_the_finer_surface():
 
     assert (apart == on_the_knob(surface.points)).mean() > 0.97
     assert not apart[numpy.linalg.norm(surface.points - copy.points[0], axis=1) < 0.05].any()
+
+
+def test_without_counterpart_takes_a_single_triangle():
+    triangle = Surface.of(
+        numpy.array([(-1.0, 0, 0), (1, 0, 0), (0, 0, 1)]), numpy.array([(0, 1, 2)])
+    )
+
+    assert not without_counterpart(triangle, MIRROR, 0.1).any()
+
+
+def test_within_comes_to_an_end_with_a_point_that_has_no_place():
+    points, triangles = flat(8, 8)
+    points[10] = numpy.nan
+    chosen = numpy.zeros(len(points), dtype=bool)
+    chosen[60] = True
+
+    with numpy.errstate(invalid="ignore"):
+        near = _within(Surface.of(points, triangles), chosen, reach=1.5)
+
+    assert len(near) == len(points)

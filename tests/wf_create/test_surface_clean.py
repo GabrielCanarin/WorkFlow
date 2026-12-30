@@ -1,10 +1,10 @@
 import bpy
 import numpy
 import pytest
-from surface_shapes import block_with_hole, cube, cylinder, tunnels
+from surface_shapes import block_with_hole, cube, cylinder, flat, tunnels
 
 from wf_create.services.surface_clean import cleaned
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_topology import Surface, counted_edges, face_normals
 
 pytestmark = pytest.mark.blender
 
@@ -49,6 +49,40 @@ def test_cleaned_takes_out_the_walls_inside_another(clean_scene):
     assert not (numpy.abs(points) < 0.9).all(axis=1).any()
 
 
+def test_cleaned_leaves_no_pocket_behind_a_gap_it_closes(clean_scene):
+    points, triangles = cleaned(*bottle(), 0.2, clean_scene)
+
+    middle = numpy.linalg.norm(points[:, :2], axis=1) < 0.7
+    assert not (middle & (points[:, 2] > 0.3) & (points[:, 2] < 1.7)).any()
+    assert numpy.unique(triangles).size == len(points)
+
+
+def bottle() -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Solid but for a room inside, which opens to the top through a narrow neck.
+    around, here = 32, numpy.arange(32)
+    turns, ahead = here * numpy.pi / 16, (here + 1) % around
+    outline = [(1, 0), (1, 2), (0.05, 2), (0.05, 1.5), (0.6, 1.5), (0.6, 0.5)]
+    rings = [
+        numpy.stack((wide * numpy.cos(turns), wide * numpy.sin(turns), 0 * turns + up), axis=1)
+        for wide, up in outline
+    ]
+    points = numpy.concatenate((*rings, [(0, 0, 0), (0, 0, 0.5)]))
+    floor, last = len(points) - 2, around * (len(rings) - 1)
+    sides = [
+        low + numpy.stack(corners, axis=1)
+        for low in range(0, last, around)
+        for corners in (
+            (here, ahead, ahead + around),
+            (here, ahead + around, here + around),
+        )
+    ]
+    caps = [
+        numpy.stack((ahead, here, 0 * here + floor), axis=1),
+        numpy.stack((last + here, last + ahead, 0 * here + floor + 1), axis=1),
+    ]
+    return points, numpy.concatenate((*sides, *caps))
+
+
 def test_cleaned_leaves_an_open_sheet_alone_and_nothing_behind(clean_scene):
     pipe, box = cylinder(), cube()
 
@@ -60,6 +94,16 @@ def test_cleaned_leaves_an_open_sheet_alone_and_nothing_behind(clean_scene):
     assert not bpy.data.objects
     assert not bpy.data.meshes
     assert not bpy.data.node_groups
+
+
+def test_cleaned_sheet_of_large_triangles_gets_small_ones(clean_scene):
+    points, triangles = flat(3, 3)
+
+    points, triangles = cleaned(points, triangles, 0.2, clean_scene)
+
+    ends = points[counted_edges(triangles)[0]]
+    assert numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1).max() <= 0.3
+    assert face_normals(points, triangles)[1].sum() == pytest.approx(9)
 
 
 def test_cleaned_says_when_there_is_no_surface(clean_scene):

@@ -4,6 +4,7 @@ from surface_shapes import cube, flat
 
 from wf_create.services.polylines import Line
 from wf_create.services.surface_corners import (
+    Shape,
     bend_of,
     broad_corners,
     held,
@@ -39,10 +40,14 @@ def straight(x: float, length: float, start: float = 0.0) -> Line:
     return Line(numpy.stack((numpy.full_like(y, x), y, numpy.zeros_like(y)), axis=1))
 
 
+def marked(profile, quads_long: int) -> Shape:
+    return Shape(marked_sheet(profile, quads_long))
+
+
 def test_strong_corners_of_a_cube_are_its_edges():
     box = cube(60)
 
-    corners = strong_corners(box, 0.1)
+    corners = strong_corners(Shape(box), 0.1)
 
     assert sum(line.length for line in corners) == pytest.approx(24, rel=0.25)
     for line in corners:
@@ -50,22 +55,22 @@ def test_strong_corners_of_a_cube_are_its_edges():
 
 
 def test_strong_corners_leave_out_a_scratch():
-    assert strong_corners(marked_sheet(groove, 10), QUAD) == []
+    assert strong_corners(marked(groove, 10), QUAD) == []
 
 
 def test_strong_corners_keep_a_groove_too_long_for_a_scratch():
-    assert strong_corners(marked_sheet(groove, 20), QUAD)
+    assert strong_corners(marked(groove, 20), QUAD)
 
 
 def test_strong_corners_keep_the_rim_of_a_plate_as_short_as_a_scratch():
-    rims = strong_corners(marked_sheet(step, 15), QUAD)
+    rims = strong_corners(marked(step, 15), QUAD)
 
     beside = [numpy.abs(line.points[:, 0] - 40) < QUAD for line in rims]
     assert max(near.sum() for near in beside) > 20
 
 
 def test_strong_corners_of_a_smooth_sheet_are_none():
-    assert strong_corners(marked_sheet(numpy.zeros_like, 10), QUAD) == []
+    assert strong_corners(marked(numpy.zeros_like, 10), QUAD) == []
 
 
 def test_nearness_goes_from_one_at_the_lines_to_nothing():
@@ -90,7 +95,7 @@ def test_broad_corners_find_a_soft_ridge_the_strong_ones_miss():
 
     points, triangles = flat(80, 80)
     points[:, 2] = ridge(points[:, 0])
-    surface = Surface.of(points, triangles)
+    surface = Shape(Surface.of(points, triangles))
     known = strong_corners(surface, 2.0)
 
     broad = broad_corners(surface, 2.0, known)

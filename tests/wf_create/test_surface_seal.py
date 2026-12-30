@@ -3,7 +3,7 @@ import pytest
 from surface_shapes import block_with_hole, cube, cylinder, tunnels, welded
 
 from wf_create.services.surface_seal import is_shredded, sealed, without_grooves
-from wf_create.services.surface_topology import triangle_tree
+from wf_create.services.surface_topology import counted_edges, triangle_tree
 
 pytestmark = pytest.mark.blender
 
@@ -38,14 +38,18 @@ def slotted_box(depth):
     return welded(points, numpy.array(faces))
 
 
+def shredded(points: numpy.ndarray, triangles: numpy.ndarray) -> bool:
+    return is_shredded(len(points), triangles, counted_edges(triangles)[0])
+
+
 def test_is_shredded_only_with_more_tunnels_than_a_made_thing_has():
     ring = block_with_hole(2)
     many = numpy.concatenate([ring.triangles + len(ring.points) * copy for copy in range(101)])
     points = numpy.tile(ring.points, (101, 1))
 
-    assert not is_shredded(ring.points, ring.triangles)
-    assert not is_shredded(cube().points, cube().triangles)
-    assert is_shredded(points, many)
+    assert not shredded(ring.points, ring.triangles)
+    assert not shredded(cube().points, cube().triangles)
+    assert shredded(points, many)
 
 
 def test_sealed_closes_a_tear_through_a_thin_wall(clean_scene):

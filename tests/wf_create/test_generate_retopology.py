@@ -7,6 +7,7 @@ from quad_doubles import QUAD, RESULT, TRACED, steps
 
 from wf_create import completion, heat_reader, sides_check, state
 from wf_create.operators import quads
+from wf_create.runtime import reflow
 from wf_create.runtime.jobs import Outcome
 from wf_create.services.flow_lines import add_line
 from wf_create.services.heat_paint import read_paint, write_paint
@@ -25,6 +26,9 @@ def scene(clean_scene, registered) -> bpy.types.Scene:
 
 @pytest.fixture
 def script(scripted_engine, monkeypatch):
+    # The path that follows the lines of the shape has tests of its own, with the real engine.
+    monkeypatch.setattr(reflow, "can_reflow", lambda _: False)
+
     def use(text: str) -> None:
         monkeypatch.setattr(state, "RETOPOLOGY_ENGINE", scripted_engine(text).files)
 
@@ -121,8 +125,8 @@ def test_generate_retopology_asks_for_the_quads_of_the_selected_mesh(scene, scri
 
     generate()
 
-    # The engine starts with more than the 30,000 asked for, up to its limit.
-    assert asked.read_text().strip() == "40000"
+    # No detail is smaller than these, so the engine starts with no more.
+    assert asked.read_text().strip() == "30000"
 
 
 def test_generate_retopology_with_several_meshes_selected_refuses(scene):
@@ -242,7 +246,7 @@ def test_generate_retopology_compares_the_sides_of_a_mesh_nobody_looked_at(scene
     script(
         steps(
             trace=TRACED,
-            place=f"echo $WF_TARGET_QUADS > {asked}; {QUAD} > {RESULT}",
+            place=f"echo $WF_TARGET_QUADS >> {asked}; {QUAD} > {RESULT}",
         )
     )
     flag = add_mesh("Flag")
@@ -251,7 +255,8 @@ def test_generate_retopology_compares_the_sides_of_a_mesh_nobody_looked_at(scene
     generate()
 
     assert list(flag.wf_create_retopology.mirror) == [True, True, False]
-    assert asked.read_text().strip() == "3000"
+    # Several numbers are tried, all for one of the four parts alike.
+    assert set(asked.read_text().split()) == {"275", "300", "325", "350"}
 
 
 def test_check_compares_the_sides_of_the_selected_mesh(scene):

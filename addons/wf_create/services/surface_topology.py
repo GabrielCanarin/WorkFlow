@@ -1,10 +1,20 @@
 # A surface as arrays: its triangles, the edges between them, normals, neighbours and parts.
-from collections.abc import Iterable, Sequence
+import contextlib
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Self
 
 import numpy
 from mathutils.bvhtree import BVHTree
+
+from . import native
+
+# As a cosine: a wall that turns more from a place is not the one the place is on.
+SAME_SIDE = 0.2
+# Of a blur: how many rounds at most, and an edge that is no shorter to it.
+_MOST_ROUNDS, _NO_LENGTH = 1000.0, 1e-30
 
 
 @dataclass(frozen=True)
@@ -23,6 +33,7 @@ class Edges:
 
 def surface_edges(faces: numpy.ndarray) -> Edges:
     pairs = numpy.sort(half_edges(faces), axis=1)
+    pairs = pairs.astype(numpy.int64)
     names = pairs[:, 0] * (pairs.max(initial=0) + 1) + pairs[:, 1]
     order = numpy.argsort(names, kind="stable")
     pairs = pairs[order]
@@ -65,7 +76,7 @@ class Surface:
     def middles(self) -> numpy.ndarray:
         return self.points[self.triangles].mean(axis=1)
 
-    def tree(self) -> BVHTree:
+    def tree(self) -> "Walls":
         return triangle_tree(self.points, self.triangles)
 
 
@@ -83,14 +94,105 @@ def unit(vectors: numpy.ndarray) -> numpy.ndarray:
     return vectors / (numpy.linalg.norm(vectors, axis=1)[:, None] + 1e-20)
 
 
-def triangle_tree(points: numpy.ndarray, triangles: numpy.ndarray) -> BVHTree:
-    return BVHTree.FromPolygons(points.tolist(), triangles.tolist(), all_triangles=True)
+class Walls:
+    # The triangles of a surface, to look for what is near: Blender's own tree, made once somebody
+    # asks for it, and the same search over many places at once.
+    def __init__(self, points: numpy.ndarray, triangles: numpy.ndarray) -> None:
+        self._points, self._triangles = numpy.array(points), numpy.array(triangles)
+
+    @cached_property
+    def tree(self) -> BVHTree:
+        return BVHTree.FromPolygons(
+            self._points.tolist(), self._triangles.tolist(), all_triangles=True
+        )
+
+    @cached_property
+    def find_nearest(self) -> Callable[..., tuple]:
+        return self.tree.find_nearest
+
+    @cached_property
+    def find_nearest_range(self) -> Callable[..., list[tuple]]:
+        return self.tree.find_nearest_range
+
+    @cached_property
+    def ray_cast(self) -> Callable[..., tuple]:
+        return self.tree.ray_cast
+
+    def overlap(self, other: "Walls") -> list[tuple[int, int]]:
+        return self.tree.overlap(other.tree)
+
+    def nearest(
+        self, places: numpy.ndarray, facing: numpy.ndarray | None = None, reach: float = 0.0
+    ) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray]:
+        # For each place what `nearest_facing` gives: where, the way the wall faces there, its
+        # triangle and how far it is.
+        if native.LIBRARY and len(self._triangles):
+            found = self._search(places, facing, reach, SAME_SIDE)
+            if (found[2] >= 0).all():
+                return found
+        ways = [None] * len(places) if facing is None else facing.tolist()
+        hits = [
+            nearest_facing(self, place, ahead, reach)
+            for place, ahead in zip(places.tolist(), ways, strict=True)
+        ]
+        found, ways, faces, away = (numpy.array([hit[at] for hit in hits]) for at in range(4))
+        return found.reshape(-1, 3), ways.reshape(-1, 3), faces.astype(numpy.int64), away
+
+    def cast(
+        self, places: numpy.ndarray, ways: numpy.ndarray, reach: float
+    ) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
+        # Looks from each place that way, no further than `reach`: the way the wall faces there,
+        # whether there is one, and how far it is.
+        if native.LIBRARY and len(self._triangles):
+            return self._search.cast(places, ways, reach)
+        facing, away = numpy.zeros((len(places), 3), dtype=numpy.float32), numpy.zeros(len(places))
+        met = numpy.zeros(len(places), dtype=bool)
+        for at, (place, way) in enumerate(zip(places.tolist(), ways.tolist(), strict=True)):
+            hit = self.ray_cast(place, way, reach)
+            if hit[0] is not None:
+                facing[at], met[at], away[at] = hit[1], True, hit[3]
+        return facing, met, away
+
+    @contextlib.contextmanager
+    def beside(self) -> Iterator[None]:
+        # Meanwhile makes what `nearest` and `cast` search in.
+        with ThreadPoolExecutor(1) as other:
+            if native.LIBRARY and len(self._triangles):
+                other.submit(lambda: self._search)
+            yield
+
+    @cached_property
+    def _search(self) -> native.NearestSearch:
+        return native.NearestSearch(self._points, self._triangles)
 
 
-def nearest_on(tree: BVHTree, place: list[float], near: float) -> tuple:
+def triangle_tree(points: numpy.ndarray, triangles: numpy.ndarray) -> Walls:
+    return Walls(points, triangles)
+
+
+def nearest_on(tree: Walls, place: list[float], near: float) -> tuple:
     # What find_nearest gives, in less than half the time when it is this `near`.
     hit = tree.find_nearest(place, near)
     return hit if hit[0] is not None else tree.find_nearest(place)
+
+
+def nearest_facing(
+    surface: Walls, place: list[float], facing: list[float] | None, reach: float
+) -> tuple:
+    # The nearest hit of the surface, on the wall that faces the same way when there is one.
+    hit = nearest_on(surface, place, reach / 2)
+    if facing is None or hit[1].dot(facing) > SAME_SIDE:
+        return hit
+    # There are few places close by and many far away, and one found close by is the nearest.
+    for near in (reach / 4, reach / 2, reach):
+        beside = [
+            other
+            for other in surface.find_nearest_range(place, near)
+            if other[1].dot(facing) > SAME_SIDE
+        ]
+        if beside:
+            return min(beside, key=lambda other: other[3])
+    return hit
 
 
 def face_normals(
@@ -104,11 +206,15 @@ def face_normals(
 
 def vertex_sum(count: int, indices: numpy.ndarray, values: numpy.ndarray) -> numpy.ndarray:
     # The values that go to each vertex added up, one column at a time.
+    if native.LIBRARY:
+        return native.summed(count, indices, values)
     columns = [numpy.bincount(indices, column, count) for column in values.T]
     return numpy.stack(columns, axis=1)
 
 
 def neighbour_mean(values: numpy.ndarray, pairs: numpy.ndarray) -> numpy.ndarray:
+    if native.LIBRARY:
+        return native.mean_beside(values, pairs)
     count = len(values)
     first, second = pairs.T
     degree = numpy.bincount(first, minlength=count) + numpy.bincount(second, minlength=count)
@@ -116,12 +222,22 @@ def neighbour_mean(values: numpy.ndarray, pairs: numpy.ndarray) -> numpy.ndarray
     return numpy.where(degree[:, None] > 0, total / numpy.maximum(degree, 1)[:, None], values)
 
 
-def neighbour_lists(count: int, pairs: numpy.ndarray) -> list[list[int]]:
+def blur_rounds(width: float, edge: float) -> float:
+    # How often the mean of the neighbours is taken to blur over so much, with edges so long. A
+    # shape with large flat faces beside tiny ones asks for thousands, which change little more.
+    return min(2 * (width / max(edge, _NO_LENGTH)) ** 2, _MOST_ROUNDS)
+
+
+def neighbour_rows(count: int, pairs: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Where the neighbours of each vertex start, and all of them.
     source = numpy.concatenate((pairs[:, 0], pairs[:, 1]))
     target = numpy.concatenate((pairs[:, 1], pairs[:, 0]))
     order = numpy.argsort(source, kind="stable")
-    start = numpy.searchsorted(source[order], numpy.arange(count + 1)).tolist()
-    target = target[order].tolist()
+    return numpy.searchsorted(source[order], numpy.arange(count + 1)), target[order]
+
+
+def neighbour_lists(count: int, pairs: numpy.ndarray) -> list[list[int]]:
+    start, target = (row.tolist() for row in neighbour_rows(count, pairs))
     return [target[start[vertex] : start[vertex + 1]] for vertex in range(count)]
 
 
@@ -148,6 +264,22 @@ def connected_labels(count: int, first: numpy.ndarray, second: numpy.ndarray) ->
             label = shorter
 
 
+def told_apart(cells: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Of rows of three whole numbers the first of each kind, and which kind every row is.
+    if native.LIBRARY:
+        return native.told_apart(cells)
+    _, first, same = numpy.unique(cells, axis=0, return_index=True, return_inverse=True)
+    return first, same.reshape(-1)
+
+
+def in_one_place(points: numpy.ndarray, share: float) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The first point of every place, and the place of every point. Points this near, as a share of
+    # the longest side of the mesh, are in one place.
+    low = points.min(axis=0)
+    size = max(float((points.max(axis=0) - low).max()), 1e-30) * share
+    return told_apart(numpy.round((points - low) / size).astype(numpy.int64))
+
+
 def counted_edges(faces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Every edge once, and how many faces it has. One number for each edge sorts faster than two.
     first, second = half_edges(faces).T.astype(numpy.int64)
@@ -162,12 +294,16 @@ def quad_edges(quads: numpy.ndarray) -> numpy.ndarray:
 
 
 def quad_vertex_normals(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
+    if native.exact(points):
+        return native.quad_vertex_normals(points, quads)
     normals = quad_across(points[quads])
     return unit(vertex_sum(len(points), quads.ravel(), numpy.repeat(normals, 4, axis=0)))
 
 
 def corner_shape(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     # The normal of each quad and the sine of its corners, below zero where one is folded.
+    if native.exact(corners):
+        return native.corner_shape(corners)
     normals = unit(quad_across(corners))
     ahead = corners[:, [1, 2, 3, 0]] - corners
     length = numpy.sqrt(numpy.einsum("nij,nij->ni", ahead, ahead))

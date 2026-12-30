@@ -21,6 +21,19 @@ from ..core.quads import (
 )
 from .files import Cancelled
 from .programs import ProgramError, run_program
+from .trace_pieces import (
+    LONGEST_SECONDS,
+    Mesh,
+    Traced,
+    covers,
+    crease_sides,
+    pieces_of,
+    place_pieces,
+    read_traced,
+    rebuild_pieces,
+    trace_pieces,
+    write_traced,
+)
 
 PROGRAMS = ("quadwild", "quad_from_patches")
 
@@ -31,6 +44,7 @@ _SETTINGS = ("flow.json", "matching.json")
 _PATCHES = "layout_rem_p0.obj"
 _PATCH_OF_EACH = "layout_rem_p0.patch"
 _CORNERS_OF_EACH = "layout_rem_p0.corners"
+_TRACED = "layout_rem_p0.*"
 _BORDER = "border.txt"
 _RESULT = "layout_rem_p0_0_quadrangulation.obj"
 
@@ -47,10 +61,40 @@ class QuadEngine:
         self, mesh: TriangleMesh, faces: int, work: Path, cancelled: Cancelled
     ) -> TriangleMesh:
         # The same surface with so many even triangles.
+        if self.in_pieces(mesh):
+
+            def alone(at: Path, points: numpy.ndarray, faces_: numpy.ndarray, share: int) -> Mesh:
+                piece = TriangleMesh(points.tolist(), faces_.tolist())
+                sides = *border_sides(piece), *crease_sides(points, faces_)
+                made = points, faces_
+                # The engine wears the rims of a thin sheet away unless it is told to keep them,
+                # and elsewhere they would only make for more quads.
+                for held in ((), sides):
+                    found = self._rebuilt(piece, share, at, cancelled, held)
+                    made = numpy.array(found.vertices), numpy.array(found.triangles)
+                    if covers(made, (points, faces_)):
+                        break
+                return made
+
+            given = numpy.array(mesh.vertices), numpy.array(mesh.triangles)
+            points, triangles = rebuild_pieces(*given, faces, alone, work / "pieces")
+            return TriangleMesh(
+                tuple(map(tuple, points.tolist())), tuple(map(tuple, triangles.tolist()))
+            )
+        return self._rebuilt(mesh, faces, work, cancelled)
+
+    def _rebuilt(
+        self,
+        mesh: TriangleMesh,
+        faces: int,
+        work: Path,
+        cancelled: Cancelled,
+        sides: tuple[Side, ...] = (),
+    ) -> TriangleMesh:
         quadwild, _ = self._programs()
         work.mkdir(parents=True, exist_ok=True)
         _write_obj(work / "mesh.obj", mesh)
-        _write_sharp(work / "mesh.sharp", border_sides(mesh))
+        _write_sharp(work / "mesh.sharp", sides or border_sides(mesh))
         (work / "rebuild.txt").write_text(_REBUILD, encoding="ascii")
         rebuilt = work / "mesh_rem.obj"
         with _expecting(rebuilt, "The engine could not prepare the surface"):
@@ -59,6 +103,7 @@ class QuadEngine:
                 work,
                 cancelled,
                 {"WF_SURFACE_FACES": str(faces)},
+                LONGEST_SECONDS,
             )
         surface = _read_obj(rebuilt, "The engine could not prepare the surface")
         return TriangleMesh(surface.vertices, surface.faces)
@@ -70,18 +115,27 @@ class QuadEngine:
         _write_layout(work, layout)
         (work / "keep.txt").write_text(_KEEP, encoding="ascii")
         found = work / _PATCHES
+        pieces = _pieces(layout.mesh)
         with _expecting(found, "The engine could not trace the flow"):
-            run_program(
-                [quadwild, "layout.obj", "2", "keep.txt", "layout.sharp", "layout.rosy"],
-                work,
-                cancelled,
-            )
+            if pieces.max():
+                trace_pieces(quadwild, work, pieces, _KEEP, cancelled)
+            else:
+                run_program(
+                    [quadwild, "layout.obj", "2", "keep.txt", "layout.sharp", "layout.rosy"],
+                    work,
+                    cancelled,
+                    longest=LONGEST_SECONDS,
+                )
         surface = _read_obj(found, "The engine could not trace the flow")
         traced = TriangleMesh(surface.vertices, surface.faces)
         corners = _read_corners(work / _CORNERS_OF_EACH)
         enough = with_enough_corners(traced, _patches(work), corners)
         _write_corners(work / _CORNERS_OF_EACH, enough)
         return traced
+
+    @staticmethod
+    def in_pieces(mesh: TriangleMesh) -> bool:
+        return bool(_pieces(mesh).max())
 
     def corners(self, traced: TriangleMesh, work: Path) -> list[int]:
         # The vertices where the sides of the patches `trace` left in the same folder end.
@@ -91,6 +145,12 @@ class QuadEngine:
             for index in triangle:
                 around.setdefault(index, set()).add(patch)
         return sorted(found | {index for index, patches in around.items() if len(patches) > 1})
+
+    def copied(self, work: Path, target: Path) -> None:
+        # What `trace` left there, for a `place` beside others.
+        target.mkdir(parents=True, exist_ok=True)
+        for path in work.glob(_TRACED):
+            shutil.copyfile(path, target / path.name)
 
     def place(
         self,
@@ -102,6 +162,28 @@ class QuadEngine:
     ) -> QuadMesh:
         # Reads the files `trace` left in the same folder. `border` fixes how many quads go along
         # the open borders: for each vertex, how many there are up to it and all the way around.
+        if not border and self.in_pieces(traced):
+
+            def fill(at: Path, piece: Traced, quads: int) -> QuadMesh:
+                write_traced(at, piece)
+                return self._filled(
+                    TriangleMesh(piece.points.tolist(), piece.triangles.tolist()),
+                    quads,
+                    at,
+                    cancelled,
+                )
+
+            return place_pieces(read_traced(work), target_quads, fill, work / "pieces")
+        return self._filled(traced, target_quads, work, cancelled, border)
+
+    def _filled(
+        self,
+        traced: TriangleMesh,
+        target_quads: int,
+        work: Path,
+        cancelled: Cancelled,
+        border: Sequence[tuple[float, float]] = (),
+    ) -> QuadMesh:
         _, quad_from_patches = self._programs()
         for name in _SETTINGS:
             shutil.copyfile(self.files / name, work / name)
@@ -121,6 +203,7 @@ class QuadEngine:
                 work,
                 cancelled,
                 settings,
+                LONGEST_SECONDS,
             )
         return _read_obj(result, "The engine could not place the quads")
 
@@ -136,6 +219,10 @@ class QuadEngine:
                 with contextlib.suppress(OSError):
                     program.chmod(mode | stat.S_IXUSR)
         return programs
+
+
+def _pieces(mesh: TriangleMesh) -> numpy.ndarray:
+    return pieces_of(numpy.array(mesh.triangles), len(mesh.vertices))
 
 
 @contextlib.contextmanager

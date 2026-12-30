@@ -57,7 +57,8 @@ from .runtime.heat import Heat, HeatTask, Painting, Strokes, paint
 from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
-from .runtime.retopology import Drawing, Prepared, Quads, Retopology, retopologize
+from .runtime.reflow import retopologize_best
+from .runtime.retopology import Drawing, Prepared, Quads, Retopology
 from .runtime.texture_copy import CopiedMaps, TextureCopy, copy_maps
 from .runtime.views import run_views
 
@@ -497,7 +498,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     run: Run[Quads] = Run()
 
     def work(report: Report, cancelled: Cancelled) -> None:
-        run.result = retopologize(task, report, cancelled)
+        run.result = retopologize_best(task, report, cancelled)
 
     if not job.start(work, tag=tag):
         raise RuntimeError(_BUSY)

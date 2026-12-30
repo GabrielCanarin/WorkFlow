@@ -8,6 +8,10 @@ from .polylines import Line
 
 Saved = Mapping[str, numpy.ndarray]
 
+# The guides of a mesh, by what they are for: the quads are thin beside the first ones, the rows
+# follow the second ones on a side of a mirror and the third ones on a mesh without a mirror.
+WIDTH_GUIDES, SIDE_GUIDES, WHOLE_GUIDES = "width", "side", "whole"
+
 
 def loaded(path: str) -> dict[str, numpy.ndarray]:
     with numpy.load(path) as saved:

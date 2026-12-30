@@ -3,6 +3,7 @@
 import importlib
 import json
 import sys
+import traceback
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
@@ -26,8 +27,14 @@ def serve(requests: Iterable[str]) -> None:
         refusal = ""
         try:
             steps[step](int(dense_quads), *files)
-        except ValueError as error:
-            refusal = str(error)
+        except Exception as error:
+            if type(error) is ValueError:
+                # Said to the user. Its kinds, like that of a system without an answer, are not.
+                refusal = str(error)
+            else:
+                # This Blender goes on with the next step. The log keeps where it broke.
+                traceback.print_exc()
+                refusal = f"The step {step} broke: {type(error).__name__}: {error}"
         answer = Path(asked["answer"])
         unfinished = answer.with_suffix(".part")
         unfinished.write_text(refusal, encoding="utf-8")

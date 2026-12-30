@@ -1,8 +1,8 @@
 diff --git a/vcg/complex/algorithms/closest.h b/vcg/complex/algorithms/closest.h
-index 062404d..609b6f6 100644
+index 062404d..a678bdc 100644
 --- a/vcg/complex/algorithms/closest.h
 +++ b/vcg/complex/algorithms/closest.h
-@@ -140,6 +140,39 @@ namespace vcg {
+@@ -140,6 +140,108 @@ namespace vcg {
              return (0);
          }
  
@@ -26,14 +26,83 @@ index 062404d..609b6f6 100644
 +      const FaceType *base=nullptr;
 +    };
 +
++    // WorkFlow: the box and the plane of every face of a mesh that stays as it is, side by side in memory.
++    // Nearly all the faces a grid offers are too far, and this tells without reading them; whatever is
++    // left out here is what PointDistanceBase would refuse.
++    template <class MESH>
++    class FaceBounds
++    {
++    public:
++      typedef typename MESH::FaceType FaceType;
++      typedef typename MESH::ScalarType ScalarType;
++      typedef typename MESH::CoordType CoordType;
++      void Set(MESH & mesh)
++      {
++        base=mesh.face.empty()? nullptr : &mesh.face[0];
++        bounds.resize(mesh.face.size());
++        for (size_t i=0;i<mesh.face.size();i++)
++        {
++          const FaceType & f=mesh.face[i];
++          Bound & b=bounds[i];
++          if (f.IsD()) continue;
++          Plane3<ScalarType,true> plane;
++          plane.Init(f.cP(0),f.cN());
++          b.way=plane.Direction();
++          b.offset=plane.Offset();
++          b.flat=!(f.cN()==CoordType(0,0,0));
++          for (int k=0;k<3;k++)
++          {
++            b.low[k]=std::min(f.cP(0)[k],std::min(f.cP(1)[k],f.cP(2)[k]));
++            b.high[k]=std::max(f.cP(0)[k],std::max(f.cP(1)[k],f.cP(2)[k]));
++          }
++        }
++      }
++      bool Beyond(const FaceType *f,const CoordType & p,const ScalarType dist) const
++      {
++        const Bound & b=bounds[f-base];
++        ScalarType away=0;
++        for (int k=0;k<3;k++)
++        {
++          const ScalarType gap=std::max(b.low[k]-p[k],std::max(p[k]-b.high[k],ScalarType(0)));
++          away+=gap*gap;
++        }
++        // Room for the rounding of the exact distance.
++        if (away>dist*dist*ScalarType(1.001)) return true;
++        if (!b.flat) return false;
++        const ScalarType d=b.way.dot(p)-b.offset;
++        return d>dist || d<-dist;
++      }
++    private:
++      struct Bound { CoordType low,high,way; ScalarType offset; bool flat; };
++      std::vector<Bound> bounds;
++      const FaceType *base=nullptr;
++    };
++
++    template <class MESH>
++    class BoundedPointDistance
++    {
++    public:
++      typedef typename MESH::ScalarType ScalarType;
++      typedef Point3<ScalarType> QueryType;
++      explicit BoundedPointDistance(const FaceBounds<MESH> & b):bounds(&b){}
++      static const QueryType & Pos(const QueryType & p) {return p;}
++      bool operator()(const typename MESH::FaceType & f,const QueryType & p,ScalarType & minDist,QueryType & q) const
++      {
++        return !bounds->Beyond(&f,p,minDist) && face::PointDistanceBase(f,p,minDist,q);
++      }
++    private:
++      const FaceBounds<MESH> *bounds;
++    };
++
 +    template <class MESH, class GRID>
 +    typename MESH::FaceType * GetClosestFaceShared(MESH & mesh,GRID & gr,LocalFaceMarks<MESH> & marks,
++                                                   const FaceBounds<MESH> & bounds,
 +                                                   const typename GRID::CoordType & _p,
 +                                                   const typename GRID::ScalarType _maxDist,
 +                                                   typename GRID::CoordType &_closestPt)
 +    {
 +      typedef typename GRID::ScalarType ScalarType;
-+      vcg::face::PointDistanceBaseFunctor<ScalarType> PDistFunct;
++      BoundedPointDistance<MESH> PDistFunct(bounds);
 +      ScalarType _minDist=_maxDist;
 +      marks.Start(mesh);
 +      return (gr.GetClosest(PDistFunct,marks,_p,_maxDist,_minDist,_closestPt));
@@ -43,7 +112,7 @@ index 062404d..609b6f6 100644
      typename MESH::FaceType * GetClosestFaceBase( MESH & mesh,GRID & gr,const typename GRID::CoordType & _p,
                                                    const typename GRID::ScalarType _maxDist,typename GRID::ScalarType & _minDist,
 diff --git a/vcg/complex/algorithms/isotropic_remeshing.h b/vcg/complex/algorithms/isotropic_remeshing.h
-index 64a1cd1..1789149 100644
+index 64a1cd1..e817f83 100644
 --- a/vcg/complex/algorithms/isotropic_remeshing.h
 +++ b/vcg/complex/algorithms/isotropic_remeshing.h
 @@ -34,6 +34,7 @@
@@ -54,13 +123,46 @@ index 64a1cd1..1789149 100644
  #include <wrap/io_trimesh/export.h>
  
  namespace vcg {
-@@ -573,12 +574,38 @@ private:
+@@ -52,7 +53,9 @@ public:
+     typedef typename face::Pos<FaceType> PosType;
+     typedef BasicVertexPair<VertexType> VertexPair;
+     typedef EdgeCollapser<MeshType, VertexPair> Collapser;
+-    typedef GridStaticPtr<FaceType, ScalarType> StaticGrid;
++    // WorkFlow: with what tells the faces that are too far.
++    // WorkFlow: the face each cell found close enough last time. One place after another lies beside the same faces.
++    struct StaticGrid : GridStaticPtr<FaceType, ScalarType> { FaceBounds<MeshType> bounds; std::vector<const FaceType*> beside; };
+ 
+ 
+     typedef struct Params {
+@@ -284,6 +287,8 @@ public:
+             params.m = &toRemesh;
+             params.mProject = &toProject;
+             params.grid.Set(toProject.face.begin(), toProject.face.end());
++            params.grid.bounds.Set(toProject);
++            params.grid.beside.assign(size_t(params.grid.siz[0]) * params.grid.siz[1] * params.grid.siz[2], nullptr);
+         }
+ 
+         if (params.cleanFlag)
+@@ -573,13 +578,58 @@ private:
          return (int)(std::ceil(angleSumRad / (M_PI/3.0f)));
      }
  
 +    static bool anyFaceWithin(StaticGrid & grid, const CoordType & p, const ScalarType maxD)
 +    {
 +        Box3i cells, all(Point3i(0,0,0), grid.siz - Point3i(1,1,1));
++        const FaceType ** known = nullptr;
++        if (!grid.beside.empty())
++        {
++            Point3i at = grid.GridP(p);
++            for (int k = 0; k < 3; ++k) at[k] = std::max(0, std::min(grid.siz[k] - 1, at[k]));
++            known = &grid.beside[(size_t(at[2]) * grid.siz[1] + at[1]) * grid.siz[0] + at[0]];
++            if (*known && !(**known).IsD())
++            {
++                ScalarType d = maxD * ScalarType(1 - 1e-9);
++                CoordType q;
++                if (face::PointDistanceBase(**known, p, d, q)) return true;
++            }
++        }
 +        grid.BoxToIBox(Box3<ScalarType>(p, maxD), cells);
 +        cells.Intersect(all);
 +        typename StaticGrid::CellIterator first, last;
@@ -73,7 +175,11 @@ index 64a1cd1..1789149 100644
 +                    {
 +                        ScalarType d = maxD;
 +                        CoordType q;
-+                        if (!(**l).IsD() && face::PointDistanceBase(**l, p, d, q)) return true;
++                        if (!(**l).IsD() && !grid.bounds.Beyond(&**l, p, d) && face::PointDistanceBase(**l, p, d, q))
++                        {
++                            if (known) *known = &**l;
++                            return true;
++                        }
 +                    }
 +                }
 +        return false;
@@ -85,15 +191,105 @@ index 64a1cd1..1789149 100644
          {
              CoordType closest, normal, ip;
              ScalarType dist = 0;
+-            const FaceType* fp = GetClosestFaceBase(m, grid, v, maxD, dist, closest);
 +            if (checkOrientation == CoordType(0,0,0))
 +            {
 +                if (!anyFaceWithin(grid, v, maxD)) return false;
 +                continue;
 +            }
-             const FaceType* fp = GetClosestFaceBase(m, grid, v, maxD, dist, closest);
++            FaceTmark<MeshType> marks(&m);
++            BoundedPointDistance<MeshType> distance(grid.bounds);
++            const FaceType* fp = grid.GetClosest(distance, marks, v, maxD, dist, closest);
  
              //you can't use this kind of orientation check, since when you stand on edges it fails
-@@ -841,7 +868,15 @@ private:
+             if (fp == NULL || (checkOrientation != CoordType(0,0,0) && checkOrientation * fp->N() < 0.7))
+@@ -620,45 +670,55 @@ private:
+         //if border or feature, do not swap
+         if (/*p.IsBorder() || */p.IsEdgeS()) return false;
+ 
+-        int oldDist = 0, newDist = 0, idealV = 0, actualV = 0;
+-
++        // WorkFlow: the four vertices first and how good the faces are, which settles nearly every edge;
++        // their neighbours are counted only for the others.
++        PosType at[4];
+         PosType tp=p;
+-
+-        const VertexType *v0=tp.V();
+-
+-        std::vector<VertexType*> incident;
+-
+-        vcg::face::VVStarVF<FaceType>(tp.V(), incident);
+-        idealV  = idealValence(tp); 
+-        actualV = int(incident.size()); //tp.NumberOfIncidentVertices();
+-        oldDist += abs(idealV - actualV); newDist += abs(idealV - (actualV - 1));
+-
++        at[0]=tp;
+         tp.NextF();tp.FlipE();tp.FlipV();
+-        const VertexType *v1=tp.V();
+-        vcg::face::VVStarVF<FaceType>(tp.V(), incident);
+-        idealV  = idealValence(tp);
+-        actualV = int(incident.size()); //tp.NumberOfIncidentVertices();
+-        oldDist += abs(idealV - actualV); newDist += abs(idealV - (actualV + 1));
+-
++        at[1]=tp;
+         tp.FlipE();tp.FlipV();tp.FlipE();
+-        const VertexType *v2=tp.V();
+-        vcg::face::VVStarVF<FaceType>(tp.V(), incident);
+-        idealV  = idealValence(tp);
+-        actualV = int(incident.size()); //tp.NumberOfIncidentVertices();
+-        oldDist += abs(idealV - actualV); newDist += abs(idealV - (actualV - 1));
+-
++        at[2]=tp;
+         tp.NextF();tp.FlipE();tp.FlipV();
+-        const VertexType *v3=tp.V();
+-        vcg::face::VVStarVF<FaceType>(tp.V(), incident);
+-        idealV  = idealValence(tp); 
+-        actualV = int(incident.size());//tp.NumberOfIncidentVertices();
+-        oldDist += abs(idealV - actualV); newDist += abs(idealV - (actualV + 1));
++        at[3]=tp;
++        const VertexType *v0=at[0].V(), *v1=at[1].V(), *v2=at[2].V(), *v3=at[3].V();
+ 
+         const ScalarType qOld = std::min(Quality(v0->P(),v2->P(),v3->P()),Quality(v0->P(),v1->P(),v2->P()));
+         const ScalarType qNew = std::min(Quality(v0->P(),v1->P(),v3->P()),Quality(v2->P(),v3->P(),v1->P()));
++        if (qNew > 1.5f * qOld) return true;
++        if (!(qNew >= qOld * 0.50f) && !(qNew > qOld * 1.f)) return false;
+ 
++        int oldDist = 0, newDist = 0;
++        for (int k = 0; k < 4; ++k)
++        {
++            const int idealV = idealValence(at[k]), actualV = countBeside(at[k].V());
++            oldDist += abs(idealV - actualV); newDist += abs(idealV - (actualV + (k % 2 ? 1 : -1)));
++        }
+         return (newDist < oldDist && qNew >= qOld * 0.50f) ||
+-                (newDist == oldDist && qNew > qOld * 1.f) || qNew > 1.5f * qOld;
++                (newDist == oldDist && qNew > qOld * 1.f);
++    }
++
++    // WorkFlow: how many vertices VVStarVF would give.
++    static int countBeside(VertexType * v)
++    {
++        const VertexType * found[64];
++        int count = 0;
++        for (face::VFIterator<FaceType> vfi(v); !vfi.End(); ++vfi)
++        {
++            const VertexType * ends[2] = { vfi.F()->V1(vfi.I()), vfi.F()->V2(vfi.I()) };
++            for (const VertexType * end : ends)
++            {
++                if (std::find(found, found + count, end) != found + count) continue;
++                if (count == 64)
++                {
++                    std::vector<VertexType*> all;
++                    vcg::face::VVStarVF<FaceType>(v, all);
++                    return int(all.size());
++                }
++                found[count++] = end;
++            }
++        }
++        return count;
+     }
+ 
+     static bool checkManifoldness(const FaceType & f, const int z)
+@@ -841,7 +901,15 @@ private:
          return params.selectedOnly ? allIncidentFaceSelected : true;
      }
  
@@ -109,7 +305,7 @@ index 64a1cd1..1789149 100644
      {
          for (FaceType* f : faces)
          {
-@@ -873,22 +908,42 @@ private:
+@@ -873,22 +941,42 @@ private:
                  const auto newN = Normal(mp, v1->P(), v2->P()).Normalize();
  
                  if (oldN * newN < 0.7f)
@@ -166,7 +362,19 @@ index 64a1cd1..1789149 100644
          }
          return true;
      }
-@@ -919,10 +974,10 @@ private:
+@@ -900,8 +988,9 @@ private:
+         PosType p0 = p, p1 = p;
+         p1.FlipV();
+ 
+-        std::vector<int> vi0, vi1;
+-        std::vector<FaceType*> ff0, ff1;
++        // WorkFlow: kept from one edge to the next, for one thread alone.
++        static std::vector<int> vi0, vi1;
++        static std::vector<FaceType*> ff0, ff1;
+ 
+         face::VFStarVF<FaceType>(p0.V(), ff0, vi0);
+         face::VFStarVF<FaceType>(p1.V(), ff1, vi1);
+@@ -919,10 +1008,10 @@ private:
  
          mp = (p0.V()->cP() * int(moveable1) + p1.V()->cP() * int(moveable0)) / (int(moveable0) + int(moveable1));
  
@@ -181,7 +389,24 @@ index 64a1cd1..1789149 100644
      }
  
      static bool testCollapse1(const PosType &p, VertexPair & pair, Point3<ScalarType> &mp, ScalarType minQ, ScalarType maxQ, Params &params, bool relaxed = false)
-@@ -1363,18 +1418,15 @@ private:
+@@ -1121,13 +1210,12 @@ private:
+                         PosType pi(&f, i);
+                         if(!pi.V()->IsB())
+                         {
+-                            std::vector<FaceType*> ff;
+-                            std::vector<int> vi;
+-                            face::VFStarVF<FaceType>(pi.V(), ff, vi);
++                            int around = 0;
++                            for (face::VFIterator<FaceType> vfi(pi.V()); around < 5 && !vfi.End(); ++vfi) ++around;
+ 
+                             //if cross need to check what creases you have and decide where to collapse accordingly
+                             //if tricuspidis need whenever you have at least one crease => can't collapse anywhere
+-                            if(ff.size() == 4 || ff.size() == 3)
++                            if(around == 4 || around == 3)
+                             {
+                                 //							VertexPair bp;
+                                 VertexPair  bp = VertexPair(pi.V(), pi.VFlip());
+@@ -1363,18 +1451,15 @@ private:
      //		crease verts should reproject only on creases.
      static void ProjectToSurface(MeshType &m, Params & params)
      {
@@ -203,7 +428,7 @@ index 64a1cd1..1789149 100644
 +            VertexType & v = m.vert[i];
 +            if(v.IsD()) return;
 +            CoordType newP;
-+            if (GetClosestFaceShared(*params.mProject, params.grid, marks, v.cP(), params.maxSurfDist * 2.5f, newP) != NULL)
++            if (GetClosestFaceShared(*params.mProject, params.grid, marks, params.grid.bounds, v.cP(), params.maxSurfDist * 2.5f, newP) != NULL)
 +                v.P() = newP;
 +        });
      }

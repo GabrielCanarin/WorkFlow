@@ -62,10 +62,23 @@ index f05452f..6f6061b 100644
          ScalarType A=m.Area();
          ScalarType FaceA=A/TargetSph;
 diff --git a/components/field_computation/mesh_manager.h b/components/field_computation/mesh_manager.h
-index 39a7b04..c95a32b 100644
+index 39a7b04..a8b8d1d 100644
 --- a/components/field_computation/mesh_manager.h
 +++ b/components/field_computation/mesh_manager.h
-@@ -719,6 +719,8 @@ public:
+@@ -403,7 +403,11 @@ class MeshPrepocess
+                 std::pair<CoordType,CoordType> Key(std::min(P0,P1),std::max(P0,P1));
+                 if (EdgePos.count(Key)==1){Num++;continue;}
+ 
+-                ToBeSplitted[Key]=(P0+P1)/2;
++                CoordType Middle=(P0+P1)/2;
++                // An edge without a middle would be split again and again, into twice as many.
++                if (Middle==P0 || Middle==P1)continue;
++
++                ToBeSplitted[Key]=Middle;
+             }
+             assert(Num<=2);//this should be already solved
+         }
+@@ -719,6 +723,8 @@ public:
          ScalarType remesher_termination_delta = 10000;
          // The edge length the remesh aims at; 0 lets it choose (ExpectedEdgeL).
          ScalarType remesher_edge_length = 0;
@@ -74,7 +87,7 @@ index 39a7b04..c95a32b 100644
      };
  
      static void BatchProcess(MeshType &mesh,BatchParam &BPar,
-@@ -774,6 +776,9 @@ public:
+@@ -774,6 +780,9 @@ public:
  //            MeshPrepocess<MeshType>::InitSharpFeatures(mesh,BPar.sharp_feature_thr,BPar.feature_erode_dilate);
  //        mesh.ErodeDilate(BPar.feature_erode_dilate);
  
@@ -85,7 +98,7 @@ index 39a7b04..c95a32b 100644
  
          //THEN SMOOTH THE FIELD
 diff --git a/components/quad_from_patches/main.cpp b/components/quad_from_patches/main.cpp
-index a7b7220..8c631b3 100644
+index a7b7220..1a3d466 100644
 --- a/components/quad_from_patches/main.cpp
 +++ b/components/quad_from_patches/main.cpp
 @@ -1,3 +1,9 @@
@@ -98,7 +111,7 @@ index a7b7220..8c631b3 100644
  /***************************************************************************/
  /* Copyright(C) 2021
  
-@@ -202,8 +208,70 @@ int actual_main(int argc, char *argv[])
+@@ -202,8 +208,86 @@ int actual_main(int argc, char *argv[])
      QuadRetopology::internal::updateAllMeshAttributes(trimesh);
      double EdgeSize=avgEdge(trimesh)*scaleFactor;
      std::cout<<"Edge Size "<<EdgeSize<<std::endl;
@@ -151,13 +164,29 @@ index a7b7220..8c631b3 100644
 +        ilpResult.clear();
 +        result.emplace(qfp::quadrangulationFromPatches(trimesh, trimeshPartitions, trimeshCorners, edgeFactor, parameters, fixedChartClusters, quadmesh, quadmeshPartitions, quadmeshCorners, ilpResult));
 +    };
++    // Large problems look for the size with unfinished answers, which have nearly the same count.
++    bool rough = targetQuads > 0;
++    parameters.flowRounds = rough ? 3 : 0;
++    std::vector<int> lastFlow;
++    parameters.lastFlow = &lastFlow;
 +    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
 +        quadrangulate();
++        size_t flowEdges = 0;
++        for (const auto& flow : result->bimdf_results)
++            for (const auto& part : flow.cc_info) flowEdges += part.n_edges;
++        if (int(flowEdges) <= parameters.largeFlow) rough = false;
 +        if (targetQuads <= 0 || quadmesh.face.empty()) break;
 +        const double ratio = double(quadmesh.face.size()) / targetQuads;
 +        const double error = std::abs(ratio - 1.0);
 +        std::cout << "attempt " << attempt << " quads " << quadmesh.face.size() << std::endl;
-+        if (error < bestError) { bestError = error; bestSize = EdgeSize; }
++        const bool settled = error > 0.1 && std::abs(double(quadmesh.face.size()) - lastCount) < 0.05 * lastCount;
++        if (rough && (error <= goodEnough || settled || attempt + 2 >= maxAttempts)) {
++            rough = false;
++            parameters.flowRounds = 0;
++            lastCount = 0.0;
++            continue;
++        }
++        if (!rough && error < bestError) { bestError = error; bestSize = EdgeSize; }
 +        if (error <= goodEnough) break;
 +        // Every patch takes a few quads: with thousands of them, the count stops going down.
 +        const double count = double(quadmesh.face.size());
@@ -171,7 +200,7 @@ index a7b7220..8c631b3 100644
  
  
  
-@@ -234,7 +302,8 @@ int actual_main(int argc, char *argv[])
+@@ -234,7 +318,8 @@ int actual_main(int argc, char *argv[])
  //                    quadmeshCorners,quadmeshPartitions);
  
  
@@ -258,21 +287,28 @@ index 85262eb..637cb10 100644
      ilpResult.clear();
      ilpResult.resize(chartData.subsides.size(), ILP_FIND_SUBDIVISION);
 diff --git a/libs/quadretopology/quadretopology/includes/qr_parameters.h b/libs/quadretopology/quadretopology/includes/qr_parameters.h
-index 3d56c0c..98669ea 100644
+index 3d56c0c..b54cadb 100644
 --- a/libs/quadretopology/quadretopology/includes/qr_parameters.h
 +++ b/libs/quadretopology/quadretopology/includes/qr_parameters.h
-@@ -70,6 +70,9 @@ namespace QuadRetopology {
+@@ -70,6 +70,16 @@ namespace QuadRetopology {
  enum ILPMethod { LEASTSQUARES, ABS };
  
  struct Parameters {
 +    // WorkFlow: quads along each subside, 0 where the solver decides.
 +    std::vector<int> fixedBorder;
 +
++    // WorkFlow: flow problems with more edges than this take seconds, so they begin from the last answer
++    // and may stop after some rounds of refinement (0 goes on to the exact answer).
++    int largeFlow = 8000;
++    int flowRounds = 0;
++    // The answer of the last flow problem, kept by the caller, or nullptr to begin each one anew.
++    std::vector<int>* lastFlow = nullptr;
++
  #if QUADRETOPOLOGY_WITH_GUROBI
      bool useFlowSolver = false;
  #else
 diff --git a/libs/quadretopology/quadretopology/qr_flow.cpp b/libs/quadretopology/quadretopology/qr_flow.cpp
-index b857251..be596ae 100644
+index b857251..8bb8ca4 100644
 --- a/libs/quadretopology/quadretopology/qr_flow.cpp
 +++ b/libs/quadretopology/quadretopology/qr_flow.cpp
 @@ -488,7 +488,15 @@ static FlowProblem make_bimdf(
@@ -292,6 +328,33 @@ index b857251..be596ae 100644
                  bnd_target += left_target;
                  problem.unpaired_edges.push_back(edges[0]);
              }
+@@ -738,9 +746,25 @@ FlowResult findSubdivisionsFlow(
+     auto solve_and_apply = [&](FlowProblem const &problem) {
+ 
+         std::cout << "\nflow problem setup complete, solving..." << std::endl;
+-        auto res = solve_bimdf(*problem.bimdf, satsuma_config);
++        // The same patches are often solved again with other lengths: the last answer is close to the next.
++        // Small problems are solved in no time and begin anew.
++        std::vector<int>* last = parameters.lastFlow;
++        const auto &graph = problem.bimdf->g;
++        std::unique_ptr<BiMDF::Solution> start;
++        satsuma_config.most_rounds = 0;
++        const bool large = graph.maxEdgeId() + 1 > parameters.largeFlow;
++        if (large) satsuma_config.most_rounds = parameters.flowRounds;
++        if (large && parameters.flowRounds == 0 && last && last->size() == size_t(graph.maxEdgeId() + 1)) {
++            start = std::make_unique<BiMDF::Solution>(graph, 0);
++            for (const auto e: graph.edges()) (*start)[e] = (*last)[graph.id(e)];
++        }
++        auto res = solve_bimdf(*problem.bimdf, satsuma_config, start.get());
+ 
+         const auto &sol = *res.solution.get();
++        if (last) {
++            last->assign(graph.maxEdgeId() + 1, 0);
++            for (const auto e: graph.edges()) (*last)[graph.id(e)] = sol[e];
++        }
+         bimdf_results.push_back(std::move(res));
+ 
+         Timekeeper::ScopedStopWatch _{sw_analysis};
 diff --git a/libs/quadretopology/quadretopology/quadretopology_impl.h b/libs/quadretopology/quadretopology/quadretopology_impl.h
 index 6ad74d4..ef49ca0 100644
 --- a/libs/quadretopology/quadretopology/quadretopology_impl.h

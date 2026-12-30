@@ -7,7 +7,12 @@ from quad_doubles import never
 from surface_shapes import cube
 from test_engine import pid_gone
 
-from wf_create.runtime.programs import GeometryWorker, ProgramCancelled, ProgramError
+from wf_create.runtime.programs import (
+    GeometryWorker,
+    ProgramCancelled,
+    ProgramError,
+    run_program,
+)
 
 
 @pytest.fixture
@@ -70,12 +75,13 @@ def test_geometry_worker_says_what_is_wrong_with_the_mesh(work):
         worker.run(["clean", "1000", "nothing.npz", "clean.npz"], never)
 
 
-def test_geometry_worker_that_breaks_tells_the_end_of_its_log(work):
-    with (
-        GeometryWorker(BLENDER, work) as worker,
-        pytest.raises(ProgramError, match=r"missing\.npz"),
-    ):
-        worker.run(["heat", "0", "missing.npz", "heat.npz"], never)
+def test_geometry_worker_goes_on_after_a_step_that_breaks(work):
+    with GeometryWorker(BLENDER, work) as worker:
+        with pytest.raises(ProgramError, match=r"heat broke: FileNotFoundError.*missing\.npz"):
+            worker.run(["heat", "0", "missing.npz", "heat.npz"], never)
+        worker.run(["heat", "0", "box.npz", "heat.npz"], never)
+
+    assert (work / "heat.npz").is_file()
 
 
 def test_geometry_worker_that_does_not_open_raises(work):
@@ -94,3 +100,40 @@ def test_geometry_worker_cancelled_closes_its_blender(work, tmp_path):
         worker.run(["heat", "0", "box.npz", "heat.npz"], pid.exists)
 
     assert pid_gone(int(pid.read_text()))
+
+
+def test_geometry_worker_stopped_in_a_step_is_opened_again(work, tmp_path):
+    opened = tmp_path / "opened"
+    slow = f'echo "$$" >> {opened}; [ $(wc -l < {opened}) = 1 ] && exec sleep 30'
+    blender = script(tmp_path, f'{slow}; exec {sys.executable} "$@"')
+
+    def begun() -> bool:
+        return opened.is_file() and opened.stat().st_size > 0
+
+    with GeometryWorker(blender, work) as worker:
+        with pytest.raises(ProgramCancelled):
+            worker.run(["heat", "0", "box.npz", "heat.npz"], begun)
+        worker.ready_again()
+        worker.run(["heat", "0", "box.npz", "heat.npz"], never)
+        worker.ready_again()
+
+    assert (work / "heat.npz").is_file()
+    assert len(opened.read_text().split()) == 2
+
+
+def test_run_program_that_takes_too_long_is_given_up(tmp_path):
+    pid = tmp_path / "pid"
+    program = script(tmp_path, f"echo $$ > {pid}; exec sleep 30")
+
+    with pytest.raises(ProgramError, match="took too long"):
+        run_program(program, tmp_path, never, longest=0.5)
+
+    assert pid_gone(int(pid.read_text()))
+
+
+def test_run_program_leaves_nothing_in_the_temporary_folder_of_the_user(work):
+    code = "import tempfile; open('where.txt', 'w', encoding='utf-8').write(tempfile.gettempdir())"
+
+    run_program((sys.executable, "-c", code), work, never)
+
+    assert (work / "where.txt").read_text(encoding="utf-8") == str(work)

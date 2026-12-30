@@ -4,9 +4,8 @@
 from collections.abc import Iterator
 
 import numpy
-from mathutils.kdtree import KDTree
 
-from .polylines import point_tree
+from .polylines import Spots, point_tree
 from .surface_topology import Surface
 
 # Tracing moves an edge by less than this share of the mean one.
@@ -24,7 +23,7 @@ def released_sides(surface: Surface, sharp: numpy.ndarray, traced: Surface) -> n
     around = _middles(traced, traced.edges.border)
     if len(surface.edges.border):
         border = point_tree(_middles(surface, surface.edges.border))
-        around = around[[border.find(place)[2] > near for place in around.tolist()]]
+        around = around[border.nearest(around)[1] > near]
     if not len(around):
         return sharp
     gaps = point_tree(around)
@@ -33,7 +32,7 @@ def released_sides(surface: Surface, sharp: numpy.ndarray, traced: Surface) -> n
         (surface.triangles[faces, corners], surface.triangles[faces, (corners + 1) % 3]), axis=1
     )
     middles = _middles(surface, ends)
-    held = numpy.array([gaps.find(place)[2] <= near for place in middles.tolist()])
+    held = gaps.nearest(middles)[1] <= near
     edges = len(numpy.unique(numpy.sort(ends[held], axis=1), axis=0))
     if edges < _AT_FAULT * len(around):
         return sharp
@@ -87,18 +86,22 @@ def _loops(starts: numpy.ndarray, ends: numpy.ndarray) -> Iterator[list[int]]:
     for start, end in zip(starts.tolist(), ends.tolist(), strict=True):
         following.setdefault(start, []).append(end)
     for start in following:
-        trail = [start]
+        trail, place = [start], {start: 0}
         while following.get(trail[-1]):
             here = following[trail[-1]].pop()
-            if here not in trail:
+            if here not in place:
+                place[here] = len(trail)
                 trail.append(here)
                 continue
             # Two gaps may share a corner.
-            yield trail[trail.index(here) :]
-            del trail[trail.index(here) + 1 :]
+            loop = trail[place[here] :]
+            yield loop
+            for vertex in loop[1:]:
+                del place[vertex]
+            del trail[place[here] + 1 :]
 
 
-def _distance(places: KDTree, place: list[float]) -> float:
+def _distance(places: Spots, place: list[float]) -> float:
     distance = places.find(place)[2]
     return numpy.inf if distance is None else distance
 

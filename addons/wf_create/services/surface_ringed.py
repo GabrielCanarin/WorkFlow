@@ -40,21 +40,21 @@ def ringed(
         along = numpy.sort(numpy.stack((row.vertices[:-1], row.vertices[1:]), axis=1), axis=1)
         on = numpy.isin((grid.pairs @ (len(points), 1))[grid.edge], along @ (len(points), 1))
         beside = (on & wide).any(axis=1) & free
-        after = _without_notches(grid, chosen | beside)
-        if beside.sum() >= _FEWEST and _outline(grid, after).sum() <= room:
+        after = without_notches(grid, chosen | beside)
+        if beside.sum() >= _FEWEST and outline(grid, after).sum() <= room:
             chosen = after
     chosen = _large(grid, chosen, 2 * fewest)
-    return _inset(mesh, grid, chosen) if chosen.any() else mesh
+    return inset(mesh, grid, chosen) if chosen.any() else mesh
 
 
 def _away_from(places: numpy.ndarray, others: numpy.ndarray, reach: float) -> numpy.ndarray:
     if not len(others):
         return numpy.ones(len(places), dtype=bool)
     tree = point_tree(others)
-    return numpy.array([tree.find(place)[2] > reach for place in places.tolist()])
+    return tree.nearest(places)[1] > reach
 
 
-def _outline(grid: Grid, chosen: numpy.ndarray) -> numpy.ndarray:
+def outline(grid: Grid, chosen: numpy.ndarray) -> numpy.ndarray:
     # The edges with a chosen quad on one side and another one on the other.
     inside = numpy.bincount(grid.edge[chosen].ravel(), minlength=len(grid.pairs))
     return (inside == 1) & (grid.uses == 2)
@@ -68,15 +68,15 @@ def _large(grid: Grid, chosen: numpy.ndarray, least: float) -> numpy.ndarray:
     return chosen & (numpy.bincount(part, chosen, len(chosen)) >= least)[part]
 
 
-def _without_notches(grid: Grid, chosen: numpy.ndarray) -> numpy.ndarray:
+def without_notches(grid: Grid, chosen: numpy.ndarray) -> numpy.ndarray:
     # Nor places where the outline touches itself at a corner. Nothing where they do not end.
     chosen = chosen.copy()
     most = numpy.where(grid.border, 1, 2)
     for _ in range(_SMOOTH_ROUNDS):
-        outline = _outline(grid, chosen)
+        rim = outline(grid, chosen)
         beside = numpy.bincount(grid.edge[chosen].ravel(), minlength=len(grid.pairs))[grid.edge] > 0
         notch = ~chosen & ((beside[:, 0] & beside[:, 2]) | (beside[:, 1] & beside[:, 3]))
-        turns = numpy.bincount(grid.pairs[outline].ravel(), minlength=len(grid.valence))
+        turns = numpy.bincount(grid.pairs[rim].ravel(), minlength=len(grid.valence))
         pinched = (turns > most)[grid.quads].any(axis=1) & ~chosen
         if not notch.any() and not (turns > most).any():
             return chosen
@@ -84,21 +84,21 @@ def _without_notches(grid: Grid, chosen: numpy.ndarray) -> numpy.ndarray:
     return numpy.zeros_like(chosen)
 
 
-def _inset(mesh: Supported, grid: Grid, chosen: numpy.ndarray) -> Supported:
+def inset(mesh: Supported, grid: Grid, chosen: numpy.ndarray) -> Supported:
     points, quads, count = mesh.points, mesh.quads, len(mesh.points)
-    outline = _outline(grid, chosen)
-    rim = numpy.unique(grid.pairs[outline])
+    border = outline(grid, chosen)
+    rim = numpy.unique(grid.pairs[border])
     inner = numpy.full(count, -1)
     inner[rim] = count + numpy.arange(len(rim))
-    added = points[rim] + _INSET * (_inwards(points, grid, chosen, outline)[rim] - points[rim])
+    added = points[rim] + _INSET * (_inwards(points, grid, chosen, border)[rim] - points[rim])
     faces = quads.copy()
     faces[chosen] = numpy.where(inner[quads[chosen]] >= 0, inner[quads[chosen]], quads[chosen])
     around = []
     for corner in range(4):
-        some = chosen & outline[grid.edge[:, corner]]
+        some = chosen & border[grid.edge[:, corner]]
         a, b = quads[some, corner], quads[some, (corner + 1) % 4]
         around.append(numpy.stack((a, b, inner[b], inner[a]), axis=1))
-    turns = numpy.bincount(grid.pairs[outline].ravel(), minlength=count)
+    turns = numpy.bincount(grid.pairs[border].ravel(), minlength=count)
     on = mesh.seam.on[rim] & (turns[rim] == 1)[:, None]
     return replace(
         mesh,
@@ -109,13 +109,13 @@ def _inset(mesh: Supported, grid: Grid, chosen: numpy.ndarray) -> Supported:
 
 
 def _inwards(
-    points: numpy.ndarray, grid: Grid, chosen: numpy.ndarray, outline: numpy.ndarray
+    points: numpy.ndarray, grid: Grid, chosen: numpy.ndarray, border: numpy.ndarray
 ) -> numpy.ndarray:
     # For each vertex of the outline the ones next to it inside, or the one across the quad where
     # the outline turns.
     count = len(points)
     within = numpy.unique(grid.edge[chosen])
-    within = grid.pairs[within[~outline[within]]]
+    within = grid.pairs[within[~border[within]]]
     within = numpy.concatenate((within, within[:, ::-1]))
     inside = grid.quads[chosen]
     corners = numpy.stack((inside.ravel(), numpy.roll(inside, 2, axis=1).ravel()), axis=1)

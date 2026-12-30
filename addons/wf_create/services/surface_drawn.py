@@ -3,7 +3,6 @@
 from collections.abc import Sequence
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from .polylines import (
@@ -15,6 +14,7 @@ from .polylines import (
     smoothed,
     tangents,
 )
+from .surface_topology import Walls
 
 # How far a drawn line goes to follow a corner, and how close two drawn lines may run.
 _SNAP, _BESIDE = 1.0, 0.7
@@ -38,7 +38,7 @@ _SAME_LINE = 0.25
 
 
 def small_rings(
-    lines: Sequence[Line], planes: Sequence[Plane], surface: BVHTree, quad: float
+    lines: Sequence[Line], planes: Sequence[Plane], surface: Walls, quad: float
 ) -> tuple[list[Line], list[Line]]:
     # The rings around a place of a wall, like an elbow or an eye, that are only a few quads wide
     # and do not run beside other lines, and the lines that are left.
@@ -60,7 +60,7 @@ def rings_apart(
     rings: Sequence[Line],
     drawn: Sequence[Line],
     planes: Sequence[Plane],
-    surface: BVHTree,
+    surface: Walls,
     quad: float,
 ) -> list[Line]:
     # The small rings of the shape itself, like the rim of a disc, away from what the user drew. Of
@@ -95,16 +95,16 @@ def _alone(ring: Line, others: Sequence[Line], room: float) -> bool:
     if not len(places):
         return True
     tree = point_tree(places)
-    around = resampled(ring, room / 4).points.tolist()
-    return sum(tree.find(place)[2] < room for place in around) < _SHARED * len(around)
+    around = resampled(ring, room / 4).points
+    return (tree.nearest(around)[1] < room).sum() < _SHARED * len(around)
 
 
-def _on_a_wall(line: Line, surface: BVHTree) -> bool:
+def _on_a_wall(line: Line, surface: Walls) -> bool:
     points = resampled(line, line.length / _LOOKS).points[:-1]
     middle = points.mean(axis=0)
     around = numpy.cross(points - middle, numpy.roll(points, -1, axis=0) - middle).sum(axis=0)
     around /= numpy.linalg.norm(around) + 1e-20
-    normals = numpy.array([surface.find_nearest(place)[1] for place in points.tolist()])
+    normals = surface.nearest(points)[1]
     facing = float((normals @ around).mean())
     if abs(facing) <= _ON_A_WALL:
         return False
@@ -177,7 +177,7 @@ def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
     return lines
 
 
-def guides(
+def snapped(
     drawn: Sequence[Line], creases: Sequence[Line], planes: Sequence[Plane], quad: float
 ) -> list[Line]:
     # `drawn` is already on the part that is made.
@@ -210,9 +210,8 @@ def beside_guides(lines: Sequence[Line], drawn: Sequence[Line], quad: float) -> 
     tree, left = point_tree(others[0]), []
     for line in lines:
         even = resampled(line, _STEP * quad)
-        found = [tree.find(place) for place in even.points.tolist()]
-        nearest = numpy.array([index for _, index, _ in found])
-        away = numpy.array([distance for *_, distance in found]) / quad
+        nearest, away = tree.nearest(even.points)
+        away /= quad
         alike = numpy.abs((others[1][nearest] * tangents(even)).sum(axis=1))
         taken = (alike > _SAME_WAY) & (away < _ROOM)
         taken |= (alike > _SLANTED) & (away < _CROSSING_ROOM)
@@ -246,9 +245,8 @@ def _beside(
     if not len(places):
         return numpy.zeros(len(line.points), dtype=bool), numpy.zeros(len(line.points), dtype=int)
     tree = point_tree(places)
-    found = [tree.find(place) for place in line.points.tolist()]
-    nearest = numpy.array([index for _, index, _ in found])
-    close = numpy.array([distance for *_, distance in found]) < room
+    nearest, away = tree.nearest(line.points)
+    close = away < room
     same_way = numpy.abs((along[nearest] * tangents(line)).sum(axis=1)) > _SAME_WAY
     return close & same_way, nearest
 

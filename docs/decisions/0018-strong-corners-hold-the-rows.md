@@ -7,18 +7,22 @@
 
 An artist holds a hard corner with rows of quads that come closer on both sides of it, and leaves the quads even and relaxed everywhere else. Our flow was right, but the rows crossed the sole of a boot or the frame of a visor near the corner and not on it, and the same large quads went over it (ADR 0016).
 
-Holding every corner in the flow itself was tried several times. The flow then goes from one corner to the next and is worse everywhere else. So the plan of the flow stays as it was, and only what is made of it changes.
+Holding every corner in the flow itself was tried several times. The flow then goes from one corner to the next and is worse everywhere else. So the plan of the flow stays as it was, except for the rims, and only what is made of it changes.
 
 ## Decision
 
 - **Tell a corner from a mark** (`services/surface_corners.py`). The lines where the surface bends most are read closer than the ones that guide the flow, because the two corners of a plate are less than a quad apart. Both sides of a scratch are at the same height and face the same way, however deep it is, so a short line stays only when the surface turns or steps across it. A corner rounded over more than a quad is found by reading again with wider quads. Quads are here those of a mesh of 12,000. It runs in a second Blender while the engine prepares the surface.
+- **Only the rims are in the plan from the start** (`services/surface_rims.py`). A rim is where a thin wall ends: a waistband, a hem, the opening of a helmet. It is 16 quads long when it goes all the way around and the surface turns more than 95 degrees across it, or else 30 quads and 115 degrees. A thick wall has two corners at its end, and only the longer one is a rim. Its corner is found in pieces, which are joined into one line (`services/surface_chained.py`) and laid where the walls meet on the surface of the plan. The flow holds it as edges, as an artist who begins with the openings does. The plan used to know about half of a waistband, so no row stayed on the rest and it came out in notches.
 - **Make the mesh in two ways, from one plan of the engine** (`runtime/corner_run.py`), at the same time:
-  1. **Plain quads with thinner rows added** (`services/surface_reinforce.py`). The rows that already run along a corner slide onto it, and the strips of quads beside them are split, 0.25 and 0.6 of a quad from it. A strip is split from end to end, so no vertex gets another number of edges, and only when half of it runs beside corners. One that goes on where the quads are narrow already, like the grip of a sword, is left out. Nothing else moves.
+  1. **Plain quads with thinner rows added** (`services/surface_reinforce.py`). The rows that already run along a corner slide onto it, from up to 1.3 quads away when no other row is there, and to the strongest corner of a rim that has several, and the strips of quads beside them are split, 0.25 and 0.6 of a quad from it. A strip is split from end to end, so no vertex gets another number of edges, and only when half of it runs beside corners. One that goes on where the quads are narrow already, like the grip of a sword, is left out. One that goes on for more than 15 quads without a corner, like the row of a hip plate that crosses the cloth, is split once and not twice. Past the end of a corner the new rows and up to eight beside them share the room, so the quads are even again five quads further on (`services/surface_eased.py`). A strong corner that ends before its strip does, like the rim of a hip plate, gets a band instead (`services/surface_banded.py`): the quads beside it are laid out anew inside their outline, so the thin rows begin and end with it and the cloth next to the plate keeps its quads. It costs a few irregular vertices at each end, so it takes a corner of 20 quads or more. Nothing else moves.
   2. **Quads that follow the corners from the start** (`services/surface_follow.py`). The dense quads of the engine are straightened along the plan (`services/surface_align.py`) and their rows put on the corners (`services/surface_settle.py`), so those are the last ones to be taken out. What is left stays close to square. Thin rows go beside the corners (`services/surface_support.py`), or close around one that ends in the middle of the mesh (`services/surface_ringed.py`), and all the rows are eased together (`services/surface_relax.py`).
 - **Keep the second one when its rows stay on the long corners** as far as those of the first, or nearly, and it folds no more quads. The first one keeps the flow of a boot, and the second is calmer on a helmet or a gas bottle. A corner is long from 25 quads on, when it turns by more than 35 degrees.
+- **Seat a row right on every rim** (`services/surface_edged.py`), on whichever mesh was kept: the edges that run along it are found and put on it, and the quads near them make room.
+- **Keep the walls of a thin plate apart, last of all** (`services/surface_apart.py`). A flat quad cuts a round wall short, so what is behind it shows in front. Where two walls that face away from each other cross, both move out by half of what they are too close, at most 0.4 of a quad. It runs on whichever mesh was kept.
 - **Do not try the second way on hair, feathers and torn cloth.** Their corners are many and short. It needs long ones that make up at least 15% of all.
-- **Never pay with the flow.** When the user typed a number of quads, the thinner rows take their share out of the plain ones: fewer are left in the last step, on the same plan. In Auto they come on top, at most 20%.
-- **Put loops in the small rings of the shape** (`rings_apart` in `services/surface_drawn.py`), like the rim of a disc, as in a circle the user draws (ADR 0013). Only the second way does it.
+- **Nor on meshes of more than 12,000 quads.** The plain ones are small enough to keep to the corners by themselves, and at 18,500 the second way took over two minutes for a worse armour.
+- **Never pay with the flow.** When the user typed a number of quads, the thinner rows take their share out of the plain ones: fewer are left in the last step, on the same plan. Only when they go more than an eighth past it: laying the quads out twice takes longer, and moves the rows off corners they were on. In Auto they come on top, at most 20%.
+- **Put loops in the small rings of the shape** (`rings_apart` in `services/surface_drawn.py`), like the rim of a disc, as in a circle the user draws (ADR 0013), on whichever mesh was kept.
 - **Leave what the user drew alone.** The rows along a drawn line stay where the flow put them.
 
 ## Alternatives considered
@@ -47,6 +51,12 @@ Holding every corner in the flow itself was tried several times. The flow then g
 - **Cons:** the engine finds another plan for another number, and small faces lost their eyes and ears.
 - **Why not:** the plan is what must not change.
 
+### Rings around every corner that ends
+
+- **Pros:** short corners get thin rows too.
+- **Cons:** an armour went from 347 irregular vertices to 1,194.
+- **Why not:** it had knots everywhere. Bands only go to the long and strong ones.
+
 ### A slider for how strong a corner has to be
 
 - **Pros:** the user decides about each mark.
@@ -56,7 +66,9 @@ Holding every corner in the flow itself was tried several times. The flow then g
 ## Consequences
 
 - **Positive:** the corners of soles, plates, rims and frames come out where they are, with closer rows on both sides, and the flow stays.
+- **Positive:** waistbands, hems and openings end in one straight row, all the way around.
 - **Positive:** nothing in it knows what the piece is.
+- **Positive:** walls that went through each other in 18 of 26 pieces hardly do any more: from 503 quads to none in torn shorts, and from 877 to 44 in a hat.
 - **Negative:** in Auto a mesh has up to 20% more quads than before.
 - **Negative:** a corner no row runs along stays as soft as it was, and so do the soft folds of a body.
 - **Negative:** a scratch longer than 18 quads is taken for a corner.

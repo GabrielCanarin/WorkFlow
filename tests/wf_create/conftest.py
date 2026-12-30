@@ -11,7 +11,9 @@ from quad_doubles import script_engine
 
 import wf_create
 from wf_create import state
+from wf_create.core import quads as quad_numbers
 from wf_create.core.engine_cli import EnginePaths
+from wf_create.runtime import shape_run
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +22,13 @@ def engine_home(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("XDG_DATA_HOME", str(home))
     monkeypatch.setenv("LOCALAPPDATA", str(home))
     return home
+
+
+@pytest.fixture
+def few_dense_quads(monkeypatch) -> None:
+    # Small shapes need no more, and the steps take seconds instead of a minute.
+    monkeypatch.setattr(quad_numbers, "_DENSE", 1_000)
+    monkeypatch.setattr(shape_run, "_PLAIN", 1_000)
 
 
 @pytest.fixture

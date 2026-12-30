@@ -47,6 +47,8 @@ class Dense:
     seam: Seam
     sizes: numpy.ndarray | None
     rows: numpy.ndarray | None
+    # The lines with thin quads beside them.
+    guides: Sequence[Line] = ()
 
 
 @dataclass
@@ -61,6 +63,7 @@ class Follow:
     # Where the quads turned over, and what came of each number of quads.
     _crowded: numpy.ndarray = field(default_factory=lambda: numpy.zeros((0, 3)))
     _laid: dict[int, Supported] = field(default_factory=dict)
+    _supported: dict[int, Supported] = field(default_factory=dict)
 
     def quads(self) -> Supported:
         share, made = _REST, self._made(_REST)
@@ -96,7 +99,8 @@ class Follow:
         quads = round(share * self.target)
         if quads not in self._laid:
             self._laid[quads] = self._seated(quads)
-        made = supported(self._laid[quads], most)
+            self._supported[quads] = supported(self._laid[quads], most)
+        made = self._supported[quads]
         rings = {line: worth for line, worth in enumerate(self.worth) if worth > _RINGS}
         around = ringed(made, rings, most, self._crowded)
         if around is not made:
@@ -116,6 +120,7 @@ class Follow:
             surface=ground.walls,
             sizes=dense.sizes,
             rows=dense.rows,
+            guides=dense.guides,
             stretch=SQUARE,
         )
         fixed = numpy.zeros(len(points), dtype=bool)
@@ -146,7 +151,7 @@ def _cleared(made: Supported, crowded: numpy.ndarray) -> list[Row]:
     reach = _CLEAR * side_of_quads(made.points, Grid.of(made.quads, len(made.points)))
     tree, rows = point_tree(crowded), []
     for row in made.rows:
-        free = [tree.find(place)[2] > reach for place in made.points[row.vertices].tolist()]
+        free = tree.nearest(made.points[row.vertices])[1] > reach
         changes = numpy.flatnonzero(numpy.diff(numpy.concatenate(([0], free, [0]))))
         rows += [
             replace(row, vertices=row.vertices[start:end])

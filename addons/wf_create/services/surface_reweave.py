@@ -3,6 +3,7 @@
 # the outline changes, and the new quads must lie as close to the surface as the old ones.
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy
 from mathutils.bvhtree import BVHTree
@@ -79,6 +80,7 @@ class Cloth:
             if len(self._beside(vertex)) != len(quads_here)
         }
         self._refused: set[frozenset[int]] = set()
+        self._outlines: dict[frozenset[int], tuple[list[int] | None, list[int]]] = {}
 
     def reweave(self) -> None:
         for _ in range(_ROUNDS):
@@ -143,10 +145,9 @@ class Cloth:
     def _patch(self, chosen: frozenset[int]) -> _Patch | None:
         # With the quads that fill the notches of its outline.
         while len(chosen) <= _LARGEST:
-            outline = outline_of(self.quads[name] for name in chosen)
+            outline, uses = self._outlined(chosen)
             if outline is None:
                 return None
-            uses = [len(self._around[vertex] & chosen) for vertex in outline]
             notches = [vertex for vertex, use in zip(outline, uses, strict=True) if use > 2]
             if not notches:
                 return self._closed(chosen, outline, uses)
@@ -154,6 +155,14 @@ class Cloth:
                 return None
             chosen = chosen.union(*(self._around[vertex] for vertex in notches))
         return None
+
+    def _outlined(self, chosen: frozenset[int]) -> tuple[list[int] | None, list[int]]:
+        # A name is never given twice, so what some quads look like stays true.
+        if chosen not in self._outlines:
+            outline = outline_of(self.quads[name] for name in chosen)
+            uses = [len(self._around[vertex] & chosen) for vertex in outline or ()]
+            self._outlines[chosen] = outline, uses
+        return self._outlines[chosen]
 
     def _closed(self, chosen: frozenset[int], outline: list[int], uses: list[int]) -> _Patch | None:
         vertices = {vertex for name in chosen for vertex in self.quads[name]}
@@ -192,7 +201,9 @@ class Cloth:
         flat = _flattened(points[:around], old, len(names))
         before = _Shape.of(points[old])
         best, best_score = None, numpy.inf
-        ways.sort(key=lambda way: _imbalance(way, lengths, flat[:around]))
+        rim = flat[:around]
+        edge = numpy.linalg.norm(numpy.roll(rim, -1, axis=0) - rim, axis=1).mean()
+        ways.sort(key=lambda way: _imbalance(way, lengths, rim, edge))
         for way in ways[:_WAYS]:
             quads, added = filled(lengths, way)
             quads = numpy.array(quads)
@@ -344,7 +355,15 @@ def _lifted(
     return (points[triangles[chosen]] * shares[:, :, None]).sum(axis=1)
 
 
-def _imbalance(way: Filling, lengths: tuple[int, ...], outline: numpy.ndarray) -> float:
+@lru_cache(None)
+def _uneven(parts: tuple[tuple[int, ...], ...]) -> float:
+    spokes = [spoke for part in parts for spoke in part]
+    return numpy.std(spokes) / numpy.mean(spokes)
+
+
+def _imbalance(
+    way: Filling, lengths: tuple[int, ...], outline: numpy.ndarray, edge: float
+) -> float:
     # How far the quads of a filling are from being alike on the flat patch.
     if way.cut is None:
         return 0.0
@@ -353,7 +372,4 @@ def _imbalance(way: Filling, lengths: tuple[int, ...], outline: numpy.ndarray) -
         for side, place in zip(way.cut.sides, way.cut.places, strict=True)
     ]
     reach = numpy.linalg.norm(outline[ends[0]] - outline[ends[1] % len(outline)])
-    edge = numpy.linalg.norm(numpy.roll(outline, -1, axis=0) - outline, axis=1).mean()
-    spokes = [spoke for part in way.cut.parts for spoke in part]
-    uneven = numpy.std(spokes) / numpy.mean(spokes)
-    return abs(numpy.log(way.cut.length * edge / max(reach, 1e-9))) + 0.3 * uneven
+    return abs(numpy.log(way.cut.length * edge / max(reach, 1e-9))) + 0.3 * _uneven(way.cut.parts)

@@ -19,11 +19,11 @@ A Blender add-on (extension, Blender 5.2 LTS+) that turns **one image into textu
 
 | Path | Purpose |
 |---|---|
-| `addons/wf_create/` | The extension (`core/`, `runtime/`, `services/`, `canvas/`, `operators/`, `ui/`, manifest) |
+| `addons/wf_create/` | The extension (`core/`, `runtime/`, `services/`, `reflow/`, `canvas/`, `operators/`, `ui/`, manifest) |
 | `tests/wf_create/` | Its tests (outside the add-on so they are not shipped in the zip) |
 | `tests/test_manifest.py`, `tests/test_readme.py` | Checks on the manifest and the READMEs |
 | `scripts/build.py` | Validates and packs the extension into `dist/` |
-| `retopology_engine/`, `scripts/build_retopology_engine.py` | Pinned sources and patches of the retopology engine, and the script that compiles it into the add-on (ADR 0009) |
+| `retopology_engine/`, `scripts/build_retopology_engine.py` | Pinned sources and patches of the retopology engine, the C++ helpers of the add-on (`native/`), and the script that compiles them into the add-on (ADR 0009, ADR 0019) |
 | `docs/` | Architecture, the cards, pillars, design patterns, guides, ADRs and the README pictures (`docs/images/`) |
 | `.claude/rules/` | Writing standard per file type (loaded by glob) |
 | `.claude/commands/` | Workflows: `/tdd`, `/run-tests`, `/package`, `/review`, `/commit` |
@@ -32,7 +32,7 @@ A Blender add-on (extension, Blender 5.2 LTS+) that turns **one image into textu
 
 ## Golden rule
 
-Before creating or editing a file, read the rule for its type in `.claude/rules/` (index in `.claude/rules/README.md`): `python.md` always applies; then `core.md`, `services.md`, `operators.md`, `ui.md`, `properties.md`, `registration.md`, `manifest.md`, `tests.md`, `performance.md`, `anatomy.md`, `scripts.md`, `markdown-docs.md`.
+Before creating or editing a file, read the rule for its type in `.claude/rules/` (index in `.claude/rules/README.md`): `python.md` always applies; then `core.md`, `services.md`, `operators.md`, `ui.md`, `properties.md`, `registration.md`, `manifest.md`, `tests.md`, `performance.md`, `anatomy.md`, `scripts.md`, `native.md` (C++), `markdown-docs.md`.
 
 When unsure where code belongs, read `docs/architecture.md`. When unsure how to write it, **copy the pattern of the nearest file in `addons/wf_create/`**.
 
@@ -48,6 +48,7 @@ ui ──────► operators ──────► services ────�
 - `services/` import `core/` and the Blender data API. Never `operators/` or `ui/`.
 - `operators/` read the context, call services and report. They never hold rules.
 - `ui/` only draws properties and buttons. It never changes data.
+- `reflow/` lays the rows of a retopology again (ADR 0019). It imports `runtime/`, `services/` and `core/`; only `reflow_worker.py` imports it.
 - Imports inside an add-on are always **relative** (`from ..core import ...`), as extensions require.
 
 ## TDD flow (mandatory)
@@ -86,7 +87,7 @@ uv run pytest                            # full suite (core + integration with b
 uv run pytest -m "not blender"           # only tests that do not open a scene
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/build.py           # installable zip in dist/
-uv run python scripts/build_retopology_engine.py  # compiles the retopology engine, once
+uv run python scripts/build_retopology_engine.py  # compiles the retopology engine, once (Linux or WSL)
 ```
 
 A failing test is **never** fixed by weakening the assertion.

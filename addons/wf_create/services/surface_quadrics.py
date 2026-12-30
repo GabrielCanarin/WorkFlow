@@ -5,7 +5,14 @@ from typing import Self
 
 import numpy
 
-from .surface_topology import cross, quad_across, quad_vertex_normals, surface_edges, unit
+from .surface_topology import (
+    cross,
+    quad_across,
+    quad_vertex_normals,
+    surface_edges,
+    unit,
+)
+from .systems import solved
 
 # A border counts as a wall across the surface, this much heavier than the surface itself.
 _BORDER = 3.0
@@ -22,6 +29,9 @@ class Quadrics:
     # For each vertex, the sum of its planes and the area they stand for.
     forms: numpy.ndarray
     areas: numpy.ndarray
+    # How wide the quads may be across the way of the nearest guide. None without guides.
+    wide: numpy.ndarray | None = None
+    ways: numpy.ndarray | None = None
 
     @classmethod
     def of(
@@ -79,9 +89,8 @@ class Quadrics:
         # Quads the engine left without any area hold nothing by themselves.
         firm = numpy.maximum(hold * self.areas, _LEAST)
         wanted = firm[:, None] * near - self.forms[:, :3, 3]
-        places = numpy.linalg.solve(
-            self.forms[:, :3, :3] + firm[:, None, None] * numpy.eye(3), wanted[:, :, None]
-        )[:, :, 0]
+        held = self.forms[:, :3, :3] + firm[:, None, None] * numpy.eye(3)
+        places = solved(held, wanted[:, :, None], near[:, :, None])[:, :, 0]
         return places, self.loss(places)
 
     def loss(self, places: numpy.ndarray) -> numpy.ndarray:

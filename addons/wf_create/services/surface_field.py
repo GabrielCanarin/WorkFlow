@@ -137,11 +137,10 @@ def _lines(
     if not len(places):
         return near, direction
     tree = point_tree(places)
-    for face, middle in enumerate(surface.middles().tolist()):
-        _, index, distance = tree.find(middle)
-        if distance < reach:
-            near[face] = 1 - distance / reach
-            direction[face] = along[index]
+    nearest, away = tree.nearest(surface.middles())
+    close = away < reach
+    near[close] = 1 - away[close] / reach
+    direction[close] = along[nearest[close]]
     return near, direction
 
 
@@ -168,11 +167,15 @@ def _smoothest(
     weight += hold + 1e-9 * (link.mean() if len(link) else 1.0)
     to_left, to_right = link * turn, link * turn.conj()
 
+    # The triangle past each side of a triangle and what it passes on: itself and nothing where
+    # there is none.
+    beside = numpy.repeat(numpy.arange(count)[:, None], 3, axis=1)
+    passed = numpy.zeros((count, 3), dtype=complex)
+    beside[left, edges.left_corner], passed[left, edges.left_corner] = right, to_left
+    beside[right, edges.right_corner], passed[right, edges.right_corner] = left, to_right
+
     def applied(field: numpy.ndarray) -> numpy.ndarray:
-        one, other = to_left * field[right], to_right * field[left]
-        real = numpy.bincount(left, one.real, count) + numpy.bincount(right, other.real, count)
-        turned = numpy.bincount(left, one.imag, count) + numpy.bincount(right, other.imag, count)
-        return weight * field - real - 1j * turned
+        return weight * field - numpy.einsum("ij,ij->i", passed, field[beside])
 
     field = numpy.zeros(count, dtype=complex)
     left_over = wanted.astype(complex)

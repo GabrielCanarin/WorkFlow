@@ -5,10 +5,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
-from mathutils.kdtree import KDTree
 
 from ..core.mirror import AXES
-from .polylines import point_tree
+from .polylines import Spots, point_tree
 from .surface_topology import face_normals
 
 _PLACES, _PROBES, _FEW_PROBES = 20_000, 1_500, 500
@@ -43,7 +42,7 @@ class TurnedMatch:
 class _Places:
     points: numpy.ndarray
     normals: numpy.ndarray
-    nearest: KDTree
+    nearest: Spots
     reach: float
 
 
@@ -167,9 +166,8 @@ def _reflected(
 def _off_the_surface(
     places: _Places, probes: numpy.ndarray
 ) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
-    hits = [places.nearest.find(probe) for probe in probes.tolist()]
-    index = numpy.array([hit for _, hit, _ in hits])
-    close = numpy.array([distance for *_, distance in hits]) < places.reach
+    index, away = places.nearest.nearest(probes)
+    close = away < places.reach
     normals = places.normals[index]
     return ((probes - places.points[index]) * normals).sum(axis=1), normals, close
 

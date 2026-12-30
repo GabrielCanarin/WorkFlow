@@ -9,9 +9,9 @@ Vector3 = tuple[float, float, float]
 _TRIANGLES_PER_QUAD = 6
 _MIN_SURFACE = 20_000
 _MAX_SURFACE = 160_000
-# The engine makes quads alike and sees no detail smaller than one, so a mesh starts with twice the
-# quads asked for, within these limits, and loses the ones its shape does not need.
-_DENSE, _DENSEST = 12_000, 40_000
+# The engine makes quads alike and sees no detail smaller than one, so the surface is kept fine
+# enough for so many at least, and the ones its shape does not need go later.
+_DENSE = 12_000
 # What a mesh needs when nobody says how many, for each unit its surface bends beside its size: a
 # helmet comes to about 2,300 and a lantern to 5,600.
 _PER_BEND, _FEWEST, _MOST = 150, 1_000, 6_000
@@ -65,7 +65,7 @@ def dense_quads(target_quads: int | None) -> int:
     if target_quads is None:
         return _DENSE
     _require_quads(target_quads)
-    return max(target_quads, _DENSE, min(2 * target_quads, _DENSEST))
+    return max(target_quads, _DENSE)
 
 
 def needed_quads(bend: float, area: float, parts: int = 1) -> int:

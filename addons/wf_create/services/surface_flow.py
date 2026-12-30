@@ -3,32 +3,38 @@
 # dent smaller than the quads that stay would only add irregular vertices, and carried back at the
 # end.
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from ..core.mirror import Plane
 from ..core.quads import quad_size
-from .polylines import Line, point_tree, resampled, samples, smoothed
+from .polylines import Line, point_tree, resampled, samples, smoothed, tangents
 from .surface_chains import lay_lines
-from .surface_drawn import beside_guides, drawn_on_part, guides
+from .surface_drawn import beside_guides, drawn_on_part, on_part, snapped, stretches
 from .surface_field import irregular_vertices, quad_directions
 from .surface_lines import Curvature, crease_lines, surface_curvature
 from .surface_mirror import Seam, joined
+from .surface_rims import on_the_ridge
 from .surface_rings import closed_rings
 from .surface_soften import softened
-from .surface_topology import Surface, nearest_on, neighbour_mean, quad_edges
+from .surface_topology import Surface, connected_labels, neighbour_mean, quad_edges
 
 # In the quads that stay: bumps closer to each other than this do not turn the flow.
 _WAVE = 3.0
+# A loose piece that would lose more than this share of its surface keeps smaller bumps too, the
+# smallest first, and all of them in the end.
+_LOST, _SMALLER = 0.05, (0.4, 0.15, 0.0)
 _CARRIED_BLUR = 3
 # How much larger, as a power of e, one quad may be than the one beside it.
 _GROWTH, _GROWTH_ROUNDS, _SETTLED = 0.2, 100, 1e-3
 # How far the sizes are evened out, in quads.
 _EVEN = 1.0
 # Two walls of a thin sheet are told apart by the way they face.
-_SAME_SIDE, _WALL_REACH = 0.2, 0.8
+_WALL_REACH = 0.8
+# In quads: how far from a part of the mesh the guides on it lie at the most, and the shortest piece
+# of one that is followed there, which has some points at least.
+_ON_SURFACE, _SHORTEST_GUIDE, _FEWEST_POINTS = 0.4, 5.0, 4
 # In quads: the shortest line that is held, how closely its points lie and how much the shake of the
 # hand is evened out.
 _SHORTEST_ROW, _DRAWN_STEP, _DRAWN_BLUR = 4.0, 0.5, 8
@@ -38,6 +44,11 @@ _BESIDE_LINES, _BESIDE_REACH = 0.7, 3.0
 # In quads: how closely a row is saved, and how far an edge of the finished quads may be from it.
 # As a cosine, how much the edge runs its way.
 _ROW_STEP, _ON_ROW, _ALONG_ROW = 0.25, 0.35, 0.85
+# In the quads that stay: a line that turns by more than an eighth over this length has a corner
+# there, and as a cosine that turn. The last is the shortest piece that is still held beside it.
+_CORNER_REACH, _CORNER_TURN, _SHORTEST_PIECE = 2.0, 0.7071, 0.6
+# It is let go only with a pair of irregular vertices this near.
+_CORNER_ROOM = 1.5
 
 
 @dataclass(frozen=True)
@@ -70,32 +81,48 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
     *,
     sizes: numpy.ndarray | None = None,
     drawn: Sequence[Line] = (),
+    rims: Sequence[Line] = (),
+    guides: Sequence[Line] | None = None,
 ) -> Flow:
     # The flow is for `dense_quads`, of which `target_quads` stay. `drawn` are lines of the user,
-    # anywhere beside the whole mesh.
+    # anywhere beside the whole mesh. `guides` are lines found on it, and take their place.
     surface, seam = Surface.of(points, triangles), Seam.of(points, triangles, planes)
     area = float(surface.areas.sum())
     quad = quad_size(area, dense_quads)
     beside = numpy.flatnonzero(seam.on.any(axis=1))
     creases = crease_lines(surface, _curvature(surface, seam), quad, beside)
-    drawn = guides(drawn_on_part(drawn, planes), creases, planes, quad)
+    if guides is None:
+        drawn = drawn_on_part(drawn, planes)
+    else:
+        drawn = on_part(guides, planes, quad) if planes else _near_surface(guides, surface, quad)
+    drawn = snapped(drawn, creases, planes, quad)
     creases = beside_guides(creases, drawn, quad)
+    rims = beside_guides(on_the_ridge(on_part(rims, planes, quad), surface, quad), drawn, quad)
+    creases = beside_guides(creases, rims, quad)
     sizes = numpy.zeros(0) if sizes is None else _gradual(sizes, surface, quad)
-    waves = numpy.full(len(surface.points), _WAVE * quad_size(area, target_quads))
-    soft = surface.moved(softened(surface, waves, seam))
+    soft = _softened(surface, _WAVE * quad_size(area, target_quads), seam)
     creases, drawn = _on_soft(creases, surface, soft), _on_soft(drawn, surface, soft)
+    rims = _on_soft(rims, surface, soft)
+    whole_rows, stay = drawn_rows(drawn, quad), quad_size(area, target_quads)
     nothing = numpy.zeros((0, 2), dtype=numpy.int64)
     bends = _curvature(soft, seam)
-    directions = quad_directions(soft, bends, creases, nothing, quad, drawn=drawn)
+    directions = quad_directions(soft, bends, rims + creases, nothing, quad, drawn=drawn)
     irregular = irregular_vertices(soft, directions)
+    spots = soft.points[irregular]
+    loose = [loose_corners(group, stay, spots) for group in (creases, drawn, rims)]
+    if [len(group) for group in loose] != [len(group) for group in (creases, drawn, rims)]:
+        creases, drawn, rims = loose
+        directions = quad_directions(soft, bends, rims + creases, nothing, quad, drawn=drawn)
+        irregular = irregular_vertices(soft, directions)
     # Lines become edges where there is room, and first the ones the user asked for.
     rows = drawn_rows(drawn, quad)
-    held = rows + beside_guides(creases, rows, quad)
+    held = rows + rims + beside_guides(creases, rows, quad)
     held += closed_rings(soft, directions, irregular, held, quad)
     laid, hard = lay_lines(soft, held)
     laid = laid.moved(seam.hold(laid.points))
     directions = quad_directions(laid, bends, held, hard, quad, drawn=drawn)
-    near = _near(soft.points, rows, quad)
+    # The quads beside guides get their sizes when some of them are taken out.
+    near = numpy.zeros(0) if guides is not None else _near(soft.points, rows, quad)
     return Flow(
         laid.points,
         surface.triangles,
@@ -104,9 +131,46 @@ def design_flow(  # noqa: PLR0913 - the surface and what the user asked for
         _smaller_beside(sizes, near),
         surface.points,
         soft.points,
-        *samples(rows, _ROW_STEP * quad),
+        *samples(whole_rows, _ROW_STEP * quad),
         near,
     )
+
+
+def _near_surface(guides: Sequence[Line], surface: Surface, quad: float) -> list[Line]:
+    # What of the guides of a whole mesh lies on this part of it.
+    walls = surface.tree()
+    return [
+        part
+        for line in guides
+        for part in stretches(Line(line.points), walls.nearest(line.points)[3] < _ON_SURFACE * quad)
+        if len(part.points) >= _FEWEST_POINTS and part.length > _SHORTEST_GUIDE * quad
+    ]
+
+
+def _softened(surface: Surface, wave: float, seam: Seam) -> Surface:
+    soft = surface.moved(softened(surface, numpy.full(len(surface.points), wave), seam))
+    ends = surface.edges.pairs.T
+    labels = connected_labels(len(surface.points), ends[0], ends[1])
+    pieces = numpy.unique(labels, return_inverse=True)[1]
+    if not pieces.any():
+        return soft
+    beside = pieces[surface.triangles[:, 0]]
+    whole = numpy.bincount(beside, surface.areas)
+    for share in _SMALLER:
+        thin = numpy.bincount(beside, soft.areas) < (1 - _LOST) * whole
+        if not thin.any():
+            break
+        own = numpy.flatnonzero(thin[pieces])
+        points = soft.points.copy()
+        points[own] = surface.points[own]
+        if share:
+            place = numpy.full(len(points), -1)
+            place[own] = numpy.arange(len(own))
+            some = Surface.of(points[own], place[surface.triangles[thin[beside]]])
+            waves = numpy.full(len(own), share * wave)
+            points[own] = softened(some, waves, replace(seam, on=seam.on[own]))
+        soft = surface.moved(points)
+    return soft
 
 
 def drawn_rows(lines: Sequence[Line], quad: float) -> list[Line]:
@@ -116,6 +180,41 @@ def drawn_rows(lines: Sequence[Line], quad: float) -> list[Line]:
         for line in lines
         if line.length > _SHORTEST_ROW * quad
     ]
+
+
+def loose_corners(lines: Sequence[Line], stay: float, irregular: numpy.ndarray) -> list[Line]:
+    # A line held all the way around a tight corner turns the rows with it, which takes an irregular
+    # vertex on either side. Let go there, the rows of its two sides cross as a plain grid.
+    # `irregular` are the vertices the lines leave when all of them are held.
+    if not len(irregular):
+        return list(lines)
+    step, held, tree = stay / 8, [], point_tree(irregular)
+    reach = round(_CORNER_REACH * stay / step / 2)
+    for line in lines:
+        if line.length < 2 * _CORNER_REACH * stay:
+            held.append(line)
+            continue
+        even = resampled(line, step)
+        along, place = tangents(even), numpy.arange(len(even.points))
+        if line.closed:
+            before, after = (place - reach) % (len(place) - 1), (place + reach) % (len(place) - 1)
+        else:
+            before, after = numpy.maximum(place - reach, 0), numpy.minimum(place + reach, place[-1])
+        turning = (along[before] * along[after]).sum(axis=1) < _CORNER_TURN
+        around = [len(tree.find_range(place, _CORNER_ROOM * stay)) > 1 for place in even.points]
+        for turn in stretches_of(turning):
+            turning[turn] = numpy.any(numpy.array(around)[turn])
+        if not turning.any():
+            held.append(line)
+            continue
+        pieces = stretches(even, ~turning)
+        held += [piece for piece in pieces if piece.length > _SHORTEST_PIECE * stay]
+    return held
+
+
+def stretches_of(chosen: numpy.ndarray) -> list[slice]:
+    changes = numpy.flatnonzero(numpy.diff(numpy.concatenate(([0], chosen.astype(int), [0]))))
+    return [slice(start, end) for start, end in changes.reshape(-1, 2).tolist()]
 
 
 def _smaller_beside(sizes: numpy.ndarray, near: numpy.ndarray) -> numpy.ndarray:
@@ -129,7 +228,7 @@ def _near(points: numpy.ndarray, rows: Sequence[Line], quad: float) -> numpy.nda
     if not len(places):
         return numpy.zeros(0)
     tree = point_tree(places)
-    away = numpy.array([tree.find(place)[2] for place in points.tolist()])
+    away = tree.nearest(points)[1]
     return numpy.clip(2 - away / (_BESIDE_REACH * quad), 0, 1)
 
 
@@ -202,9 +301,9 @@ def row_edges(
     along = points[edges[:, 1]] - points[edges[:, 0]]
     lengths = numpy.linalg.norm(along, axis=1)
     tree = point_tree(rows)
-    found = [tree.find(place) for place in points[edges].mean(axis=1).tolist()]
-    near = numpy.array([distance for *_, distance in found]) < _ON_ROW * numpy.median(lengths)
-    same = (along * ways[[index for _, index, _ in found]]).sum(axis=1)
+    nearest, away = tree.nearest(points[edges].mean(axis=1))
+    near = away < _ON_ROW * numpy.median(lengths)
+    same = (along * ways[nearest]).sum(axis=1)
     return edges[near & (numpy.abs(same) > _ALONG_ROW * lengths)]
 
 
@@ -231,13 +330,10 @@ def carried(
     if not len(places):
         return places
     tree = source.tree()
-    hits = [
-        nearest_facing(tree, place, None if facing is None else facing[index].tolist(), reach)
-        for index, place in enumerate(places.tolist())
-    ]
-    corners = source.triangles[[face for _, _, face, _ in hits]]
+    found, _, faces, _ = tree.nearest(places, facing, reach)
+    corners = source.triangles[faces]
     a, b, c = (source.points[corners[:, corner]] for corner in range(3))
-    one, other, inside = b - a, c - a, numpy.array([place for place, _, _, _ in hits]) - a
+    one, other, inside = b - a, c - a, found - a
     aa, ab, bb = (one * one).sum(axis=1), (one * other).sum(axis=1), (other * other).sum(axis=1)
     pa, pb = (inside * one).sum(axis=1), (inside * other).sum(axis=1)
     area = aa * bb - ab * ab + 1e-30
@@ -246,25 +342,6 @@ def carried(
     whole = numpy.maximum(second + third, 1)
     shares = numpy.stack((1 - (second + third) / whole, second / whole, third / whole), axis=1)
     return (target[corners] * shares[:, :, None]).sum(axis=1)
-
-
-def nearest_facing(
-    surface: BVHTree, place: list[float], facing: list[float] | None, reach: float
-) -> tuple:
-    # The nearest hit of the surface, on the wall that faces the same way when there is one.
-    hit = nearest_on(surface, place, reach / 2)
-    if facing is None or hit[1].dot(facing) > _SAME_SIDE:
-        return hit
-    # There are few places close by and many far away, and one found close by is the nearest.
-    for near in (reach / 4, reach / 2, reach):
-        beside = [
-            other
-            for other in surface.find_nearest_range(place, near)
-            if other[1].dot(facing) > _SAME_SIDE
-        ]
-        if beside:
-            return min(beside, key=lambda other: other[3])
-    return hit
 
 
 def _sharp_sides(surface: Surface, hard: numpy.ndarray) -> numpy.ndarray:

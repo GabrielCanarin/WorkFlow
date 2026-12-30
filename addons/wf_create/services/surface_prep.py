@@ -3,10 +3,14 @@
 import bpy
 import numpy
 
+from . import solid
 from .mesh_data import fill_triangles, triangle_corners, vertex_positions
 from .surface_repair import repaired
 from .surface_tears import close_tears
+from .surface_topology import in_one_place
 
+# A copy with so many triangles is enough to compare the sides of a mesh and to count its bends.
+PLAIN_COPY = 24_000
 # Vertices closer than this share of the mesh's size are the same one, split along a seam.
 _WELD = 1e-7
 # The loop around the largest tear to close and the distance between searches, in quads.
@@ -30,6 +34,8 @@ def prepare_surface(
 def reduced(
     points: numpy.ndarray, triangles: numpy.ndarray, limit: int, scene: bpy.types.Scene
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
+    if not numpy.isfinite(points).all():
+        raise ValueError("Some points of the mesh have no place. Delete them and try again.")
     points, triangles = _welded(points, triangles)
     if not len(triangles):
         raise ValueError("The mesh has no surface, only loose points or lines.")
@@ -39,11 +45,8 @@ def reduced(
 
 
 def _welded(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
-    low = points.min(axis=0)
-    step = max(float((points.max(axis=0) - low).max()), 1e-30) * _WELD
-    cells = numpy.round((points - low) / step).astype(numpy.int64)
-    _, first, same = numpy.unique(cells, axis=0, return_index=True, return_inverse=True)
-    triangles = same.reshape(-1)[triangles]
+    first, same = in_one_place(points, _WELD)
+    triangles = same[triangles]
     a, b, c = triangles.T
     return points[first], triangles[(a != b) & (b != c) & (c != a)]
 
@@ -51,6 +54,8 @@ def _welded(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndar
 def _decimated(
     points: numpy.ndarray, triangles: numpy.ndarray, ratio: float, scene: bpy.types.Scene
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
+    if solid.LIBRARY:
+        return solid.decimated(points, triangles, ratio)
     mesh = bpy.data.meshes.new("surface")
     obj = bpy.data.objects.new("surface", mesh)
     scene.collection.objects.link(obj)

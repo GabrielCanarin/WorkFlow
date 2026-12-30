@@ -4,15 +4,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy
-from mathutils.bvhtree import BVHTree
 
 from .polylines import point_tree
 from .surface_even import calmed
-from .surface_flow import nearest_facing
 from .surface_gaps import border_loops
 from .surface_rim import dense_loop, monotonic, on_loop, places_at
+from .surface_split import Sides, split
 from .surface_topology import (
     Surface,
+    Walls,
     connected_labels,
     halves,
     quad_edges,
@@ -23,6 +23,8 @@ from .surface_topology import (
 # A border drawn through a quad with this many sides open is squared off, so that the rows beside it
 # stay whole, unless the part would grow this many times.
 _MOST_OPEN, _MOST_GROWTH, _SQUARED = 3, 2.2, 40
+# How many quads there are at least round an opening, and how often it is widened for them.
+_FEWEST_SIDES, _WIDENED = 20, 12
 # In quads: the longest edge of the triangles beside the opening, and how far from it.
 _FINE, _BESIDE = 0.3, 1.0
 _SPLITS = 3
@@ -60,7 +62,9 @@ class Patch:
     openings: tuple[numpy.ndarray, ...]
 
 
-def taken_out(quads: numpy.ndarray, chosen: numpy.ndarray) -> numpy.ndarray:
+def taken_out(
+    quads: numpy.ndarray, chosen: numpy.ndarray, growth: float = _MOST_GROWTH
+) -> numpy.ndarray:
     # The chosen quads and those around them that make the outline run along whole rows and never
     # touch itself.
     beside = _neighbours(quads)
@@ -69,7 +73,7 @@ def taken_out(quads: numpy.ndarray, chosen: numpy.ndarray) -> numpy.ndarray:
         near = numpy.where(beside >= 0, out[beside], False)
         corner = (near & numpy.roll(near, -1, axis=1)).any(axis=1)
         more = ~out & (corner | (near.sum(axis=1) >= _MOST_OPEN))
-        if not more.any() or out.sum() > _MOST_GROWTH * first:
+        if not more.any() or out.sum() > growth * first:
             break
         out |= more
     count = int(quads.max()) + 1
@@ -103,6 +107,26 @@ def put_back(
     return out & ~back[part[quads[:, 0]]]
 
 
+def widened(
+    quads: numpy.ndarray, out: numpy.ndarray, loops: Sequence[numpy.ndarray]
+) -> numpy.ndarray:
+    # With the quads around those loops taken out as well.
+    rim = numpy.zeros(int(quads.max()) + 1, dtype=bool)
+    rim[numpy.concatenate(loops)] = True
+    return taken_out(quads, out | rim[quads].any(axis=1), 1.05)
+
+
+def with_room(quads: numpy.ndarray, out: numpy.ndarray, own: numpy.ndarray) -> numpy.ndarray:
+    # What was taken `out`, with more around its smallest openings: the engine cannot lay so few
+    # quads round one.
+    for _ in range(_WIDENED):
+        small = [loop for loop in openings(quads[~out], own) if len(loop) < _FEWEST_SIDES]
+        if not small:
+            break
+        out = widened(quads, out, small)
+    return out
+
+
 def openings(quads: numpy.ndarray, own: numpy.ndarray) -> list[numpy.ndarray]:
     # The loops around what was taken out, in the order the quads that go there run. `own` tells the
     # vertices that were on a border before.
@@ -134,7 +158,9 @@ def patches(
                 left.remove(index)
                 mine.append(loops[index])
                 own[outline] = places_at(rims[index], monotonic(own[outline], rims[index]))
-            elif mine and _around(own[outline]) < _TINY * quad:
+            elif mine and _around(own[outline]) < max(
+                _TINY * quad, 0.35 * _around(points[mine[0]])
+            ):
                 own, faces = _with_lid(own, faces, outline)
                 before = numpy.concatenate((before, own[-1:]))
         # What is open and fits nothing is the bottom of a crease.
@@ -146,7 +172,7 @@ def patches(
 def _beside(surface: Surface, places: numpy.ndarray, quad: float) -> Surface:
     # Only what is near enough to matter, with the same numbers.
     tree = point_tree(places)
-    away = numpy.array([tree.find(place)[2] for place in surface.points.tolist()])
+    away = tree.nearest(surface.points)[1]
     near = (away < _REACH * quad)[surface.triangles].any(axis=1)
     return Surface.of(surface.points, surface.triangles[near])
 
@@ -189,7 +215,7 @@ def _split_beside(surface: Surface, rims: Sequence[numpy.ndarray], quad: float) 
         corners = surface.points[surface.triangles]
         longest = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2).max(axis=1)
         large = numpy.flatnonzero(longest > _FINE * quad)
-        away = numpy.array([near.find(p)[2] for p in corners[large].mean(axis=1).tolist()])
+        away = near.nearest(corners[large].mean(axis=1))[1]
         close = large[away < _BESIDE * quad + longest[large]]
         if not len(close):
             break
@@ -199,29 +225,10 @@ def _split_beside(surface: Surface, rims: Sequence[numpy.ndarray], quad: float) 
 
 def _split(surface: Surface, chosen: numpy.ndarray) -> Surface:
     # The chosen triangles in four and those beside them in as many as it takes.
-    points, triangles = surface.points, surface.triangles
-    pairs = numpy.sort(numpy.stack((triangles, numpy.roll(triangles, -1, axis=1)), axis=2), axis=2)
-    ends, side = numpy.unique(pairs.reshape(-1, 2), axis=0, return_inverse=True)
-    side = side.reshape(-1, 3)
-    cut = numpy.zeros(len(ends), dtype=bool)
-    cut[side[chosen]] = True
-    middle = numpy.full(len(ends), -1)
-    middle[cut] = len(points) + numpy.arange(cut.sum())
-    points = numpy.concatenate((points, points[ends[cut]].mean(axis=1)))
-    uses = cut[side].sum(axis=1)
-    pieces = [triangles[uses == 0]]
-    (a, b, c), (ab, bc, ca) = triangles[uses == 3].T, middle[side[uses == 3]].T
-    pieces += [numpy.stack(each, axis=1) for each in ((a, ab, ca), (b, bc, ab), (c, ca, bc))]
-    pieces.append(numpy.stack((ab, bc, ca), axis=1))
-    for turn in range(3):
-        corners, sides = numpy.roll(triangles, -turn, axis=1), numpy.roll(side, -turn, axis=1)
-        first, second = cut[sides[:, 0]], cut[sides[:, 1]]
-        one, two = (uses == 1) & first, (uses == 2) & first & second
-        (a, b, c), new = corners[one].T, middle[sides[one, 0]]
-        pieces += [numpy.stack((a, new, c), axis=1), numpy.stack((new, b, c), axis=1)]
-        (a, b, c), (ab, bc, _) = corners[two].T, middle[sides[two]].T
-        pieces += [numpy.stack(each, axis=1) for each in ((ab, b, bc), (a, ab, bc), (a, bc, c))]
-    return Surface.of(points, numpy.concatenate(pieces))
+    sides = Sides.named(surface.triangles, len(surface.points))
+    cut = numpy.zeros(len(sides.ends), dtype=bool)
+    cut[sides.of[chosen]] = True
+    return Surface.of(*split(surface.points, surface.triangles, sides, cut))
 
 
 def _uncovered(  # noqa: PLR0913, PLR0917 - the quads, those taken out and the surface
@@ -237,7 +244,7 @@ def _uncovered(  # noqa: PLR0913, PLR0917 - the quads, those taken out and the s
     # be nearer.
     quad = given.quad
     places, facing, away = _hits(triangle_tree(points, halves(quads[~out])), surface, quad)
-    _, _, other = _hits(triangle_tree(points, halves(quads[out])), surface, quad)
+    nearest = _nearer(triangle_tree(points, halves(quads[out])), surface, away, quad)
     past = numpy.zeros(len(places), dtype=bool)
     room = _AT_THE_RIM * quad
     for rim in rims:
@@ -247,20 +254,28 @@ def _uncovered(  # noqa: PLR0913, PLR0917 - the quads, those taken out and the s
     apart = numpy.zeros(len(surface.points), dtype=bool)
     apart[: len(given.apart)] = given.apart
     differs = apart[surface.triangles].any(axis=1)
-    nearer = differs | (other < away - _CLEARLY * quad)
+    nearer = differs | nearest
     inside = _whole_parts(surface, past | (unsure & nearer), quad)
     return _up_to_the_rims(surface, inside, nearer, rims, quad)
 
 
 def _hits(
-    tree: BVHTree, surface: Surface, quad: float
+    tree: Walls, surface: Surface, quad: float
 ) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
     # For each triangle, the nearest place of the tree, the way it faces there and how far it is.
-    hits = [
-        nearest_facing(tree, place, facing, _UNDER * quad)
-        for place, facing in zip(surface.middles().tolist(), surface.normals.tolist(), strict=True)
-    ]
-    return tuple(numpy.array([hit[side] for hit in hits]) for side in (0, 1, 3))
+    places, facing, _, away = tree.nearest(surface.middles(), surface.normals, _UNDER * quad)
+    return places, facing, away
+
+
+def _nearer(tree: Walls, surface: Surface, away: numpy.ndarray, quad: float) -> numpy.ndarray:
+    # The triangles that this tree is clearly nearer to than `away`.
+    most = away - _CLEARLY * quad
+    found = numpy.zeros(len(away), dtype=bool)
+    some = numpy.flatnonzero(most > 0)
+    if len(some):
+        middles, normals = surface.middles()[some], surface.normals[some]
+        found[some] = tree.nearest(middles, normals, _UNDER * quad)[3] < most[some]
+    return found
 
 
 def _whole_parts(surface: Surface, inside: numpy.ndarray, quad: float) -> numpy.ndarray:
@@ -290,9 +305,10 @@ def _up_to_the_rims(
     # A crease may lead the outline away from the rim: it is taken back from there, or filled in
     # where the quads taken out are `nearer`.
     triangles, away = surface.triangles, numpy.full(len(surface.points), -1.0)
+    sides = Sides.named(triangles, len(surface.points))
     for _ in range(_TAKEN_BACK):
-        inside = _without_pinches(surface, inside)
-        outline = numpy.unique(surface_edges(triangles[inside]).border)
+        inside = _without_pinches(surface, inside, sides)
+        outline = numpy.unique(sides.around(inside))
         # Those on the border of the surface itself are measured too: they fit no opening.
         new = outline[away[outline] < 0]
         if len(new) and rims:
@@ -311,16 +327,17 @@ def _up_to_the_rims(
     return _whole_parts(surface, inside, quad)
 
 
-def _without_pinches(surface: Surface, inside: numpy.ndarray) -> numpy.ndarray:
+def _without_pinches(surface: Surface, inside: numpy.ndarray, sides: Sides) -> numpy.ndarray:
     # An outline that goes twice through a vertex takes in all that is around it.
     triangles = surface.triangles
-    while inside.any():
-        starts = surface_edges(triangles[inside]).border.ravel()
+    while True:
+        starts = sides.around(inside).ravel()
         pinched = numpy.bincount(starts, minlength=len(surface.points)) > 2
-        if not pinched.any():
-            break
-        inside = inside | pinched[triangles].any(axis=1)
-    return inside
+        wider = inside | pinched[triangles].any(axis=1)
+        # Where the surface itself touches in one point nothing is left to take in.
+        if (wider == inside).all():
+            return inside
+        inside = wider
 
 
 def _evened(
@@ -338,7 +355,7 @@ def _evened(
         spread = reach.copy()
         numpy.maximum.at(spread, pairs[:, 0], reach[pairs[:, 1]] - lengths)
         numpy.maximum.at(spread, pairs[:, 1], reach[pairs[:, 0]] - lengths)
-        if numpy.array_equal(spread, reach):
+        if numpy.array_equal(spread, reach, equal_nan=True):
             break
         reach = spread
     free = reach > 0
