@@ -121,6 +121,21 @@ def test_fewer_triangles_are_the_same(both, clean_scene):
     assert (one[1] == other[1]).all()
 
 
+def test_fewer_triangles_are_the_same_with_any_number_of_threads(monkeypatch):
+    # Large enough to be shared among them.
+    large = ring(200, 120)
+
+    def with_threads(count: int):
+        monkeypatch.setattr(solid, "_THREADS", count)
+        return solid.decimated(large.points, large.triangles, 0.1)
+
+    alone, together = with_threads(1), with_threads(4)
+
+    assert len(alone[1]) == 4800
+    for one, other in zip(alone, together, strict=True):
+        assert one.tobytes() == other.tobytes()
+
+
 def test_the_clean_surface_is_the_same(both, clean_scene):
     surface = ring(40, 20)
     points = dented(surface.points)

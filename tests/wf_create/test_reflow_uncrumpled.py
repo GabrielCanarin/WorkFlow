@@ -1,3 +1,5 @@
+from itertools import islice
+
 import numpy
 import pytest
 from quad_doubles import needs_engine
@@ -9,7 +11,7 @@ from wf_create.reflow.quad_mesh import QuadMesh
 from wf_create.reflow.rows.come_out import come_out
 from wf_create.reflow.rows.mended import mended
 from wf_create.reflow.rows.uncrumpled import uncrumpled
-from wf_create.reflow.rows.untangled import untangled
+from wf_create.reflow.rows.untangled import _places, untangled
 from wf_create.reflow.rows.walls import Walls
 from wf_create.services.surface_topology import triangle_tree
 
@@ -85,3 +87,12 @@ def test_come_out_of_a_good_mesh_changes_no_quad():
 
     assert after.quads.tolist() == tube.quads.tolist()
     assert not folded_points(after).any()
+
+
+def test_places_of_a_mesh_without_any_size_come_to_an_end():
+    wrong = numpy.array([(0, 1), (1, 1)])
+    quads = numpy.array([(0, 1, 2, 3), (1, 2, 3, 4)])
+
+    places = list(islice(_places(numpy.zeros((5, 3)), quads, wrong, 0.0), 3))
+
+    assert [len(pairs) for _, pairs in places] == [1, 1]

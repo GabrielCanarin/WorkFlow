@@ -1,8 +1,11 @@
+from types import SimpleNamespace
+
 import numpy
 import pytest
 from quad_doubles import needs_engine
 from reflow_wires import QUAD, RING, WIRE, ball, ball_with_ring, ring, rod, united
 
+from wf_create.reflow.tubes import search
 from wf_create.reflow.tubes.bare import corner_normals
 from wf_create.reflow.tubes.search import TubeLine, tube_lines
 from wf_create.services.solid import Mesh
@@ -42,3 +45,24 @@ def test_tube_lines_gives_the_round_tip_of_a_peg():
 
 def test_tube_lines_finds_none_in_a_ball():
     assert found_in(united(ball())) == []
+
+
+def test_tube_lines_give_up_a_line_that_never_ends(monkeypatch):
+    asked = []
+
+    def walk(*given) -> bool:
+        most, count = given[4], given[-1]
+        asked.append(most)
+        count._obj.value = most
+        return False
+
+    monkeypatch.setattr(search, "LIBRARY", SimpleNamespace(tubes_cloud_walk=walk))
+    monkeypatch.setattr(search, "_once_round", lambda steps, _: (steps, False))
+    lines = object.__new__(search._MiddleLines)
+    lines._cloud, lines._free = None, lambda _: None
+
+    steps, closed = lines._walked(numpy.zeros(3), numpy.ones(3), 1.0)
+
+    assert not closed
+    assert len(steps) == asked[-1] == max(asked)
+    assert len(asked) < 5

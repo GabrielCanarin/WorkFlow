@@ -272,6 +272,14 @@ def told_apart(cells: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     return first, same.reshape(-1)
 
 
+def in_one_place(points: numpy.ndarray, share: float) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The first point of every place, and the place of every point. Points this near, as a share of
+    # the longest side of the mesh, are in one place.
+    low = points.min(axis=0)
+    size = max(float((points.max(axis=0) - low).max()), 1e-30) * share
+    return told_apart(numpy.round((points - low) / size).astype(numpy.int64))
+
+
 def counted_edges(faces: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Every edge once, and how many faces it has. One number for each edge sorts faster than two.
     first, second = half_edges(faces).T.astype(numpy.int64)

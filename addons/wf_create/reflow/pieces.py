@@ -8,9 +8,9 @@ from functools import cached_property
 import numpy
 from mathutils.bvhtree import BVHTree
 
-from ..services.surface_topology import connected_labels, counted_edges, face_normals
+from ..services.surface_topology import connected_labels, counted_edges, face_normals, in_one_place
 from .quad_mesh import QuadMesh
-from .sound import each_place_once
+from .sound import SAME_PLACE
 
 # In quads: the borders that make a shape one of sheets, and the least that counts as a sheet.
 _BORDERS, _SHEET = 8.0, 4.0
@@ -48,13 +48,15 @@ class Pieces:
     ) -> None:
         # `middle`: the x between left and right, None for that of these pieces themselves.
         self.points, self.triangles = points, triangles
-        self.places, self.corners = _each_place_once(points, triangles)
+        # Where a seam splits the mesh there are several points in one place.
+        first, place = in_one_place(points, SAME_PLACE)
+        self.places, self.corners = points[first], place[triangles]
         self.piece, self._borders = _pieces_of(self.corners)
         # Both ends of every edge on a border.
         self.rims = self.places[self._borders]
         self._areas = face_normals(points, triangles)[1]
         self.areas = numpy.bincount(self.piece, self._areas)
-        self.quad = float(numpy.sqrt(self._areas.sum() / count))
+        self.count, self.quad = count, float(numpy.sqrt(self._areas.sum() / count))
         x = points[:, 0]
         self.middle = float((x.min() + x.max()) / 2) if middle is None else middle
 
@@ -245,16 +247,6 @@ def piece_under(
     part = connected_labels(len(mesh.points), *beside.T)
     at = numpy.array([piece[tree.find_nearest(x)[2]] for x in mesh.points.tolist()])
     return _most_common(at, part)
-
-
-def _each_place_once(
-    points: numpy.ndarray, triangles: numpy.ndarray
-) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # Where a seam splits the mesh there are several points in one place.
-    place = each_place_once(points)[1]
-    places = numpy.zeros((int(place.max()) + 1, 3))
-    places[place] = points
-    return places, place[triangles]
 
 
 def _pieces_of(corners: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:

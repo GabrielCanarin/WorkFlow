@@ -99,7 +99,7 @@ class Maker:
         if known is not None:
             laid = pieces.both_alike(laid)
         borders = pieces.rims.reshape(-1, 3)
-        return Made(laid.mesh, _no_tubes(laid.mesh), count, borders, apart=True, hard=True)
+        return Made(laid.mesh, no_tubes(laid.mesh), count, borders, apart=True, hard=True)
 
     def _of_one_skin(self, mesh: Mesh, count: int, plane: Plane | None) -> Made:
         clean = self._shape.clean(count)
@@ -111,7 +111,7 @@ class Maker:
             whole = self._with_own_tubes(job, clean, hard)
         if whole is None:
             body = self._body(job, hard)
-            whole = JoinedTubes(body.mesh, _no_tubes(body.mesh))
+            whole = JoinedTubes(body.mesh, no_tubes(body.mesh))
         borders = borders_of(Surface.read(job.folder))
         return Made(whole.mesh, whole.tubes, count, borders, apart=False, hard=hard)
 
@@ -248,5 +248,5 @@ def _known(file: Path) -> Future[Path]:
     return known
 
 
-def _no_tubes(mesh: QuadMesh) -> numpy.ndarray:
+def no_tubes(mesh: QuadMesh) -> numpy.ndarray:
     return numpy.zeros(len(mesh.quads), dtype=numpy.int64)

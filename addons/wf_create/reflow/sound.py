@@ -7,6 +7,7 @@ from ..services.surface_topology import (
     connected_labels,
     counted_edges,
     cross,
+    in_one_place,
     told_apart,
     vertex_sum,
 )
@@ -14,7 +15,7 @@ from ..services.surface_topology import (
 # How far both sides of a cut go back from it: a share of the way to the middle of their triangles.
 _BACK = 0.05
 # Points this near are in one place, as a share of the longest side of the mesh.
-_SAME_PLACE = 1e-6
+SAME_PLACE = 1e-6
 
 
 def sound(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
@@ -35,12 +36,6 @@ def sound(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarra
     return points[used], (numpy.cumsum(used) - 1)[triangles].astype(triangles.dtype)
 
 
-def each_place_once(points: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # The first point of every place, and the place of every point.
-    size = max(float(numpy.ptp(points, axis=0).max()), 1e-30) * _SAME_PLACE
-    return told_apart(numpy.round((points - points.min(axis=0)) / size).astype(numpy.int64))
-
-
 def _with_three_corners(triangles: numpy.ndarray) -> numpy.ndarray:
     first, second, third = triangles.T
     flat = (first == second) | (second == third) | (third == first)
@@ -53,7 +48,7 @@ def _without_seams(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.nda
     used = numpy.unique(triangles)
     if not len(used):
         return triangles
-    first, place = each_place_once(points[used])
+    first, place = in_one_place(points[used], SAME_PLACE)
     if len(first) == len(used):
         return triangles
     names = numpy.zeros(len(points), dtype=triangles.dtype)

@@ -27,6 +27,11 @@ class Sides:
         names, side = numpy.unique(first * count + second, return_inverse=True)
         return cls(numpy.stack(numpy.divmod(names, count), axis=1), side.reshape(-1, 3))
 
+    def around(self, inside: numpy.ndarray) -> numpy.ndarray:
+        # The ends of the edges around some of the triangles.
+        uses = numpy.bincount(self.of[inside].ravel(), minlength=len(self.ends))
+        return self.ends[uses == 1]
+
 
 def split(
     points: numpy.ndarray, triangles: numpy.ndarray, sides: Sides, cut: numpy.ndarray

@@ -14,7 +14,6 @@ from .surface_topology import (
     Surface,
     Walls,
     connected_labels,
-    half_edges,
     halves,
     quad_edges,
     surface_edges,
@@ -306,10 +305,10 @@ def _up_to_the_rims(
     # A crease may lead the outline away from the rim: it is taken back from there, or filled in
     # where the quads taken out are `nearer`.
     triangles, away = surface.triangles, numpy.full(len(surface.points), -1.0)
-    outlines = _Outlines(triangles)
+    sides = Sides.named(triangles, len(surface.points))
     for _ in range(_TAKEN_BACK):
-        inside = _without_pinches(surface, inside, outlines)
-        outline = numpy.unique(outlines.around(inside))
+        inside = _without_pinches(surface, inside, sides)
+        outline = numpy.unique(sides.around(inside))
         # Those on the border of the surface itself are measured too: they fit no opening.
         new = outline[away[outline] < 0]
         if len(new) and rims:
@@ -328,25 +327,11 @@ def _up_to_the_rims(
     return _whole_parts(surface, inside, quad)
 
 
-class _Outlines:
-    # The sides around some of the triangles of a surface, asked for many times.
-    def __init__(self, triangles: numpy.ndarray) -> None:
-        pairs = numpy.sort(half_edges(triangles), axis=1).astype(numpy.int64)
-        count = pairs.max(initial=0) + 1
-        names, side = numpy.unique(pairs[:, 0] * count + pairs[:, 1], return_inverse=True)
-        self._ends = numpy.stack(numpy.divmod(names, count), axis=1)
-        self._sides = side.reshape(-1, 3)
-
-    def around(self, inside: numpy.ndarray) -> numpy.ndarray:
-        uses = numpy.bincount(self._sides[inside].ravel(), minlength=len(self._ends))
-        return self._ends[uses == 1]
-
-
-def _without_pinches(surface: Surface, inside: numpy.ndarray, outlines: _Outlines) -> numpy.ndarray:
+def _without_pinches(surface: Surface, inside: numpy.ndarray, sides: Sides) -> numpy.ndarray:
     # An outline that goes twice through a vertex takes in all that is around it.
     triangles = surface.triangles
     while True:
-        starts = outlines.around(inside).ravel()
+        starts = sides.around(inside).ravel()
         pinched = numpy.bincount(starts, minlength=len(surface.points)) > 2
         wider = inside | pinched[triangles].any(axis=1)
         # Where the surface itself touches in one point nothing is left to take in.

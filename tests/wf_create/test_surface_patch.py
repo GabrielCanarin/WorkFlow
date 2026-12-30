@@ -3,12 +3,13 @@ import math
 import numpy
 import pytest
 from near_twins import egg, egg_ring, on_the_knob, ring_with_a_knob
+from surface_shapes import flat
 from test_surface_coarse import ring as ring_of_quads
 
 from wf_create.services.surface_gaps import border_loops
 from wf_create.services.surface_patch import (
     Given,
-    _Outlines,
+    _evened,
     _without_pinches,
     openings,
     patches,
@@ -16,6 +17,7 @@ from wf_create.services.surface_patch import (
     taken_out,
     with_room,
 )
+from wf_create.services.surface_split import Sides
 from wf_create.services.surface_topology import Surface, surface_edges
 
 pytestmark = pytest.mark.blender
@@ -117,10 +119,23 @@ def test_without_pinches_ends_where_the_surface_itself_touches_in_one_point():
     points = numpy.array([(0, 0, 0), (0, 1, 0), (1, 0.5, 0), (2, 0, 0), (2, 1, 0)], dtype=float)
     surface = Surface.of(points, numpy.array([(0, 2, 1), (2, 3, 4)]))
 
-    inside = _without_pinches(surface, numpy.array([True, False]), _Outlines(surface.triangles))
+    inside = _without_pinches(
+        surface, numpy.array([True, False]), Sides.named(surface.triangles, len(surface.points))
+    )
 
     assert inside.tolist() == [True, False]
 
-    both = _without_pinches(surface, numpy.array([True, True]), _Outlines(surface.triangles))
+    both = _without_pinches(
+        surface, numpy.array([True, True]), Sides.named(surface.triangles, len(surface.points))
+    )
 
     assert both.all()
+
+
+def test_evened_comes_to_an_end_with_a_point_that_has_no_place():
+    points, triangles = flat(8, 8)
+    points[10] = numpy.nan
+
+    after = _evened(points, triangles, points.copy(), 1.0)
+
+    assert len(after) == len(points)

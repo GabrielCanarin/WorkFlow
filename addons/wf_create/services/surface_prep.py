@@ -7,7 +7,7 @@ from . import solid
 from .mesh_data import fill_triangles, triangle_corners, vertex_positions
 from .surface_repair import repaired
 from .surface_tears import close_tears
-from .surface_topology import told_apart
+from .surface_topology import in_one_place
 
 # A copy with so many triangles is enough to compare the sides of a mesh and to count its bends.
 PLAIN_COPY = 24_000
@@ -45,10 +45,7 @@ def reduced(
 
 
 def _welded(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
-    low = points.min(axis=0)
-    step = max(float((points.max(axis=0) - low).max()), 1e-30) * _WELD
-    cells = numpy.round((points - low) / step).astype(numpy.int64)
-    first, same = told_apart(cells)
+    first, same = in_one_place(points, _WELD)
     triangles = same[triangles]
     a, b, c = triangles.T
     return points[first], triangles[(a != b) & (b != c) & (c != a)]

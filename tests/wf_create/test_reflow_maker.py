@@ -142,6 +142,13 @@ def test_maker_asks_only_once_for_a_hard_shape(made):
     assert len(made.engine.asked) == 1
 
 
+def test_maker_asks_only_once_for_a_shape_with_a_hundred_things_wrong(made):
+    result = made(150, 0)
+
+    assert result.mesh.points == pytest.approx(BLOCK.points)
+    assert len(made.engine.asked) == 1
+
+
 def test_maker_goes_on_after_a_try_that_breaks(made):
     result = made(ProgramError("no flow"), 1, ProgramError("no flow"))
 

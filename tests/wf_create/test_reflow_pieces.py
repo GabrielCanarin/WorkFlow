@@ -136,3 +136,13 @@ def test_pieces_of_a_part_match_around_the_middle_of_the_whole():
 
     assert len(pieces_of(mesh, middle=0.0).groups(2)) == 1
     assert len(pieces_of(mesh, middle=3.0).groups(2)) == 2
+
+
+def test_pieces_go_with_one_other_piece_each():
+    # Two sheets so near each other that either would match both on the other side.
+    here = [(2, 0, 0), (2, 0, 0.2)]
+    there = [(-2 - SIDE, 0, 0), (-2 - SIDE, 0, 0.2)]
+
+    pair = pieces_of(sheets(*here, *there), middle=0.0).layout.pair
+
+    assert numpy.unique(pair, return_counts=True)[1].tolist() == [2, 2]
