@@ -180,6 +180,17 @@ def test_maker_leads_the_rows_along_the_line_of_the_user_and_knows_its_side(made
     assert not loaded(str(tmp_path / "twin.npz"))["alike"]
 
 
+def test_maker_keeps_a_small_circle_of_the_user_for_the_end(made):
+    turn = numpy.linspace(0, 2 * numpy.pi, 40)
+    circle = numpy.stack((numpy.cos(turn), numpy.sin(turn), numpy.full(40, 2.0)), axis=1)
+
+    made(0, drawing=Drawing.of([(circle, True)]))
+
+    ((_, guides),) = made.engine.asked
+    assert [len(line.points) for line in guides.lines] == [len(FEW[0].points)]
+    assert [line.closed for line in made.shapes[0].circles] == [True]
+
+
 def test_maker_lays_rows_of_the_sizes_the_user_painted(made):
     ways = BLOCK.points / 2
     paint = numpy.ones((len(ways), 2))

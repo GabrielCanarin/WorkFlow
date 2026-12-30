@@ -16,6 +16,7 @@ from ..runtime.path_run import PathTask, Stage
 from ..runtime.programs import ProgramError
 from ..runtime.shape_run import CleanShape, ShapeRun, sides_alike
 from ..runtime.warm_engine import WarmEngine
+from ..services.polylines import Line
 from ..services.solid import Mesh
 from ..services.step_files import loaded
 from .by_hand import ByHand
@@ -29,6 +30,7 @@ from .measure import quad_side
 from .notes import Notes
 from .pieces import Pieces
 from .quad_mesh import QuadMesh
+from .rings.circles import small_circles
 from .rings.forms import soft_forms
 from .rows.close import borders_of
 from .shape import Shape, Surface
@@ -209,14 +211,15 @@ class Maker:
         # The first try with nothing wrong, else the one with the least. A hard shape gets no other.
         surface = Surface.read(job.folder)
         alike = surface.mirror is not None
+        circles, lines = small_circles(job.by_hand.lines, surface, job.count)
         few, best, failure = alike, None, None
         for number, more in enumerate(_TRIES):
             last = number == len(_TRIES) - 1
             few = not few if last else alike
             found, few = self._guides(surface, job, more, few=few, smooth=not last)
-            guides = led_by_hand(found, job.by_hand.lines, surface, round(job.count * more))
+            guides = led_by_hand(found, lines, surface, round(job.count * more))
             try:
-                body = self._tried(surface, guides, job, more)
+                body = self._tried(surface, guides, circles, job, more)
             except ProgramError as error:
                 self._notes.add(f"try {number + 1} broke: {error}")
                 failure = error
@@ -245,12 +248,14 @@ class Maker:
             return all_lines(surface, count, fine=job.rich), False
         return Drawn([], [], []), False
 
-    def _tried(self, surface: Surface, guides: Drawn, job: Job, more: float) -> Body:
+    def _tried(
+        self, surface: Surface, guides: Drawn, circles: list[Line], job: Job, more: float
+    ) -> Body:
         self._notes.begin(Stage.QUADS)
         forms = self._beside.submit(soft_forms, surface, round(job.count * more))
         laid = self._engine.laid(job, round(job.asked * more), guides)
         self._notes.begin(Stage.ROWS)
-        shape = Shape.of(surface, guides.lines, laid)
+        shape = replace(Shape.of(surface, guides.lines, laid), circles=circles)
         if job.by_hand.strokes is not None and self._task.detail:
             with self._notes.without("sizes as they were painted"):
                 shape = replace(shape, sizes=self._painted(surface, job.by_hand.strokes))

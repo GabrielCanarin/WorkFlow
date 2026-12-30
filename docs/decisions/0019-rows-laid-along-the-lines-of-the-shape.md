@@ -26,7 +26,7 @@ The layer `addons/wf_create/reflow/` takes a mesh from its triangles to the fina
 | Rows | `rows/` | Openings and crossing walls are mended, irregular vertices taken out, the spiral is cut into rows, every guide without a row gets one, thin cloth is laid parallel to its hem |
 | Polish | `polish/` | Small areas that hold more irregular vertices than they need are filled again. It stands only when the mark does not fall |
 | Limbs | `limbs/` | A limb gets level closed rows and straight columns, where that takes irregular vertices away |
-| Rings | `rings/` | Closed rows round what stands out softly or is small and busy, such as an eye or a knob |
+| Rings | `rings/` | Closed rows round what stands out softly or is small and busy, such as an eye or a knob, and round the small circles the user drew |
 | Round bodies | `tubes/` | Only on a shape with thin tubes: what turns round an axis is laid as level rows, and the tubes come back |
 
 Before the first step `sound.py` mends what the others count on: triangles that are there twice or face the other way, and the seams of an imported file, where one surface has two borders in one place.
@@ -52,6 +52,8 @@ These rules hold for all of them:
 What the user asked for by hand goes through every step (`by_hand.py`). A mesh nobody painted or drew on, with the settings as they are at first, gives the same quads to the last digit with this code or without it.
 
 - **The lines of the Flow tab** are the first guides, before those of the shape (`guides/hand_lines.py`). A line close to one of the shape moves onto it, and lines of the shape that run beside it go. The rows follow the way of a line. No row has to lie exactly on it.
+- **A small circle**, such as one round an elbow or a knee, becomes a ring of edges at the end (`rings/circles.py`, with the loops of ADR 0013). A row has no room to turn round one with less than three quads from its middle to its edge, so such a circle does not lead the rows. One that is long, as wide as its limb, or round something that stands out, such as an ear, leads them like any other line, because a ring rarely finds room there.
+- **The quads round such a ring are even.** A ring could take the place of many patches of quads. Up to 40 of them are tried, each is evened until its quads are as square as their neighbours allow (`rings/squared.py`), and the one with the squarest quads stays (`rings/insets.py`). In the end the rows up to 14 from the rings are evened too, so that they come straight up to them. Edges of the shape stay where they are. Of 88 circles placed at random on a body, 98% became rings, and beside the first patch that fits the quad farthest from a square came three times closer to one.
 - **The paint of the Heat Map** reaches the engine, and the steps after it keep the sizes that were painted (`sizes.py`, `rows/widths.py`). Without that the rows evened them out again. The engine changes the sizes less than it is asked to, so the paint counts twice as much as the map there. The number of quads stays as asked: what one place gets more, the others get less.
 - **Something asked for on one side only**, with the mirror off, changes that side only. The other side is made as if nothing was asked for, and its quads go to both. Five quads round the line or the paint are then filled in again (ADR 0017). When that is more than 15% of the surface, or on both sides in different places, neither side is made for the other in those places.
 - **Smooth** works on the finished quads, and **Hard Edges** marks them (ADR 0014).

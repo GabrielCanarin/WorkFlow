@@ -1,7 +1,7 @@
 # The shape that the quads are laid on: its clean surface, what was found on it, and the lines that
 # the rows follow.
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Self
@@ -68,8 +68,9 @@ class Shape:
     # The x of the plane between two alike sides, and the places without an equal beyond it.
     mirror: float | None = None
     unlike: numpy.ndarray | None = None
-    # What the user painted on it.
+    # What the user painted on it, and the circles they drew that no row has room to go round.
     sizes: Sizes | None = None
+    circles: list[Line] = field(default_factory=list)
 
     @classmethod
     def of(cls, surface: Surface, guides: Sequence[Line], mesh: QuadMesh) -> Self:
