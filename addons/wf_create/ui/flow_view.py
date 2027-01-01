@@ -5,11 +5,11 @@ import gpu
 import numpy
 from mathutils import Vector
 
-from .. import flow_pen, heat_reader
+from .. import flow_on_screen, flow_pen
 from ..core.heat import Brush
+from ..flow_on_screen import lines_on_screen
 from ..on_screen import lines_are_wanted, pen_in_hand
 from ..selection import selected_source, shown_mesh
-from ..services.flow_lines import shown_lines, shown_on
 from .brush_cursor import draw_badge
 from .strokes import Guides, circle, fill, nearer, stroke
 
@@ -22,26 +22,6 @@ _handles: list[object] = []
 _guides = Guides()
 
 
-class _OnMesh:
-    # Where the lines lie on the mesh on screen, found once: a large mesh takes a moment.
-    def __init__(self) -> None:
-        self._key: tuple | None = None
-        self._places: list[numpy.ndarray] = []
-
-    def places(self, source: bpy.types.Object, seen: bpy.types.Object) -> list[numpy.ndarray]:
-        marks = tuple(line.points.tobytes() for line in shown_lines(source))
-        key = heat_reader.mesh_key(seen, seen.data), marks
-        if key != self._key:
-            self._key, self._places = key, shown_on(source, seen)
-        return self._places
-
-    def clear(self) -> None:
-        self._key, self._places = None, []
-
-
-_on_mesh = _OnMesh()
-
-
 def draw_lines() -> None:
     context = bpy.context
     if context.mode != "OBJECT" or not lines_are_wanted(context):
@@ -51,7 +31,7 @@ def draw_lines() -> None:
     except ValueError:
         return
     shown = shown_mesh(context)
-    lines = _on_mesh.places(source, shown.evaluated_get(context.evaluated_depsgraph_get()))
+    lines = lines_on_screen(source, shown.evaluated_get(context.evaluated_depsgraph_get()))
     drawn = len(source.wf_create_retopology.lines)
     sight = flow_pen.sight() if pen_in_hand(context) else None
     gpu.state.blend_set("ALPHA")
@@ -66,9 +46,9 @@ def draw_lines() -> None:
         numbered = list(enumerate(lines))
         # The reflections come last in the list and first on the screen, under the drawn ones.
         for part, strength in ((numbered[drawn:], _REFLECTED), (numbered[:drawn], 1.0)):
-            kept = [line for index, line in part if index not in chosen]
+            kept = [line.points for index, line in part if index not in chosen]
             _guides.draw(kept, _LINE, strength, scale)
-        aimed = [line for index, line in numbered if index in chosen]
+        aimed = [line.points for index, line in numbered if index in chosen]
         _guides.draw(aimed, _ERASED, 1.0, scale)
         if sight is not None:
             color = _LINE if sight.closing else _NEW
@@ -134,4 +114,4 @@ def unregister() -> None:
         _handles.clear()
     flow_pen.put_away()
     _guides.clear()
-    _on_mesh.clear()
+    flow_on_screen.forget()

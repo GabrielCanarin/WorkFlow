@@ -14,7 +14,8 @@ from wf_create.on_screen import brush_in_hand, pen_in_hand
 from wf_create.operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
 from wf_create.operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
 from wf_create.operators.drop_brush import WF_CREATE_OT_drop_brush
-from wf_create.services.flow_lines import read_lines, shown_lines
+from wf_create.services.flow_lines import read_lines
+from wf_create.services.shown_lines import shown_lines
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 
@@ -266,7 +267,7 @@ def test_each_line_follows_the_mirror_button_of_the_moment_it_is_drawn(sheet, ab
     view.pen_mirror = False
     draw(above, (600, 400), (700, 400))
 
-    assert [round(line.points[0, 1], 1) for line in shown_lines(sheet)] == [0.2, -0.2, 0.2]
+    assert [round(line.points[0, 1], 1) for line in shown_lines(sheet, sheet)] == [0.2, -0.2, 0.2]
 
 
 def test_the_pen_shows_the_reflection_of_what_it_draws(sheet, above, view):
@@ -292,7 +293,7 @@ def test_erase_with_the_mirror_button_off_leaves_the_other_side(sheet, above, vi
 
     assert Pen(above).erase(above, (350, 600))
 
-    (left,) = shown_lines(sheet)
+    (left,) = shown_lines(sheet, sheet)
     assert left.points[0] == pytest.approx((0.2, 0.2, 0), abs=0.01)
 
 
