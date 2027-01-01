@@ -26,7 +26,7 @@ def view():
     settings = bpy.context.window_manager.wf_create
     settings.retopology_tab = "FLOW"
     yield settings
-    for name in ("retopology_tab", "flow_tool", "pen_mirror", "show_lines"):
+    for name in ("retopology_tab", "flow_tool", "pen_mirror", "knife_mirror", "show_lines"):
         settings.property_unset(name)
     flow_pen.put_away()
 
@@ -334,7 +334,7 @@ def test_pen_is_put_aside_while_the_quads_are_made(view, monkeypatch):
     assert flow_tool_in_hand(looking_at()) is FlowTool.NONE
 
 
-def test_erase_flow_lines_takes_them_all(sheet, above, view):
+def test_erase_flow_lines_takes_every_line(sheet, above, view):
     assert not bpy.ops.wf_create.erase_flow_lines.poll()
     draw(above, (300, 500), (600, 500))
 

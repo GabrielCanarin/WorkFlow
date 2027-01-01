@@ -11,7 +11,7 @@ The lines of ADR 0013 do not help. The rows follow their way, and no row has to 
 
 ## Decision
 
-**Cut** stands beside **Draw** in the **Flow** tab and works with the same mirror button, Shift and Esc. There is no other setting.
+**Cut** stands under **Draw** in the **Flow** tab, in a row of its own, and works the same way: a button with the mirror, a bin, Shift and Esc. Each row is on its own: its mirror button, its bin and Shift reach only what its tool made, so clearing the lines keeps the cuts. There is no other setting.
 
 What a stroke does:
 
@@ -97,4 +97,4 @@ The user cuts the finished mesh by hand and repairs the border of every part.
 
 ## How to revert
 
-Remove `reflow/cuts/`, `core/knife.py`, `flow_knife.py`, `parts_on_screen.py`, `ui/parts_view.py`, `operators/pick_flow_tool.py` and the services `knife.py`, `surface_cut.py`, `sections.py` and `flow_cuts.py` from `addons/wf_create/`, and the marks `cut`, `around` and `parts` in `properties.py`, with what imports and calls them: `reflow/path.py`, `reflow/maker.py`, `operators/quads.py`, `operators/aim_flow_pen.py`, `operators/draw_flow_line.py`, `ui/retopology_panel.py` and the `__init__.py` of the add-on, of `operators/` and of `ui/`.
+Remove `reflow/cuts/`, `core/knife.py`, `flow_knife.py`, `parts_on_screen.py`, `ui/parts_view.py`, `operators/pick_flow_tool.py` and the services `knife.py`, `surface_cut.py`, `sections.py` and `flow_cuts.py` from `addons/wf_create/`, and `knife_mirror` and the marks `cut`, `around` and `parts` in `properties.py`, with what imports and calls them: `reflow/path.py`, `reflow/maker.py`, `operators/quads.py`, `operators/aim_flow_pen.py`, `operators/draw_flow_line.py`, `ui/retopology_panel.py` and the `__init__.py` of the add-on, of `operators/` and of `ui/`.

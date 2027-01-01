@@ -5,7 +5,7 @@ from ..core.heat import Brush
 from ..core.mirror import AXES
 from ..core.pen import FlowTool
 from ..core.text import wrap_lines
-from ..on_screen import TAB
+from ..on_screen import TAB, TOOL_MIRRORS
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
 from ..operators.erase_flow_lines import WF_CREATE_OT_erase_flow_lines
 from ..operators.erase_heat_paint import WF_CREATE_OT_erase_heat_paint
@@ -21,6 +21,8 @@ from ..services.retopology import own_results
 _LABEL_SHARE = 0.4
 # What the eye beside the tabs shows and hides. Settings has nothing to show on the model.
 SHOWN = {"HEAT": "show_heat", "FLOW": "show_lines"}
+# What each tool of the flow makes.
+_MAKES = {FlowTool.DRAW: "Lines", FlowTool.CUT: "Parts"}
 
 
 class WF_CREATE_PT_retopology(bpy.types.Panel):
@@ -110,7 +112,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
             column.prop(settings, "relief", slider=True)
             self._draw_brushes(settings, view)
         elif view.retopology_tab == "FLOW":
-            self._draw_pen(settings, view)
+            self._draw_flow(settings, view)
         else:
             self._draw_settings(settings)
         layout.separator(type="LINE")
@@ -122,18 +124,24 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         if settings.hard_edges:
             column.prop(settings, "hard_angle")
 
-    def _draw_pen(self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup) -> None:
+    def _draw_flow(self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup) -> None:
         column = self.layout.column()
         column.enabled = view.show_lines
-        row = labelled_row(column, "Lines")
-        for tool in (FlowTool.DRAW, FlowTool.CUT):
+        for tool, makes in _MAKES.items():
+            cuts = tool is FlowTool.CUT
+            row = labelled_row(column, makes)
             row.operator(
                 WF_CREATE_OT_pick_flow_tool.bl_idname,
                 text=tool.value,
                 depress=view.flow_tool == tool.name,
             ).tool = tool.name
-        repeat_button(row, view, "pen_mirror", enabled=lines_have_two_sides(settings))
-        row.operator(WF_CREATE_OT_erase_flow_lines.bl_idname, text="", icon="TRASH")
+            two_sides = lines_have_two_sides(settings, cuts=cuts)
+            repeat_button(row, view, TOOL_MIRRORS[tool], enabled=two_sides)
+            erase = row.row(align=True)
+            erase.enabled = any(line.cut is cuts for line in settings.lines)
+            erase.operator(
+                WF_CREATE_OT_erase_flow_lines.bl_idname, text="", icon="TRASH"
+            ).cuts = cuts
 
     def _draw_brushes(
         self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup
@@ -171,9 +179,11 @@ def labelled_row(column: bpy.types.UILayout, text: str) -> bpy.types.UILayout:
     return split.row(align=True)
 
 
-def lines_have_two_sides(settings: bpy.types.PropertyGroup) -> bool:
+def lines_have_two_sides(settings: bpy.types.PropertyGroup, *, cuts: bool) -> bool:
     # Also those left from a mirror that is off by now: Shift erases both sides of one, or one.
-    return any(settings.mirror) or any(any(line.mirror) for line in settings.lines)
+    return any(settings.mirror) or any(
+        any(line.mirror) for line in settings.lines if line.cut is cuts
+    )
 
 
 def repeat_button(

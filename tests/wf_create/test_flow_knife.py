@@ -3,7 +3,15 @@ from types import SimpleNamespace
 
 import bpy
 import pytest
-from test_flow_pen import above, clicking, event, pressed, sheet, view  # noqa: F401 - fixtures
+from test_flow_pen import (  # noqa: F401 - fixtures
+    above,
+    clicking,
+    draw,
+    event,
+    pressed,
+    sheet,
+    view,
+)
 from test_paint_heat import looking_at
 
 from wf_create.core.pen import FlowTool
@@ -59,15 +67,38 @@ def test_a_cut_may_start_far_beside_the_mesh(cutting):
     assert not Knife(cutting).start(cutting, (20, 500))
 
 
-def test_a_cut_follows_the_mirror_button(sheet, cutting, view):  # noqa: F811
+def test_a_cut_follows_the_mirror_button_of_the_knife(sheet, cutting, view):  # noqa: F811
     sheet.wf_create_retopology.mirror = (True, False, False)
     upright = (620, 200), (620, 500), (620, 800)
 
     cut(cutting, *upright)
     view.pen_mirror = False
     cut(cutting, *upright)
+    view.knife_mirror = False
+    cut(cutting, *upright)
 
-    assert [len(line.mirrors) for line in read_lines(sheet)] == [1, 0]
+    assert [len(line.mirrors) for line in read_lines(sheet)] == [1, 1, 0]
+
+
+@pytest.mark.parametrize(("tool", "left"), [(Knife, [False]), (Pen, [True])])
+def test_each_tool_erases_only_what_it_made(sheet, cutting, tool, left):  # noqa: F811
+    cut(cutting, (200, 500), (800, 500))
+    draw(cutting, (300, 500), (600, 500))
+
+    assert tool(cutting).erase(cutting, (400, 500))
+    assert not tool(cutting).erase(cutting, (400, 500))
+
+    assert [line.cut for line in read_lines(sheet)] == left
+
+
+@pytest.mark.parametrize("cuts", [True, False])
+def test_erase_flow_lines_leaves_what_the_other_tool_made(sheet, cutting, cuts):  # noqa: F811
+    cut(cutting, (200, 500), (800, 500))
+    draw(cutting, (300, 400), (600, 400))
+
+    assert bpy.ops.wf_create.erase_flow_lines(cuts=cuts) == {"FINISHED"}
+
+    assert [line.cut for line in read_lines(sheet)] == [not cuts]
 
 
 def test_a_click_cuts_nothing(sheet, cutting):  # noqa: F811

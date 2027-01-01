@@ -10,8 +10,8 @@ TAB = "WorkFlow"
 # In pixels: a click on the open tab folds the sidebar down to the names of the tabs, 26 wide, and
 # Blender never leaves an open one under 90.
 _FOLDED = 60.0
-# The button of each tab that repeats its strokes across the mirror.
-_REPEATS = {"HEAT": "brush_mirror", "FLOW": "pen_mirror"}
+# The button of each tool of the flow that repeats its strokes across the mirror.
+TOOL_MIRRORS = {FlowTool.DRAW: "pen_mirror", FlowTool.CUT: "knife_mirror"}
 
 
 def panel_is_open(area: bpy.types.Area, scale: float) -> bool:
@@ -38,7 +38,8 @@ def tint_is_wanted(context: bpy.types.Context) -> bool:
 def seam_is_wanted(context: bpy.types.Context) -> bool:
     # Beside the tools it says whether the next stroke is repeated.
     view = context.window_manager.wf_create
-    repeats = _REPEATS.get(view.retopology_tab)
+    buttons = {"HEAT": "brush_mirror", "FLOW": TOOL_MIRRORS.get(FlowTool[view.flow_tool])}
+    repeats = buttons.get(view.retopology_tab)
     on = view.show_mirror and (repeats is None or getattr(view, repeats))
     return on and _tab_is_open(context, view.retopology_tab)
 

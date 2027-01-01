@@ -117,9 +117,16 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     pen_mirror: BoolProperty(
         name="Mirror Lines",
-        description="Repeat each new line or cut across the axes of the mirror, and erase both "
-        "sides of one. Off, each side is on its own, and with the mirror on only the lines on the "
-        "side that is kept guide the edges",
+        description="Repeat each new line across the axes of the mirror, and erase both sides of "
+        "one. Off, each side is on its own, and with the mirror on only the lines on the side that "
+        "is kept guide the edges",
+        default=True,
+        update=_redraw,
+    )
+    knife_mirror: BoolProperty(
+        name="Mirror Cuts",
+        description="Repeat each new cut across the axes of the mirror, and erase both sides of "
+        "one. Off, each side is on its own",
         default=True,
         update=_redraw,
     )

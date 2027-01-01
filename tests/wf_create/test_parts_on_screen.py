@@ -72,7 +72,7 @@ def test_parts_on_screen_are_gone_with_the_cuts(sheet):
     cut(sheet, 0.33)
     assert shown(sheet) is not None
 
-    clear_lines(sheet)
+    clear_lines(sheet, cuts=True)
 
     assert shown(sheet) is None
 

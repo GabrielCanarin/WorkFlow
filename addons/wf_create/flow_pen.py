@@ -7,8 +7,9 @@ import bpy
 import numpy
 
 from .core.heat import places_between
-from .core.pen import SHORTEST, STRING, Place, closes, pulled
+from .core.pen import SHORTEST, STRING, FlowTool, Place, closes, pulled
 from .flow_on_screen import lines_on_screen
+from .on_screen import TOOL_MIRRORS
 from .selection import selected_source, shown_mesh
 from .services.brush_aim import Spot, spot_under
 from .services.flow_lines import Reach, add_line, calmed, cut_at, mirrors_on
@@ -64,14 +65,16 @@ def put_away() -> None:
 
 
 class Tool:
-    # What draws lines over the mesh on screen and erases them.
+    # What draws lines over the mesh on screen and erases its own.
+    KIND: FlowTool
+
     def __init__(self, context: bpy.types.Context) -> None:
         self._source = selected_source(context)
         if not can_be_painted(self._source):
             raise ValueError("This mesh belongs to another file and cannot be drawn on.")
         self._shown = target = shown_mesh(context)
         self._scale = context.preferences.system.ui_scale
-        self._mirrored = context.window_manager.wf_create.pen_mirror
+        self._mirrored = getattr(context.window_manager.wf_create, TOOL_MIRRORS[self.KIND])
         if not target.matrix_world.determinant():
             raise ValueError("The scale of this mesh is 0, so it cannot be drawn on.")
         # Both meshes share one space, also when the quads were moved away from the original.
@@ -103,8 +106,12 @@ class Tool:
         if spot is None:
             return frozenset()
         reach = self._reach_of(spot)
-        lines = self._lines(context)
-        return frozenset(lines_near(lines, spot.place, reach, mirrored=self._mirrored))
+        lines, cuts = self._lines(context), self.KIND is FlowTool.CUT
+        own = [index for index, line in enumerate(lines) if line.cut is cuts]
+        near = lines_near(
+            [lines[index] for index in own], spot.place, reach, mirrored=self._mirrored
+        )
+        return frozenset(own[index] for index in near)
 
     def _lines(self, context: bpy.types.Context) -> tuple[ShownLine, ...]:
         return lines_on_screen(self._source, self._mesh(context))
@@ -130,6 +137,8 @@ class Tool:
 
 
 class Pen(Tool):
+    KIND = FlowTool.DRAW
+
     def __init__(self, context: bpy.types.Context) -> None:
         super().__init__(context)
         self._reach = Reach(0.0, self._to_scene)

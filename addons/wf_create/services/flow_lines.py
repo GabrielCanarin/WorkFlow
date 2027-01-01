@@ -98,8 +98,9 @@ def add_line(source: bpy.types.Object, line: Line, reach: Reach, *, mirrored: bo
     store_lines(source, [*others, Drawn(line.points, line.closed, mirrors)])
 
 
-def clear_lines(source: bpy.types.Object) -> None:
-    store_lines(source, [])
+def clear_lines(source: bpy.types.Object, *, cuts: bool = False) -> None:
+    # The cuts, or the lines that lead the edges.
+    store_lines(source, [line for line in read_lines(source) if line.cut is not cuts])
 
 
 def cut_at(points: numpy.ndarray, tip: numpy.ndarray, reach: Reach) -> numpy.ndarray:

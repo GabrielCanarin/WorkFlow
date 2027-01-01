@@ -52,7 +52,7 @@ def generate(tree: bpy.types.NodeTree) -> None:
 
 
 def finish_job() -> None:
-    state.job.join(30)
+    state.job.join(120)
     completion.poll()
 
 

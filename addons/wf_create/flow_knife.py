@@ -22,6 +22,8 @@ def tool_in_hand(context: bpy.types.Context) -> Tool:
 
 
 class Knife(Tool):
+    KIND = FlowTool.CUT
+
     def __init__(self, context: bpy.types.Context) -> None:
         super().__init__(context)
         self._stroke: list[Place] = []

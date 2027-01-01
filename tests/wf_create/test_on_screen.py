@@ -11,7 +11,8 @@ pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("registered")]
 def view():
     settings = bpy.context.window_manager.wf_create
     yield settings
-    for name in ("show_mirror", "retopology_tab", "brush_mirror", "pen_mirror"):
+    buttons = "brush_mirror", "pen_mirror", "knife_mirror"
+    for name in ("show_mirror", "retopology_tab", "flow_tool", *buttons):
         settings.property_unset(name)
 
 
@@ -23,9 +24,16 @@ def test_the_side_that_is_kept_is_tinted_only_beside_the_settings(view):
         assert not tint_is_wanted(window())
 
 
-@pytest.mark.parametrize(("tab", "button"), [("HEAT", "brush_mirror"), ("FLOW", "pen_mirror")])
-def test_the_middle_shows_over_the_strokes_only_while_they_are_repeated(view, tab, button):
-    view.retopology_tab = tab
+@pytest.mark.parametrize(
+    ("tab", "tool", "button"),
+    [
+        ("HEAT", "DRAW", "brush_mirror"),
+        ("FLOW", "DRAW", "pen_mirror"),
+        ("FLOW", "CUT", "knife_mirror"),
+    ],
+)
+def test_the_middle_shows_over_the_strokes_only_while_they_are_repeated(view, tab, tool, button):
+    view.retopology_tab, view.flow_tool = tab, tool
     assert seam_is_wanted(window())
 
     setattr(view, button, False)
