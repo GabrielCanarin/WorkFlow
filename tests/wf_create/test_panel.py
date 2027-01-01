@@ -19,7 +19,7 @@ from wf_create.ui.panel import (
     stage_of,
     stage_text,
 )
-from wf_create.ui.retopology_panel import SHOWN, faces_text
+from wf_create.ui.retopology_panel import SHOWN, faces_text, lines_have_two_sides
 
 GB = 1024**3
 
@@ -153,7 +153,7 @@ def test_the_tabs_with_something_on_the_model_have_an_eye(clean_scene, registere
     view = bpy.context.window_manager.wf_create
     tabs = [item.identifier for item in view.bl_rna.properties["retopology_tab"].enum_items]
 
-    assert tabs == [*SHOWN, "SETTINGS"]
+    assert tabs == ["SETTINGS", *SHOWN]
     assert all(getattr(view, shown) for shown in SHOWN.values())
 
 
@@ -172,3 +172,20 @@ def square(name: str) -> bpy.types.Mesh:
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
     return mesh
+
+
+@pytest.mark.blender
+@pytest.mark.parametrize(
+    ("mirror", "line", "expected"),
+    [(True, None, True), (False, None, False), (False, False, False), (False, True, True)],
+)
+def test_the_mirror_button_of_the_pen_is_in_reach_while_a_line_has_two_sides(
+    clean_scene, registered, mirror, line, expected
+):
+    bpy.ops.mesh.primitive_cube_add()
+    settings = bpy.context.object.wf_create_retopology
+    settings.mirror = (mirror, False, False)
+    if line is not None:
+        settings.lines.add().mirror = (line, False, False)
+
+    assert lines_have_two_sides(settings) is expected

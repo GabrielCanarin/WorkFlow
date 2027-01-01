@@ -5,11 +5,11 @@ import gpu
 import numpy
 from mathutils import Vector
 
-from .. import flow_pen
+from .. import flow_on_screen, flow_pen
 from ..core.heat import Brush
+from ..flow_on_screen import lines_on_screen
 from ..on_screen import lines_are_wanted, pen_in_hand
 from ..selection import selected_source, shown_mesh
-from ..services.flow_lines import shown_lines
 from .brush_cursor import draw_badge
 from .strokes import Guides, circle, fill, nearer, stroke
 
@@ -30,7 +30,9 @@ def draw_lines() -> None:
         source = selected_source(context)
     except ValueError:
         return
-    lines, drawn = shown_lines(source), len(source.wf_create_retopology.lines)
+    shown = shown_mesh(context)
+    lines = lines_on_screen(source, shown.evaluated_get(context.evaluated_depsgraph_get()))
+    drawn = len(source.wf_create_retopology.lines)
     sight = flow_pen.sight() if pen_in_hand(context) else None
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
@@ -39,16 +41,19 @@ def draw_lines() -> None:
     scale = context.preferences.system.ui_scale
     with gpu.matrix.push_pop():
         gpu.matrix.load_matrix(nearer(scale) @ gpu.matrix.get_model_view_matrix())
-        gpu.matrix.multiply_matrix(shown_mesh(context).matrix_world)
-        chosen = None if sight is None else sight.chosen
+        gpu.matrix.multiply_matrix(shown.matrix_world)
+        chosen = frozenset() if sight is None else sight.chosen
+        numbered = list(enumerate(lines))
         # The reflections come last in the list and first on the screen, under the drawn ones.
-        for part, strength in ((lines[drawn:], _REFLECTED), (lines[:drawn], 1.0)):
-            kept = [line.points for number, line in part if number != chosen]
+        for part, strength in ((numbered[drawn:], _REFLECTED), (numbered[:drawn], 1.0)):
+            kept = [line.points for index, line in part if index not in chosen]
             _guides.draw(kept, _LINE, strength, scale)
-        aimed = [line.points for number, line in lines if number == chosen]
+        aimed = [line.points for index, line in numbered if index in chosen]
         _guides.draw(aimed, _ERASED, 1.0, scale)
         if sight is not None:
-            _guides.draw(sight.drawn, _LINE if sight.closing else _NEW, 1.0, scale)
+            color = _LINE if sight.closing else _NEW
+            _guides.draw(sight.reflected, color, _REFLECTED, scale)
+            _guides.draw(sight.drawn, color, 1.0, scale)
             if sight.landing is not None:
                 _dot(sight.landing, scale)
     gpu.state.depth_mask_set(True)
@@ -109,3 +114,4 @@ def unregister() -> None:
         _handles.clear()
     flow_pen.put_away()
     _guides.clear()
+    flow_on_screen.forget()

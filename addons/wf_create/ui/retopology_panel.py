@@ -105,9 +105,9 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
             column = layout.column(align=True)
             column.prop(settings, "detail", slider=True)
             column.prop(settings, "relief", slider=True)
-            self._draw_brushes(view)
+            self._draw_brushes(settings, view)
         elif view.retopology_tab == "FLOW":
-            self._draw_pen(view)
+            self._draw_pen(settings, view)
         else:
             self._draw_settings(settings)
         layout.separator(type="LINE")
@@ -119,15 +119,18 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         if settings.hard_edges:
             column.prop(settings, "hard_angle")
 
-    def _draw_pen(self, view: bpy.types.PropertyGroup) -> None:
+    def _draw_pen(self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup) -> None:
         column = self.layout.column()
         column.enabled = view.show_lines
         row = labelled_row(column, "Lines")
         row.use_property_split = False
         row.prop(view, "flow_pen", toggle=True)
+        repeat_button(row, view, "pen_mirror", enabled=lines_have_two_sides(settings))
         row.operator(WF_CREATE_OT_erase_flow_lines.bl_idname, text="", icon="TRASH")
 
-    def _draw_brushes(self, view: bpy.types.PropertyGroup) -> None:
+    def _draw_brushes(
+        self, settings: bpy.types.PropertyGroup, view: bpy.types.PropertyGroup
+    ) -> None:
         column = self.layout.column(align=True)
         column.enabled = view.show_heat
         row = labelled_row(column, "Brush")
@@ -137,6 +140,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
                 text=brush.value,
                 depress=view.heat_brush == brush.name,
             ).brush = brush.name
+        repeat_button(row, view, "brush_mirror", enabled=any(settings.mirror))
         row.operator(WF_CREATE_OT_erase_heat_paint.bl_idname, text="", icon="TRASH")
         if view.heat_brush != Brush.NONE.name:
             column.prop(view, "brush_size", slider=True)
@@ -158,6 +162,19 @@ def labelled_row(column: bpy.types.UILayout, text: str) -> bpy.types.UILayout:
     label.alignment = "RIGHT"
     label.label(text=text)
     return split.row(align=True)
+
+
+def lines_have_two_sides(settings: bpy.types.PropertyGroup) -> bool:
+    # Also those left from a mirror that is off by now: Shift erases both sides of one, or one.
+    return any(settings.mirror) or any(any(line.mirror) for line in settings.lines)
+
+
+def repeat_button(
+    row: bpy.types.UILayout, view: bpy.types.PropertyGroup, name: str, *, enabled: bool
+) -> None:
+    button = row.row(align=True)
+    button.enabled = enabled
+    button.prop(view, name, text="", icon="MOD_MIRROR", toggle=True)
 
 
 def faces_text(source: bpy.types.Object) -> str:

@@ -15,6 +15,7 @@ from wf_create.operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
 from wf_create.operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
 from wf_create.operators.drop_brush import WF_CREATE_OT_drop_brush
 from wf_create.services.flow_lines import read_lines
+from wf_create.services.shown_lines import shown_lines
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 
@@ -24,7 +25,7 @@ def view():
     settings = bpy.context.window_manager.wf_create
     settings.retopology_tab = "FLOW"
     yield settings
-    for name in ("retopology_tab", "flow_pen", "show_lines"):
+    for name in ("retopology_tab", "flow_pen", "pen_mirror", "show_lines"):
         settings.property_unset(name)
     flow_pen.put_away()
 
@@ -42,6 +43,7 @@ def above(sheet) -> SimpleNamespace:
     return SimpleNamespace(
         selected_objects=[sheet],
         evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get,
+        window_manager=bpy.context.window_manager,
         preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=1.0)),
         region=SimpleNamespace(width=1000, height=1000),
         region_data=SimpleNamespace(
@@ -240,10 +242,10 @@ def test_aim_with_shift_chooses_the_line_under_the_mouse(above, view):
     pen = Pen(above)
 
     pen.aim(above, (400, 505), erasing=True)
-    assert sight().chosen == 0
+    assert sight().chosen == {0}
 
     pen.aim(above, (400, 700), erasing=True)
-    assert sight().chosen is None
+    assert sight().chosen == set()
 
 
 def test_erase_takes_the_line_under_the_mouse_and_goes_on(sheet, above, view):
@@ -256,6 +258,43 @@ def test_erase_takes_the_line_under_the_mouse_and_goes_on(sheet, above, view):
     assert pen.erase(above, (400, 600))
 
     assert read_lines(sheet) == []
+
+
+def test_each_line_follows_the_mirror_button_of_the_moment_it_is_drawn(sheet, above, view):
+    sheet.wf_create_retopology.mirror = (True, False, False)
+    draw(above, (600, 600), (700, 600))
+
+    view.pen_mirror = False
+    draw(above, (600, 400), (700, 400))
+
+    assert [round(line.points[0, 1], 1) for line in shown_lines(sheet, sheet)] == [0.2, -0.2, 0.2]
+
+
+def test_the_pen_shows_the_reflection_of_what_it_draws(sheet, above, view):
+    sheet.wf_create_retopology.mirror = (True, False, False)
+    pen = Pen(above)
+    pen.start(above, (600, 600))
+
+    pen.draw(above, (700, 600))
+    (piece,), (other,) = sight().drawn, sight().reflected
+    assert other == pytest.approx(piece * (-1, 1, 1), abs=1e-5)
+
+    view.pen_mirror = False
+    alone = Pen(above)
+    alone.start(above, (600, 400))
+    alone.draw(above, (700, 400))
+    assert sight().reflected == ()
+
+
+def test_erase_with_the_mirror_button_off_leaves_the_other_side(sheet, above, view):
+    sheet.wf_create_retopology.mirror = (True, False, False)
+    draw(above, (600, 600), (700, 600))
+    view.pen_mirror = False
+
+    assert Pen(above).erase(above, (350, 600))
+
+    (left,) = shown_lines(sheet, sheet)
+    assert left.points[0] == pytest.approx((0.2, 0.2, 0), abs=0.01)
 
 
 def test_pen_is_in_hand_as_soon_as_the_tab_opens(view):
@@ -323,7 +362,10 @@ def test_pen_shortcuts_are_off_outside_the_view(view, action):
 @pytest.fixture
 def clicking(above) -> SimpleNamespace:
     above.area = SimpleNamespace(tag_redraw=lambda: None)
-    above.window_manager = SimpleNamespace(modal_handler_add=lambda operator: None)
+    settings = bpy.context.window_manager.wf_create
+    above.window_manager = SimpleNamespace(
+        wf_create=settings, modal_handler_add=lambda operator: None
+    )
     return above
 
 

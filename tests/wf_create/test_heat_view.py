@@ -12,6 +12,7 @@ pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("registered")]
 @pytest.fixture
 def view():
     settings = bpy.context.window_manager.wf_create
+    settings.retopology_tab = "HEAT"
     yield settings
     settings.property_unset("show_heat")
     settings.property_unset("retopology_tab")
@@ -26,9 +27,13 @@ def window(tab: str = "WorkFlow", overlays: bool = True) -> SimpleNamespace:
     )
 
 
-def test_the_map_shows_by_default_beside_its_panel(view):
-    assert view.retopology_tab == "HEAT"
+def test_the_map_waits_for_its_tab(view):
     assert heat_is_wanted(window())
+
+    view.property_unset("retopology_tab")
+
+    assert view.retopology_tab == "SETTINGS"
+    assert not heat_is_wanted(window())
 
 
 @pytest.mark.parametrize(("tab", "overlays"), [("Item", True), ("WorkFlow", False)])

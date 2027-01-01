@@ -74,7 +74,8 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     show_mirror: BoolProperty(
         name="Show Mirror",
-        description="Tint the part of the model that is kept and mirrored",
+        description="Show where the model is mirrored and, beside the settings, tint the part that "
+        "is kept",
         default=True,
         update=_redraw,
     )
@@ -82,6 +83,11 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         name="Settings",
         description="The settings on screen",
         items=(
+            (
+                "SETTINGS",
+                "Settings",
+                "Fine-tune the new mesh before it is made",
+            ),
             (
                 "HEAT",
                 "Heat Map",
@@ -91,11 +97,6 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
                 "FLOW",
                 "Flow",
                 "Draw lines over the model to guide the way the edges run",
-            ),
-            (
-                "SETTINGS",
-                "Settings",
-                "Fine-tune the new mesh before it is made",
             ),
         ),
         update=_redraw,
@@ -113,6 +114,14 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         default=True,
         update=_redraw,
     )
+    pen_mirror: BoolProperty(
+        name="Mirror Lines",
+        description="Repeat each new line across the axes of the mirror, and erase both sides of "
+        "one. Off, each side is on its own, and with the mirror on only the one that is kept "
+        "guides the edges",
+        default=True,
+        update=_redraw,
+    )
     show_heat: BoolProperty(
         name="Show Heat Map",
         description="Paint the model: red where the quads are small, blue where they are large",
@@ -123,6 +132,13 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         name="Brush",
         description="The brush in hand to paint over the heat map",
         items=[(brush.name, brush.value, "") for brush in Brush],
+        update=_redraw,
+    )
+    brush_mirror: BoolProperty(
+        name="Mirror Paint",
+        description="Repeat each new stroke across the axes of the mirror. Off, each side is on "
+        "its own, and with the mirror on only the one that is kept sizes the quads",
+        default=True,
         update=_redraw,
     )
     brush_size: IntProperty(
@@ -154,6 +170,18 @@ class WF_CREATE_PG_place(bpy.types.PropertyGroup):
 class WF_CREATE_PG_line(bpy.types.PropertyGroup):
     places: CollectionProperty(type=WF_CREATE_PG_place)
     closed: BoolProperty(name="Closed", description="Whether its last place is its first one")
+    mirror: BoolVectorProperty(
+        name="Mirror",
+        description="The axes across which it is repeated: the ones that were on when it was drawn",
+        size=3,
+        subtype="XYZ",
+    )
+    mirror_at: FloatVectorProperty(
+        name="Middle",
+        description="Where the mesh was divided on each of those axes",
+        size=3,
+        subtype="TRANSLATION",
+    )
 
 
 def _share(name: str, description: str, default: float) -> object:

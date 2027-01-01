@@ -390,7 +390,7 @@ def test_retopologize_result_with_a_triangle_raises(scripted_engine, tmp_path):
 def test_retopologize_cancelled_stops_blender_and_deletes_the_files(tmp_path):
     blender = tmp_path / "blender"
     pid = tmp_path / "pid"
-    blender.write_text(f"#!/bin/sh\necho $$ > {pid}.new; mv {pid}.new {pid}; sleep 30\n")
+    blender.write_text(f"#!/bin/sh\necho $$ > {pid}.$$; mv {pid}.$$ {pid}; sleep 30\n")
     blender.chmod(0o700)
     job = task(tmp_path, blender=(str(blender),))
 

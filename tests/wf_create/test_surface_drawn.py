@@ -10,6 +10,7 @@ from wf_create.services.surface_drawn import (
     beside_guides,
     drawn_on_part,
     on_the_side,
+    repeated,
     rings_apart,
     small_rings,
     snapped,
@@ -224,3 +225,54 @@ def test_rings_apart_keep_the_longest_around_a_place_away_from_the_drawing():
 
     assert rings_apart([inner, rim, other], [], [], wall, QUAD) == [rim, other]
     assert rings_apart([inner, rim, other], [drawn], [], wall, QUAD) == [rim]
+
+
+def test_repeated_adds_the_reflection_of_a_line():
+    line = straight((0.2, 0.1, 0), (0.8, 0.5, 0))
+
+    first, second = repeated(line, MIRROR[0])
+
+    assert first is line
+    assert second.points == pytest.approx(line.points * (-1, 1, 1))
+
+
+def test_repeated_closes_a_line_with_both_ends_on_the_mirror():
+    arc = circle((0, 0, 0)).points
+    half = Line(numpy.array([[0, -0.3, 0], *arc[arc[:, 0] > 0.01].tolist(), [0, 0.3, 0]]))
+    half = Line(half.points[numpy.argsort(half.points[:, 1])])
+
+    (whole,) = repeated(half, MIRROR[0])
+
+    assert whole.closed
+    assert whole.length == pytest.approx(math.tau * 0.3, rel=0.01)
+
+
+@pytest.mark.parametrize("shake", [0.0, 0.01])
+def test_repeated_lays_a_line_that_runs_along_the_mirror_on_it(shake):
+    along = numpy.linspace(0, 1, 30)
+    points = numpy.stack((shake * numpy.sin(math.pi * along), along, 0 * along), axis=1)
+
+    (only,) = repeated(Line(points), MIRROR[0])
+
+    assert not only.closed
+    assert only.points == pytest.approx(points * (0, 1, 1))
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_repeated_goes_on_through_the_mirror_a_line_ends_at(turned):
+    ends = [(0, 0.1, 0), (0.8, 0.1, 0)]
+    line = straight(*(ends[::-1] if turned else ends))
+
+    (whole,) = repeated(line, MIRROR[0])
+
+    assert not whole.closed
+    assert sorted(whole.points[[0, -1], 0]) == pytest.approx([-0.8, 0.8])
+    assert whole.length == pytest.approx(1.6)
+
+
+def test_repeated_makes_one_ring_alike_of_one_that_crosses_the_mirror():
+    (whole,) = repeated(circle((0.05, 0, 0)), MIRROR[0])
+
+    assert whole.closed
+    assert whole.points[:, 0].min() == pytest.approx(-0.35, abs=0.01)
+    assert whole.points[:, 0].max() == pytest.approx(0.35, abs=0.01)
