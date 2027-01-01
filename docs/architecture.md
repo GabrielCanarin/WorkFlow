@@ -60,13 +60,14 @@ Dependency rules:
 | `addons/wf_create/runtime/generation.py` | runtime | Uploads, queues, follows progress and fetches the files |
 | `addons/wf_create/services/importer.py` | services | Places the mesh at the typed height and marks it |
 
-## Example: a retopology that nobody drew on
+## Example: a retopology
 
 | File | Layer | What it does |
 |---|---|---|
 | `addons/wf_create/operators/quads.py` | operators | Reads the panel and starts the job |
 | `addons/wf_create/runtime/reflow.py` | runtime | Starts the worker, shows its progress, falls back to the engine alone |
 | `addons/wf_create/reflow/path.py` | reflow | The whole path of one mesh, and whether its quads are good enough |
+| `addons/wf_create/reflow/by_hand.py` | reflow | What the user drew and painted, where the shape is worked |
 | `addons/wf_create/reflow/maker.py`, `steps.py` | reflow | The engine with its guides, and the steps after it in their order |
 | `addons/wf_create/reflow/rows/straighten.py` | reflow | One of the steps: the rows of the engine laid again |
 | `addons/wf_create/reflow/native.py` | reflow | Calls the C++ of `retopology_engine/native/` |

@@ -32,6 +32,7 @@ def step(monkeypatch):
     put("polished", lambda _shape, mesh: mesh)
     put("ringed_limbs", lambda _shape, mesh: mesh)
     put("ringed_forms", lambda _shape, mesh, _forms: mesh)
+    put("circled", lambda _shape, mesh: mesh)
     return put
 
 
@@ -50,6 +51,13 @@ def test_finished_body_is_the_mesh_after_the_last_step(step):
 
     assert body.mesh.points == pytest.approx(BLOCK.points * 6)
     assert body.wrong == 0
+
+
+def test_finished_body_has_the_circles_of_the_user_last(step):
+    step("ringed_forms", lambda _, mesh, _forms: QuadMesh(mesh.points + 1, mesh.quads))
+    step("circled", lambda _, mesh: grown(mesh, 2))
+
+    assert finished().mesh.points == pytest.approx((BLOCK.points + 1) * 2)
 
 
 def test_finished_body_goes_back_to_the_last_step_with_nothing_wrong(step):

@@ -18,17 +18,18 @@ _LOGS = ".txt"
 class WarmEngine:
     def __init__(self, blender: Sequence[str], work: Path) -> None:
         # `work` is a folder of its own, and everything in it goes.
-        self._blender, self._work = tuple(blender), work
+        self._blender, self.folder = tuple(blender), work
         self._opened = contextlib.ExitStack()
         self.workers: tuple[GeometryWorker, ...] = ()
         self._running: Future[Quads] | None = None
+        self._ran = False
         self._stopped = threading.Event()
 
     def __enter__(self) -> Self:
-        self._work.mkdir(parents=True, exist_ok=True)
-        _emptied(self._work)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        _emptied(self.folder)
         with contextlib.ExitStack() as opened:
-            wanted = workers_wanted(self._blender, self._work)
+            wanted = workers_wanted(self._blender, self.folder)
             self.workers = tuple(opened.enter_context(worker) for worker in wanted)
             self._pool = opened.enter_context(ThreadPoolExecutor(1))
             self._opened = opened.pop_all()
@@ -40,13 +41,15 @@ class WarmEngine:
 
     def start(self, task: Retopology) -> Future[Quads]:
         # In the work folder and the Blenders of this engine, whatever the task says of them. The
-        # one before is stopped.
+        # one before is stopped. Before the first one the Blenders are at work for somebody else.
         self.stop()
-        for worker in self.workers:
-            worker.ready_again()
-        _emptied(self._work, but=_LOGS)
+        if self._ran:
+            for worker in self.workers:
+                worker.ready_again()
+        self._ran = True
+        _emptied(self.folder, but=_LOGS)
         self._stopped = stopped = threading.Event()
-        task = replace(task, blender=self._blender, work=self._work, opened=self.workers)
+        task = replace(task, blender=self._blender, work=self.folder, opened=self.workers)
         self._running = self._pool.submit(retopologize, task, _untold, stopped.is_set)
         return self._running
 

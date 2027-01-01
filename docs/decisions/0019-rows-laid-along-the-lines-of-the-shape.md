@@ -26,7 +26,7 @@ The layer `addons/wf_create/reflow/` takes a mesh from its triangles to the fina
 | Rows | `rows/` | Openings and crossing walls are mended, irregular vertices taken out, the spiral is cut into rows, every guide without a row gets one, thin cloth is laid parallel to its hem |
 | Polish | `polish/` | Small areas that hold more irregular vertices than they need are filled again. It stands only when the mark does not fall |
 | Limbs | `limbs/` | A limb gets level closed rows and straight columns, where that takes irregular vertices away |
-| Rings | `rings/` | Closed rows round what stands out softly or is small and busy, such as an eye or a knob |
+| Rings | `rings/` | Closed rows round what stands out softly or is small and busy, such as an eye or a knob, and round the small circles the user drew |
 | Round bodies | `tubes/` | Only on a shape with thin tubes: what turns round an axis is laid as level rows, and the tubes come back |
 
 Before the first step `sound.py` mends what the others count on: triangles that are there twice or face the other way, and the seams of an imported file, where one surface has two borders in one place.
@@ -44,12 +44,21 @@ These rules hold for all of them:
 - **Everything comes from the shape.** No step knows what the piece is, and no number is made for one piece.
 - **A step hands back the mesh it got when it wins nothing.** Folds, crossing walls and openings count before looks. A step that breaks raises an error. Only the path decides to go on without it, and it keeps the reason.
 - **The same input gives the same mesh**, with any number of threads. No limit is a time: each one counts work.
-- **Two alike sides get the same quads**, edit by edit.
+- **Two alike sides get the same quads**, edit by edit. At the end the one side becomes the exact image of the other (`alike.py`). Between small quads, as on a finger, the nearest point across the mirror may be another one, so there the quads lead from each point to its image.
 - **The slow parts are C++** in `retopology_engine/native/`, compiled into the library `reflow` (`.claude/rules/native.md`). It has no copy in Python: without the library the layer does not run.
 - **It runs in a process of its own.** The Blender of the user starts `reflow_worker.py` through `runtime/reflow.py`. If the worker fails or a program crashes, `runtime/reflow.py` makes the quads as before this decision, and the reason stays beside the work folders.
 - **The mesh of the older way can still win.** `verdict.py` counts how wrong the result is. When it is very wrong the older way makes one too, and the less wrong of both is handed over. A result with a hundred things wrong gets no second try, because that never mended one.
 
-A mesh the user painted or drew lines on, one with more than one mirror and one with Smooth above zero still take the older way, because the layer does not read those yet.
+What the user asked for by hand goes through every step (`by_hand.py`). Where nobody painted or drew and the settings are as they are at first, none of it changes a quad.
+
+- **The lines of the Flow tab** are the first guides, before those of the shape (`guides/hand_lines.py`). A line close to one of the shape moves onto it, and lines of the shape that run beside it go. The rows follow the way of a line. No row has to lie exactly on it. Of loose pieces a line leads only the one it lies on, and what is more than a quad away from the shape leads nothing.
+- **A small circle**, such as one round an elbow or a knee, becomes a ring of edges at the end (`rings/circles.py`, with the loops of ADR 0013). A row has no room to turn round one with less than three quads from its middle to its edge, so such a circle does not lead the rows. One that is long, as wide as its limb, or round something that stands out, such as an ear, leads them like any other line, because a ring rarely finds room there. With a mirror, one that crosses it is made alike on both sides, and one that was drawn on each side counts once.
+- **The quads round such a ring are even.** A ring could take the place of many patches of quads. Up to 40 of them are tried, each is evened until its quads are as square as their neighbours allow (`rings/squared.py`), and the one with the squarest quads stays (`rings/insets.py`). In the end the rows up to 14 from the rings are evened too, so that they come straight up to them. Edges of the shape stay where they are. Of 88 circles placed at random on a body, 98% became rings, and beside the first patch that fits the quad farthest from a square came three times closer to one.
+- **The paint of the Heat Map** reaches the engine, and the steps after it keep the sizes that were painted (`sizes.py`, `rows/widths.py`). Without that the rows evened them out again. The engine changes the sizes less than it is asked to, so the rows are pulled to one and a half times what was painted. What counts is the painted size itself, and not how far it is from the map: a place painted evenly gets even quads, whatever the map found there. With Detail at zero every quad is alike and the paint changes nothing. The number of quads stays as asked: what one place gets more, the others get less.
+- **Something asked for on one side only**, with the mirror off, changes that side only. The other side is made as if nothing was asked for, and its quads go to both. What was painted and five quads round a line are then filled in again (ADR 0017). Asked for on both sides, in different places, those places get quads of their own on each. When they and what differs in the shape itself are more than 15% of the surface, the whole mesh is made as one and no side is the image of the other.
+- **Smooth** works on the finished quads, and **Hard Edges** marks them (ADR 0014).
+
+A mesh with more than one mirror still takes the older way, because the layer makes only two sides alike.
 
 ## What was measured
 
@@ -108,6 +117,7 @@ The rows keep crossing the lines of the shape, and the user straightens them by 
 
 - **Positive:** rows follow the lines of the shape, close round limbs and forms, and hold fewer irregular vertices. Nothing has to be drawn for it.
 - **Positive:** a failure costs time and not the result.
+- **Negative:** a line on one side only, without a mirror, is followed less closely than one on both sides: about 80% of its way instead of 86 to 91%, because the quads round it have to meet the others.
 - **Negative:** the layer is large, with its own C++, and there are two ways to a mesh to maintain.
 - **Negative:** when the layer fails or its result is very wrong, both ways run and the user waits for both.
 - **Negative:** pieces with very many quads take longer than one minute.

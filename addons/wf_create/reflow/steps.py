@@ -8,6 +8,7 @@ from .limbs.limbs import ringed_limbs
 from .notes import Notes
 from .polish.polish import polished
 from .quad_mesh import QuadMesh
+from .rings.circles import circled
 from .rings.forms import Forms
 from .rings.rings import ringed_forms
 from .rows.close import borders_of
@@ -30,6 +31,7 @@ def finished_body(shape: Shape, laid: QuadMesh, forms: Future[Forms], notes: Not
         "polish": lambda mesh: polished(shape, mesh),
         "limbs": lambda mesh: ringed_limbs(one_by_one, mesh),
         "rings": lambda mesh: ringed_forms(shape, mesh, forms.result()),
+        "circles": lambda mesh: circled(shape, mesh),
     }
     stood = [laid]
     with notes.without("laying the rows again"):

@@ -9,7 +9,7 @@ An armor is the same on both sides except for the end of its belt. The mirror of
 
 ## Decision
 
-When no mirror is on and nothing was painted or drawn on the mesh, the first step after cleaning it compares its sides. If they are nearly alike the mesh is made this way, and otherwise exactly as before:
+When no mirror is on, the first step after cleaning the mesh compares its sides. If they are nearly alike the mesh is made this way, and otherwise exactly as before. The older way does it only where nothing was painted or drawn. The layer of ADR 0019 also says which places were asked for on one side only, and then which side to make: the one nobody asked anything for.
 
 1. **Compare.** `services/symmetry.py` tries every upright plane, also between the axes. From a match of 90% on, `services/surface_twin.py` lays one side on the other and finds the places without a counterpart. A side that only leans or bends takes its surroundings along and does not count. If more than 15% of the surface has no counterpart, the sides are not alike: hair with 18% was made twice, because the quads of one side did not fit the other in the end.
 2. **Make one side.** `services/surface_even.py` takes out what differs, closes the place with a calm surface and reflects the rest. Both sides are made at the same time and reflected as in ADR 0011, and the one with the fewest irregular and folded places stays. A small part of the shape that only one side keeps, like a nozzle beside the middle, counts more: each quad of it is worth 15 of those places.
@@ -35,7 +35,7 @@ If any of these steps fails, or more than 3% of the shape would be lost, the mes
 ## Consequences
 
 - **Positive:** the two sides have the same quads wherever they have the same shape, without the user choosing anything. On the armor the share of the surface with the same quads on the other side went from 17% to 76%, on a body from 18% to 95% and on a helmet from 30% to 95%, with as many quads and about as many irregular vertices as before.
-- **Negative:** what differs has irregular vertices around it, as any patch has. A mesh with many parts that differ takes longer. Detail that is smaller than about two quads and exists on one side only is smoothed over. A mesh that was painted or drawn on is not made this way, because a stroke is meant for the side it is on.
+- **Negative:** what differs has irregular vertices around it, as any patch has. A mesh with many parts that differ takes longer. Detail that is smaller than about two quads and exists on one side only is smoothed over. In the older way a mesh that was painted or drawn on is not made like this, because a stroke is meant for the side it is on. The layer of ADR 0019 tells which places those are, and the rest is still made from one side.
 
 ## How to undo
 

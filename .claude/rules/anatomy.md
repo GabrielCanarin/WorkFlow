@@ -37,7 +37,7 @@ addons/wf_create/
 │   ├── rows/                   # the quads of the engine, with their rows laid again
 │   ├── polish/                 # fewer irregular vertices, and the mark of a mesh
 │   ├── limbs/                  # level rows round arms, legs and handles
-│   └── rings/                  # closed rows round forms that stand out
+│   └── rings/                  # closed rows round forms that stand out and small drawn circles
 ├── canvas/                     # the node tree, its sockets and its cards
 ├── operators/                  # user actions (operators.md)
 └── ui/                         # panel, menus and header (ui.md)

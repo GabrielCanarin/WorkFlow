@@ -5,12 +5,16 @@ from dataclasses import dataclass
 import numpy
 
 from ...services.surface_grid import Grid, lengths_of
+from ..sizes import Sizes
 from .followed import Followed
 
 _WEIGHT = 1.2
 # In quads: the shortest an edge may be taken for, and the thinnest a row beside a guide gets.
 _SHORTEST, _THINNEST = 0.12, 0.42
 _EVEN_ROUNDS, _EVEN_SHARE = 25, 0.6
+# The engine changes the sizes less than it is asked to: the rows are pulled to so many times what
+# was painted.
+_PAINTED = 1.5
 # The rows from a guide on: how much of their width they get.
 _BESIDE = (0.54, 0.73, 0.89)
 _FADE_ROUNDS, _FADE_SHARE = 7, 0.5
@@ -25,7 +29,11 @@ class Widths:
 
 
 def wanted_widths(
-    points: numpy.ndarray, grid: Grid, quad: float, thin_beside: Followed | None
+    points: numpy.ndarray,
+    grid: Grid,
+    quad: float,
+    thin_beside: Followed | None,
+    sizes: Sizes | None = None,
 ) -> Widths:
     goes_on = numpy.flatnonzero(grid.straight_on >= 0)
     side = grid.edge.ravel()
@@ -34,7 +42,8 @@ def wanted_widths(
     pairs = tuple(numpy.concatenate(both) for both in zip(opposite, ahead, strict=True))
     logs = numpy.log(lengths_of(points, grid) + 1e-9)
     logs = numpy.maximum(logs, numpy.log(_SHORTEST * quad))
-    lengths = numpy.exp(_evened(logs, pairs, _EVEN_ROUNDS, _EVEN_SHARE))
+    given, wanted = (0.0, 0.0) if sizes is None else _painted(points, grid, logs, sizes)
+    lengths = numpy.exp(_evened(logs - given, pairs, _EVEN_ROUNDS, _EVEN_SHARE) + wanted)
     if thin_beside is None:
         return Widths(lengths, _WEIGHT / lengths)
     # The narrowing starts and ends little by little along the strip.
@@ -45,6 +54,18 @@ def wanted_widths(
     lengths = numpy.where(narrow < 0.995, thin, lengths)
     more = 1 + (_THIN_WEIGHT - 1) * numpy.minimum(1, -beside / _FULLY_THIN)
     return Widths(lengths, _WEIGHT / lengths * more)
+
+
+def _painted(
+    points: numpy.ndarray, grid: Grid, logs: numpy.ndarray, sizes: Sizes
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # How much of each length is there because it was painted, which is not to be evened out, and
+    # how much of it there should be.
+    asked, change, painted = sizes.at(points[grid.pairs].mean(axis=1))
+    apart = asked - asked.mean()
+    obeyed = max(float(apart @ logs) / max(float(apart @ apart), 1e-12), 0.0)
+    given = obeyed * change
+    return given, given + max(_PAINTED - obeyed, 0.0) * painted
 
 
 def _evened(

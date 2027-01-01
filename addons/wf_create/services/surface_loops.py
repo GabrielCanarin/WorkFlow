@@ -2,8 +2,8 @@
 # or an eye: the quads inside it are inset, so that one ring lies on the line and another inside it.
 # The rows that came straight in go around.
 import itertools
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from typing import Self
 
 import numpy
@@ -39,11 +39,11 @@ _ROUNDS, _STEP, _LAY_EVERY = 24, 0.5, 4
 _BESIDE = (1.0, 0.7, 0.35)
 # How freely the ring leaves the line: not at all, a little, or enough to even out one drawn over a
 # bump.
-_SLACK = (0.0, 0.3, 0.7)
+SLACK = (0.0, 0.3, 0.7)
 # Vertices where the shape has an edge stay on it. As the cosine between two quads.
 _EDGE = 0.7
 # The sine of the sharpest corner wanted, and of the sharpest there may be.
-_SHARP, _SHARPEST = 0.25, 0.08
+_SHARP, SHARPEST = 0.25, 0.08
 # How much of its sine a corner may lose and still count as it was.
 _LOST = 0.1
 
@@ -88,6 +88,40 @@ class _Patch:
     outline: numpy.ndarray
     corners: numpy.ndarray
     fault: float
+
+
+@dataclass(frozen=True)
+class Inset:
+    # The vertices that were there come first, and so do the quads that stay.
+    points: numpy.ndarray
+    quads: numpy.ndarray
+    replaced: numpy.ndarray
+    # The new vertices on the line, and the line they are on as many points.
+    ring: numpy.ndarray
+    line: numpy.ndarray
+
+
+@dataclass(frozen=True)
+class Search:
+    # How far from the middle of the line a patch may lie, along two ways across, which vertices
+    # stay where they are, and one of `SLACK`.
+    aside: numpy.ndarray
+    firm: numpy.ndarray
+    slack: float
+
+
+def insets(
+    points: numpy.ndarray, quads: numpy.ndarray, line: Line, surface: Walls, search: Search
+) -> Iterator[Inset]:
+    # Every patch that a loop on the line could replace, the likeliest first.
+    loop, found = _Loop.of(line, surface), {}
+    for middle in loop.middle + search.aside @ loop.axes:
+        for patch in _patches(points, quads, replace(loop, middle=middle)):
+            found.setdefault(tuple(patch.quads.tolist()), patch)
+    for patch in sorted(found.values(), key=lambda patch: patch.fault):
+        made = _inset(points, quads, patch, loop, surface, search.slack, search.firm)
+        ring = len(points) + numpy.arange(len(patch.outline))
+        yield Inset(*made, patch.quads, ring, loop.points)
 
 
 def with_loops(
@@ -152,11 +186,11 @@ def _sorted_quads(quads: numpy.ndarray) -> numpy.ndarray:
 def _with_loop(
     points: numpy.ndarray, quads: numpy.ndarray, loop: _Loop, surface: Walls
 ) -> tuple[numpy.ndarray, numpy.ndarray] | None:
-    best, sharpest = None, _SHARPEST
-    patches = _patches(points, quads, loop)
-    for patch, slack in itertools.product(patches, _SLACK):
-        placed, after = _inset(points, quads, patch, loop, surface, slack)
-        sharp = _sharpest(placed, after, points)
+    best, sharpest = None, SHARPEST
+    patches, firm = _patches(points, quads, loop), on_edges(points, quads)
+    for patch, slack in itertools.product(patches, SLACK):
+        placed, after = _inset(points, quads, patch, loop, surface, slack, firm)
+        sharp = sharpest_corner(placed, after, points)
         if sharp > sharpest:
             best, sharpest = (placed, after), sharp
         if sharp > _SHARP:
@@ -233,7 +267,8 @@ def _inset(  # noqa: PLR0913, PLR0917 - one try at one loop
     patch: _Patch,
     loop: _Loop,
     surface: Walls,
-    slack: float = 0.0,
+    slack: float,
+    firm: numpy.ndarray,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     first, count = len(points), len(patch.outline)
     ring = _along(loop, points[patch.outline])
@@ -251,7 +286,6 @@ def _inset(  # noqa: PLR0913, PLR0917 - one try at one loop
     ahead = numpy.repeat(loop.facing[None], len(added), axis=0)
     placed[first:], ahead = _laid(added, ahead, surface, reach)
     facing = numpy.concatenate((quad_vertex_normals(points, quads), ahead))
-    firm = _on_edges(points, quads)
     return _eased(placed, after, facing, on_line, firm, loop, surface, slack), after
 
 
@@ -327,7 +361,7 @@ def _laid(
     return surface.nearest(places, facing, reach)[:2]
 
 
-def _on_edges(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
+def on_edges(points: numpy.ndarray, quads: numpy.ndarray) -> numpy.ndarray:
     # The vertices whose quads turn sharply from their mean.
     normals = numpy.repeat(corner_shape(points[quads])[0], 4, axis=0)
     turned = (normals * quad_vertex_normals(points, quads)[quads.ravel()]).sum(axis=1) < _EDGE
@@ -343,7 +377,7 @@ def _along(loop: _Loop, outline: numpy.ndarray) -> numpy.ndarray:
     return loop.points[max(turns, key=lambda places: (line[places] * out).sum())]
 
 
-def _sharpest(points: numpy.ndarray, quads: numpy.ndarray, before: numpy.ndarray) -> float:
+def sharpest_corner(points: numpy.ndarray, quads: numpy.ndarray, before: numpy.ndarray) -> float:
     # Among the new quads and those that got sharper: the old ones had their vertices at `before`.
     sines = corner_shape(points[quads])[1].min(axis=1)
     old = numpy.flatnonzero((quads < len(before)).all(axis=1))

@@ -3,7 +3,7 @@
 import contextlib
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
@@ -11,14 +11,18 @@ import bpy
 import numpy
 
 from ..core.mirror import Plane
+from ..runtime.heat import Strokes
 from ..runtime.path_run import PathTask, Stage
 from ..runtime.programs import ProgramError
 from ..runtime.shape_run import CleanShape, ShapeRun, sides_alike
 from ..runtime.warm_engine import WarmEngine
+from ..services.polylines import Line
 from ..services.solid import Mesh
 from ..services.step_files import loaded
+from .by_hand import ByHand
 from .faults import faults
 from .guides.drawn import Drawn, all_lines
+from .guides.hand_lines import led_by_hand, near_shape
 from .guides.lines import few_lines
 from .laying import Job, Laying
 from .limbs.ease import eased
@@ -26,9 +30,11 @@ from .measure import quad_side
 from .notes import Notes
 from .pieces import Pieces
 from .quad_mesh import QuadMesh
+from .rings.circles import small_circles
 from .rings.forms import soft_forms
 from .rows.close import borders_of
 from .shape import Shape, Surface
+from .sizes import Sizes
 from .steps import Body, finished_body
 from .tubes.bare import Bare, without_tubes
 from .tubes.join import JoinedTubes, joined
@@ -60,6 +66,7 @@ class Made:
 class Maker:
     def __init__(self, task: PathTask, folder: Path, notes: Notes) -> None:
         self._task, self._folder, self._notes = task, folder, notes
+        self._by_hand = ByHand.of(task)
         self._opened = contextlib.ExitStack()
 
     def __enter__(self) -> Self:
@@ -94,6 +101,7 @@ class Maker:
         self._shape.begin(*pieces.laid_out, (), count)
         clean = self._shape.clean(count, sheets=True)
         known = plane if plane is not None and plane.axis == 0 else None
+        self._by_hand = self._by_hand.on_pieces(pieces)
         body = self._body(self._job(pieces.laid_out, clean, count, known, apart=True), hard=True)
         laid = pieces.put_back(body.mesh)
         if known is not None:
@@ -128,10 +136,21 @@ class Maker:
         self._notes.begin(Stage.LINES)
         corners = self._shape.corners(file, clean.dense_quads)
         twin = self._shape.twin(file, clean, count, plane)
+        if self._by_hand and plane is None:
+            found = twin
+            twin = self._beside.submit(lambda: self._as_asked(found.result(), file, count))
         made = None if apart else plane
-        job = Job(mesh, clean.file, corners, twin, clean.rich, count, count, made, apart)
+        given = mesh, clean.file, corners, twin, clean.rich, count, count, made, apart
+        job = Job(*given, self._by_hand)
         self._engine.begin(job, count)
         return job
+
+    def _as_asked(self, twin: Path, clean: Path, count: int) -> Path:
+        if share := self._by_hand.told_apart(twin, clean, count):
+            self._notes.add(
+                f"{100 * share:.0f}% of it has no equal across, with what was asked for"
+            )
+        return twin
 
     def _with_own_tubes(self, job: Job, clean: CleanShape, hard: bool) -> JoinedTubes | None:
         # The thin tubes laid as pieces of their own, beside the body made without them. Nothing
@@ -164,11 +183,13 @@ class Maker:
         )
         corners = self._shape.corners(file, clean.dense_quads)
         twin = self._shape.twin(file, clean, count, whole.plane).result()
+        if self._by_hand and whole.plane is None:
+            self._as_asked(twin, file, count)
         if not sides_alike(twin):
             _never_alike(twin)
         asked = count * _FOR_A_BODY // 100
         given = _known(file), corners, _known(twin)
-        job = Job(bare.skin, *given, clean.rich, count, asked, whole.plane)
+        job = Job(bare.skin, *given, clean.rich, count, asked, whole.plane, by_hand=whole.by_hand)
         self._engine.begin(job, asked)
         return job
 
@@ -192,13 +213,16 @@ class Maker:
         # The first try with nothing wrong, else the one with the least. A hard shape gets no other.
         surface = Surface.read(job.folder)
         alike = surface.mirror is not None
+        lines = near_shape(job.by_hand.lines, surface, job.count)
+        circles, lines = small_circles(lines, surface, job.count)
         few, best, failure = alike, None, None
         for number, more in enumerate(_TRIES):
             last = number == len(_TRIES) - 1
             few = not few if last else alike
-            guides, few = self._guides(surface, job, more, few=few, smooth=not last)
+            found, few = self._guides(surface, job, more, few=few, smooth=not last)
+            guides = led_by_hand(found, lines, surface, round(job.count * more))
             try:
-                body = self._tried(surface, guides, job, more)
+                body = self._tried(surface, guides, circles, job, more)
             except ProgramError as error:
                 self._notes.add(f"try {number + 1} broke: {error}")
                 failure = error
@@ -227,12 +251,22 @@ class Maker:
             return all_lines(surface, count, fine=job.rich), False
         return Drawn([], [], []), False
 
-    def _tried(self, surface: Surface, guides: Drawn, job: Job, more: float) -> Body:
+    def _tried(
+        self, surface: Surface, guides: Drawn, circles: list[Line], job: Job, more: float
+    ) -> Body:
         self._notes.begin(Stage.QUADS)
         forms = self._beside.submit(soft_forms, surface, round(job.count * more))
         laid = self._engine.laid(job, round(job.asked * more), guides)
         self._notes.begin(Stage.ROWS)
-        return finished_body(Shape.of(surface, guides.lines, laid), laid, forms, self._notes)
+        shape = replace(Shape.of(surface, guides.lines, laid), circles=circles)
+        if job.by_hand.strokes is not None:
+            with self._notes.without("sizes as they were painted"):
+                shape = replace(shape, sizes=self._painted(surface, job.by_hand.strokes))
+        return finished_body(shape, laid, forms, self._notes)
+
+    def _painted(self, surface: Surface, strokes: Strokes) -> Sizes:
+        mesh, task = (surface.points, surface.triangles), self._task
+        return Sizes.of(mesh, self._engine.heat, strokes, task.detail, task.relief)
 
 
 def _never_alike(twin: Path) -> None:

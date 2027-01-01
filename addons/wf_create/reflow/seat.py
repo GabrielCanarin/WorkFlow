@@ -31,7 +31,10 @@ class Seat:
         return cls(first, move, 2.0 ** -round(numpy.log2(size)))
 
     def placed(self, points: numpy.ndarray) -> numpy.ndarray:
-        return ((points - self.move) * self.scale)[:, (numpy.arange(3) + self.first) % 3]
+        return self.turned((points - self.move) * self.scale)
+
+    def turned(self, ways: numpy.ndarray) -> numpy.ndarray:
+        return ways[:, (numpy.arange(3) + self.first) % 3]
 
     def plane(self, plane: Plane) -> Plane:
         place = float((plane.place - self.move[plane.axis]) * self.scale)

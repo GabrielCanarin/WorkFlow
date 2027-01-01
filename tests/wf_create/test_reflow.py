@@ -135,16 +135,26 @@ def test_can_reflow_not_a_mesh_with_more_mirrors(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "asked",
+    "drawn",
     [
-        {"strokes": Strokes(numpy.zeros((4, 3)), numpy.zeros((4, 4)))},
+        {"strokes": Strokes(numpy.zeros((4, 3)), numpy.zeros((4, 2)))},
         {"drawing": Drawing.of([(numpy.zeros((2, 3)), False)])},
         {"smooth": 0.5},
     ],
     ids=["paint", "lines", "smooth"],
 )
-def test_can_reflow_not_what_the_user_drew_or_changed(tmp_path, asked):
-    assert not can_reflow(task(tmp_path, **asked))
+def test_retopologize_best_tells_the_path_what_the_user_drew_and_changed(tmp_path, asked, drawn):
+    retopologize_best(task(tmp_path, **drawn), silent, never)
+
+    (told,) = asked
+    assert all(getattr(told, name) is value for name, value in drawn.items())
+
+
+def test_retopologize_best_gives_the_paint_back_on_the_quads(tmp_path, monkeypatch):
+    painted = replace(MADE, paint=numpy.ones((4, 2)))
+    monkeypatch.setattr(reflow, "run_path", lambda *_: painted)
+
+    assert retopologize_best(task(tmp_path), silent, never).paint is painted.paint
 
 
 def test_retopologize_best_keeps_the_quads_when_the_notes_cannot_be_written(tmp_path, asked):

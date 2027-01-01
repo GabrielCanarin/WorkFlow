@@ -1,7 +1,7 @@
 # The first quads of a shape: the engine lays them along the guides. It starts before the guides are
 # known, because the first part of its work does not need them.
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy
@@ -13,6 +13,7 @@ from ..runtime.shape_files import ShapeFiles
 from ..runtime.warm_engine import WarmEngine
 from ..services.solid import Mesh
 from ..services.step_files import SIDE_GUIDES, WHOLE_GUIDES, WIDTH_GUIDES, saved_lines
+from .by_hand import ByHand
 from .guides.drawn import Drawn
 from .quad_mesh import QuadMesh
 
@@ -43,6 +44,7 @@ class Job:
     plane: Plane | None = None
     # Loose pieces: both sides are made in one go.
     apart: bool = False
+    by_hand: ByHand = field(default_factory=ByHand)
 
     @property
     def folder(self) -> Path:
@@ -65,6 +67,11 @@ class Laying:
         # folder: where the guides are kept.
         self._engine, self._task, self._folder = engine, task, folder
         self._waiting: _Run | None = None
+
+    @property
+    def heat(self) -> Path:
+        # Where the engine wrote what it knows of the detail, when it was asked to follow it.
+        return self._engine.folder / "heat.npz"
 
     def begin(self, job: Job, asked: int) -> None:
         guides: Future[Path] = Future()
@@ -101,6 +108,8 @@ class Laying:
                 () if job.plane is None else (job.plane,),
                 detail=task.detail if job.rich else min(1.0, _FEW_QUADS * task.detail),
                 relief=task.relief,
+                # The guides have the lines already.
+                strokes=job.by_hand.strokes,
                 shape=ShapeFiles(job.clean, job.corners, twin, guides),
             )
         )

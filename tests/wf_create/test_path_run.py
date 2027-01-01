@@ -9,8 +9,17 @@ from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
 from wf_create.runtime import path_run
-from wf_create.runtime.path_run import PathTask, Stage, run_path, tell_stage, told_stage
+from wf_create.runtime.heat import Strokes
+from wf_create.runtime.path_run import (
+    PathQuads,
+    PathTask,
+    Stage,
+    run_path,
+    tell_stage,
+    told_stage,
+)
 from wf_create.runtime.programs import ProgramCancelled, ProgramError
+from wf_create.runtime.retopology import Drawing
 
 # Gives back the first two triangles of what it is asked as one quad.
 ANSWERS = """
@@ -69,6 +78,39 @@ def test_path_task_saved_and_loaded_is_the_same(folder, more):
     assert [getattr(found, name) for name in names] == [getattr(asked, name) for name in names]
     assert (found.points == asked.points).all()
     assert (found.triangles == asked.triangles).all()
+
+
+def test_path_task_saved_and_loaded_keeps_what_the_user_asked_for(folder):
+    drawing = Drawing.of([(numpy.eye(3), True), (numpy.ones((2, 3)), False)])
+    strokes = Strokes(numpy.ones((4, 3)), numpy.full((4, 2), 0.5), numpy.zeros((4, 3)))
+    asked = task(drawing=drawing, strokes=strokes, smooth=0.25)
+
+    asked.save(folder)
+    found = PathTask.load(folder)
+
+    assert found.smooth == 0.25
+    for given, kept in ((asked.drawing, found.drawing), (asked.strokes, found.strokes)):
+        assert vars(kept).keys() == vars(given).keys()
+        assert all((vars(kept)[name] == value).all() for name, value in vars(given).items())
+
+
+def test_path_task_with_paint_on_its_own_points_says_so(folder):
+    task(strokes=Strokes(numpy.ones((4, 3)), numpy.ones((4, 2)))).save(folder)
+
+    assert PathTask.load(folder).strokes.places is None
+
+
+@pytest.mark.parametrize("paint", [None, numpy.full((4, 2), 0.5)], ids=["plain", "painted"])
+def test_path_quads_saved_and_loaded_are_the_same(folder, paint):
+    made = PathQuads(numpy.ones((4, 3)), numpy.array([[0, 1, 2, 3]]), "fine", paint)
+
+    made.save(folder)
+    found = PathQuads.load(folder)
+
+    assert found.points.tolist() == made.points.tolist()
+    assert found.notes == "fine"
+    assert (found.paint is None) == (paint is None)
+    assert paint is None or (found.paint == paint).all()
 
 
 def test_told_stage_gives_what_was_told_last(folder):
