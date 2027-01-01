@@ -36,6 +36,10 @@ class Drawn(Line):
     # The mirrors that repeat it: the ones that were on when it was drawn. Turning one off later
     # does not take the other side away.
     mirrors: tuple[Plane, ...] = ()
+    # Whether it divides the mesh instead of leading the edges.
+    cut: bool = False
+    # Of a cut, whether it was drawn around a place, which stays whole.
+    around: bool = False
 
 
 def read_lines(source: bpy.types.Object) -> list[Drawn]:
@@ -48,18 +52,24 @@ def read_lines(source: bpy.types.Object) -> list[Drawn]:
             _places(line) @ moved[:3, :3].T + moved[:3, 3],
             line.closed,
             _mirrors_of(line, source, moved),
+            line.cut,
+            line.around,
         )
         for line in settings.lines
     ]
 
 
-def lines_in_engine(source: bpy.types.Object, to_local: Matrix) -> list[Line]:
+def lines_in_engine(
+    source: bpy.types.Object, to_local: Matrix, on: Sequence[Plane] | None = None
+) -> list[Line]:
     # The quads of a mirror that is on are made on the side it keeps and reflected. What was drawn
     # with it is reflected there; what was drawn on one side alone counts only where quads are made.
-    on = mirrors_on(source)
+    on = mirrors_on(source) if on is None else on
     to_engine = numpy.array(to_local.inverted())
     found: list[Line] = []
     for line in read_lines(source):
+        if line.cut:
+            continue
         parts: list[Line] = [line]
         for plane in line.mirrors:
             if plane not in on:
@@ -79,7 +89,7 @@ def add_line(source: bpy.types.Object, line: Line, reach: Reach, *, mirrored: bo
     line = line if line.closed else _to_the_mirrors(line, mirrors, reach)
     others = read_lines(source)
     for number in range(len(others) - 1, -1, -1):
-        if others[number].mirrors != mirrors:
+        if others[number].cut or others[number].mirrors != mirrors:
             continue
         together = _continued(others[number], line, reach)
         if together is not None:
@@ -154,7 +164,7 @@ def store_lines(source: bpy.types.Object, lines: Sequence[Drawn]) -> None:
     settings.lines.clear()
     for line in lines:
         saved = settings.lines.add()
-        saved.closed = line.closed
+        saved.closed, saved.cut, saved.around = line.closed, line.cut, line.around
         # Also where there is none: a line without this follows the mirrors of the mesh.
         saved.mirror = (False, False, False)
         for plane in line.mirrors:

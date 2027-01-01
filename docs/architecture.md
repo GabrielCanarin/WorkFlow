@@ -72,7 +72,7 @@ Dependency rules:
 | `addons/wf_create/reflow/rows/straighten.py` | reflow | One of the steps: the rows of the engine laid again |
 | `addons/wf_create/reflow/native.py` | reflow | Calls the C++ of `retopology_engine/native/` |
 
-The steps and the reasons are in ADR 0019.
+The steps and the reasons are in ADR 0019. A mesh that the user cut goes through `addons/wf_create/reflow/cuts/made.py`, which sends each part through the same path and makes them fit (ADR 0020).
 
 ## Tooling
 

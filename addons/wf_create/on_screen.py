@@ -3,6 +3,7 @@ import bpy
 
 from . import completion
 from .core.heat import Brush
+from .core.pen import FlowTool
 from .selection import selected_source
 
 TAB = "WorkFlow"
@@ -49,10 +50,10 @@ def brush_in_hand(context: bpy.types.Context) -> Brush:
     return Brush[context.window_manager.wf_create.heat_brush]
 
 
-def pen_in_hand(context: bpy.types.Context) -> bool:
+def flow_tool_in_hand(context: bpy.types.Context) -> FlowTool:
     if not _can_draw(context) or not lines_are_wanted(context):
-        return False
-    return context.window_manager.wf_create.flow_pen
+        return FlowTool.NONE
+    return FlowTool[context.window_manager.wf_create.flow_tool]
 
 
 def _tab_is_open(context: bpy.types.Context, tab: str) -> bool:

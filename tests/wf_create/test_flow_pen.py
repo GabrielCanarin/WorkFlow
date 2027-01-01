@@ -9,8 +9,9 @@ from test_heat_stroke import add_quads
 from test_paint_heat import looking_at
 
 from wf_create import completion, flow_pen, redraw, state
+from wf_create.core.pen import FlowTool
 from wf_create.flow_pen import Pen, sight
-from wf_create.on_screen import brush_in_hand, pen_in_hand
+from wf_create.on_screen import brush_in_hand, flow_tool_in_hand
 from wf_create.operators.aim_flow_pen import WF_CREATE_OT_aim_flow_pen
 from wf_create.operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
 from wf_create.operators.drop_brush import WF_CREATE_OT_drop_brush
@@ -25,7 +26,7 @@ def view():
     settings = bpy.context.window_manager.wf_create
     settings.retopology_tab = "FLOW"
     yield settings
-    for name in ("retopology_tab", "flow_pen", "pen_mirror", "show_lines"):
+    for name in ("retopology_tab", "flow_tool", "pen_mirror", "show_lines"):
         settings.property_unset(name)
     flow_pen.put_away()
 
@@ -298,11 +299,11 @@ def test_erase_with_the_mirror_button_off_leaves_the_other_side(sheet, above, vi
 
 
 def test_pen_is_in_hand_as_soon_as_the_tab_opens(view):
-    assert pen_in_hand(looking_at())
+    assert flow_tool_in_hand(looking_at()) is FlowTool.DRAW
 
     view.retopology_tab = "HEAT"
 
-    assert not pen_in_hand(looking_at())
+    assert flow_tool_in_hand(looking_at()) is FlowTool.NONE
 
 
 def test_pen_and_brush_are_never_in_hand_together(view):
@@ -313,16 +314,16 @@ def test_pen_and_brush_are_never_in_hand_together(view):
     view.property_unset("heat_brush")
 
 
-@pytest.mark.parametrize("name", ["flow_pen", "show_lines"])
-def test_pen_is_put_aside_when_it_is_off_or_the_lines_are_hidden(view, name):
-    setattr(view, name, False)
+@pytest.mark.parametrize(("name", "off"), [("flow_tool", "NONE"), ("show_lines", False)])
+def test_pen_is_put_aside_when_it_is_off_or_the_lines_are_hidden(view, name, off):
+    setattr(view, name, off)
 
-    assert not pen_in_hand(looking_at())
+    assert flow_tool_in_hand(looking_at()) is FlowTool.NONE
 
 
 @pytest.mark.parametrize("away", [{"mode": "SCULPT"}, {"tab": "Item"}, {"meshes": 2}])
 def test_pen_is_put_aside_where_there_is_nothing_to_draw_on(view, away):
-    assert not pen_in_hand(looking_at(**away))
+    assert flow_tool_in_hand(looking_at(**away)) is FlowTool.NONE
 
 
 def test_pen_is_put_aside_while_the_quads_are_made(view, monkeypatch):
@@ -330,7 +331,7 @@ def test_pen_is_put_aside_while_the_quads_are_made(view, monkeypatch):
     monkeypatch.setattr(state, "retopology_job", lambda: SimpleNamespace(running=False))
     monkeypatch.setattr(completion, "_follow_up", lambda _snapshot: None)
 
-    assert not pen_in_hand(looking_at())
+    assert flow_tool_in_hand(looking_at()) is FlowTool.NONE
 
 
 def test_erase_flow_lines_takes_them_all(sheet, above, view):
@@ -443,4 +444,4 @@ def test_drop_brush_puts_the_pen_down(view):
 
     assert WF_CREATE_OT_drop_brush.execute(None, context) == {"FINISHED"}
 
-    assert not view.flow_pen
+    assert view.flow_tool == "NONE"

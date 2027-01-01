@@ -9,7 +9,7 @@ from ..services.heat_stroke import can_be_painted
 class WF_CREATE_OT_erase_flow_lines(bpy.types.Operator):
     bl_idname = "wf_create.erase_flow_lines"
     bl_label = "Erase Lines"
-    bl_description = "Remove every line drawn over this mesh"
+    bl_description = "Remove every line and cut drawn over this mesh"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
 
     @classmethod

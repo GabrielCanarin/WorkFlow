@@ -58,7 +58,7 @@ from .runtime.install_state import read_state
 from .runtime.jobs import Job, JobState, Report
 from .runtime.parts import run_parts, run_suggest
 from .runtime.reflow import retopologize_best
-from .runtime.retopology import Drawing, Prepared, Quads, Retopology
+from .runtime.retopology import Cuts, Drawing, Prepared, Quads, Retopology
 from .runtime.texture_copy import CopiedMaps, TextureCopy, copy_maps
 from .runtime.views import run_views
 
@@ -69,6 +69,8 @@ RETOPOLOGY = "retopology"
 session: EngineSession | None = None
 job: Job | None = None
 heat_job: Job | None = None
+# What divides the mesh on screen along the cuts, to show its parts.
+parts_job: Job | None = None
 background: BackgroundDownloads | None = None
 
 
@@ -476,6 +478,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
     prepared: Prepared | None = None,
     strokes: Strokes | None = None,
     drawing: Drawing | None = None,
+    cuts: Cuts | None = None,
     smooth: float = 0.0,
     tag: str = RETOPOLOGY,
 ) -> Run[Quads]:
@@ -493,6 +496,7 @@ def start_retopology(  # noqa: PLR0913 - the mesh and what the user asked for
         prepared,
         strokes,
         drawing,
+        cuts,
         smooth,
     )
     run: Run[Quads] = Run()
@@ -540,22 +544,23 @@ def _work_folder(name: str) -> Path:
 
 
 def open_session() -> None:
-    global session, job, heat_job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, heat_job, parts_job  # noqa: PLW0603 - the live objects of ADR 0007
     paths = engine_paths()
     session = EngineSession(session_command(paths), paths.comfyui, paths.log)
-    job, heat_job = Job(), Job()
+    job, heat_job, parts_job = Job(), Job(), Job()
     atexit.register(session.stop)
     atexit.register(job.abort)
     atexit.register(heat_job.abort)
+    atexit.register(parts_job.abort)
     atexit.register(stop_background)
 
 
 def close_session() -> None:
-    global session, job, heat_job  # noqa: PLW0603 - the live objects of ADR 0007
+    global session, job, heat_job, parts_job  # noqa: PLW0603 - the live objects of ADR 0007
     stop_background()
     discard_background()
     atexit.unregister(stop_background)
-    for running in (job, heat_job):
+    for running in (job, heat_job, parts_job):
         if running is not None:
             running.abort()
             running.join(2.0)
@@ -564,4 +569,4 @@ def close_session() -> None:
         session.stop()
         atexit.unregister(session.stop)
     session = None
-    job = heat_job = None
+    job = heat_job = parts_job = None

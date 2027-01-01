@@ -1,7 +1,9 @@
 # Rows evened round new rings: every quad pulls its corners to the square closest to it, the small
 # ones more.
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import numpy
 
@@ -23,28 +25,32 @@ _LEAST = 1e-20
 
 @dataclass(frozen=True)
 class Squares:
-    # The closest square of each quad, its size from the middle to a corner, and how far the quad is
-    # from it as a share of that.
+    # The closest square or box of each quad, its size from the middle to a corner, and how far the
+    # quad is from it as a share of that.
     corners: numpy.ndarray
     size: numpy.ndarray
     off: numpy.ndarray
 
 
-def squared(
+def squared(  # noqa: PLR0913, PLR0917 - what moves, how far and what holds it
     mesh: QuadMesh,
     free: numpy.ndarray,
     ground: Ground,
     rounds: int,
     keep: Callable[[numpy.ndarray], None] = lambda _: None,
+    longer: numpy.ndarray | None = None,
 ) -> numpy.ndarray:
     # Where the vertices go. free: from 0 to 1, how much of its way each one goes. keep: puts those
-    # of them back that have to stay on a line.
+    # of them back that have to stay on a line. longer: how many times as long as its second side
+    # the first one of each quad should be, where not all of them are to be square.
     points, count, moving = mesh.points.copy(), len(mesh.points), numpy.flatnonzero(free)
     if not len(moving):
         return points
-    quads, share = mesh.quads[(free[mesh.quads] > 0).any(axis=1)], free[moving, None]
+    touched, share = (free[mesh.quads] > 0).any(axis=1), free[moving, None]
+    quads = mesh.quads[touched]
+    closest = squares_of if longer is None else partial(boxes_of, longer=longer[touched])
     for number in range(rounds):
-        squares = squares_of(points[quads])
+        squares = closest(points[quads])
         pull = numpy.repeat(1 / squares.size, 4)
         total = vertex_sum(count, quads.ravel(), squares.corners.reshape(-1, 3) * pull[:, None])
         weight = numpy.bincount(quads.ravel(), pull, count)
@@ -71,6 +77,23 @@ def squares_of(quads: numpy.ndarray) -> Squares:
     size = numpy.linalg.norm(first, axis=1) + _LEAST
     off = ((ways - square) ** 2).sum(axis=(1, 2)) / (4 * size**2)
     return Squares(middle + square, size, off)
+
+
+def boxes_of(quads: numpy.ndarray, longer: numpy.ndarray) -> Squares:
+    middle = quads.mean(axis=1, keepdims=True)
+    ways = quads - middle
+    up = unit(numpy.cross(ways[:, 2] - ways[:, 0], ways[:, 3] - ways[:, 1]))
+    high = numpy.sqrt(2 / (1 + longer**2))
+    along = (longer * high)[:, None] * [-1, 1, 1, -1]
+    beside = high[:, None] * [-1, -1, 1, 1]
+    first = (along[..., None] * ways).sum(axis=1)
+    first -= numpy.cross(up, (beside[..., None] * ways).sum(axis=1))
+    first = (first - (first * up).sum(axis=1, keepdims=True) * up) / 8
+    second = numpy.cross(up, first)
+    box = along[..., None] * first[:, None] + beside[..., None] * second[:, None]
+    size = math.sqrt(2) * numpy.linalg.norm(first, axis=1) + _LEAST
+    off = ((ways - box) ** 2).sum(axis=(1, 2)) / (4 * size**2)
+    return Squares(middle + box, size, off)
 
 
 def rows_from(mesh: QuadMesh, vertices: numpy.ndarray, most: int) -> numpy.ndarray:

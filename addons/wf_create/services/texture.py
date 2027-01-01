@@ -6,9 +6,11 @@
 import hashlib
 import shutil
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy
 from mathutils import Matrix, Vector
@@ -99,36 +101,64 @@ def apply_texture(  # noqa: PLR0913, PLR0917 - one finished run and where it goe
     build_material(obj, images)
 
 
-def write_pair(high: bpy.types.Object, low: bpy.types.Object, path: Path) -> None:
-    # Both in their own space, which is the same one: either may have been moved since.
-    pair = []
+def write_pair(high: bpy.types.Object, lows: Sequence[bpy.types.Object], path: Path) -> None:
+    # All in their own space, which is the same one: any may have been moved since. The parts of a
+    # low poly are written as one mesh, so that they share one set of maps.
+    pair, whole = [], lows[0].data if len(lows) == 1 else _joined(lows)
     try:
-        for role, obj in ((HIGH, high), (LOW, low)):
-            twin = bpy.data.objects.new(role, obj.data)
+        for role, mesh, owner in ((HIGH, high.data, high), (LOW, whole, lows[0])):
+            twin = bpy.data.objects.new(role, mesh)
             pair.append(twin)
             twin[ROLE_KEY] = role
-            twin[PAINT_ID_KEY] = paint_id(obj)
+            twin[PAINT_ID_KEY] = paint_id(owner)
         bpy.data.libraries.write(str(path), set(pair), path_remap="ABSOLUTE")
     finally:
         for twin in pair:
             bpy.data.objects.remove(twin)
+        if whole is not lows[0].data:
+            bpy.data.meshes.remove(whole)
+
+
+def _joined(parts: Sequence[bpy.types.Object]) -> bpy.types.Mesh:
+    # The corners of each one after those of the one before it.
+    joined, mesh = bmesh.new(), bpy.data.meshes.new("Parts")
+    try:
+        for part in parts:
+            joined.from_mesh(part.data)
+        joined.to_mesh(mesh)
+    finally:
+        joined.free()
+    # A UV of their own would put them over each other: only the one given here holds all of them.
+    while mesh.uv_layers and not all(map(painted, parts)):
+        mesh.uv_layers.remove(mesh.uv_layers[0])
+    return mesh
+
+
+def fingerprint_of(lows: Sequence[bpy.types.Object]) -> str:
+    return " ".join(mesh_fingerprint(low.data) for low in lows)
 
 
 def apply_copy(
-    low: bpy.types.Object,
+    lows: Sequence[bpy.types.Object],
     maps: dict[MapKind, Path],
     places: numpy.ndarray | None,
     fingerprint: str,
     blend_path: str,
 ) -> None:
-    # `places` is where each corner of the mesh lies on the maps, when it had no UV of its own.
-    if mesh_fingerprint(low.data) != fingerprint:
-        raise RuntimeError(f"{low.name} changed while it was painted; generate again.")
-    images = store_maps(maps, low, blend_path)
+    # `places` is where each corner of the meshes lies on the maps, when they had no UV.
+    if fingerprint_of(lows) != fingerprint:
+        raise RuntimeError(f"{lows[0].name} changed while it was painted; generate again.")
+    images = store_maps(maps, lows[0], blend_path)
     if places is not None:
-        layer = low.data.uv_layers.new(name="UVMap")
-        layer.uv.foreach_set("vector", places.astype(numpy.float32).ravel())
-    build_material(low, images)
+        ends = numpy.cumsum([len(low.data.loops) for low in lows])
+        for low, own in zip(lows, numpy.split(places, ends[:-1]), strict=True):
+            layer = low.data.uv_layers.new(name="UVMap")
+            layer.uv.foreach_set("vector", own.astype(numpy.float32).ravel())
+            layer.active = layer.active_render = True
+    material = build_material(lows[0], images)
+    for low in lows[1:]:
+        low.data.materials.clear()
+        low.data.materials.append(material)
 
 
 def _fingerprint(points: numpy.ndarray, mesh: bpy.types.Mesh) -> str:

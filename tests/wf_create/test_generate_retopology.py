@@ -3,16 +3,20 @@ import time
 import bpy
 import numpy
 import pytest
+from mathutils import Matrix
 from quad_doubles import QUAD, RESULT, TRACED, steps
 
 from wf_create import completion, heat_reader, sides_check, state
 from wf_create.operators import quads
 from wf_create.runtime import reflow
-from wf_create.runtime.jobs import Outcome
+from wf_create.runtime.jobs import JobState, Outcome
+from wf_create.runtime.retopology import Quads
+from wf_create.selection import selected_source, shown_mesh
+from wf_create.services.flow_cuts import add_cuts
 from wf_create.services.flow_lines import add_line
 from wf_create.services.heat_paint import read_paint, write_paint
 from wf_create.services.polylines import Line
-from wf_create.services.retopology import measure_sides, read_surface
+from wf_create.services.retopology import measure_sides, own_results, read_surface
 
 pytestmark = pytest.mark.blender
 
@@ -334,6 +338,7 @@ def test_generate_retopology_passes_the_sliders_and_the_map_on_screen(scene, scr
         "prepared": surface,
         "strokes": None,
         "drawing": None,
+        "cuts": None,
         "tag": state.RETOPOLOGY,
     }
 
@@ -352,6 +357,63 @@ def test_generate_retopology_passes_the_lines_drawn_over_the_mesh(scene, script,
 
     assert given["drawing"].ends.tolist() == [3]
     assert given["drawing"].closed.tolist() == [False]
+
+
+def test_generate_retopology_passes_the_cuts_apart_from_the_lines(scene, script, monkeypatch):
+    script(WORKS)
+    flag = add_whole_mesh("Flag")
+    cut = Line(numpy.array([[1.0, -1, 0], [1.0, 0.5, 0], [1.0, 2, 0]]))
+    add_cuts(flag, [cut], cut.points[0])
+    select(flag)
+    given = {}
+    monkeypatch.setattr(
+        state, "start_retopology", lambda *_, **how: given.update(how) or state.Run()
+    )
+
+    bpy.ops.wf_create.generate_retopology()
+
+    assert given["cuts"].lines.ends.tolist() == [3]
+    assert given["cuts"].alone.tolist() == [False]
+    assert given["drawing"] is None
+
+
+def finished_in_two(source: bpy.types.Object) -> list[bpy.types.Object]:
+    # As when a run of a mesh that was cut ends: two quads side by side, each a part.
+    points = numpy.array([(x, y, 0) for x in (0, 1, 2) for y in (0, 1)], dtype=float)
+    faces = numpy.array([(0, 2, 3, 1), (2, 4, 5, 3)])
+    run = state.Run()
+    run.result = Quads(points, faces, None, None, numpy.array([0, 1]))
+    given = source.session_uid, Matrix(), run, None, None, None
+    quads.finish_quads(quads.Pending(*given), JobState(outcome=Outcome.DONE))
+    return own_results(source)
+
+
+def test_finish_quads_of_parts_adds_and_selects_a_mesh_for_each(scene):
+    flag = add_mesh("Flag")
+    select(flag)
+
+    parts = finished_in_two(flag)
+
+    assert names() == {"Flag", "Flag Part 1", "Flag Part 2"}
+    assert set(bpy.context.selected_objects) == set(parts)
+    assert bpy.context.view_layer.objects.active == parts[0]
+    assert flag.hide_get()
+
+
+def test_the_parts_of_a_mesh_stand_for_it_together(scene):
+    flag, other = add_mesh("Flag"), add_mesh("Other")
+    select(flag)
+    parts = finished_in_two(flag)
+
+    assert selected_source(bpy.context) == flag
+    assert shown_mesh(bpy.context) == flag
+    select(parts[1])
+    assert selected_source(bpy.context) == flag
+
+    select(parts[0], other)
+
+    with pytest.raises(ValueError, match="2 meshes are selected"):
+        selected_source(bpy.context)
 
 
 def test_generate_retopology_marks_the_hard_edges_asked_for(scene, script, monkeypatch):

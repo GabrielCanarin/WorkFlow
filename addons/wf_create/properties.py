@@ -21,6 +21,7 @@ from . import redraw
 from .core.heat import Brush
 from .core.install_plan import EngineStatus
 from .core.mirror import BELOW_AT_FIRST
+from .core.pen import FlowTool
 from .core.profiles import Profile
 from .core.requirements import Finding, Level
 
@@ -107,18 +108,18 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
         default=True,
         update=_redraw,
     )
-    flow_pen: BoolProperty(
-        name="Draw",
-        description="Drag over the model to show which way the edges run. Shift erases the "
-        "line under the mouse, Esc puts the pen down",
-        default=True,
+    flow_tool: EnumProperty(
+        name="Tool",
+        description="The tool in hand to draw over the model",
+        items=[(tool.name, tool.value, "") for tool in FlowTool],
+        default=FlowTool.DRAW.name,
         update=_redraw,
     )
     pen_mirror: BoolProperty(
         name="Mirror Lines",
-        description="Repeat each new line across the axes of the mirror, and erase both sides of "
-        "one. Off, each side is on its own, and with the mirror on only the one that is kept "
-        "guides the edges",
+        description="Repeat each new line or cut across the axes of the mirror, and erase both "
+        "sides of one. Off, each side is on its own, and with the mirror on only the lines on the "
+        "side that is kept guide the edges",
         default=True,
         update=_redraw,
     )
@@ -170,6 +171,15 @@ class WF_CREATE_PG_place(bpy.types.PropertyGroup):
 class WF_CREATE_PG_line(bpy.types.PropertyGroup):
     places: CollectionProperty(type=WF_CREATE_PG_place)
     closed: BoolProperty(name="Closed", description="Whether its last place is its first one")
+    cut: BoolProperty(
+        name="Cut",
+        description="Whether the mesh is divided there, and not a line for the edges to follow",
+    )
+    around: BoolProperty(
+        name="Around",
+        description="Whether it was drawn around a place, which stays whole: the cuts made before "
+        "stop there",
+    )
     mirror: BoolVectorProperty(
         name="Mirror",
         description="The axes across which it is repeated: the ones that were on when it was drawn",
@@ -194,6 +204,12 @@ def _share(name: str, description: str, default: float) -> object:
         precision=0,
         subtype="PERCENTAGE",
         update=_redraw,
+    )
+
+
+class WF_CREATE_PG_part(bpy.types.PropertyGroup):
+    mesh: PointerProperty(
+        type=bpy.types.Object, name="Mesh", description="One of the meshes this one was cut into"
     )
 
 
@@ -327,6 +343,11 @@ class WF_CREATE_PG_retopology(_Choices, bpy.types.PropertyGroup):
         name="Result",
         description="The last mesh generated from this one, replaced by the next",
     )
+    parts: CollectionProperty(
+        type=WF_CREATE_PG_part,
+        name="Parts",
+        description="All the meshes generated last, when this one was cut",
+    )
 
 
 def retopology_source(obj: bpy.types.Object) -> bpy.types.Object:
@@ -358,6 +379,7 @@ classes = (
     WF_CREATE_PG_settings,
     WF_CREATE_PG_place,
     WF_CREATE_PG_line,
+    WF_CREATE_PG_part,
     WF_CREATE_PG_low_poly,
     WF_CREATE_PG_retopology,
 )

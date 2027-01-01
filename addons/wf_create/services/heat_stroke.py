@@ -22,7 +22,7 @@ from .heat_paint import (
     unpainted,
     write_paint,
 )
-from .retopology import in_the_engine, own_result
+from .retopology import in_the_engine, own_results
 
 _LARGEST_MARK = 2**31 - 1
 
@@ -98,5 +98,4 @@ def erase_strokes(source: bpy.types.Object) -> None:
 
 
 def _painted_objects(source: bpy.types.Object) -> list[bpy.types.Object]:
-    result = own_result(source)
-    return [source] if result is None else [source, result]
+    return [source, *own_results(source)]

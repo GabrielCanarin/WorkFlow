@@ -6,6 +6,7 @@ from . import (
     housekeeping,
     keymaps,
     operators,
+    parts_on_screen,
     preferences,
     properties,
     redraw,
@@ -37,6 +38,7 @@ def register() -> None:
 def unregister() -> None:
     sides_check.unregister()
     heat_reader.unregister()
+    parts_on_screen.unregister()
     completion.unregister()
     state.close_session()
     for module in reversed(_modules):

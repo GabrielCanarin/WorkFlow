@@ -61,6 +61,8 @@ class Quads:
     prepared: Prepared | None
     # What was painted on the original, on each point of the quads.
     paint: numpy.ndarray | None = None
+    # The part each quad is of, where the user cut the mesh into several.
+    parts: numpy.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,35 @@ class Drawing:
 
 
 @dataclass(frozen=True)
+class Cuts:
+    # Where the user cuts the mesh into parts. By cut, whether the mirrors that are on leave their
+    # other side as it is, and whether it goes around a place that stays whole.
+    lines: Drawing
+    alone: numpy.ndarray
+    around: numpy.ndarray
+
+    @classmethod
+    def of(cls, cuts: Sequence[tuple[numpy.ndarray, bool, bool, bool]]) -> Self | None:
+        lines = Drawing.of([(points, closed) for points, closed, *_ in cuts])
+        alone, around = (numpy.array([cut[place] for cut in cuts]) for place in (2, 3))
+        return lines and cls(lines, alone, around)
+
+    @classmethod
+    def read(cls, saved: Mapping[str, numpy.ndarray]) -> Self | None:
+        if "cut_alone" not in saved:
+            return None
+        given = {f"line_{name}": saved[f"cut_{name}"] for name in ("points", "ends", "closed")}
+        return cls(Drawing.read(given), saved["cut_alone"], saved["cut_around"])
+
+    def named(self) -> dict[str, numpy.ndarray]:
+        lines = self.lines.named().items()
+        return {name.replace("line", "cut"): values for name, values in lines} | {
+            "cut_alone": self.alone,
+            "cut_around": self.around,
+        }
+
+
+@dataclass(frozen=True)
 class Retopology:
     points: numpy.ndarray
     triangles: numpy.ndarray
@@ -116,6 +147,7 @@ class Retopology:
     prepared: Prepared | None = None
     strokes: Strokes | None = None
     drawing: Drawing | None = None
+    cuts: Cuts | None = None
     # From 0 to 1: how many of the bumps to take out of the quads.
     smooth: float = 0.0
     # What somebody else finds out about the shape while the retopology goes on.

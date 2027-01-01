@@ -3,6 +3,7 @@ import bpy
 from .. import sides_check, state
 from ..core.heat import Brush
 from ..core.mirror import AXES
+from ..core.pen import FlowTool
 from ..core.text import wrap_lines
 from ..on_screen import TAB
 from ..operators.cancel_retopology import WF_CREATE_OT_cancel_retopology
@@ -10,9 +11,11 @@ from ..operators.erase_flow_lines import WF_CREATE_OT_erase_flow_lines
 from ..operators.erase_heat_paint import WF_CREATE_OT_erase_heat_paint
 from ..operators.flip_mirror import WF_CREATE_OT_flip_mirror
 from ..operators.generate_retopology import WF_CREATE_OT_generate_retopology
+from ..operators.pick_flow_tool import WF_CREATE_OT_pick_flow_tool
 from ..operators.pick_heat_brush import WF_CREATE_OT_pick_heat_brush
 from ..runtime.jobs import JobState
 from ..selection import selected_source
+from ..services.retopology import own_results
 
 # What Blender gives to the name of a property, so that the rows line up.
 _LABEL_SHARE = 0.4
@@ -123,8 +126,12 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         column = self.layout.column()
         column.enabled = view.show_lines
         row = labelled_row(column, "Lines")
-        row.use_property_split = False
-        row.prop(view, "flow_pen", toggle=True)
+        for tool in (FlowTool.DRAW, FlowTool.CUT):
+            row.operator(
+                WF_CREATE_OT_pick_flow_tool.bl_idname,
+                text=tool.value,
+                depress=view.flow_tool == tool.name,
+            ).tool = tool.name
         repeat_button(row, view, "pen_mirror", enabled=lines_have_two_sides(settings))
         row.operator(WF_CREATE_OT_erase_flow_lines.bl_idname, text="", icon="TRASH")
 
@@ -179,7 +186,7 @@ def repeat_button(
 
 def faces_text(source: bpy.types.Object) -> str:
     faces = f"{len(source.data.polygons):,}"
-    result = source.wf_create_retopology.result
-    if result is None or result.wf_create_retopology.source != source:
+    made = own_results(source)
+    if not made:
         return f"{faces} faces"
-    return f"{faces} → {len(result.data.polygons):,} quads"
+    return f"{faces} → {sum(len(each.data.polygons) for each in made):,} quads"

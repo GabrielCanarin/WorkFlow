@@ -65,10 +65,10 @@ def test_generate_puts_the_low_poly_in_the_place_of_the_hidden_high_poly(canvas,
     assert node.running_here()
     finish_job()
 
-    low = cards.low_poly(node)
+    (low,) = cards.low_polys(node)
     assert (node.run_token, node.error) == ("", "")
     assert low.name == "Flag Retopology"
-    assert cards.low_poly(card(canvas, "Texture")) == low
+    assert cards.low_polys(card(canvas, "Texture")) == [low]
     assert cards.card_mesh(card(canvas, "Texture")).name == "Flag"
     assert bpy.data.objects["Flag"].hide_get()
     assert last_stage(canvas) is Stage.RETOPOLOGY
@@ -120,7 +120,7 @@ def test_a_failed_run_is_told_on_the_card(canvas, script):
     node = card(canvas, "Retopology")
     assert node.error
     assert node.run_token == ""
-    assert cards.low_poly(node) is None
+    assert cards.low_polys(node) == []
 
 
 def test_generate_without_a_mesh_refuses(canvas):
@@ -149,7 +149,7 @@ def test_selecting_a_card_shows_its_mesh_and_hides_the_other(canvas, script):
     generate(canvas)
     finish_job()
     high = bpy.data.objects["Flag"]
-    low = cards.low_poly(card(canvas, "Texture"))
+    (low,) = cards.low_polys(card(canvas, "Texture"))
 
     for kind, shown, hidden in (("Mesh", high, low), ("Texture", low, high)):
         bpy.ops.wf_create.select_mesh(tree_name=canvas.name, node_name=card(canvas, kind).name)

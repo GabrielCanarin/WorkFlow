@@ -17,7 +17,7 @@ from ..canvas.cards import (
     WF_CreateNodeTexture,
     card_mesh,
     image_source,
-    low_poly,
+    low_polys,
     mesh_card,
     only_copies,
     texture_blocked,
@@ -123,7 +123,7 @@ def finish_texture(pending: _Pending, finished: JobState) -> None:
     finally:
         # The run folder holds the exported mesh and the engine's maps, copied or packed by now.
         shutil.rmtree(state.export_folder(pending.token), ignore_errors=True)
-    if finished.outcome is Outcome.DONE and not card.error and low_poly(card) is not None:
+    if finished.outcome is Outcome.DONE and not card.error and low_polys(card):
         try:
             start_copy(card, pending.token)
         except (RuntimeError, OSError) as error:

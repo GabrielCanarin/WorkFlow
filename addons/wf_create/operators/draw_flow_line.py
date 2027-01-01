@@ -1,9 +1,11 @@
-# A line drawn over the model with the mouse, for the edges of the quads to follow. With Shift the
-# mouse erases the lines it touches instead.
+# A line drawn over the model with the mouse, for the edges of the quads to follow or to cut the
+# model in parts. With Shift the mouse erases the lines it touches instead.
 import bpy
 
-from ..flow_pen import Pen, put_away
-from ..on_screen import pen_in_hand
+from ..core.pen import FlowTool
+from ..flow_knife import tool_in_hand
+from ..flow_pen import put_away
+from ..on_screen import flow_tool_in_hand
 
 
 class WF_CREATE_OT_draw_flow_line(bpy.types.Operator):
@@ -14,11 +16,11 @@ class WF_CREATE_OT_draw_flow_line(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return pen_in_hand(context)
+        return flow_tool_in_hand(context) is not FlowTool.NONE
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         try:
-            self._pen = Pen(context)
+            self._pen = tool_in_hand(context)
         except ValueError as reason:
             self.report({"WARNING"}, str(reason))
             return {"CANCELLED"}

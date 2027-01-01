@@ -23,7 +23,7 @@ from ..canvas.cards import (
     WF_CreateNodeViews,
     card_mesh,
     image_source,
-    low_poly,
+    low_polys,
     retopology_blocked,
     texture_blocked,
     view_source,
@@ -141,11 +141,11 @@ def pending(card: bpy.types.Node, stage: Stage) -> bool:
     if stage is Stage.MESH:
         obj = card.last_mesh
         return obj is None or not obj.users_scene
-    low = low_poly(card)
+    lows = low_polys(card)
     if stage is Stage.RETOPOLOGY:
-        return low is None
+        return not lows
     obj = card_mesh(card)
-    return obj is None or not painted(obj) or (low is not None and not painted(low))
+    return obj is None or not painted(obj) or not all(map(painted, lows))
 
 
 def stage_steps(tree: bpy.types.NodeTree, stage: Stage) -> list[_Step]:

@@ -127,3 +127,30 @@ def samples(lines: Sequence[Line], spacing: float) -> tuple[numpy.ndarray, numpy
         numpy.concatenate([line.points for line in even]),
         numpy.concatenate([tangents(line) for line in even]),
     )
+
+
+def walked(places: numpy.ndarray, links: numpy.ndarray) -> list[Line]:
+    # The lines that links between places make, each one up to where it ends or forks.
+    around: dict[int, list[int]] = {}
+    for one, other in links.tolist():
+        around.setdefault(one, []).append(other)
+        around.setdefault(other, []).append(one)
+    used: set[tuple[int, int]] = set()
+    lines = []
+    # Ends and forks first, so that only rings are left to start in the middle.
+    for start in sorted(around, key=lambda place: len(around[place]) == 2):
+        for following in around[start]:
+            if (min(start, following), max(start, following)) in used:
+                continue
+            chain, before, here = [start], start, following
+            while True:
+                used.add((min(before, here), max(before, here)))
+                chain.append(here)
+                if len(around[here]) != 2 or here == start:
+                    break
+                one, other = around[here]
+                before, here = here, other if one == before else one
+                if (min(before, here), max(before, here)) in used:
+                    break
+            lines.append(Line(places[chain], chain[0] == chain[-1]))
+    return lines
