@@ -22,7 +22,7 @@ from ..services.step_files import loaded
 from .by_hand import ByHand
 from .faults import faults
 from .guides.drawn import Drawn, all_lines
-from .guides.hand_lines import led_by_hand
+from .guides.hand_lines import led_by_hand, near_shape
 from .guides.lines import few_lines
 from .laying import Job, Laying
 from .limbs.ease import eased
@@ -147,7 +147,9 @@ class Maker:
 
     def _as_asked(self, twin: Path, clean: Path, count: int) -> Path:
         if share := self._by_hand.told_apart(twin, clean, count):
-            self._notes.add(f"{100 * share:.0f}% of it was asked for on one side only")
+            self._notes.add(
+                f"{100 * share:.0f}% of it has no equal across, with what was asked for"
+            )
         return twin
 
     def _with_own_tubes(self, job: Job, clean: CleanShape, hard: bool) -> JoinedTubes | None:
@@ -211,7 +213,8 @@ class Maker:
         # The first try with nothing wrong, else the one with the least. A hard shape gets no other.
         surface = Surface.read(job.folder)
         alike = surface.mirror is not None
-        circles, lines = small_circles(job.by_hand.lines, surface, job.count)
+        lines = near_shape(job.by_hand.lines, surface, job.count)
+        circles, lines = small_circles(lines, surface, job.count)
         few, best, failure = alike, None, None
         for number, more in enumerate(_TRIES):
             last = number == len(_TRIES) - 1
@@ -256,7 +259,7 @@ class Maker:
         laid = self._engine.laid(job, round(job.asked * more), guides)
         self._notes.begin(Stage.ROWS)
         shape = replace(Shape.of(surface, guides.lines, laid), circles=circles)
-        if job.by_hand.strokes is not None and self._task.detail:
+        if job.by_hand.strokes is not None:
             with self._notes.without("sizes as they were painted"):
                 shape = replace(shape, sizes=self._painted(surface, job.by_hand.strokes))
         return finished_body(shape, laid, forms, self._notes)

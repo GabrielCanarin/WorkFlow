@@ -2,16 +2,17 @@
 # the finished quads. Rows go round a larger one by themselves.
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Self
 
 import numpy
 
-from ...services.polylines import Line, point_tree
-from ...services.surface_drawn import small_rings
+from ...services.polylines import Line
+from ...services.surface_drawn import once, small_rings
 from ...services.surface_topology import Walls, triangle_tree
 from ..faults import faults
 from ..measure import quad_side
 from ..quad_mesh import QuadMesh
-from ..rows.guide_places import spaced
 from ..shape import Shape, Surface
 from .across import on_both_sides
 from .forms import Forms
@@ -28,11 +29,36 @@ _ROOM, _SAME_PLACE = 3.0, 1.0
 # face away.
 _ROUND, _FACING = 0.7, 0.35
 # How freely the vertices round the rings move in the end, by the rows from there on, and in how
-# many rounds. In quads: how near a circle a vertex is on its ring, and the step between its places.
+# many rounds.
 _FREE, _ROUNDS = numpy.array([1] * 8 + [0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0]), 400
-_ON_CIRCLE, _STEP = 0.1, 0.05
 # Where the wall inside is looked at: so many ways out from the middle, and so far.
 _WAYS, _OUT = 12, (0.25, 0.5, 0.75)
+
+
+@dataclass(frozen=True)
+class _Ringed:
+    mesh: QuadMesh
+    # The vertices of the rings so far. They stay where they are.
+    rings: numpy.ndarray
+
+    @classmethod
+    def tidied(cls, mesh: QuadMesh, *rings: numpy.ndarray) -> Self:
+        used, vertices = numpy.unique(mesh.quads), numpy.concatenate(rings)
+        left = vertices[numpy.isin(vertices, used)]
+        return cls(tidy(mesh), numpy.searchsorted(used, left))
+
+    def with_ring(self, circle: Line, ground: Ground) -> Self | None:
+        laid = ring_on(self.mesh, circle, ground, self.rings)
+        return None if laid is None else self.tidied(laid.mesh, self.rings, laid.ring)
+
+    def with_ring_on_both_sides(self, circle: Line, ground: Ground) -> Self | None:
+        # The one on the other side is its copy, where the quads there are the same.
+        laid = ring_on(self.mesh, circle, ground, self.rings)
+        both = None if laid is None else on_both_sides(self.mesh, laid, ground)
+        if both is None:
+            return None
+        other = laid.ring + len(laid.mesh.points) - len(self.mesh.points)
+        return self.tidied(both, self.rings, laid.ring, other)
 
 
 def small_circles(
@@ -43,9 +69,17 @@ def small_circles(
         return [], list(lines)
     walls = triangle_tree(surface.points, surface.triangles)
     quad = quad_side(surface.points, surface.triangles, count)
+    round_ones = [line for line in lines if line.closed and _is_circle(line, walls, quad)]
+    # Drawn on both sides of a mirror, one is there twice.
+    single = once(round_ones)
+    lines = [line for line in lines if _among(line, single) or not _among(line, round_ones)]
     small, _ = small_rings(lines, (), walls, quad)
-    circles = [line for line in small if _is_circle(line, walls, quad)]
-    return circles, [line for line in lines if all(line is not circle for circle in circles)]
+    circles = [line for line in small if _among(line, single)]
+    return circles, [line for line in lines if not _among(line, circles)]
+
+
+def _among(line: Line, lines: Sequence[Line]) -> bool:
+    return any(line is other for other in lines)
 
 
 def _is_circle(line: Line, walls: Walls, quad: float) -> bool:
@@ -75,39 +109,35 @@ def circled(shape: Shape, mesh: QuadMesh) -> QuadMesh:
     if not shape.circles:
         return mesh
     ground, was = Ground(shape, Forms(shape.quad, shape.mirror, [])), faults(mesh)
-    made = []
-    for circles in _with_other_sides(shape):
-        ringed = _ringed(mesh, circles, ground)
-        if ringed is None:
+    ringed = _Ringed(mesh, numpy.zeros(0, dtype=int))
+    for circle, other in _with_other_sides(shape):
+        after = _with_rings(ringed, circle, other, ground)
+        if after is None:
             continue
-        ringed = tidy(ringed)
-        now = faults(ringed)
+        now = faults(after.mesh)
         if now.no_worse_than(was):
-            mesh, was = ringed, now
-            made += circles
-    return _led_on(mesh, made, ground)
+            ringed, was = after, now
+    return _led_on(ringed, ground)
 
 
-def _led_on(mesh: QuadMesh, circles: list[Line], ground: Ground) -> QuadMesh:
+def _led_on(ringed: _Ringed, ground: Ground) -> QuadMesh:
     # The rows farther out come straight up to the rings, which stay as they are.
-    if not circles:
+    mesh, rings = ringed.mesh, ringed.rings
+    if not len(rings):
         return mesh
-    places = [spaced(circle, _STEP * ground.quad).points for circle in circles]
-    away = point_tree(numpy.concatenate(places)).nearest(mesh.points)[1]
-    rings = numpy.flatnonzero(away < _ON_CIRCLE * ground.quad)
     free = _FREE[rows_from(mesh, rings, len(_FREE) - 1)]
     free[rings] = free[firm_vertices(mesh, ground)] = 0
     after = QuadMesh(squared(mesh, free, ground, _ROUNDS), mesh.quads)
     return after if Wrong.of(after, ground).no_worse_than(Wrong.of(mesh, ground)) else mesh
 
 
-def _with_other_sides(shape: Shape) -> list[list[Line]]:
+def _with_other_sides(shape: Shape) -> list[tuple[Line, Line | None]]:
     # Each circle with the one across the mirror, if that was drawn too.
     waiting, found = list(shape.circles), []
     while waiting:
         circle = waiting.pop(0)
         other = _across(circle, waiting, shape)
-        found.append([circle] if other is None else [circle, waiting.pop(other)])
+        found.append((circle, None if other is None else waiting.pop(other)))
     return found
 
 
@@ -124,17 +154,14 @@ def _middle(circle: Line) -> numpy.ndarray:
     return circle.points[:-1].mean(axis=0)
 
 
-def _ringed(mesh: QuadMesh, circles: list[Line], ground: Ground) -> QuadMesh | None:
-    # The ring of one side is copied over to the other where the quads there are the same.
-    if len(circles) > 1:
-        for circle in circles:
-            first = ring_on(mesh, circle, ground)
-            both = None if first is None else on_both_sides(mesh, first, ground)
-            if both is not None:
-                return both
-    for circle in circles:
-        laid = ring_on(mesh, circle, ground)
-        if laid is None:
-            return None
-        mesh = laid.mesh
-    return mesh
+def _with_rings(
+    ringed: _Ringed, circle: Line, other: Line | None, ground: Ground
+) -> _Ringed | None:
+    if other is None:
+        return ringed.with_ring(circle, ground)
+    for one in (circle, other):
+        both = ringed.with_ring_on_both_sides(one, ground)
+        if both is not None:
+            return both
+    after = ringed.with_ring(circle, ground)
+    return None if after is None else after.with_ring(other, ground)

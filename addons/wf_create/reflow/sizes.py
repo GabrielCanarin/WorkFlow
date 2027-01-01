@@ -5,6 +5,7 @@ from typing import Self
 
 import numpy
 
+from ..core.heat import asked_growth
 from ..runtime.heat import Strokes
 from ..services.polylines import Spots, point_tree
 from ..services.solid import Mesh
@@ -12,26 +13,28 @@ from ..services.step_files import loaded, paint_on
 from ..services.surface_heat import HeatMap, facing_of, on_places, quad_sizes
 from ..services.surface_topology import Surface
 
-# The engine changes the sizes less than it is asked to. What is painted counts so many times what
-# the map says, from the middle of the scale on, and the rows are pulled to this share of that.
-_STRONGER, _PULLED = 2.0, 0.75
-
 
 @dataclass(frozen=True)
 class Sizes:
-    # At each of these places, as a power of e. Zero where nobody painted.
+    # Of each place, as powers of e.
     places: Spots
-    growth: numpy.ndarray
+    # What the engine was asked for, of which so much because it was painted.
+    asked: numpy.ndarray
+    change: numpy.ndarray
+    # The size that was painted, whatever the map says there. Zero where nobody painted.
+    painted: numpy.ndarray
 
     @classmethod
     def of(cls, mesh: Mesh, heat: Path, strokes: Strokes, detail: float, relief: float) -> Self:
         # heat: the map of the engine, on any copy of the mesh.
         points, facing = mesh[0], facing_of(Surface.of(*mesh))
         levels = on_places(HeatMap(**loaded(str(heat))), points, facing)
-        cover, heat = paint_on(strokes.named(), points, facing).T
-        paint = numpy.stack((cover, cover / 2 + _STRONGER * (heat - cover / 2)), axis=1)
-        plain, painted = (quad_sizes(levels, detail, relief, each) for each in (None, paint))
-        return cls(point_tree(points), _PULLED * numpy.log(painted / plain))
+        plain = numpy.log(quad_sizes(levels, detail, relief))
+        cover, hot = paint_on(strokes.named(), points, facing).T
+        painted = asked_growth(detail) * (cover / 2 - hot)
+        change = painted - cover * plain
+        return cls(point_tree(points), plain + change, change, painted)
 
-    def at(self, points: numpy.ndarray) -> numpy.ndarray:
-        return self.growth[self.places.nearest(points)[0]]
+    def at(self, points: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
+        nearest = self.places.nearest(points)[0]
+        return self.asked[nearest], self.change[nearest], self.painted[nearest]

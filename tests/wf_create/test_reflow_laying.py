@@ -182,7 +182,7 @@ def test_laying_lets_some_more_quads_pass(tmp_path, more, apart):
     assert len(engine.asked) == 1
 
 
-def test_laying_tells_the_engine_what_the_user_drew(tmp_path):
+def test_laying_tells_the_engine_what_the_user_painted(tmp_path):
     engine, strokes = StandIn(900, 900), Strokes(numpy.eye(3), numpy.ones((3, 2)), numpy.eye(3))
     laid = laying(engine, tmp_path)
 
@@ -191,6 +191,6 @@ def test_laying_tells_the_engine_what_the_user_drew(tmp_path):
 
     plain, drawn = engine.asked
     assert plain.strokes is None
-    assert plain.drawing is None
     assert drawn.strokes is strokes
-    assert (drawn.drawing.points == line(5).points).all()
+    # The guides hold the lines. Given them too it would make rings of its own of the circles.
+    assert drawn.drawing is None

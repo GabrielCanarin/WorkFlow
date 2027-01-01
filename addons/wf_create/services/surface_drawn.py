@@ -123,14 +123,37 @@ def _on_a_wall(line: Line, surface: Walls) -> bool:
 def on_the_side(lines: Sequence[Line], planes: Sequence[Plane]) -> tuple[list[Line], list[Line]]:
     # Closed lines, once each: those all on the side that is made, and those that cross a mirror,
     # made alike on both sides of it.
-    inside = _once([part for line in lines if (part := _alike(line, planes))])
+    inside = once([part for line in lines if (part := _alike(line, planes))])
     whole = [all((_above(line, plane) > 0).all() for plane in planes) for line in inside]
     crossing = [line for line, apart in zip(inside, whole, strict=True) if not apart]
     return [line for line, apart in zip(inside, whole, strict=True) if apart], crossing
 
 
 def with_reflections(line: Line, planes: Sequence[Plane]) -> list[Line]:
-    return _once(_mirrored_too([line], planes))
+    return once(_mirrored_too([line], planes))
+
+
+def on_both_sides(lines: Sequence[Line], plane: Plane) -> list[Line]:
+    # As the user sees them with a mirror that is on: wherever they were drawn, alike on both sides.
+    found: list[Line] = []
+    for line in lines:
+        parts = [line]
+        if not line.closed and not _runs_along(line, plane):
+            other = Line(reflected(line.points, plane))
+            parts = [*kept_part(line, plane), *kept_part(other, plane)]
+        found += [both for part in parts for both in repeated(part, plane)]
+    return found
+
+
+def one_side(lines: Sequence[Line], plane: Plane) -> list[Line]:
+    # What of those is on the side that is made. A closed one that crosses the mirror stays whole.
+    found: list[Line] = []
+    for line in lines:
+        if not line.closed:
+            found += kept_part(line, plane)
+        elif _above(line, plane).max() > 0:
+            found.append(line)
+    return found
 
 
 def repeated(line: Line, plane: Plane) -> list[Line]:
@@ -141,11 +164,11 @@ def repeated(line: Line, plane: Plane) -> list[Line]:
         crossing = above.min() < 0 < above.max()
         ring = _alike(line, (plane,)) if crossing else None
         return [line, Line(other, True)] if ring is None else [ring]
-    first, last = numpy.abs(above[[0, -1]]) < _ON_MIRROR * line.length
-    if first and last and numpy.abs(above).max() < _ALONG * line.length:
+    if _runs_along(line, plane):
         points = line.points.copy()
         points[:, plane.axis] = plane.place
         return [Line(points)]
+    first, last = _ends_on(line, plane)
     if first and last:
         return [Line(numpy.concatenate((line.points, other[1:-1], line.points[:1])), True)]
     if last:
@@ -153,6 +176,16 @@ def repeated(line: Line, plane: Plane) -> list[Line]:
     if first:
         return [Line(numpy.concatenate((other, line.points[1:])))]
     return [line, Line(other[::-1])]
+
+
+def _ends_on(line: Line, plane: Plane) -> tuple[bool, bool]:
+    first, last = numpy.abs(_above(line, plane)[[0, -1]]) < _ON_MIRROR * line.length
+    return bool(first), bool(last)
+
+
+def _runs_along(line: Line, plane: Plane) -> bool:
+    hugs = numpy.abs(_above(line, plane)).max() < _ALONG * line.length
+    return bool(hugs) and all(_ends_on(line, plane))
 
 
 def _mirrored_too(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
@@ -175,7 +208,7 @@ def _alike(line: Line, planes: Sequence[Plane]) -> Line | None:
     return line
 
 
-def _once(lines: Sequence[Line]) -> list[Line]:
+def once(lines: Sequence[Line]) -> list[Line]:
     kept: list[tuple[numpy.ndarray, float]] = []
     found = []
     for line in lines:

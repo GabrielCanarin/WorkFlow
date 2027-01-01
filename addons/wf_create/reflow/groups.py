@@ -10,6 +10,8 @@ from pathlib import Path
 
 from ..runtime.path_run import PathQuads, PathTask, Stage, run_path
 from ..runtime.programs import ProgramCancelled
+from ..runtime.retopology import Drawing
+from .by_hand import ByHand
 from .notes import Notes
 from .pieces import Pieces
 from .quad_mesh import QuadMesh, put_together
@@ -32,11 +34,13 @@ def quads_of_groups(
     # task: the whole mesh. A left and a right piece that match are in the same group.
     groups = pieces.groups(groups_at_once())
     notes.add(f"worked as {len(pieces.areas)} pieces in {len(groups)} groups")
-    tasks = []
+    tasks, drawn = [], ByHand.of(task).by_piece(pieces)
     for own, share in groups:
         points, triangles = pieces.only(own)
         asked = max(1, round(count * share)), pieces.middle, task.exact and task.count is not None
         given = dict(zip(("count", "middle", "exact"), asked, strict=True))
+        lines = [(part.points, part.closed) for piece, part in drawn if piece in own]
+        given["drawing"] = Drawing.of(lines)
         tasks.append(replace(task, points=points, triangles=triangles, **given))
     made = _all_run(tasks, folder, notes)
     return put_together([QuadMesh(each.points, each.faces) for each in made])

@@ -14,10 +14,12 @@ pytestmark = pytest.mark.blender
 SIDE = 30
 
 
-def sizes_of(folder, paint: numpy.ndarray, detail: float = 0.5) -> tuple[Sizes, numpy.ndarray]:
-    # On a level sheet that the engine finds neither hot nor cold.
+def sizes_of(
+    folder, paint, detail: float = 0.5, heat=lambda x: 0 * x + 0.5
+) -> tuple[Sizes, numpy.ndarray]:
+    # On a level sheet. heat: what the engine finds along x, neither hot nor cold at first.
     points, triangles = flat(SIDE, SIDE)
-    levels = numpy.full((len(points), len(RELIEF_HEIGHTS)), 0.5)
+    levels = numpy.tile(heat(points[:, 0])[:, None], len(RELIEF_HEIGHTS))
     numpy.savez(folder / "heat.npz", points=points, triangles=triangles, levels=levels)
     up = numpy.tile((0.0, 0.0, 1.0), (len(points), 1))
     strokes = Strokes(up, paint(points), points)
@@ -33,7 +35,7 @@ def halves_painted(points: numpy.ndarray) -> numpy.ndarray:
 def test_sizes_are_smaller_where_it_is_hot_and_larger_where_it_is_cold(tmp_path):
     sizes, points = sizes_of(tmp_path, halves_painted)
 
-    growth, x = sizes.at(points), points[:, 0]
+    (_, growth, _), x = sizes.at(points), points[:, 0]
     assert (growth[x < 10] < -0.1).all()
     assert (growth[x > 20] > 0.1).all()
     assert (growth[(x >= 10) & (x <= 20)] == 0).all()
@@ -42,7 +44,7 @@ def test_sizes_are_smaller_where_it_is_hot_and_larger_where_it_is_cold(tmp_path)
 def test_sizes_of_a_mesh_that_keeps_every_quad_alike_do_not_change(tmp_path):
     sizes, points = sizes_of(tmp_path, halves_painted, detail=0.0)
 
-    assert (sizes.at(points) == 0).all()
+    assert all((each == 0).all() for each in sizes.at(points))
 
 
 def test_wanted_widths_keep_what_was_painted(tmp_path):
@@ -57,3 +59,16 @@ def test_wanted_widths_keep_what_was_painted(tmp_path):
     assert plain == pytest.approx(numpy.ones(len(plain)))
     assert painted[x < 9].mean() < 0.9
     assert painted[x > 21].mean() > 1.1
+
+
+def test_wanted_widths_of_a_mesh_painted_all_over_stay_alike(tmp_path):
+    # Over a map that goes from cold to hot, which the engine has evened out already.
+    everywhere = lambda points: numpy.ones((len(points), 2))  # noqa: E731
+    sizes, _ = sizes_of(tmp_path, everywhere, heat=lambda x: x / SIDE)
+    points, quads = quad_sheet(SIDE, SIDE)
+    grid = Grid.of(quads, len(points))
+
+    lengths = wanted_widths(points, grid, 1.0, None, sizes).lengths
+
+    assert lengths.max() / lengths.min() == pytest.approx(1, abs=0.02)
+    assert lengths.mean() < 0.9

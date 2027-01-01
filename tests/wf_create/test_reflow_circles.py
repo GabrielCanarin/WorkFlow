@@ -220,3 +220,38 @@ def test_circled_leaves_out_a_circle_without_room_and_makes_the_others():
 
     assert ring_on(after, inside)
     assert len(open_edges(after)) == len(open_edges(mesh))
+
+
+def test_small_circles_take_one_that_was_drawn_on_both_sides_once():
+    here, again = circle(2), circle(2.1, x=MIDDLE + 0.2 * QUAD)
+
+    circles, others = small_circles([here, again], surface_of(flat(SIDE, SIDE)), COUNT)
+
+    assert len(circles) == 1
+    assert circles[0] is here
+    assert others == []
+
+
+def test_circled_keeps_a_ring_where_it_is_when_it_makes_another_beside_it():
+    shape, mesh = sheet(numpy.zeros_like)
+    first, second = circle(2), circle(2, x=MIDDLE + 7 * QUAD)
+
+    alone = circled(with_circles(shape, first), mesh)
+    after = circled(with_circles(shape, first, second), mesh)
+
+    ring = alone.points[ring_on(alone, first)]
+    assert ring_on(after, second)
+    assert numpy.linalg.norm(after.points[:, None] - ring, axis=2).min(axis=0).max() < 1e-9
+
+
+def test_circled_lays_a_ring_over_the_mirror_alike_on_both_sides():
+    # One side of the mirror is the image of the other, and the circle is not quite on a row.
+    shape, mesh = sheet(numpy.zeros_like, aside=-MIDDLE)
+    line = circle(1.2, x=0.0, y=MIDDLE + 1)
+
+    made = circled(with_circles(replace(shape, mirror=0.0), line), mesh)
+
+    across = made.points * [-1, 1, 1]
+    away = numpy.linalg.norm(made.points[:, None] - across, axis=2).min(axis=1)
+    assert ring_on(made, line)
+    assert away.max() < 0.1 * QUAD

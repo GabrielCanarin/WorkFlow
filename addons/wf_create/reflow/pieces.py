@@ -163,8 +163,8 @@ class Pieces:
         piece, point = self.own_points
         return self.moved(self.points[point], piece), self._own[1]
 
-    def moved(self, places: numpy.ndarray, piece: numpy.ndarray) -> numpy.ndarray:
-        # To where the piece of each place is laid out.
+    def moved(self, places: numpy.ndarray, piece: numpy.ndarray | int) -> numpy.ndarray:
+        # To where the piece of each place, or of all of them, is laid out.
         return places * self.layout.scale[piece, None] + self.layout.move[piece]
 
     def put_back(self, mesh: QuadMesh) -> PiecedMesh:

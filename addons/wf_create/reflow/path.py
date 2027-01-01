@@ -48,19 +48,24 @@ def run(folder: Path) -> None:
     task = PathTask.load(folder)
     made = finished_quads(task, folder, notes)
     notes.add(f"{len(made.quads)} quads")
-    PathQuads(made.points, made.quads, notes.text, _painted(task, made)).save(folder)
+    paint = None
+    with notes.without("the paint on the quads"):
+        paint = _painted(task, made)
+    PathQuads(made.points, made.quads, notes.text, paint).save(folder)
 
 
 def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
     notes.begin(Stage.CLEAN)
     points, triangles = sound(task.points.astype(numpy.float64), task.triangles)
-    # A part of a larger mesh has its seat already.
+    # A part of a larger mesh has its seat already, and both sides.
     seat = Seat() if task.middle is not None else Seat.of(points, task.planes)
     points, planes = seat.placed(points), tuple(map(seat.plane, task.planes))
-    asked = ByHand.of(task).seated(seat, planes).asked
     if planes:
         points, triangles = with_other_sides(points, triangles, planes)
-    task = replace(task, points=points, triangles=triangles, planes=planes, **asked)
+    if task.middle is None:
+        by_hand = ByHand.of(task).seated(seat, planes)
+        task = replace(task, strokes=by_hand.strokes, drawing=by_hand.drawing)
+    task = replace(task, points=points, triangles=triangles, planes=planes)
     made = _made(task, folder, notes)
     # There are quads by now: nothing after them may cost them.
     with notes.without("taking loose flakes out"):
@@ -74,8 +79,10 @@ def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
             made = replace(made, mesh=_checked(made, task, folder, notes))
     if not len(made.mesh.quads) or not numpy.isfinite(made.mesh.points).all():
         raise ProgramError("The path made no quads that can be used.")
-    points = smoothed_quads(made.mesh.points, made.mesh.quads, task.smooth)
-    return QuadMesh(seat.back(points), made.mesh.quads)
+    with notes.without("smoothing"):
+        points = smoothed_quads(made.mesh.points, made.mesh.quads, task.smooth)
+        made = replace(made, mesh=QuadMesh(points, made.mesh.quads))
+    return QuadMesh(seat.back(made.mesh.points), made.mesh.quads)
 
 
 def _painted(task: PathTask, made: QuadMesh) -> numpy.ndarray | None:
@@ -162,6 +169,7 @@ def _checked(made: Made, task: PathTask, folder: Path, notes: Notes) -> QuadMesh
     if not _went_badly(made, verdict):
         return made.mesh
     notes.add("it went badly: the engine alone is asked too")
+    by_hand = ByHand.of(task).one_side(task.planes)
     plain = Retopology(
         task.points,
         task.triangles,
@@ -172,8 +180,8 @@ def _checked(made: Made, task: PathTask, folder: Path, notes: Notes) -> QuadMesh
         task.planes,
         detail=task.detail,
         relief=task.relief,
-        strokes=task.strokes,
-        drawing=task.drawing,
+        strokes=by_hand.strokes,
+        drawing=by_hand.drawing,
     )
     try:
         quads = retopologize(plain, lambda *_: None, lambda: False)

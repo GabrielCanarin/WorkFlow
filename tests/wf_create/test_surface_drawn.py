@@ -9,7 +9,9 @@ from wf_create.services.polylines import Line
 from wf_create.services.surface_drawn import (
     beside_guides,
     drawn_on_part,
+    on_both_sides,
     on_the_side,
+    one_side,
     repeated,
     rings_apart,
     small_rings,
@@ -276,3 +278,37 @@ def test_repeated_makes_one_ring_alike_of_one_that_crosses_the_mirror():
     assert whole.closed
     assert whole.points[:, 0].min() == pytest.approx(-0.35, abs=0.01)
     assert whole.points[:, 0].max() == pytest.approx(0.35, abs=0.01)
+
+
+def test_on_both_sides_makes_what_was_drawn_anywhere_alike():
+    here, there = straight((0.2, 0.1, 0), (0.8, 0.5, 0)), straight((-0.8, 0.9, 0), (-0.2, 0.9, 0))
+
+    lines = on_both_sides([here, there], MIRROR[0])
+
+    middles = sorted(line.points.mean(axis=0).round(3).tolist() for line in lines)
+    assert middles == [[-0.5, 0.3, 0], [-0.5, 0.9, 0], [0.5, 0.3, 0], [0.5, 0.9, 0]]
+
+
+def test_on_both_sides_makes_one_ring_of_a_circle_over_the_mirror():
+    (ring,) = on_both_sides([circle((0.05, 0, 0))], MIRROR[0])
+
+    assert ring.closed
+    assert ring.points[:, 0].min() == pytest.approx(-ring.points[:, 0].max())
+    assert one_side([ring], MIRROR[0]) == [ring]
+
+
+def test_on_both_sides_leaves_a_line_along_the_mirror_whole():
+    along = numpy.linspace(0, 1, 40)
+    wavy = Line(numpy.stack((0.01 * numpy.sin(4 * math.pi * along), along, 0 * along), axis=1))
+
+    (only,) = on_both_sides([wavy], MIRROR[0])
+
+    assert only.length == pytest.approx(1)
+
+
+def test_one_side_takes_back_what_on_both_sides_added():
+    lines = [straight((0.2, 0.1, 0), (0.8, 0.5, 0)), circle((0.5, 0, 0))]
+
+    kept = one_side(on_both_sides(lines, MIRROR[0]), MIRROR[0])
+
+    assert [line is own for line, own in zip(kept, lines, strict=True)] == [True, True]

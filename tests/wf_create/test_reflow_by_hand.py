@@ -6,10 +6,12 @@ from surface_shapes import flat
 from test_reflow_pieces import pieces_of, sheets
 
 from wf_create.core.mirror import Plane
+from wf_create.reflow import groups
 from wf_create.reflow.by_hand import ByHand
+from wf_create.reflow.notes import Notes
 from wf_create.reflow.seat import Seat
 from wf_create.runtime.heat import Strokes
-from wf_create.runtime.path_run import PathTask
+from wf_create.runtime.path_run import PathQuads, PathTask
 from wf_create.runtime.retopology import Drawing
 from wf_create.services.polylines import Line
 from wf_create.services.step_files import loaded
@@ -18,6 +20,7 @@ pytestmark = pytest.mark.blender
 
 # A level sheet around the origin, and so many quads that each is one unit long.
 SIDE = 40
+_QUAD = numpy.array([[0, 1, 2, 3]])
 COUNT = SIDE**2
 MIRROR = Plane(0, 0.0)
 
@@ -43,29 +46,39 @@ def test_by_hand_of_a_mesh_nobody_drew_on_is_nothing():
     by_hand = ByHand.of(PathTask(points, triangles, COUNT, (), Path()))
 
     assert not by_hand
-    assert by_hand.asked == {"strokes": None, "drawing": None}
+    assert by_hand.strokes is None
+    assert by_hand.drawing is None
 
 
 def test_by_hand_of_a_painted_mesh_knows_where_the_paint_is():
     points, triangles = sheet()
     strokes = Strokes(points, numpy.ones((len(points), 2)))
 
-    by_hand = ByHand.of(PathTask(points, triangles, COUNT, (), Path(), strokes=strokes))
+    task = PathTask(points, triangles, COUNT, (), Path(), detail=0.5, strokes=strokes)
+    by_hand = ByHand.of(task)
 
     assert by_hand
     assert by_hand.strokes.places is points
+
+
+def test_by_hand_of_a_mesh_that_keeps_every_quad_alike_has_no_paint():
+    points, triangles = sheet()
+    strokes = Strokes(points, numpy.ones((len(points), 2)))
+
+    task = PathTask(points, triangles, COUNT, (), Path(), detail=0.0, strokes=strokes)
+
+    assert not ByHand.of(task)
 
 
 def test_by_hand_gives_back_the_lines_it_was_given():
     points, triangles = sheet()
     drawing = Drawing.of([(numpy.eye(3), True), (numpy.ones((2, 3)), False)])
 
-    asked = ByHand.of(PathTask(points, triangles, COUNT, (), Path(), drawing=drawing)).asked
+    given = ByHand.of(PathTask(points, triangles, COUNT, (), Path(), drawing=drawing)).drawing
 
-    assert vars(asked["drawing"]).keys() == vars(drawing).keys()
-    assert (asked["drawing"].points == drawing.points).all()
-    assert asked["drawing"].ends.tolist() == [3, 5]
-    assert asked["drawing"].closed.tolist() == [True, False]
+    assert (given.points == drawing.points).all()
+    assert given.ends.tolist() == [3, 5]
+    assert given.closed.tolist() == [True, False]
 
 
 def test_by_hand_seated_puts_what_is_on_a_mirrored_mesh_on_both_sides():
@@ -80,6 +93,35 @@ def test_by_hand_seated_puts_what_is_on_a_mirrored_mesh_on_both_sides():
     assert sorted(middles) == [[-7.5, 2, 0], [-7.5, 7, 0], [7.5, 2, 0], [7.5, 7, 0]]
     places, heat = seated.strokes.places, seated.strokes.paint[:, 1]
     assert (heat == ((numpy.abs(places[:, 0]) > 5) | (places[:, 1] > 15))).all()
+
+
+def test_by_hand_one_side_is_what_was_put_on_both():
+    lines = ByHand([along_x(5, 10), along_x(0, 7, y=3)]).seated(Seat(), (MIRROR,))
+
+    kept = lines.one_side((MIRROR,)).lines
+
+    assert [line.points[[0, -1], 0].tolist() for line in kept] == [[5, 10], [0, 7]]
+
+
+def test_a_line_beside_another_piece_leads_only_the_one_it_is_on(tmp_path, monkeypatch):
+    # Two sheets of different groups, a third of a quad from each other.
+    tasks = []
+    monkeypatch.setattr(groups, "groups_at_once", lambda: 2)
+    monkeypatch.setattr(
+        groups,
+        "run_path",
+        lambda task, *_: tasks.append(task) or PathQuads(numpy.zeros((4, 3)), _QUAD, ""),
+    )
+    pieces = pieces_of(sheets((0, 0, 0), (10.3, 3, 0)))
+    line = Line(numpy.array([(9.9, y, 0.0) for y in (4, 6, 8, 9)]))
+    task = PathTask(*pieces.mesh, 200, (), tmp_path, drawing=ByHand([line]).drawing)
+
+    groups.quads_of_groups(pieces, task, 200, tmp_path, Notes(lambda _: None))
+
+    assert len(tasks) == 2
+    for task in tasks:
+        own = task.points[:, 0].min() == 0
+        assert (task.drawing is not None) == own
 
 
 def test_by_hand_on_pieces_goes_where_the_pieces_are_laid_out():

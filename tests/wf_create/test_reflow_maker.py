@@ -200,7 +200,7 @@ def test_maker_lays_rows_of_the_sizes_the_user_painted(made):
 
     plain, painted = made.shapes
     assert plain.sizes is None
-    assert (painted.sizes.at(BLOCK.points) < 0).all()
+    assert (painted.sizes.at(BLOCK.points)[-1] < 0).all()
 
 
 def test_maker_keeps_tubes_that_would_take_all_the_quads_in_the_body(made, monkeypatch):

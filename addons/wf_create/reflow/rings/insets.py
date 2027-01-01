@@ -23,6 +23,15 @@ _FREE, _ROUNDS = numpy.array([1, 1, 1, 1, 0.8, 0.5, 0.25, 0]), 120
 # How many rows from the ring on count, and what is minded there: how far the quads are from
 # squares, once more for the worst one, and how unlike the others they are in size.
 _ROWS, _WORST, _SIZE = 3, 0.15, 0.2
+# Over a mirror a patch that is not the same on both sides of it comes last. In quads: how far the
+# middle of a quad may lie from the one across.
+_LOPSIDED, _ACROSS = 1.0, 0.4
+
+
+@dataclass(frozen=True)
+class LaidRing(Relaid):
+    # The vertices on the line.
+    ring: numpy.ndarray
 
 
 @dataclass(frozen=True)
@@ -41,10 +50,13 @@ class _Tried:
     minded: float
 
 
-def ring_on(mesh: QuadMesh, circle: Line, ground: Ground) -> Relaid | None:
-    # None where the circle has no room for a ring.
+def ring_on(mesh: QuadMesh, circle: Line, ground: Ground, held: numpy.ndarray) -> LaidRing | None:
+    # held: the vertices that stay where they are. None where the circle has no room for a ring.
     part = _part_round(mesh, circle, ground.quad)
-    was, firm = Wrong.of(part.mesh, ground), firm_vertices(part.mesh, ground)
+    was = Wrong.of(part.mesh, ground)
+    firm = numpy.union1d(
+        firm_vertices(part.mesh, ground), numpy.flatnonzero(numpy.isin(part.points, held))
+    )
     aside = ground.quad * numpy.array(list(itertools.product(_ASIDE, _ASIDE)))
     for slack in SLACK:
         tried = _tried(part.mesh, circle, ground, Search(aside, firm, slack))
@@ -65,15 +77,24 @@ def _part_round(mesh: QuadMesh, circle: Line, quad: float) -> _Part:
 
 def _tried(mesh: QuadMesh, circle: Line, ground: Ground, search: Search) -> Iterator[_Tried]:
     size = numpy.median(squares_of(mesh.points[mesh.quads]).size)
+    middles, x = mesh.points[mesh.quads].mean(axis=1), circle.points[:, 0]
+    over_mirror = ground.mirror is not None and x.min() < ground.mirror < x.max()
     found = insets(mesh.points, mesh.quads, circle, ground.walls, search)
     for inset in itertools.islice(found, _MOST):
         plain = QuadMesh(inset.points, inset.quads)
         rows = rows_from(plain, inset.ring, len(_FREE) - 1)
         near = inset.quads[rows[inset.quads].min(axis=1) <= _ROWS]
+        lopsided = over_mirror and not _is_alike(middles[inset.replaced], ground)
         # On a limb hardly wider than the circle the evening may fold what the inset does not.
         for points in (_evened(plain, inset, rows, search.firm, ground), inset.points):
             if sharpest_corner(points, inset.quads, mesh.points) > SHARPEST:
-                yield _Tried(inset, QuadMesh(points, inset.quads), _minded(points[near], size))
+                minded = _minded(points[near], size) + _LOPSIDED * lopsided
+                yield _Tried(inset, QuadMesh(points, inset.quads), minded)
+
+
+def _is_alike(middles: numpy.ndarray, ground: Ground) -> bool:
+    away = point_tree(middles).nearest(ground.mirrored(middles))[1]
+    return bool(away.max() < _ACROSS * ground.quad)
 
 
 def _evened(
@@ -94,7 +115,7 @@ def _minded(quads: numpy.ndarray, size: float) -> float:
     return float(squares.off.mean() + _WORST * squares.off.max() + _SIZE * unlike)
 
 
-def _put_back(mesh: QuadMesh, part: _Part, best: _Tried) -> Relaid:
+def _put_back(mesh: QuadMesh, part: _Part, best: _Tried) -> LaidRing:
     points, known, count = best.mesh.points, len(part.points), len(mesh.points)
     places = numpy.concatenate((mesh.points, points[known:]))
     places[part.points] = points[:known]
@@ -102,4 +123,4 @@ def _put_back(mesh: QuadMesh, part: _Part, best: _Tried) -> Relaid:
     replaced = part.quads[best.inset.replaced]
     new = names[best.mesh.quads[len(part.quads) - len(replaced) :]]
     quads = numpy.concatenate((numpy.delete(mesh.quads, replaced, axis=0), new))
-    return Relaid(QuadMesh(places, quads), replaced)
+    return LaidRing(QuadMesh(places, quads), replaced, names[best.inset.ring])

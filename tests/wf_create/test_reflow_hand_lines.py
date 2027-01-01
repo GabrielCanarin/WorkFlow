@@ -1,10 +1,10 @@
 import numpy
 import pytest
-from reflow_shapes import SIDE, roof, straight, surface_of
+from reflow_shapes import QUAD, SIDE, roof, straight, surface_of
 from test_reflow_drawn import COUNT, EDGE, edge
 
 from wf_create.reflow.guides.drawn import Drawn
-from wf_create.reflow.guides.hand_lines import led_by_hand
+from wf_create.reflow.guides.hand_lines import led_by_hand, near_shape
 
 pytestmark = pytest.mark.blender
 
@@ -58,3 +58,15 @@ def test_led_by_hand_keeps_a_line_on_one_side_out_of_what_both_share():
 
     assert middles(guides.field) == [-9, 30]
     assert middles(guides.shared_field) == [30]
+
+
+def test_near_shape_leaves_out_what_runs_away_from_it():
+    close, away = edge(-9.0), edge(-9.0)
+    away.points[:, 2] = 5 * QUAD
+    leaving = edge(9.0)
+    leaving.points[:, 2] = numpy.maximum(leaving.points[:, 1] - SIDE / 2, 0)
+
+    first, part = near_shape([close, away, leaving], surface_of(roof(EDGE)), COUNT)
+
+    assert first is close
+    assert part.points[:, 1].max() < SIDE / 2 + 2 * QUAD

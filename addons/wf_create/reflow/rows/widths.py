@@ -12,6 +12,9 @@ _WEIGHT = 1.2
 # In quads: the shortest an edge may be taken for, and the thinnest a row beside a guide gets.
 _SHORTEST, _THINNEST = 0.12, 0.42
 _EVEN_ROUNDS, _EVEN_SHARE = 25, 0.6
+# The engine changes the sizes less than it is asked to: the rows are pulled to so many times what
+# was painted.
+_PAINTED = 1.5
 # The rows from a guide on: how much of their width they get.
 _BESIDE = (0.54, 0.73, 0.89)
 _FADE_ROUNDS, _FADE_SHARE = 7, 0.5
@@ -56,12 +59,13 @@ def wanted_widths(
 def _painted(
     points: numpy.ndarray, grid: Grid, logs: numpy.ndarray, sizes: Sizes
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # How much of each length is there already because it was painted, which is not to be evened
-    # out, and how much of it there should be: the engine gives less than it is asked for.
-    growth = sizes.at(points[grid.pairs].mean(axis=1))
-    apart = growth - growth.mean()
-    share = max(float(apart @ logs) / max(float(apart @ apart), 1e-12), 0.0)
-    return share * growth, max(share, 1.0) * growth
+    # How much of each length is there because it was painted, which is not to be evened out, and
+    # how much of it there should be.
+    asked, change, painted = sizes.at(points[grid.pairs].mean(axis=1))
+    apart = asked - asked.mean()
+    obeyed = max(float(apart @ logs) / max(float(apart @ apart), 1e-12), 0.0)
+    given = obeyed * change
+    return given, given + max(_PAINTED - obeyed, 0.0) * painted
 
 
 def _evened(

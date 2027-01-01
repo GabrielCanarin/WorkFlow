@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Self, TypedDict
+from typing import Self
 
 import numpy
 
@@ -13,11 +13,10 @@ from ..runtime.path_run import PathTask
 from ..runtime.retopology import Drawing
 from ..services.polylines import Line, point_tree, reflected, resampled, samples
 from ..services.step_files import Saved, lines_of, loaded, paint_on
-from ..services.surface_drawn import drawn_on_part, repeated
+from ..services.surface_drawn import on_both_sides, one_side, stretches
 from ..services.surface_heat import facing_of
 from ..services.surface_topology import Surface, triangle_tree
 from ..services.symmetry import turned
-from .guides.stretches import stretches
 from .measure import quad_side
 from .pieces import Pieces
 from .seat import Seat
@@ -32,11 +31,6 @@ _STEP, _SAME_PLACE, _ROOM, _ON_PIECE, _EDGE = 0.25, 1.0, 5.0, 1.0, 1.5
 _AS_HOT = 0.25
 
 
-class Asked(TypedDict):
-    strokes: Strokes | None
-    drawing: Drawing | None
-
-
 @dataclass(frozen=True)
 class ByHand:
     lines: list[Line] = field(default_factory=list)
@@ -46,7 +40,10 @@ class ByHand:
     @classmethod
     def of(cls, task: PathTask) -> Self:
         strokes, drawing = task.strokes, task.drawing
-        if strokes is not None and strokes.places is None:
+        if not task.detail:
+            # Every quad is as large as the others then, whatever was painted.
+            strokes = None
+        elif strokes is not None and strokes.places is None:
             strokes = Strokes(strokes.facing, strokes.paint, task.points)
         return cls([] if drawing is None else lines_of(drawing.named(), "line"), strokes)
 
@@ -54,10 +51,9 @@ class ByHand:
         return bool(self.lines) or self.strokes is not None
 
     @property
-    def asked(self) -> Asked:
-        # As the tasks of the path and of the engine take them.
-        drawing = Drawing.of([(line.points, line.closed) for line in self.lines])
-        return Asked(strokes=self.strokes, drawing=drawing)
+    def drawing(self) -> Drawing | None:
+        # The lines as the tasks of the path and of the engine take them.
+        return Drawing.of([(line.points, line.closed) for line in self.lines])
 
     def seated(self, seat: Seat, planes: Sequence[Plane]) -> Self:
         # planes: where they are in that seat. The lines are on both sides of them, and so is the
@@ -65,22 +61,45 @@ class ByHand:
         lines, strokes = self.lines, self.strokes
         lines = [Line(seat.placed(line.points), line.closed) for line in lines]
         for plane in planes:
-            kept = drawn_on_part(lines, (plane,))
-            lines = [part for line in kept for part in repeated(line, plane)]
+            lines = on_both_sides(lines, plane)
         if strokes is not None:
             facing, places = seat.turned(strokes.facing), seat.placed(strokes.places)
             strokes = _on_both_sides(Strokes(facing, strokes.paint, places), planes)
         return type(self)(lines, strokes)
 
+    def one_side(self, planes: Sequence[Plane]) -> Self:
+        # For the engine alone, which reflects what it is given.
+        lines = self.lines
+        for plane in planes:
+            lines = one_side(lines, plane)
+        return type(self)(lines, self.strokes)
+
+    def by_piece(self, pieces: Pieces) -> list[tuple[int, Line]]:
+        # Each stretch of the lines and the piece it lies on.
+        if not self.lines:
+            return []
+        walls, found = triangle_tree(*pieces.mesh), []
+        for line in self.lines:
+            even = resampled(line, _STEP * pieces.quad)
+            _, _, triangle, away = walls.nearest(even.points)
+            piece = numpy.where(away < _ON_PIECE * pieces.quad, pieces.piece[triangle], -1)
+            for number in numpy.unique(piece[piece >= 0]).tolist():
+                found += [(number, part) for part in stretches(even, piece == number)]
+        return found
+
     def on_pieces(self, pieces: Pieces) -> Self:
         # As the pieces are laid out beside each other.
-        lines = _lines_on_pieces(self.lines, pieces) if self.lines else []
+        lines = [
+            Line(pieces.moved(part.points, piece), part.closed)
+            for piece, part in self.by_piece(pieces)
+        ]
         strokes = None if self.strokes is None else _paint_on_pieces(self.strokes, pieces)
         return type(self)(lines, strokes)
 
     def told_apart(self, twin: Path, clean: Path, count: int) -> float:
         # Writes over the file that says how alike the sides are: what was asked for on one side
-        # only is there on that side only. Its share of the surface.
+        # only is there on that side only. The share of the surface that differs then, or 0 when
+        # the file stays as it was.
         found, shape = loaded(str(twin)), loaded(str(clean))
         if not found["alike"]:
             return 0.0
@@ -149,20 +168,6 @@ def _paint_on_pieces(strokes: Strokes, pieces: Pieces) -> Strokes:
     piece, point = piece[::step], point[::step]
     paint = paint_on(strokes.named(), points[point], facing[point])
     return Strokes(facing[point], paint, pieces.moved(points[point], piece))
-
-
-def _lines_on_pieces(lines: Sequence[Line], pieces: Pieces) -> list[Line]:
-    walls, laid = triangle_tree(*pieces.mesh), []
-    for line in lines:
-        points = resampled(line, _STEP * pieces.quad).points
-        _, _, triangle, away = walls.nearest(points)
-        piece = numpy.where(away < _ON_PIECE * pieces.quad, pieces.piece[triangle], -1)
-        for number in numpy.unique(piece[piece >= 0]).tolist():
-            for start, end in stretches(piece == number):
-                if end - start > 1:
-                    whole = line.closed and end - start == len(points)
-                    laid.append(Line(pieces.moved(points[start:end], piece[start:end]), whole))
-    return laid
 
 
 def _drawn_alone(
