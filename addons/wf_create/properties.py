@@ -74,7 +74,8 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     show_mirror: BoolProperty(
         name="Show Mirror",
-        description="Tint the part of the model that is kept and mirrored",
+        description="Show where the model is mirrored and, beside the settings, tint the part that "
+        "is kept",
         default=True,
         update=_redraw,
     )
@@ -115,8 +116,9 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     pen_mirror: BoolProperty(
         name="Mirror Lines",
-        description="Repeat each new line across the axes of the mirror. Off, a line stays on its "
-        "own side, and the ones already repeated keep both",
+        description="Repeat each new line across the axes of the mirror, and erase both sides of "
+        "one. Off, each side is on its own, and with the mirror on only the one that is kept "
+        "guides the edges",
         default=True,
         update=_redraw,
     )
@@ -134,8 +136,8 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     brush_mirror: BoolProperty(
         name="Mirror Paint",
-        description="Repeat each new stroke across the axes of the mirror. Off, a stroke stays on "
-        "its own side, and what is already painted keeps both",
+        description="Repeat each new stroke across the axes of the mirror. Off, each side is on "
+        "its own, and with the mirror on only the one that is kept sizes the quads",
         default=True,
         update=_redraw,
     )
@@ -173,6 +175,12 @@ class WF_CREATE_PG_line(bpy.types.PropertyGroup):
         description="The axes across which it is repeated: the ones that were on when it was drawn",
         size=3,
         subtype="XYZ",
+    )
+    mirror_at: FloatVectorProperty(
+        name="Middle",
+        description="Where the mesh was divided on each of those axes",
+        size=3,
+        subtype="TRANSLATION",
     )
 
 

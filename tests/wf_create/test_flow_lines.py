@@ -1,23 +1,20 @@
+import math
+
 import bpy
 import numpy
 import pytest
-from mathutils import Matrix, Vector
+from mathutils import Matrix
 
 from wf_create.services.flow_lines import (
     Reach,
     add_line,
     calmed,
     clear_lines,
-    landing,
     lines_in_engine,
-    lines_near,
     read_lines,
-    reflections,
-    remove_lines,
-    shown_lines,
-    shown_on,
 )
 from wf_create.services.polylines import Line
+from wf_create.services.retopology import measure_sides, read_surface
 
 pytestmark = [pytest.mark.blender, pytest.mark.usefixtures("clean_scene", "registered")]
 
@@ -80,15 +77,6 @@ def test_add_line_that_ends_beside_the_mirror_reaches_it(sheet):
     assert line.points[0, 0] == 0.5
 
 
-def test_remove_lines_takes_only_that_one(sheet):
-    for height in (-0.5, 0.0, 0.5):
-        add_line(sheet, across((0.2, height, 0), (0.8, height, 0)), REACH)
-
-    remove_lines(sheet, {1})
-
-    assert [line.points[0, 1] for line in read_lines(sheet)] == [-0.5, 0.5]
-
-
 def test_clear_lines_leaves_none(sheet):
     add_line(sheet, across((0.2, 0, 0), (0.8, 0, 0)), REACH)
 
@@ -138,53 +126,6 @@ def test_lines_stay_when_the_mesh_is_sculpted(sheet):
     assert read_lines(sheet)[0].points[0] == pytest.approx((0.2, 0.4, 0), abs=1e-6)
 
 
-def test_shown_lines_come_with_their_reflections(sheet):
-    mirror(sheet, True, True, False)
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    assert starts(shown_lines(sheet)) == [
-        (0.2, 0.4, 0),
-        (-0.2, 0.4, 0),
-        (0.2, -0.4, 0),
-        (-0.2, -0.4, 0),
-    ]
-
-
-def test_a_line_keeps_its_reflection_when_the_mirror_is_turned_off(sheet):
-    mirror(sheet, True, False, False)
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    mirror(sheet, False, False, False)
-
-    assert starts(shown_lines(sheet)) == [(0.2, 0.4, 0), (-0.2, 0.4, 0)]
-
-
-def test_a_line_drawn_on_one_side_alone_leaves_the_others_reflected(sheet):
-    mirror(sheet, True, False, False)
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    add_line(sheet, across((0.2, -0.4, 0), (0.8, -0.4, 0)), REACH, mirrored=False)
-
-    assert starts(shown_lines(sheet)) == [(0.2, 0.4, 0), (0.2, -0.4, 0), (-0.2, 0.4, 0)]
-
-
-def test_a_line_drawn_without_a_mirror_stays_alone_when_one_is_turned_on(sheet):
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    mirror(sheet, True, False, False)
-
-    assert starts(shown_lines(sheet)) == [(0.2, 0.4, 0)]
-
-
-def test_a_line_saved_before_each_one_had_its_own_mirror_follows_the_one_of_the_mesh(sheet):
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-    sheet.wf_create_retopology.lines[0].property_unset("mirror")
-
-    mirror(sheet, True, False, False)
-
-    assert starts(shown_lines(sheet)) == [(0.2, 0.4, 0), (-0.2, 0.4, 0)]
-
-
 def test_a_line_on_one_side_alone_does_not_continue_one_with_a_reflection(sheet):
     mirror(sheet, True, False, False)
     add_line(sheet, across((0.2, 0.4, 0), (0.5, 0.4, 0)), REACH)
@@ -192,44 +133,6 @@ def test_a_line_on_one_side_alone_does_not_continue_one_with_a_reflection(sheet)
     add_line(sheet, across((0.5, 0.4, 0), (0.8, 0.4, 0)), REACH, mirrored=False)
 
     assert len(read_lines(sheet)) == 2
-
-
-def test_a_line_on_one_side_alone_does_not_reach_for_the_mirror(sheet):
-    mirror(sheet, True, False, False)
-    near = Vector((0.03, 0.2, 0))
-
-    add_line(sheet, across((0.5, 0.2, 0), (0.03, 0.2, 0)), REACH, mirrored=False)
-
-    assert read_lines(sheet)[0].points[-1, 0] == pytest.approx(0.03)
-    clear_lines(sheet)
-    assert landing(sheet, near, REACH, mirrored=False) is None
-    assert landing(sheet, near, REACH) == pytest.approx((0, 0.2, 0))
-
-
-def test_lines_near_finds_a_line_with_its_reflections(sheet):
-    mirror(sheet, True, False, False)
-    add_line(sheet, across((0.2, -0.4, 0), (0.8, -0.4, 0)), REACH)
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    assert lines_near(sheet, Vector((-0.5, 0.41, 0)), REACH) == {1, 3}
-    assert lines_near(sheet, Vector((-0.5, 0.41, 0)), REACH, mirrored=False) == {3}
-    assert lines_near(sheet, Vector((-0.5, 0.9, 0)), REACH) == set()
-
-
-def test_lines_near_finds_a_line_between_two_of_its_points(sheet):
-    add_line(sheet, Line(numpy.array([[-0.8, 0.4, 0], [0.8, 0.4, 0]])), REACH)
-
-    assert lines_near(sheet, Vector((0.1, 0.41, 0)), REACH) == {0}
-
-
-@pytest.mark.parametrize(("side", "left"), [(0, (-0.2, 0.4, 0)), (1, (0.2, 0.4, 0))])
-def test_remove_lines_on_one_side_leaves_the_other(sheet, side, left):
-    mirror(sheet, True, False, False)
-    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    remove_lines(sheet, {side})
-
-    assert starts(shown_lines(sheet)) == [left]
 
 
 def test_lines_in_engine_bring_the_reflections_of_a_mirror_that_is_off(sheet):
@@ -257,17 +160,6 @@ def test_lines_in_engine_leave_out_what_was_drawn_only_on_the_side_that_is_not_k
     assert (second.points[:, 0].min(), second.points[:, 0].max()) == pytest.approx((-0.4, 0))
 
 
-def test_close_is_measured_as_seen_in_the_scene(sheet):
-    # Ten times wider than it is tall in the scene.
-    stretched = Reach(0.05, numpy.diag((10.0, 1.0, 1.0)))
-    add_line(sheet, across((0.2, -0.5, 0), (0.2, 0.5, 0)), stretched)
-
-    assert lines_near(sheet, Vector((0.22, 0, 0)), stretched) == set()
-    assert landing(sheet, Vector((0.22, 0, 0)), stretched) is None
-    assert lines_near(sheet, Vector((0.204, 0, 0)), stretched) == {0}
-    assert landing(sheet, Vector((0.204, 0, 0)), stretched) == pytest.approx((0.2, 0, 0))
-
-
 def test_lines_in_engine_are_in_the_space_of_the_surface(sheet):
     add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
 
@@ -288,100 +180,89 @@ def test_calmed_takes_the_shakes_out_and_stays_on_the_mesh(sheet):
     assert line.points[[0, -1], 0] == pytest.approx((-0.8, 0.8), abs=0.02)
 
 
-def two_walls(heights: tuple[float, float], thickness: float = 0.02) -> bpy.types.Object:
-    # A sheet at each side of the middle, each with a wall below that faces down.
-    corners, faces = [], []
-    for low, height in ((-1, heights[0]), (0, heights[1])):
-        for up, turned in ((height, False), (height - thickness, True)):
-            first = len(corners)
-            corners += [(low + x, y, up) for x, y in ((0, -1), (1, -1), (1, 1), (0, 1))]
-            face = range(first, first + 4)
-            faces.append(tuple(reversed(face)) if turned else tuple(face))
-    mesh = bpy.data.meshes.new("Walls")
-    mesh.from_pydata(corners, [], faces)
-    walls = bpy.data.objects.new("Walls", mesh)
-    bpy.context.collection.objects.link(walls)
-    bpy.context.view_layer.update()
-    return walls
+def test_lines_in_engine_join_the_mirrors_that_are_on_with_those_that_are_off(sheet):
+    mirror(sheet, True, False, False)
+    add_line(sheet, across((0.2, -0.4, 0), (0.8, 0.4, 0)), REACH)
+
+    mirror(sheet, False, True, False)
+
+    # Reflected across X, which is off now, and cut at Y, where only the negative side is kept.
+    first, second = lines_in_engine(sheet, Matrix())
+    assert first.points[[0, -1]] == pytest.approx(numpy.array([[0.2, -0.4, 0], [0.5, 0, 0]]))
+    assert second.points == pytest.approx(first.points * (-1, 1, 1))
 
 
-def seen(obj: bpy.types.Object) -> bpy.types.Object:
-    return obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-
-
-def folded(profile: list[tuple[float, float]]) -> bpy.types.Object:
-    # A strip along Y with this outline, seen from the front, that is alike on both sides.
-    corners = [(x, y, z) for x, z in profile for y in (-1, 1)]
-    faces = [(2 * at + 2, 2 * at + 3, 2 * at + 1, 2 * at) for at in range(len(profile) - 1)]
-    mesh = bpy.data.meshes.new("Folded")
-    mesh.from_pydata(corners, [], [tuple(reversed(face)) for face in faces])
-    strip = bpy.data.objects.new("Folded", mesh)
-    bpy.context.collection.objects.link(strip)
-    mirror(strip, True, False, False)
-    bpy.context.view_layer.update()
-    return strip
-
-
-@pytest.mark.parametrize(
-    ("profile", "x", "z"),
-    [
-        # Under a ceiling, right beside the wall it ends at.
-        ([(-0.5, -0.5), (-0.5, 0), (0.5, 0), (0.5, -0.5)], 0.49, 0),
-        # Between two legs, closer to each other than what is looked for around.
-        ([(-0.5, 0), (-0.01, 0), (-0.01, 1), (0.01, 1), (0.01, 0), (0.5, 0)], 0.01, 0.5),
-    ],
-)
-def test_the_reflection_on_a_mesh_that_is_alike_is_exact(profile, x, z):
-    strip = folded(profile)
-    add_line(strip, across((x, -0.5, z), (x, 0.5, z)), Reach(1e-3, numpy.eye(3)))
-
-    drawn, other = shown_on(strip, seen(strip))
-
-    assert other == pytest.approx(drawn * (-1, 1, 1), abs=1e-5)
-
-
-@pytest.mark.parametrize("other", [0.02, 0.015, -0.02])
-def test_a_reflection_lies_on_the_wall_that_faces_the_same_way(other):
-    walls = two_walls((other, 0.0))
-    mirror(walls, True, False, False)
-    add_line(walls, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
-
-    drawn, reflection = shown_on(walls, seen(walls))
-
-    assert drawn == pytest.approx(read_lines(walls)[0].points)
-    assert reflection[:, 2] == pytest.approx(other, abs=1e-6)
-    assert reflection[:, 0] == pytest.approx(-drawn[:, 0], abs=1e-6)
-
-
-def test_reflections_of_a_line_being_drawn_lie_on_the_other_side():
-    walls = two_walls((0.02, 0.0))
-    points = across((0.2, 0.4, 0), (0.8, 0.4, 0)).points
-    assert reflections(walls, points, seen(walls)) == []
-
-    mirror(walls, True, False, False)
-
-    (other,) = reflections(walls, points, seen(walls))
-    assert other == pytest.approx(points * (-1, 1, 1) + (0, 0, 0.02), abs=1e-6)
-
-
-def test_the_reflection_of_a_ring_stays_closed():
-    bpy.ops.mesh.primitive_uv_sphere_add()
+@pytest.fixture
+def ball() -> bpy.types.Object:
+    # Alike on both sides of X alone, once its front is pulled out of the middle.
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16)
     ball = bpy.context.object
-    mirror(ball, True, False, False)
-    turn = numpy.linspace(0, 2 * numpy.pi, 20)
-    ring = numpy.stack((0.8 + 0 * turn, 0.6 * numpy.cos(turn), 0.6 * numpy.sin(turn)), axis=1)
-    ring[-1] = ring[0]
-    add_line(ball, Line(ring, True), REACH)
-
-    _, other = shown_on(ball, seen(ball))
-
-    assert other[0] == pytest.approx(other[-1], abs=1e-9)
+    for vertex in ball.data.vertices:
+        vertex.co.y *= 1.6 if vertex.co.y > 0 else 1
+        vertex.co.z *= 1.4 if vertex.co.z > 0 else 1
+    measured(ball)
+    return ball
 
 
-def test_a_line_that_only_started_has_a_reflection():
-    walls = two_walls((0.02, 0.0))
-    mirror(walls, True, False, False)
+def measured(obj: bpy.types.Object) -> None:
+    bpy.context.view_layer.update()
+    measure_sides(obj, read_surface(obj, bpy.context.evaluated_depsgraph_get()))
 
-    (other,) = reflections(walls, numpy.array([[0.2, 0.4, 0]]), seen(walls))
 
-    assert other == pytest.approx(numpy.array([[-0.2, 0.4, 0.02]]), abs=1e-6)
+def test_a_mirrored_line_goes_along_when_a_rotation_is_applied(ball):
+    add_line(ball, across((0.4, 0.5, 0.2), (0.4, 0.9, 0.2)), REACH)
+    assert tuple(ball.wf_create_retopology.mirror) == (True, False, False)
+
+    ball.data.transform(Matrix.Rotation(math.pi / 2, 4, "Z"))
+    measured(ball)
+
+    assert tuple(ball.wf_create_retopology.mirror) == (False, True, False)
+    (line,) = read_lines(ball)
+    assert [plane.axis for plane in line.mirrors] == [1]
+    assert len(lines_in_engine(ball, Matrix())) == 1
+
+
+def test_a_line_turned_to_a_slant_goes_on_alone(ball):
+    add_line(ball, across((0.4, 0.5, 0.2), (0.4, 0.9, 0.2)), REACH)
+    mirror(ball, False, False, False)
+
+    ball.data.transform(Matrix.Rotation(0.5, 4, "Z"))
+
+    assert read_lines(ball)[0].mirrors == ()
+
+
+def test_the_reflection_of_a_line_stays_when_the_middle_of_the_mesh_moves(sheet):
+    settings = sheet.wf_create_retopology
+    settings.mirror_at[0] = 0.2
+    mirror(sheet, True, False, False)
+    add_line(sheet, across((0.3, 0.4, 0), (0.8, 0.4, 0)), REACH)
+
+    settings.mirror_at[0] = 0.6
+    assert [plane.place for plane in read_lines(sheet)[0].mirrors] == pytest.approx([0.6])
+
+    mirror(sheet, False, False, False)
+    assert [plane.place for plane in read_lines(sheet)[0].mirrors] == pytest.approx([0.2])
+
+
+def test_the_reflection_of_a_line_moves_with_an_applied_transform(sheet):
+    mirror(sheet, True, False, False)
+    add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
+    mirror(sheet, False, False, False)
+
+    sheet.data.transform(Matrix.Translation((3, 0, 1)) @ Matrix.Diagonal((-2, 1, 1, 1)))
+
+    (plane,) = read_lines(sheet)[0].mirrors
+    assert (plane.axis, plane.place) == (0, pytest.approx(3, abs=1e-5))
+
+
+def test_the_mirrors_of_a_line_survive_an_edit_of_the_lines(sheet):
+    sheet.wf_create_retopology.mirror_at[0] = 0.1
+    mirror(sheet, True, False, False)
+    add_line(sheet, across((0.3, 0.4, 0), (0.8, 0.4, 0)), REACH)
+    mirror(sheet, False, False, False)
+
+    add_line(sheet, across((0.3, 0.8, 0), (0.8, 0.8, 0)), REACH)
+
+    first, second = read_lines(sheet)
+    assert [plane.place for plane in first.mirrors] == pytest.approx([0.1])
+    assert second.mirrors == ()

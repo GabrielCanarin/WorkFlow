@@ -125,7 +125,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
         row = labelled_row(column, "Lines")
         row.use_property_split = False
         row.prop(view, "flow_pen", toggle=True)
-        repeat_button(row, settings, view, "pen_mirror")
+        repeat_button(row, view, "pen_mirror", enabled=lines_have_two_sides(settings))
         row.operator(WF_CREATE_OT_erase_flow_lines.bl_idname, text="", icon="TRASH")
 
     def _draw_brushes(
@@ -140,7 +140,7 @@ class WF_CREATE_PT_retopology(bpy.types.Panel):
                 text=brush.value,
                 depress=view.heat_brush == brush.name,
             ).brush = brush.name
-        repeat_button(row, settings, view, "brush_mirror")
+        repeat_button(row, view, "brush_mirror", enabled=any(settings.mirror))
         row.operator(WF_CREATE_OT_erase_heat_paint.bl_idname, text="", icon="TRASH")
         if view.heat_brush != Brush.NONE.name:
             column.prop(view, "brush_size", slider=True)
@@ -164,15 +164,16 @@ def labelled_row(column: bpy.types.UILayout, text: str) -> bpy.types.UILayout:
     return split.row(align=True)
 
 
+def lines_have_two_sides(settings: bpy.types.PropertyGroup) -> bool:
+    # Also those left from a mirror that is off by now: Shift erases both sides of one, or one.
+    return any(settings.mirror) or any(any(line.mirror) for line in settings.lines)
+
+
 def repeat_button(
-    row: bpy.types.UILayout,
-    settings: bpy.types.PropertyGroup,
-    view: bpy.types.PropertyGroup,
-    name: str,
+    row: bpy.types.UILayout, view: bpy.types.PropertyGroup, name: str, *, enabled: bool
 ) -> None:
-    # It follows the axes of the mirror above, so without one there is nothing to repeat across.
     button = row.row(align=True)
-    button.enabled = any(settings.mirror)
+    button.enabled = enabled
     button.prop(view, name, text="", icon="MOD_MIRROR", toggle=True)
 
 

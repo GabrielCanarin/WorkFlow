@@ -1,0 +1,142 @@
+# The lines over a mesh as the screen shows them: what the user drew, and the reflections, which lie
+# on the mesh there. The sides of a mesh are seldom exact reflections, and a line that was only
+# reflected would sink into the other one.
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+
+import bpy
+import numpy
+from mathutils import Vector
+
+from ..core.mirror import Plane
+from .flow_lines import Drawn, Reach, mirrors_on, read_lines, store_lines
+from .polylines import Line, reflected
+
+# How far outside the mesh, beside how large it is, the surface under a reflection is looked for, up
+# to more than the sides of one that is mirrored differ. Then how far from there it may be: farther
+# away the other side has nothing there.
+_OUTSIDE, _FAR = (0, 0.0025, 0.005, 0.01, 0.02), 0.04
+
+
+@dataclass(frozen=True)
+class ShownLine(Line):
+    # A reflection has the number of its line.
+    number: int = 0
+
+
+def shown_lines(source: bpy.types.Object, seen: bpy.types.Object) -> list[ShownLine]:
+    # As they were drawn, and then the reflections. `seen` is the mesh on screen.
+    lines = read_lines(source)
+    found = [ShownLine(line.points, line.closed, number) for number, line in enumerate(lines)]
+    for number, line in enumerate(lines):
+        copies = _reflections(line.points, line.mirrors, seen)
+        found += [ShownLine(copy, line.closed, number) for copy in copies]
+    return found
+
+
+def reflections(
+    source: bpy.types.Object, points: numpy.ndarray, seen: bpy.types.Object
+) -> list[numpy.ndarray]:
+    # What the mirrors that are on repeat of a line that is still being drawn.
+    return _reflections(points, mirrors_on(source), seen)
+
+
+def remove_lines(
+    source: bpy.types.Object, lines: Sequence[ShownLine], chosen: Collection[int]
+) -> None:
+    # chosen: of the lines shown. What is left of one goes on alone, on its own side.
+    taken = {lines[index].number for index in chosen}
+    left = []
+    for number, line in enumerate(read_lines(source)):
+        if number not in taken:
+            left.append(line)
+            continue
+        left += [
+            Drawn(copy.points, copy.closed)
+            for index, copy in enumerate(lines)
+            if copy.number == number and index not in chosen
+        ]
+    store_lines(source, left)
+
+
+def lines_near(
+    lines: Sequence[ShownLine], place: Vector, reach: Reach, *, mirrored: bool = True
+) -> set[int]:
+    # The one that passes here, with its reflections or alone.
+    here = numpy.array(place)
+    found = _nearest([_foot(line.points, here, reach) for line in lines], here, reach)
+    if found is None:
+        return set()
+    if not mirrored:
+        return {found}
+    return {index for index, line in enumerate(lines) if line.number == lines[found].number}
+
+
+def landing(
+    lines: Sequence[Line], mirrors: Sequence[Plane], place: Vector, reach: Reach
+) -> numpy.ndarray | None:
+    # Where a line that starts or ends here meets one already drawn, or a mirror. The open end of a
+    # line comes first, because the new one goes on from there.
+    here = numpy.array(place)
+    ends = [line.points[end] for line in lines if not line.closed for end in (0, -1)]
+    feet = [_foot(line.points, here, reach) for line in lines]
+    for plane in mirrors:
+        foot = here.copy()
+        foot[plane.axis] = plane.place
+        feet.append(foot)
+    for places in (ends, feet):
+        found = _nearest(places, here, reach)
+        if found is not None:
+            return places[found]
+    return None
+
+
+def _reflections(
+    points: numpy.ndarray, mirrors: Sequence[Plane], seen: bpy.types.Object
+) -> list[numpy.ndarray]:
+    # With each copy, how its surface is turned from the one under the line.
+    copies = [(points, numpy.ones(3))]
+    for plane in mirrors:
+        turn = numpy.where(numpy.arange(3) == plane.axis, -1, 1)
+        copies += [(reflected(copy, plane), turned * turn) for copy, turned in copies]
+    if len(copies) == 1 or not seen.data.polygons:
+        return [copy for copy, _ in copies[1:]]
+    facing = [seen.closest_point_on_mesh(place)[2][:] for place in points.tolist()]
+    return [_laid(copy, numpy.array(facing) * turned, seen) for copy, turned in copies[1:]]
+
+
+def _laid(points: numpy.ndarray, facing: numpy.ndarray, seen: bpy.types.Object) -> numpy.ndarray:
+    size = float(numpy.ptp(numpy.array(seen.bound_box), axis=0).max())
+    places = [
+        _nearest_facing(Vector(place), Vector(way), size, seen)
+        for place, way in zip(points.tolist(), facing.tolist(), strict=True)
+    ]
+    return numpy.array(places)
+
+
+def _nearest_facing(
+    here: Vector, facing: Vector, size: float, seen: bpy.types.Object
+) -> tuple[float, ...]:
+    # The other wall of a thin cloth may be the closest one: then it is looked for from outside, and
+    # from no farther than it takes, because what is near there may be another part of the mesh.
+    for share in _OUTSIDE:
+        start = here + share * size * facing
+        found, place, normal, _ = seen.closest_point_on_mesh(start, distance=_FAR * size)
+        if found and normal.dot(facing) > 0:
+            return place[:]
+    return here[:]
+
+
+def _nearest(places: Sequence[numpy.ndarray], here: numpy.ndarray, reach: Reach) -> int | None:
+    if not places:
+        return None
+    away = reach.away(numpy.array(places) - here)
+    return int(away.argmin()) if away.min() <= reach.distance else None
+
+
+def _foot(points: numpy.ndarray, place: numpy.ndarray, reach: Reach) -> numpy.ndarray:
+    starts, ways = points[:-1], numpy.diff(points, axis=0)
+    seen, there = ways @ reach.to_scene.T, (place - starts) @ reach.to_scene.T
+    share = (there * seen).sum(axis=1) / numpy.maximum((seen**2).sum(axis=1), 1e-20)
+    feet = starts + numpy.clip(share, 0, 1)[:, None] * ways
+    return feet[int(reach.away(feet - place).argmin())]

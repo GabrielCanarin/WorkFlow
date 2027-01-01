@@ -247,6 +247,17 @@ def test_repeated_closes_a_line_with_both_ends_on_the_mirror():
     assert whole.length == pytest.approx(math.tau * 0.3, rel=0.01)
 
 
+@pytest.mark.parametrize("shake", [0.0, 0.01])
+def test_repeated_lays_a_line_that_runs_along_the_mirror_on_it(shake):
+    along = numpy.linspace(0, 1, 30)
+    points = numpy.stack((shake * numpy.sin(math.pi * along), along, 0 * along), axis=1)
+
+    (only,) = repeated(Line(points), MIRROR[0])
+
+    assert not only.closed
+    assert only.points == pytest.approx(points * (0, 1, 1))
+
+
 @pytest.mark.parametrize("turned", [False, True])
 def test_repeated_goes_on_through_the_mirror_a_line_ends_at(turned):
     ends = [(0, 0.1, 0), (0.8, 0.1, 0)]

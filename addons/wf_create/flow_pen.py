@@ -8,19 +8,12 @@ import numpy
 
 from .core.heat import places_between
 from .core.pen import SHORTEST, STRING, Place, closes, pulled
+from .flow_on_screen import lines_on_screen
 from .selection import selected_source, shown_mesh
 from .services.brush_aim import Spot, spot_under
-from .services.flow_lines import (
-    Reach,
-    add_line,
-    calmed,
-    cut_at,
-    landing,
-    lines_near,
-    reflections,
-    remove_lines,
-)
+from .services.flow_lines import Reach, add_line, calmed, cut_at, mirrors_on
 from .services.heat_stroke import can_be_painted
+from .services.shown_lines import ShownLine, landing, lines_near, reflections, remove_lines
 
 # In pixels: how often the pen reads the mesh and how close the mouse is to a line to erase it.
 _STEP, _PICK = 3.0, 14.0
@@ -91,7 +84,7 @@ class Pen:
     def erase(self, context: bpy.types.Context, mouse: Place) -> bool:
         chosen = self._lines_under(context, mouse)
         if chosen:
-            remove_lines(self._source, chosen)
+            remove_lines(self._source, self._lines(context), chosen)
         self.aim(context, mouse, erasing=True)
         return bool(chosen)
 
@@ -159,16 +152,20 @@ class Pen:
     def _look(self, context: bpy.types.Context, mouse: Place) -> None:
         landed = self._end(context, mouse)
         drawn = tuple(piece for piece in self._drawn(landed) if len(piece) > 1)
-        pieces, seen = drawn if self._mirrored else (), self._mesh(context)
-        others = [other for piece in pieces for other in reflections(self._source, piece, seen)]
         _seen.sight = Sight(
             self._pen,
             mouse,
             drawn=drawn,
-            reflected=tuple(others),
+            reflected=self._reflected(context, drawn) if self._mirrored else (),
             closing=self._closing(),
             landing=landed,
         )
+
+    def _reflected(
+        self, context: bpy.types.Context, drawn: tuple[numpy.ndarray, ...]
+    ) -> tuple[numpy.ndarray, ...]:
+        seen = self._mesh(context)
+        return tuple(copy for piece in drawn for copy in reflections(self._source, piece, seen))
 
     def _drawn(self, landed: numpy.ndarray | None) -> list[numpy.ndarray]:
         pieces = [numpy.array(piece) for piece in self._pieces if piece]
@@ -186,7 +183,8 @@ class Pen:
         spot = self._spot(context, mouse, _JOIN)
         if spot is None:
             return None
-        return landing(self._source, spot.place, self._reach_of(spot), mirrored=self._mirrored)
+        mirrors = mirrors_on(self._source) if self._mirrored else ()
+        return landing(self._lines(context), mirrors, spot.place, self._reach_of(spot))
 
     def _closing(self) -> bool:
         # Not over a gap, which would leave the ring open.
@@ -199,7 +197,11 @@ class Pen:
         if spot is None:
             return frozenset()
         reach = self._reach_of(spot)
-        return frozenset(lines_near(self._source, spot.place, reach, mirrored=self._mirrored))
+        lines = self._lines(context)
+        return frozenset(lines_near(lines, spot.place, reach, mirrored=self._mirrored))
+
+    def _lines(self, context: bpy.types.Context) -> tuple[ShownLine, ...]:
+        return lines_on_screen(self._source, self._mesh(context))
 
     def _spot(self, context: bpy.types.Context, place: Place, pixels: float) -> Spot | None:
         eye = context.region, context.region_data
