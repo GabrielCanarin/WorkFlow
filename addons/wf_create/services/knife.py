@@ -1,5 +1,5 @@
 # Where a stroke on the screen cuts a mesh: the rings its outline leaves around what it goes right
-# through, and of those the ones the stroke was seen to pass over with the walls behind them.
+# through, and of those the ones the stroke is seen to pass over with the walls behind them.
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -9,7 +9,7 @@ import numpy
 from ..core.knife import cut_off
 from ..core.pen import Place
 from .knife_walls import Crossing, Uncut, through_the_walls
-from .polylines import chains, point_tree
+from .polylines import chains
 from .surface_split import Sides, split
 
 # In pixels: triangles with longer sides than this under the stroke are cut smaller first, because
@@ -18,8 +18,9 @@ _COARSE = 12.0
 _ROUNDS = 12
 # What is this close to the eye, or behind it, is not on the screen.
 _NEAREST = 1e-6
-# The stroke passes over a ring when it does so for this many places.
-_SEEN = 3
+# In pixels: the stroke passes over a ring where nothing else it cuts is in front of that for so
+# long. Places of a ring that are farther apart are on different sides of where the outline starts.
+_SEEN, _APART = 2, 100.0
 # A corner of the mesh right on the stroke may be found on either side of it.
 _ROUNDING = 1e-6
 
@@ -42,9 +43,6 @@ class View:
 class Stroke:
     places: Sequence[Place]
     closed: bool
-    # Where on the mesh it passes, in the space of the mesh, and how near is the same place there.
-    seen: numpy.ndarray
-    reach: float
 
 
 def cuts_of(
@@ -54,12 +52,35 @@ def cuts_of(
     outline = numpy.array(cut_off(stroke.places, closed=stroke.closed))
     points, triangles = _fine_under(points, triangles, view, stroke)
     crossings, uncut = _crossings(points, triangles, view, outline)
-    passed = [
-        number
-        for number, line in enumerate(crossings)
-        if (point_tree(line.points).nearest(stroke.seen)[1] <= stroke.reach).sum() >= _SEEN
-    ]
-    return through_the_walls(crossings, passed, _lengths_of(outline).sum(), uncut)
+    lengths, count = _lengths_of(outline), len(stroke.places)
+    # One that stays open goes on past both ends, over what the user did not draw on.
+    drawn = (0.0, lengths.sum()) if stroke.closed else (lengths[0], lengths[:count].sum())
+    return through_the_walls(crossings, _passed(crossings, drawn), lengths.sum(), uncut)
+
+
+def _passed(crossings: Sequence[Crossing], drawn: tuple[float, float]) -> list[int]:
+    # The ones that are in front of all others somewhere between the two ends of the stroke.
+    if not crossings:
+        return []
+    pixels = [_by_pixel(crossing.seen) for crossing in crossings]
+    pixel, deep = numpy.concatenate(pixels, axis=1)
+    number = numpy.repeat(numpy.arange(len(crossings)), [each.shape[1] for each in pixels])
+    under = numpy.flatnonzero((drawn[0] <= pixel) & (pixel <= drawn[1]))
+    under = under[numpy.lexsort((deep[under], pixel[under]))]
+    first = numpy.diff(pixel[under], prepend=-1) > 0
+    return numpy.flatnonzero(numpy.bincount(number[under[first]]) >= _SEEN).tolist()
+
+
+def _by_pixel(seen: numpy.ndarray) -> numpy.ndarray:
+    # How deep a ring is at every whole pixel along the outline that it goes over.
+    ends = numpy.stack((seen[:-1], seen[1:]))
+    start, end = numpy.where(ends[0, :, :1] > ends[1, :, :1], ends[::-1], ends)
+    low, high = numpy.ceil(start[:, 0]), numpy.floor(end[:, 0])
+    count = numpy.where(end[:, 0] - start[:, 0] < _APART, high - low + 1, 0).astype(int)
+    row = numpy.repeat(numpy.arange(len(count)), count)
+    pixel = low[row] + numpy.arange(len(row)) - numpy.repeat(numpy.cumsum(count) - count, count)
+    share = (pixel - start[row, 0]) / numpy.maximum(end[row, 0] - start[row, 0], 1e-9)
+    return numpy.stack((pixel, start[row, 1] + share * (end[row, 1] - start[row, 1])))
 
 
 def _fine_under(

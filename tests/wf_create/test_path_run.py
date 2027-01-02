@@ -172,7 +172,9 @@ def test_run_path_gives_the_quads_of_the_worker(folder, worker):
 
 def test_run_path_tells_every_stage_once(folder, worker):
     stages = "import time\nfrom pathlib import Path\nfor stage in ('lines', 'lines', 'rows'):\n"
-    stages += "    Path('stage.txt').write_text(stage)\n    time.sleep(0.2)\n"
+    # In one go, as the real one does it: what is half written is no stage.
+    stages += "    Path('new.txt').write_text(stage)\n"
+    stages += "    Path('new.txt').replace('stage.txt')\n    time.sleep(0.2)\n"
     worker(stages + ANSWERS)
     seen = []
 

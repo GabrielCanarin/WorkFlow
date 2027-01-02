@@ -1,7 +1,7 @@
 import numpy
 import pytest
 
-from wf_create.reflow.tubes.blocks import block_over, rim_of_block
+from wf_create.reflow.tubes.blocks import block_over, capped, rim_of_block
 
 pytestmark = pytest.mark.blender
 
@@ -29,3 +29,19 @@ def test_block_over_closes_a_ring_with_quads(edges, inside):
     assert open_sides == set(sides_of(ring))
     assert count == inside
     assert set(quads.ravel().tolist()) == {*ring, *range(200, 200 + inside)}
+
+
+@pytest.mark.parametrize(("edges", "inside"), [(4, 0), (6, 0), (8, 1), (12, 4)])
+def test_capped_fills_a_ring_level_with_it(edges, inside):
+    angles = numpy.arange(edges) * 2 * numpy.pi / edges
+    places = numpy.stack((numpy.cos(angles), numpy.sin(angles), numpy.full(edges, 3.0)), axis=1)
+
+    middle, quads = capped(numpy.arange(100, 100 + edges), places, 200)
+
+    sides = [side for quad in quads.tolist() for side in sides_of(quad)]
+    open_sides = {(one, other) for one, other in sides if (other, one) not in sides}
+    # It runs against the ring, as what stands on that does.
+    assert open_sides == set(sides_of(list(range(100, 100 + edges))[::-1]))
+    assert len(middle) == inside
+    assert middle[:, 2] == pytest.approx(3)
+    assert (numpy.linalg.norm(middle[:, :2], axis=1) < 1).all()

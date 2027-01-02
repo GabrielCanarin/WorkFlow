@@ -13,7 +13,7 @@ from ...services.surface_topology import Walls, triangle_tree
 from ..crossing import crossing_quads
 from ..quad_mesh import QuadMesh
 from ..vectors import dots
-from .blocks import quads_between, rim_of_block
+from .blocks import capped
 from .centre_line import across, carried, ring_places, smoothed, ways_ahead
 from .wires import SPACING, Tube
 
@@ -225,33 +225,8 @@ def _closed(rings: numpy.ndarray) -> LaidTube:
     numbers = numpy.arange(count * columns).reshape(count, columns)
     beside = numpy.roll(numbers, -1, axis=1)
     sides = numpy.stack((numbers[:-1], beside[:-1], beside[1:], numbers[1:]), axis=2)
-    points, first = _capped(numbers[0], rings[0], numbers.size)
-    more, last = _capped(numbers[-1], rings[-1], numbers.size + len(points))
+    points, first = capped(numbers[0], rings[0], numbers.size)
+    more, last = capped(numbers[-1], rings[-1], numbers.size + len(points))
     points = numpy.concatenate((rings.reshape(-1, 3), points, more))
     quads = numpy.concatenate((sides.reshape(-1, 4), first, last[:, ::-1]))
     return LaidTube(QuadMesh(points, quads), count, columns)
-
-
-def _block(columns: int) -> tuple[int, int]:
-    # How many quads wide and high the block is that closes a ring.
-    wide = max(1, columns // 4)
-    return wide, columns // 2 - wide
-
-
-def _capped(
-    ring: numpy.ndarray, places: numpy.ndarray, free: int
-) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # A block of quads over a ring with an even number of points: its inner points, numbered from
-    # `free` on, and the quads.
-    wide, high = _block(len(ring))
-    columns, rows = rim_of_block(high, wide)
-    numbers = numpy.zeros((wide + 1, high + 1), dtype=int)
-    block = numpy.zeros((*numbers.shape, 3))
-    numbers[rows, columns], block[rows, columns] = ring, places
-    u, v = (numpy.arange(1, size) / size for size in (wide, high))
-    u, v = u[:, None, None], v[None, :, None]
-    between = (1 - v) * block[1:-1, :1] + v * block[1:-1, -1:]
-    between = (between + (1 - u) * block[:1, 1:-1] + u * block[-1:, 1:-1]) / 2
-    inner = numbers[1:-1, 1:-1]
-    inner[:] = free + numpy.arange(inner.size).reshape(inner.shape)
-    return between.reshape(-1, 3), quads_between(numbers)

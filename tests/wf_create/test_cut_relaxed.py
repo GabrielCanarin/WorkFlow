@@ -93,3 +93,41 @@ def test_relaxed_opens_what_was_folded():
     made = relaxed(Part(folded, 1.0), rim, mesh.points[rim], walls(mesh))
 
     assert not folded_vertices(made.points, made.quads).any()
+
+
+def test_relaxed_keeps_a_fold_that_would_only_get_worse(monkeypatch):
+    # As on a thin thing, where the middle of the neighbours is inside of it.
+    mesh = sheet()
+    rim = rim_of(mesh)
+    one = int(numpy.flatnonzero((mesh.points == (6, 4, 0)).all(axis=1))[0])
+
+    def with_a_fold(shared: QuadMesh, *_: object, **__: object) -> numpy.ndarray:
+        points = shared.points.copy()
+        points[one] += 0, 2.2, 0
+        return points
+
+    monkeypatch.setattr("wf_create.reflow.cuts.relaxed.squared", with_a_fold)
+    monkeypatch.setattr(
+        "wf_create.reflow.cuts.relaxed.neighbour_mean", lambda points, _: points[::-1]
+    )
+
+    made = relaxed(Part(mesh, 1.0), rim, mesh.points[rim], walls(mesh))
+
+    others = numpy.arange(len(mesh.points)) != one
+    assert made.points[others] == pytest.approx(mesh.points[others])
+
+
+def test_relaxed_leaves_another_thing_right_beside_the_cut():
+    mesh = sheet()
+    rim, count = rim_of(mesh), len(mesh.points)
+    crooked = numpy.add(mesh.points, (0, 0, -0.5))
+    inside = (mesh.points[:, 0] % ACROSS > 0) & (mesh.points[:, 1] % ALONG > 0)
+    crooked[inside] += 0.2 * numpy.sin(numpy.arange(inside.sum() * 3).reshape(-1, 3)) * (1, 1, 0)
+    both = QuadMesh(
+        numpy.concatenate((mesh.points, crooked)),
+        numpy.concatenate((mesh.quads, mesh.quads + count)),
+    )
+
+    made = relaxed(Part(both, 1.0), rim, slid(mesh, rim, 1.0), walls(both))
+
+    assert made.points[count:] == pytest.approx(crooked)

@@ -41,7 +41,11 @@ class WF_CREATE_OT_draw_flow_line(bpy.types.Operator):
     def modal(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         mouse = event.mouse_region_x, event.mouse_region_y
         if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-            kept = self._erased if self._erasing else self._tool.finish(context, mouse)
+            try:
+                kept = self._erased if self._erasing else self._tool.finish(context, mouse)
+            except ValueError as reason:
+                self.report({"WARNING"}, str(reason))
+                kept = False
             self._tool.aim(context, mouse, event.shift)
             context.area.tag_redraw()
             return {"FINISHED"} if kept else {"CANCELLED"}

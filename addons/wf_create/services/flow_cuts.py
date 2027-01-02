@@ -14,8 +14,9 @@ from .cut_sides import Cut, walls_of
 from .flow_lines import Drawn, mirrors_on, read_lines, store_lines
 from .knife import Stroke, View, cuts_of
 from .mesh_data import triangle_corners, vertex_positions
-from .polylines import Line
+from .polylines import Line, reflected
 from .surface_drawn import kept_part, repeated
+from .surface_mirror import with_other_sides
 from .surface_topology import joined
 
 # As a share of the length of a cut: one that stays this close to a mirror, and much closer all in
@@ -23,17 +24,30 @@ from .surface_topology import joined
 _ALONG, _MEAN, _SCRAP = 0.03, 0.005, 0.02
 
 
+def mesh_to_cut(
+    points: numpy.ndarray, triangles: numpy.ndarray, mirrors: Sequence[Plane]
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # With the kept side on both sides of every mirror. The sides of a mesh are seldom exact
+    # reflections, and only where they are does the reflection of a cut go through the other one.
+    points, triangles = joined(points, triangles)
+    return with_other_sides(points, triangles, mirrors) if mirrors else (points, triangles)
+
+
 def cut_through(
-    evaluated: bpy.types.Object, to_scene: Matrix, view: View, stroke: Stroke
+    evaluated: bpy.types.Object,
+    to_scene: Matrix,
+    view: View,
+    stroke: Stroke,
+    mirrors: Sequence[Plane],
 ) -> list[list[Line]]:
-    # view and stroke are in the scene, the cuts in the space of the mesh. The ones through all the
-    # walls of one thing are together.
+    # The view is of the scene, the mirrors and the cuts are in the space of the mesh. The ones
+    # through all the walls of one thing are together.
     mesh = evaluated.to_mesh()
     try:
         points, triangles = vertex_positions(mesh).astype(numpy.float64), triangle_corners(mesh)
     finally:
         evaluated.to_mesh_clear()
-    points, triangles = joined(points, triangles)
+    points, triangles = mesh_to_cut(points, triangles, mirrors)
     placed, back = _placed(points, to_scene), to_scene.inverted()
     return [
         [Line(_placed(line.points, back), line.closed) for line in walls]
@@ -60,7 +74,8 @@ def add_cuts(
             Drawn(cut.points, cut.closed, cut=True, around=around, behind=at > 0)
             for at, cut in enumerate(walls)
         ]
-        found += _led([part for cut in parts for part in _on_one_side(cut, sides, mirrored)])
+        parts = [part for cut in parts for part in _on_one_side(cut, sides, mirrored)]
+        found += _led([_where_kept(part, on) for part in parts])
     store_lines(source, [*read_lines(source), *found])
     return bool(found)
 
@@ -130,6 +145,16 @@ def _beside(cut: Drawn, plane: Plane, mirrored: bool) -> list[Drawn]:
         for part in kept_part(cut, plane)
         if part.length > _SCRAP * cut.length
     ]
+
+
+def _where_kept(cut: Drawn, on: Sequence[Plane]) -> Drawn:
+    # On the sides of the mirrors that are kept, where the mesh that was cut is the one on screen.
+    points = cut.points
+    for plane in on:
+        if any(mirror.axis == plane.axis and mirror.side != plane.side for mirror in cut.mirrors):
+            # It turns the other way, so that its inside stays on the same hand.
+            points = reflected(points, plane)[::-1]
+    return replace(cut, points=points)
 
 
 def _is_along(cut: Drawn, plane: Plane) -> bool:

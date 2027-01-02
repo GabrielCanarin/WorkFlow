@@ -32,3 +32,28 @@ def quads_between(numbers: numpy.ndarray) -> numpy.ndarray:
     # The quads between vertices that lie in rows and columns.
     corners = numbers[:-1, :-1], numbers[:-1, 1:], numbers[1:, 1:], numbers[1:, :-1]
     return numpy.stack(corners, axis=2).reshape(-1, 4)
+
+
+def _block(columns: int) -> tuple[int, int]:
+    # How many quads wide and high the block is that closes a ring.
+    wide = max(1, columns // 4)
+    return wide, columns // 2 - wide
+
+
+def capped(
+    ring: numpy.ndarray, places: numpy.ndarray, free: int
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # A block of quads over a ring with an even number of points: its inner points, numbered from
+    # `free` on, and the quads.
+    wide, high = _block(len(ring))
+    columns, rows = rim_of_block(high, wide)
+    numbers = numpy.zeros((wide + 1, high + 1), dtype=int)
+    block = numpy.zeros((*numbers.shape, 3))
+    numbers[rows, columns], block[rows, columns] = ring, places
+    u, v = (numpy.arange(1, size) / size for size in (wide, high))
+    u, v = u[:, None, None], v[None, :, None]
+    between = (1 - v) * block[1:-1, :1] + v * block[1:-1, -1:]
+    between = (between + (1 - u) * block[:1, 1:-1] + u * block[-1:, 1:-1]) / 2
+    inner = numbers[1:-1, 1:-1]
+    inner[:] = free + numpy.arange(inner.size).reshape(inner.shape)
+    return between.reshape(-1, 3), quads_between(numbers)

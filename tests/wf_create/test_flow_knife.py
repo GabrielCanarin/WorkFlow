@@ -154,6 +154,21 @@ def test_dragging_with_the_knife_leaves_a_cut(sheet, clicking, view):  # noqa: F
     assert [line.cut for line in read_lines(sheet)] == [True]
 
 
+def test_dragging_over_a_mesh_with_nothing_on_the_kept_side_says_why(sheet, clicking, view):  # noqa: F811
+    view.flow_tool = "CUT"
+    settings = sheet.wf_create_retopology
+    settings.mirror, settings.mirror_at = (True, False, False), (5, 0, 0)
+    operator, _, said = pressed(clicking, (200, 500))
+    WF_CREATE_OT_draw_flow_line.modal(operator, clicking, event((800, 500)))
+
+    up = event((800, 500), "LEFTMOUSE", value="RELEASE")
+    answer = WF_CREATE_OT_draw_flow_line.modal(operator, clicking, up)
+
+    assert answer == {"CANCELLED"}
+    assert said == ["The mesh has nothing on the side of X to mirror."]
+    assert read_lines(sheet) == []
+
+
 def test_dragging_with_shift_erases_a_cut(sheet, clicking, view):  # noqa: F811
     view.flow_tool = "CUT"
     cut(clicking, (200, 500), (800, 500))

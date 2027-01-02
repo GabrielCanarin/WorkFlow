@@ -1,5 +1,6 @@
 # The rows beside a cut once its vertices have their places: the way these went is shared with the
 # vertices around them, and then the quads find back to good shapes.
+import math
 from dataclasses import dataclass
 
 import numpy
@@ -18,7 +19,8 @@ from ..quad_mesh import QuadMesh
 from ..rings.squared import firm_vertices, rows_from, squared
 from .borders import Part
 
-# In quads from the cut: up to where all vertices are free to move, and from where they stay.
+# In quads and in rows from the cut: up to where all vertices are free to move, and from where they
+# stay.
 _NEAR, _FARTHEST = 5.0, 8.0
 # In rows and quads: a vertex on an edge of the shape moves too when it is so close to a vertex of
 # the cut that goes farther than this.
@@ -59,10 +61,12 @@ def relaxed(part: Part, rim: numpy.ndarray, places: numpy.ndarray, walls: Walls)
 def _free(mesh: QuadMesh, rim: numpy.ndarray, ways: numpy.ndarray, cloth: _Cloth) -> numpy.ndarray:
     # How much of its way each vertex goes.
     nearest, away = point_tree(mesh.points[rim]).nearest(mesh.points)
-    free = numpy.interp(away / cloth.quad, (_NEAR, _FARTHEST), (1.0, 0.0))
+    rows = rows_from(mesh, rim, math.ceil(_FARTHEST))
+    # What is beside the cut may be another thing, as the next link of a chain is.
+    free = numpy.interp(numpy.maximum(away / cloth.quad, rows), (_NEAR, _FARTHEST), (1.0, 0.0))
     firm = firm_vertices(mesh, cloth)
     far = numpy.linalg.norm(ways, axis=1) > _FAR * cloth.quad
-    close = rows_from(mesh, rim, _CLOSE)[firm] < _CLOSE
+    close = rows[firm] < _CLOSE
     free[firm[~close | ~far[nearest[firm]]]] = 0
     free[rim] = 0
     free[numpy.bincount(mesh.quads.ravel(), minlength=len(free)) == 0] = 0
@@ -94,14 +98,18 @@ def _proportions(mesh: QuadMesh) -> numpy.ndarray:
 
 
 def _opened(mesh: QuadMesh, grid: Grid, cloth: _Cloth) -> QuadMesh:
-    # What is still folded opens by going to the middle of its neighbours.
+    # What is still folded opens by going to the middle of its neighbours. On something thin that
+    # can fold more than it opens, so the best one counts.
+    best, fewest = mesh, math.inf
     for turn in range(_OPEN_ROUNDS):
         folded = folded_vertices(mesh.points, mesh.quads)
-        if not folded.any():
+        if folded.sum() < fewest:
+            best, fewest = mesh, folded.sum()
+        if not fewest:
             break
         moving = numpy.flatnonzero(grown(folded, grid.pairs, 1 + turn // 10) & ~grid.border)
         points = mesh.points.copy()
         beside = neighbour_mean(points, grid.pairs)
         points[moving] = (points[moving] + beside[moving]) / 2
         mesh = cloth.laid(QuadMesh(points, mesh.quads), moving)
-    return mesh
+    return best

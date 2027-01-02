@@ -11,7 +11,15 @@ from ...services.sections import CutSeam
 from ...services.surface_topology import Walls, connected_labels
 from ..quad_mesh import QuadMesh
 from .bands import Band, laid
-from .borders import Part, border_along, crossing, with_count, with_even_borders, without_notches
+from .beside import beside, other_side, stays_alike
+from .borders import (
+    Part,
+    border_along,
+    crossing,
+    with_count,
+    with_even_borders,
+    without_notches,
+)
 from .corners import with_corners
 from .flat_corners import without_flat_corners, without_split_quads
 from .patches import Patch, around, filled
@@ -28,13 +36,18 @@ class _Fitting:
         self.parts, self._seams = list(parts), seams
         for number, part in enumerate(parts):
             if isinstance(part, Part):
-                self.parts[number] = _ready(part, [seams[seam].line for seam in self._of(number)])
+                self.parts[number] = _ready(part, self._cuts_of(number))
+        # By cut the vertices that the sides of it had, and how much each side counts.
+        self._before: dict[int, tuple[list[numpy.ndarray], list[float]]] = {}
         # Where the vertices of every cut go, and which ones of each part those are.
         self._places: dict[int, numpy.ndarray] = {}
         self._rims: dict[int, list[tuple[list[int], numpy.ndarray]]] = {}
 
     def _of(self, number: int) -> list[int]:
         return [at for at, seam in enumerate(self._seams) if number in seam.parts]
+
+    def _cuts_of(self, number: int) -> list[Line]:
+        return [self._seams[at].line for at in self._of(number)]
 
     def fit(self) -> None:
         for row in self._rows():
@@ -74,11 +87,38 @@ class _Fitting:
             return None
         # The one with the least room goes first, and the others take what it came to.
         sides.sort(key=lambda side: len(self.parts[side[0]].mesh.quads))
-        count = _agreed([(self.parts[number], line) for number, line in sides])
-        for number, line in [*sides, *sides[:-1]]:
-            self.parts[number] = with_count(self.parts[number], line, count)
-            count = len(border_along(self.parts[number].mesh, line))
-        return count
+        places = self._agreed(row, sides)
+        for number, line in sides:
+            self.parts[number] = beside(self.parts[number], line, self._cuts_of(number), places)
+            mesh = self.parts[number].mesh
+            places = mesh.points[border_along(mesh, line)]
+        for number, line in sides[:-1]:
+            self.parts[number] = with_count(self.parts[number], line, len(places))
+        return len(places)
+
+    def _agreed(self, row: Sequence[int], sides: Sequence[tuple[int, Line]]) -> numpy.ndarray:
+        # The places all of them can have: as many as they have on the mean, and as crowded.
+        parts = [self.parts[number] for number, _ in sides]
+        places = [
+            part.mesh.points[border_along(part.mesh, line)]
+            for part, (_, line) in zip(parts, sides, strict=True)
+        ]
+        counts = [len(each) for each in places]
+        deep = [
+            min(len(part.mesh.quads) / count, _DEEP)
+            for part, count in zip(parts, counts, strict=True)
+        ]
+        for at in row:
+            self._before[at] = places, deep
+        mean = numpy.exp(numpy.average(numpy.log(counts), weights=deep))
+        line = sides[0][1]
+        # What is alike on both sides of the mirror stays odd or even.
+        alike = [stays_alike(part, own) for part, (_, own) in zip(parts, sides, strict=True)]
+        odd = 0 if line.closed else counts[alike.index(True) if any(alike) else 0] % 2
+        count = max(2 * round((mean - odd) / 2) + odd, _FEWEST - odd)
+        rail = Rail.of(line, parts[0].quad)
+        crowd = rail.crowd([rail.nearest(each) for each in places], deep)
+        return rail.at(rail.crowded(crowd, count))
 
     def _meet(self, at: int, across: numpy.ndarray | None, count: int | None) -> numpy.ndarray:
         # across: the places on the other side of a band. count: how many vertices go on this cut.
@@ -93,7 +133,7 @@ class _Fitting:
             # Only small pieces have it.
             places, wanted = rail.evenly(count or max(2 * round(rail.length / quad / 2), 2)), []
         elif len(set(map(len, along))) == 1:
-            places = self._shared(seam, rail, along, borders)
+            places = self._shared(at, rail, along, borders)
             wanted = [places] * len(borders)
         else:
             # Nothing better is left than both of them on the cut.
@@ -116,13 +156,15 @@ class _Fitting:
 
     def _shared(
         self,
-        seam: CutSeam,
+        at: int,
         rail: Rail,
         along: Sequence[numpy.ndarray],
         borders: Sequence[tuple[int, list[int]]],
     ) -> numpy.ndarray:
         # The places for all of them, and every border starts at the first one.
-        shifts, even = rail.shared(along)
+        seam, (before, deep) = self._seams[at], self._before[at]
+        crowd = rail.crowd([rail.nearest(each) for each in before], deep)
+        shifts, even = rail.shared(along, crowd)
         for (_, border), shift in zip(borders, shifts[len(along) - len(borders) :], strict=True):
             border[:] = border[shift:] + border[:shift]
         places = rail.at(even)
@@ -172,17 +214,6 @@ def _ready(part: Part, lines: Sequence[Line]) -> Part:
     return without_flat_corners(part, lines) if lines else part
 
 
-def _agreed(sides: Sequence[tuple[Part, Line]]) -> int:
-    counts = [len(border_along(part.mesh, line)) for part, line in sides]
-    deep = [
-        min(len(part.mesh.quads) / count, _DEEP)
-        for (part, _), count in zip(sides, counts, strict=True)
-    ]
-    mean = numpy.exp(numpy.average(numpy.log(counts), weights=deep))
-    odd = 0 if sides[0][1].closed else counts[0] % 2
-    return max(2 * round((mean - odd) / 2) + odd, _FEWEST - odd)
-
-
 def _crossed(part: Part | Band, line: Line) -> bool:
     return part.mirror is not None and crossing(line, part.mirror, part.quad)
 
@@ -192,8 +223,7 @@ def _both_sides(
 ) -> list[tuple[list[int], numpy.ndarray]]:
     if part.mirror is None or _crossed(part, seam.line):
         return [(border, places)]
-    other = reflected(part.mesh.points[border], part.mirror)
-    twins = point_tree(part.mesh.points).nearest(other)[0].tolist()
+    twins = other_side(part, seam.line, border)
     return [(border, places), (twins, reflected(places, part.mirror))]
 
 

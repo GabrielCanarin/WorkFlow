@@ -11,7 +11,7 @@ from ..core.quads import dense_quads
 from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Cuts, Drawing, Quads
-from ..services.flow_cuts import cuts_in_engine, mirrors_of_quads
+from ..services.flow_cuts import cuts_in_engine, mesh_to_cut, mirrors_of_quads
 from ..services.flow_lines import lines_in_engine
 from ..services.hard_edges import mark_hard_edges
 from ..services.retopology import (
@@ -54,12 +54,19 @@ def start_quads(
     settings = source.wf_create_retopology
     mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
     on = mirrors_of_quads(source)
-    planes = mirror_planes(source, surface.to_local)[: len(on)]
+    planes = mirror_planes(source, surface.to_local)
+    planes, others = planes[: len(on)], planes[len(on) :]
+    points, triangles = surface.points, surface.triangles
+    if others:
+        points, triangles = mesh_to_cut(points, triangles, others)
+    strokes = None
+    if surface.paint is not None:
+        strokes = Strokes(surface.facing, surface.paint, surface.points if others else None)
     target = None if settings.auto_quads else settings.quads
     purpose = dense_quads(target), planes
     run = state.start_retopology(
-        surface.points,
-        surface.triangles,
+        points,
+        triangles,
         target,
         planes,
         detail=settings.detail / 100,
@@ -76,7 +83,7 @@ def start_quads(
                 for cut in cuts_in_engine(source, surface.to_local, on)
             ]
         ),
-        strokes=None if surface.paint is None else Strokes(surface.facing, surface.paint),
+        strokes=strokes,
         tag=tag,
     )
     hard_angle = settings.hard_angle if settings.hard_edges else None

@@ -127,3 +127,12 @@ def joined(
         faces = numpy.concatenate((faces, numpy.roll(twin[faces][:, ::-1], 1, axis=1)))
         on = numpy.concatenate((on, on[apart]))
     return points, faces
+
+
+def with_other_sides(
+    points: numpy.ndarray, triangles: numpy.ndarray, planes: Sequence[Plane]
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The kept side and its image over every plane in turn.
+    points, triangles = cut(points, triangles, planes)
+    away = [numpy.abs(points[:, plane.axis] - plane.place) for plane in planes]
+    return joined(points, triangles, Seam(planes, numpy.stack(away, axis=1) < _SAME_PLACE))

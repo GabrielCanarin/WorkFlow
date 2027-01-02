@@ -10,9 +10,9 @@ from . import heat_reader, redraw, state
 from .runtime.jobs import Outcome
 from .selection import selected_source
 from .services.flow_cuts import cuts_in_engine, mirrors_of_quads
+from .services.flow_lines import mirrors_on
 from .services.mesh_data import triangle_corners, vertex_positions
-from .services.sections import Divided
-from .services.surface_topology import joined
+from .services.shown_parts import shown_parts
 
 _POLL_SECONDS = 0.1
 # So many quads tell which parts are too small to be any, when the user lets the shape decide.
@@ -81,8 +81,8 @@ def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> None:
     key, settings = _key_of(source, evaluated), source.wf_create_retopology
     if _kept.parts is not None and _kept.parts.key == key:
         return
-    on = mirrors_of_quads(source)
-    cuts = cuts_in_engine(source, Matrix(), on)
+    mirrors = mirrors_on(source)
+    cuts = cuts_in_engine(source, Matrix(), mirrors_of_quads(source))
     if not cuts:
         return
     points = vertex_positions(evaluated.data).astype(numpy.float64)
@@ -92,12 +92,7 @@ def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> None:
     run: state.Run[Parts] = state.Run()
 
     def work(*_reporting: object) -> None:
-        divided = Divided.of(*joined(points, triangles), cuts, *(on or (None,)), count)
-        if divided is None:
-            run.result = Parts(key, points, triangles, numpy.zeros(len(triangles), dtype=int))
-        else:
-            shades = divided.shades()[divided.own]
-            run.result = Parts(key, divided.points, divided.triangles, shades)
+        run.result = Parts(key, *shown_parts(points, triangles, cuts, mirrors, count))
 
     if state.parts_job.start(work):
         _kept.asked, _kept.run = key, run
@@ -112,7 +107,7 @@ def _key_of(source: bpy.types.Object, evaluated: bpy.types.Object) -> Key:
     )
     asked = 0 if settings.auto_quads else settings.quads
     mesh = heat_reader.mesh_key(source, evaluated.data)
-    return mesh, asked, (marks, mirrors_of_quads(source))
+    return mesh, asked, (marks, mirrors_on(source))
 
 
 def unregister() -> None:

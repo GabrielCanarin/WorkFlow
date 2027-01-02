@@ -1,23 +1,26 @@
-# What a stroke cuts behind the wall it passes over: the inside of a sleeve, or the back of a tube
-# that is open at both ends. The cuts are compared as the knife sees them, by how far along the
-# stroke they are and how deep.
-import itertools
-from collections.abc import Sequence
+# What a stroke cuts besides the walls it passes over: the inside of a sleeve, and all that still
+# holds the two sides together, like the back of a tube that is open at both ends. The cuts are
+# compared as the knife sees them, by how far along the stroke they are and how deep.
+import math
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy
 
+from ..core.min_cut import Link, cheapest_cut
 from .polylines import Line
 from .surface_topology import connected, connected_labels
 
 # In pixels along the stroke: a ring without a gap as wide as this goes all the way along an
 # outline, and has no inside as the knife sees it.
 _GAP = 30.0
-# As a share of the ring around it: a loose thing that is smaller than this is no wall of it.
+# As a share of the cut in front: a loose thing inside it that is smaller than this is no wall of
+# it, and what is larger and not under the stroke is not cut with it.
 _SMALL = 0.25
-# The share of their way along the stroke that two walls of one tube have in common.
-_ALIKE = 0.5
+# As a share of the longest cut: something smaller than this that the stroke passes over too, like
+# the end of a lace, stays whole unless it holds the two sides together.
+_SPECK = 0.1
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,10 @@ def through_the_walls(
 ) -> list[list[Crossing]]:
     # passed: the ones that the stroke was seen to pass over, each of which comes back with the ones
     # behind it. around: how long the stroke is all the way round.
+    if not passed:
+        return []
+    longest = max(crossings[number].length for number in passed)
+    passed = [number for number in passed if crossings[number].length > _SPECK * longest]
     inside = {
         number: [
             behind
@@ -59,10 +66,11 @@ def through_the_walls(
     hidden = {behind for number in passed for behind in inside[number]}
     groups = {number: [number, *inside[number]] for number in passed if number not in hidden}
     taken = {number for group in groups.values() for number in group}
+    under = _under(crossings, passed)
     for leading, group in groups.items():
-        back = _wall_behind(crossings, leading, group, taken, uncut)
-        group.extend(back)
-        taken.update(back)
+        rest = _holding(crossings, leading, taken, under, uncut)
+        group.extend(rest)
+        taken.update(rest)
     return [[crossings[number] for number in group] for group in groups.values()]
 
 
@@ -110,40 +118,35 @@ def _stays_whole(crossings: Sequence[Crossing], leading: int, at: int, uncut: Un
     return bool(thing[at] != thing[leading])
 
 
-def _wall_behind(
+def _under(crossings: Sequence[Crossing], passed: Sequence[int]) -> set[int]:
+    # The ones that are mostly as far along the stroke as what it passes over.
+    along = numpy.concatenate([crossings[number].seen[:, 0] for number in passed])
+    start, end = along.min(), along.max()
+    return {
+        number
+        for number, crossing in enumerate(crossings)
+        if start <= numpy.median(crossing.seen[:, 0]) <= end
+    }
+
+
+def _holding(
     crossings: Sequence[Crossing],
     leading: int,
-    group: Sequence[int],
-    taken: set[int],
+    taken: Collection[int],
+    under: Collection[int],
     uncut: Uncut,
 ) -> list[int]:
-    # Where the ones in front leave a way round, the nearest one that takes away the last of them.
-    # It is as wide as the one in front: a hand on a hip does not take the hip along.
-    others = [
-        at
-        for at, other in enumerate(crossings)
-        if at not in taken and _shared(crossings[leading], other) > _ALIKE
-    ]
-    if not others or _divides(crossings, leading, group, uncut):
-        return []
-    others.sort(key=lambda at: float(crossings[at].seen[:, 1].min()))
-    found = (at for at in others if _divides(crossings, leading, [*group, at], uncut))
-    return list(itertools.islice(found, 1))
-
-
-def _divides(
-    crossings: Sequence[Crossing], leading: int, group: Sequence[int], uncut: Uncut
-) -> bool:
-    # Whether there is no way left from one side of it to the other.
-    pieces = uncut.piece[[crossing.between for crossing in crossings]]
-    left = [pair for at, pair in enumerate(pieces.tolist()) if at not in group]
-    label = connected(int(pieces.max()) + 1, left)
-    one, other = pieces[leading]
-    return bool(label[one] != label[other])
-
-
-def _shared(one: Crossing, other: Crossing) -> float:
-    first, last = numpy.transpose(
-        [(each.seen[:, 0].min(), each.seen[:, 0].max()) for each in (one, other)]
+    # What is left to cut before there is no way from one side of the leading one to the other: as
+    # little as does it, and nothing when that takes more than the user asked for.
+    small = _SMALL * crossings[leading].length
+    left = [number for number in range(len(crossings)) if number not in taken]
+    links = []
+    for number in left:
+        length = crossings[number].length
+        price = length if number in under or length < small else math.inf
+        links.append(Link(*uncut.piece[list(crossings[number].between)].tolist(), price))
+    cut = cheapest_cut(links, *uncut.piece[list(crossings[leading].between)].tolist())
+    return sorted(
+        (left[number] for number in cut or ()),
+        key=lambda number: float(crossings[number].seen[:, 1].min()),
     )
-    return float((last.min() - first.max()) / max(last.max() - first.min(), 1e-9))

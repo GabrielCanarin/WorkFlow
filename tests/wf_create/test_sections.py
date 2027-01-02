@@ -6,7 +6,8 @@ from wf_create.core.mirror import Plane
 from wf_create.services.cut_sides import Cut, along_mirror
 from wf_create.services.polylines import Line, reflected
 from wf_create.services.sections import Divided
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_gaps import border_loops
+from wf_create.services.surface_topology import Surface, half_edges
 
 pytestmark = pytest.mark.blender
 
@@ -132,6 +133,19 @@ def test_a_cut_that_leaves_less_than_a_part_is_left_out(post):
     assert len(found.sections) == 2
 
 
+@pytest.mark.parametrize("mirror", [None, MIDDLE])
+def test_a_speck_cut_out_along_with_the_rest_is_left_out_alone(post, mirror):
+    # One of the walls that a stroke goes through is a bump that only just reaches over it.
+    angle = numpy.linspace(0, 2 * numpy.pi, 40)
+    places = numpy.stack((0.6 + 0.05 * numpy.cos(angle), 0.05 * numpy.sin(angle), angle * 0 + 1))
+    speck = Line(places.T, True)
+
+    found = divided(post, Cut(ring(0.43)), Cut(speck, behind=True), mirror=mirror)
+
+    assert len(found.sections) == (2 if mirror is None else 3)
+    assert all(seam.line.length > 5 for seam in found.seams)
+
+
 def test_a_loose_piece_goes_with_the_section_it_is_closest_to(post):
     points, triangles = post
     button = shapes.cube(4)
@@ -190,6 +204,48 @@ def test_a_cut_that_divides_nothing_is_left_out():
     assert Divided.of(torus.points, torus.triangles, [Cut(one)], None, COUNT) is None
     both = Divided.of(torus.points, torus.triangles, [Cut(one), Cut(other)], None, COUNT)
     assert len(both.sections) == 2
+
+
+def test_a_cut_too_short_for_quads_is_closed_and_still_divides():
+    # A ring that is as thin as a strand on one side.
+    torus, (thick,) = torus_cut(0)
+    points, center = torus.points, thick.points[:-1].mean(axis=0)
+    flat = points * (1, 1, 0)
+    middle = flat / numpy.linalg.norm(flat, axis=1)[:, None] * center[0]
+    turned = numpy.abs(numpy.arctan2(points[:, 1], points[:, 0]))
+    points = middle + (points - middle) * numpy.interp(turned, (0, numpy.pi), (1, 0.02))[:, None]
+    strand = Line(((thick.points - center) * 0.02 + center) * (-1, 1, 1), True)
+    cuts = [Cut(thick), Cut(strand, behind=True)]
+    # Far from both, a triangle that faces the wrong way, as in generated meshes.
+    triangles = torus.triangles.copy()
+    wrong = int(points[triangles].mean(axis=1)[:, 1].argmax())
+    triangles[wrong] = triangles[wrong][::-1]
+
+    found = Divided.of(points, triangles, cuts, None, COUNT)
+
+    (seam,) = found.seams
+    assert len(found.sections) == 2
+    assert seam.line.length == pytest.approx(thick.length, rel=0.05)
+    for section in found.sections:
+        edges, uses = numpy.unique(
+            numpy.sort(half_edges(section.triangles), axis=1), axis=0, return_counts=True
+        )
+        assert section.points[edges[uses == 1]][..., 0].min() > 0
+
+
+def test_a_small_hole_of_a_section_is_closed_also_where_another_faces_the_wrong_way(post):
+    points, triangles = post
+    along = points[triangles].mean(axis=1)[:, 0]
+    triangles = triangles.copy()
+    wrong, missing = int(numpy.abs(along - 1).argmin()), int(numpy.abs(along + 1).argmin())
+    triangles[wrong] = triangles[wrong][::-1]
+    torn = points, numpy.delete(triangles, missing, axis=0)
+
+    found = divided(torn, Cut(ring(0.43)))
+
+    assert found.sections[0].points[:, 0].max() < 0.5
+    openings = len(border_loops(found.sections[0].triangles))
+    assert openings == len(border_loops(divided(post, Cut(ring(0.43))).sections[0].triangles))
 
 
 def test_a_cut_that_divides_nothing_leaves_the_others_as_they_are(post):

@@ -10,6 +10,7 @@ from ..core.mirror import Plane
 from .cut_sides import Cut, MadeCut, on_both_sides, with_image
 from .polylines import Line, above_mirror, point_tree, reflected, walked
 from .surface_cut import Opened, cut_along
+from .surface_tears import close_openings, closed_along
 from .surface_topology import (
     Walls,
     connected,
@@ -21,6 +22,9 @@ from .surface_topology import (
 
 # A section with fewer quads than this is no part: one of the cuts around it is left out.
 _FEWEST = 6
+# In quads: a cut that is shorter than this has no room for a row of them, and is closed on both
+# sides.
+_SHORTEST = 2.0
 # As a share of the size of the mesh: a section that goes this far over the mirror is on both sides
 # of it.
 _OVER = 0.005
@@ -82,10 +86,10 @@ class Divided:
                 return None
             opened, own = divided
             walls = _walls(opened, own, made)
-            needless = _needless(opened, connected(own.max() + 1, walls)[own], count)
+            needless = _needless(opened, own, connected(own.max() + 1, walls), count)
             if needless is None:
-                return cls._with(opened, own, made, walls, mirror)
-            made = [cut for cut in made if cut.group != made[needless].group]
+                return cls._with(opened, own, made, walls, mirror)._without_small_openings(count)
+            made = [cut for cut in made if cut.number != made[needless].number]
         return None
 
     @classmethod
@@ -115,6 +119,31 @@ class Divided:
             if made and (mirror is None or _side(seam.line.points, mirror) >= 0):
                 seams.append(CutSeam(_alike(seam.line, mirror, room), made))
         return cls(points, triangles, own, sections, seams, together, walls)
+
+    def _without_small_openings(self, count: int) -> Self:
+        # Something thin between two sections, like the lace of a boot, is closed at the cut. So are
+        # the holes of the mesh, which nothing tells from a cut later on.
+        area = float(face_normals(self.points, self.triangles)[1].sum())
+        shortest = _SHORTEST * (area / count) ** 0.5
+        left, sections = [], list(self.sections)
+        for seam in self.seams:
+            if not seam.line.closed or seam.line.length >= shortest:
+                left.append(seam)
+                continue
+            for part in seam.parts:
+                points, triangles = sections[part].points, sections[part].triangles
+                points, triangles = closed_along(points, triangles, seam.line.points)
+                sections[part] = replace(sections[part], points=points, triangles=triangles)
+        for number, section in enumerate(sections):
+            kept = [seam.line.points for seam in left if number in seam.parts]
+            points, triangles = close_openings(
+                section.points,
+                section.triangles,
+                shortest,
+                numpy.concatenate(kept) if kept else None,
+            )
+            sections[number] = replace(section, points=points, triangles=triangles)
+        return replace(self, sections=sections, seams=left)
 
     def parts(self) -> numpy.ndarray:
         # By section, which ones are in one part have the same number.
@@ -232,13 +261,18 @@ def _sections_of(opened: Opened) -> numpy.ndarray:
     return numpy.unique(own, return_inverse=True)[1].reshape(-1)
 
 
-def _needless(opened: Opened, own: numpy.ndarray, count: int) -> int | None:
-    # A cut around a section that is too small, the shortest one there.
+def _needless(opened: Opened, own: numpy.ndarray, part: numpy.ndarray, count: int) -> int | None:
+    # A cut around a section that is too small, the shortest one there. part: by section the one it
+    # is in, whose other sections make up for it. Not for a speck that one cut goes around: the
+    # others divide as much without that one.
+    sides = _beside(opened, own)
     areas = numpy.bincount(own, face_normals(opened.points, opened.triangles)[1])
-    small = numpy.flatnonzero((areas > 0) & (areas * count < _FEWEST * areas.sum()))
+    beside = numpy.stack((sides.ravel(), numpy.repeat(opened.lines, 2)))
+    alone = numpy.bincount(numpy.unique(beside, axis=1)[0], minlength=len(areas)) == 1
+    sizes = numpy.where(alone, areas, numpy.bincount(part, areas)[part])
+    small = numpy.flatnonzero(sizes * count < _FEWEST * areas.sum())
     if not len(small):
         return None
-    sides = _beside(opened, own)
     around = numpy.isin(sides, small).any(axis=1)
     ends = opened.points[opened.seams[around]]
     lengths = numpy.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)

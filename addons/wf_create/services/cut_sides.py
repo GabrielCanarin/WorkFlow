@@ -38,6 +38,8 @@ class MadeCut:
     behind: bool
     # The cuts through all the walls of one thing have the same number, and so have their images.
     group: int
+    # Which of the cuts it is, or is the image of.
+    number: int
     image: bool = False
 
 
@@ -70,7 +72,7 @@ def on_both_sides(
 ) -> list[MadeCut]:
     # points: those of the mesh. What runs along the mirror goes exactly along it.
     found: list[MadeCut] = []
-    for group, cut in _numbered(walls_of(cuts)):
+    for number, (group, cut) in enumerate(_numbered(walls_of(cuts))):
         line = cut.line
         if along_mirror(cut, mirror, points):
             places = line.points.copy()
@@ -79,11 +81,9 @@ def on_both_sides(
         line, *image = [line] if mirror is None else with_image(line, mirror)
         if _drawn_twice(found, line, image if not cut.alone else []):
             continue
-        found.append(MadeCut(line, True, cut.around, cut.behind, group))
-        found += [
-            MadeCut(other, not cut.alone, cut.around, cut.behind, group, image=True)
-            for other in image
-        ]
+        made = MadeCut(line, True, cut.around, cut.behind, group, number)
+        found.append(made)
+        found += [replace(made, line=other, wanted=not cut.alone, image=True) for other in image]
     return found
 
 

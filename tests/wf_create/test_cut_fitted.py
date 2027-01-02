@@ -85,8 +85,10 @@ def test_fitted_parts_over_the_mirror_stay_alike():
     upper, lower = open_tube(), moved(open_tube(COLUMNS + 4), (0, 0, -ROWS))
     seam = CutSeam(ring_at(0), (0, 1))
     parts = [Part(upper, 1.0, MIDDLE), Part(lower, 1.0, MIDDLE)]
+    # The triangles of a tube of few quads are not alike on both sides.
+    fine = open_tube(4 * COLUMNS)
 
-    made = fitted(parts, [walls(upper), walls(lower)], [seam])
+    made = fitted(parts, [walls(fine), walls(moved(fine, (0, 0, -ROWS)))], [seam])
 
     assert_meet(*(places_on(mesh, seam.line) for mesh in made))
     for mesh in made:
@@ -136,7 +138,8 @@ def test_fitted_lid_on_a_band_takes_the_number_of_the_part_below_it():
 
 
 def test_fitted_band_between_parts_that_do_not_agree_is_not_filled(monkeypatch):
-    monkeypatch.setattr("wf_create.reflow.cuts.fitted.with_count", lambda part, *_: part)
+    for name in ("beside", "with_count"):
+        monkeypatch.setattr(f"wf_create.reflow.cuts.fitted.{name}", lambda part, *_: part)
     upper, lower = open_tube(), moved(open_tube(COLUMNS + 2), (0, 0, -ROWS - 2))
     between, lines = moved(open_tube(rows=2), (0, 0, -2)), [ring_at(0), ring_at(-2)]
     band = band_between(between.points, halves(between.quads), lines, 1.0, None)
@@ -356,3 +359,20 @@ def test_parted_leaves_a_mesh_with_a_row_on_the_mirror():
 
     assert made.quads.tolist() == quads.tolist()
     assert below_mirror(made, MIDDLE).sum() == 8
+
+
+def test_fitted_sheets_meet_where_only_one_has_a_vertex_on_the_mirror():
+    # The other one has the middle of a quad there, and so an odd number of quads along the cut.
+    upper, lower = QuadMesh(*quad_sheet(12, 8)), QuadMesh(*quad_sheet(13, 8))
+    upper = moved(upper, (-6, 0, 0))
+    lower = moved(QuadMesh(lower.points * (12 / 13, 1, 1), lower.quads), (-6, -8, 0))
+    seam = CutSeam(straight((-6, 0, 0), (6, 0, 0), 100), (0, 1))
+
+    made = fitted(
+        [Part(upper, 1.0, MIDDLE), Part(lower, 1.0, MIDDLE)], [walls(upper), walls(lower)], [seam]
+    )
+
+    assert_meet(*(places_on(mesh, seam.line) for mesh in made))
+    for mesh in made:
+        assert len(border_loops(mesh.quads)) == 1
+        assert not folded_vertices(mesh.points, mesh.quads).any()

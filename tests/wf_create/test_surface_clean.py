@@ -3,7 +3,8 @@ import numpy
 import pytest
 from surface_shapes import block_with_hole, cube, cylinder, flat, tunnels
 
-from wf_create.services.surface_clean import cleaned
+from wf_create.services.surface_clean import cleaned, mended
+from wf_create.services.surface_seal import is_shredded
 from wf_create.services.surface_topology import Surface, counted_edges, face_normals
 
 pytestmark = pytest.mark.blender
@@ -109,3 +110,17 @@ def test_cleaned_sheet_of_large_triangles_gets_small_ones(clean_scene):
 def test_cleaned_says_when_there_is_no_surface(clean_scene):
     with pytest.raises(ValueError, match="no surface"):
         cleaned(numpy.zeros((3, 3)), numpy.array([(0, 1, 2)]), 0.0, clean_scene)
+
+
+def test_mended_is_only_what_came_in_shreds(clean_scene):
+    block = block_with_hole(2)
+    points = numpy.concatenate(
+        [block.points + numpy.array((0, 0, 2.0 * copy)) for copy in range(101)]
+    )
+    many = numpy.concatenate([block.triangles + len(block.points) * copy for copy in range(101)])
+
+    whole, triangles = mended(points, many, 2.5, clean_scene)
+
+    assert not is_shredded(len(whole), triangles, counted_edges(triangles)[0])
+    assert mended(block.points, block.triangles, 2.5, clean_scene) is None
+    assert mended(points, many[200:], 0.1, clean_scene) is None

@@ -7,22 +7,22 @@ from typing import Self
 import numpy
 
 from .polylines import Line, point_tree, resampled, tangents
+from .surface_ribbon import Ribbon, closely, passed
 from .surface_split import Sides, split
 from .surface_topology import (
     Surface,
     connected_labels,
     cross,
     triangle_tree,
-    unit,
-    vertex_sum,
 )
 
 # The edges under a line are at most this share of its length, and there are so many places of it
 # over each one.
 _FINE, _PLACES = 1 / 48, 4
 _ROUNDS = 24
-# A vertex is not left closer to a line than this share of its edge, which would make a sliver.
-_ROOM = 0.02
+# Where the surface goes into a fold under a line, the cut is followed for so many rings of
+# triangles.
+_DEEPEST = 64
 
 
 @dataclass(frozen=True)
@@ -60,15 +60,6 @@ class _Scored:
         return replace(self, seams=self.seams[kept], lines=self.lines[kept])
 
 
-@dataclass(frozen=True)
-class _Trace:
-    # A line over some of the triangles: its places, and at each one the way to its left.
-    places: numpy.ndarray
-    left: numpy.ndarray
-    spacing: float
-    near: numpy.ndarray
-
-
 def cut_along(
     points: numpy.ndarray,
     triangles: numpy.ndarray,
@@ -79,9 +70,8 @@ def cut_along(
     # numbers of the lines drawn around a place, where the lines before them stop. Those have that
     # place on their left.
     scored = _Scored.plain(points, triangles.astype(numpy.int64))
-    walls, outlines = triangle_tree(points, triangles), []
-    for number, drawn in enumerate(lines):
-        line = Line(walls.nearest(drawn.points)[0], drawn.closed)
+    outlines: list[int] = []
+    for number, line in enumerate(lines):
         scored = _with_line(_fine_along(scored, line), line, number)
         if number not in around:
             continue
@@ -115,21 +105,25 @@ def _fine_along(scored: _Scored, line: Line) -> _Scored:
 
 def _with_line(scored: _Scored, line: Line, number: int) -> _Scored:
     points, triangles = scored.points, scored.triangles
-    trace = _trace(points, triangles, line)
-    near = trace.near
-    while True:
+    line = closely(line)
+    under = _under(points, triangles, line.points, _FINE * line.length)
+    if not len(under):
+        return scored
+    near = _around(triangles, triangles[under].ravel(), len(points))
+    ribbon = Ribbon.on(points, triangles[near], line)
+    for _ in range(_DEEPEST):
         sides = Sides.named(triangles[near], len(points))
-        crossed, places = _crossed(points, sides.ends, trace)
+        crossed, places = ribbon.crossed(points, sides)
         rim = numpy.bincount(sides.of.ravel(), minlength=len(sides.ends)) == 1
         wider = _around(triangles, sides.ends[crossed & rim].ravel(), len(points)) | near
         if (wider == near).all():
             break
         near = wider
+    else:
+        return scored
     with_cut = _split(scored, near, sides, crossed, places[crossed])
-    through = crossed[sides.of]
-    passing = through.sum(axis=1) == 2
     middle = numpy.cumsum(crossed) - 1 + len(points)
-    seam = middle[sides.of[passing][through[passing]].reshape(-1, 2)]
+    seam = middle[passed(sides, crossed)]
     if not _goes_through(seam, middle[crossed & rim]):
         return with_cut
     return _Scored(
@@ -158,51 +152,6 @@ def _inside(scored: _Scored, outlines: Sequence[int], line: Line) -> numpy.ndarr
     on_left = (cross(surface.normals[left], ahead) * beside).sum(axis=1) > 0
     within = side == numpy.bincount(side[numpy.where(on_left, left, right)]).argmax()
     return numpy.isin(seams, names[within[edges.left] & within[edges.right] & ~barred])
-
-
-def _trace(points: numpy.ndarray, triangles: numpy.ndarray, line: Line) -> _Trace:
-    longest = _FINE * line.length
-    under = _under(points, triangles, resampled(line, longest).points, longest)
-    edge = float(numpy.median(_lengths(points, triangles[under]))) if len(under) else longest
-    spacing = min(edge, longest) / _PLACES
-    fine = _past_its_ends(resampled(line, spacing), 2 * _PLACES)
-    under = _under(points, triangles, fine.points, edge)
-    near = _around(triangles, triangles[under].ravel(), len(points))
-    surface = Surface.of(points, triangles[near])
-    weighed = numpy.repeat(surface.normals * surface.areas[:, None], 3, axis=0)
-    facing = vertex_sum(len(points), surface.triangles.ravel(), weighed)
-    hit = triangle_tree(points, surface.triangles).nearest(fine.points)[2]
-    up = unit(unit(facing)[surface.triangles[hit]].sum(axis=1))
-    return _Trace(fine.points, unit(cross(up, tangents(fine))), spacing, near)
-
-
-def _past_its_ends(line: Line, steps: int) -> Line:
-    # A line from edge to edge may end just short of them.
-    if line.closed:
-        return line
-    points, count = line.points, numpy.arange(1, steps + 1)[:, None]
-    before = points[0] + count[::-1] * (points[0] - points[1])
-    after = points[-1] + count * (points[-1] - points[-2])
-    return Line(numpy.concatenate((before, points, after)))
-
-
-def _crossed(
-    points: numpy.ndarray, ends: numpy.ndarray, trace: _Trace
-) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # Which edges the line crosses, and where.
-    used, own = numpy.unique(ends, return_inverse=True)
-    places = point_tree(trace.places)
-    nearest = places.nearest(points[used])[0]
-    away = ((points[used] - trace.places[nearest]) * trace.left[nearest]).sum(axis=1)
-    first, second = away[own.reshape(-1, 2)].T
-    crossed = (first < 0) != (second < 0)
-    share = numpy.zeros(len(ends))
-    share[crossed] = first[crossed] / (first[crossed] - second[crossed])
-    share = numpy.clip(share, _ROOM, 1 - _ROOM)[:, None]
-    found = points[ends[:, 0]] * (1 - share) + points[ends[:, 1]] * share
-    # Halfway between two stretches of the line the sides swap too, far from both.
-    crossed[crossed] = places.nearest(found[crossed])[1] <= 2 * trace.spacing
-    return crossed, found
 
 
 def _split(

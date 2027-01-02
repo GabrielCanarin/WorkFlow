@@ -176,8 +176,10 @@ def test_a_cut_stops_at_an_outline_drawn_after_it():
 
 def test_an_outline_around_the_larger_side_keeps_the_cuts_outside_it():
     block = shapes.cube()
-    under = Line(around(-0.9, radius=3).points, True)
-    above = Line(around(-0.5, radius=3).points, True)
+    under, above = (
+        Line(block.tree().nearest(around(height, radius=3).points)[0], True)
+        for height in (-0.9, -0.5)
+    )
 
     opened = cut_along(block.points, block.triangles, [under, above], around=[1])
 

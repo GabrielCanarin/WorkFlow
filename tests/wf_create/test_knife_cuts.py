@@ -1,8 +1,7 @@
-from itertools import pairwise
-
 import numpy
 import pytest
 import surface_shapes as shapes
+from reflow_blocks import block_of, cells
 
 from wf_create.services.knife import Stroke, View, cuts_of
 from wf_create.services.polylines import Line, tangents
@@ -16,28 +15,9 @@ FRONT = View(
 )
 
 
-def seen_from_the_front(surface: Surface, places: list[tuple[float, float]]) -> numpy.ndarray:
-    # Where the stroke passes over the mesh, every few pixels.
-    corners = numpy.array(places)
-    steps = [
-        start + share * (end - start)
-        for start, end in pairwise(corners)
-        for share in numpy.linspace(0, 1, 60)
-    ]
-    found = []
-    for across, up in steps:
-        start = (across / 500 - 1, -5.0, up / 500 - 1)
-        hit = surface.tree().ray_cast(start, (0, 1, 0))[0]
-        if hit is not None:
-            found.append(hit[:])
-    return numpy.array(found).reshape(-1, 3)
-
-
 def cut(surface: Surface, places: list[tuple[float, float]], *, closed: bool = False, view=FRONT):
     # The cuts through the walls of every thing in a list of their own.
-    ring = [*places, places[0]] if closed else places
-    stroke = Stroke(places, closed, seen_from_the_front(surface, ring), 0.02)
-    return cuts_of(surface.points, surface.triangles, view, stroke)
+    return cuts_of(surface.points, surface.triangles, view, Stroke(places, closed))
 
 
 def post(at: float = 0.0, radius: float = 0.2) -> Surface:
@@ -127,14 +107,10 @@ def test_a_cut_of_an_open_sheet_goes_from_edge_to_edge():
 def test_a_cut_seen_close_by_is_straight_from_the_eye():
     # An eye two units in front of the middle.
     close = View(
-        numpy.array([[2, 0, 0, 0], [0, 0, 2, 0], [0, 0, 0, 0], [0, 1, 0, 2.0]]), (1000, 1000)
+        numpy.array([[2, 0, 0, 0], [0, 0, 2, 0], [0, 1.1, 0, 1.9], [0, 1, 0, 2.0]]), (1000, 1000)
     )
-    surface = post()
-    seen = surface.points[(abs(surface.points[:, 2] - 0.3) < 0.05) & (surface.points[:, 1] < 0)]
 
-    ((ring,),) = cuts_of(
-        surface.points, surface.triangles, close, Stroke([(200, 650), (800, 650)], False, seen, 0.1)
-    )
+    ((ring,),) = cut(post(), [(200, 650), (800, 650)], view=close)
 
     assert ring.points[:, 2] == pytest.approx(0.15 * (ring.points[:, 1] + 2), abs=1e-6)
 
@@ -222,6 +198,45 @@ def test_a_handle_that_hides_nothing_is_cut_alone():
     ((line,),) = cut(upright, [(520, 500), (800, 500)])
 
     assert line.points[:, 0].min() > 0
+
+
+def frame(*legs: tuple[int, int]) -> Surface:
+    # A panel as wide as 12, and legs that hold its ends together as well: each from where to where
+    # across. Twelve are as high as 400 pixels.
+    left, right = min(0, *(leg[0] for leg in legs)), max(12, *(leg[1] for leg in legs))
+    filled = cells((0, 12), (0, 2), (0, 12))
+    for end in ((0, 2), (10, 12)):
+        filled |= cells((left, right), (0, 6), end)
+    for leg in legs:
+        filled |= cells(leg, (4, 6), (0, 12))
+    mesh = block_of(filled)
+    return Surface.of((mesh.points - (6, 0, 6)) / 15, halves(mesh.quads))
+
+
+def test_all_that_holds_the_sides_together_is_cut():
+    ((panel, *legs),) = cut(frame((1, 3), (9, 11)), [(280, 500), (720, 500)])
+
+    assert panel.length == pytest.approx(28 / 15, rel=0.01)
+    assert [leg.length for leg in legs] == pytest.approx([8 / 15, 8 / 15], rel=0.01)
+
+
+@pytest.mark.parametrize(("wide", "cuts"), [(1, 2), (8, 1)])
+def test_only_something_small_beside_the_stroke_is_cut_with_the_rest(wide, cuts):
+    # The stroke ends before the leg. A wide one is not what the user wants to cut.
+    (walls,) = cut(frame((15, 15 + wide)), [(280, 500), (720, 500)])
+
+    assert len(walls) == cuts
+
+
+@pytest.mark.parametrize(("size", "things"), [(0.01, 1), (0.05, 2)])
+def test_something_small_that_the_stroke_passes_over_as_well_stays_whole(size, things):
+    # The end of a lace in front of a boot, or a strap.
+    lace = post(radius=size)
+    hanging = lace.moved(lace.points * (1, 1, 0.5) + (0, -0.2 - 2 * size, 0.38))
+
+    found = cut(both(post(), hanging), [(200, 500), (800, 500)])
+
+    assert len(found) == things
 
 
 def test_an_outline_around_the_end_of_something_hollow_cuts_its_inside_as_well():

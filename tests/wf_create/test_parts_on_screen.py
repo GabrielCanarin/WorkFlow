@@ -78,14 +78,15 @@ def test_parts_on_screen_wait_while_the_mesh_is_edited(sheet):
     assert shown(sheet) is not None
 
 
-def test_parts_on_screen_stay_when_a_mirror_the_parts_do_not_take_is_turned_on(sheet):
+def test_parts_on_screen_follow_another_mirror_that_is_turned_on(sheet):
     sheet.wf_create_retopology.mirror = (True, False, False)
     cut(sheet, 0.63)
     parts = shown(sheet)
+    assert shown(sheet) is parts
 
     sheet.wf_create_retopology.mirror = (True, True, False)
 
-    assert shown(sheet) is parts
+    assert shown(sheet) is not parts
 
 
 def test_parts_on_screen_are_gone_with_the_cuts(sheet):
@@ -102,7 +103,7 @@ def test_parts_that_cannot_be_found_leave_the_mesh_without_a_tint(sheet, monkeyp
         raise RuntimeError("no surface")
 
     cut(sheet, 0.33)
-    monkeypatch.setattr(on_screen.Divided, "of", broken)
+    monkeypatch.setattr(on_screen, "shown_parts", broken)
 
     parts = shown(sheet)
 

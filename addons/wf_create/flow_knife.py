@@ -7,10 +7,10 @@ from .core.heat import places_between
 from .core.pen import SHORTEST, STRING, FlowTool, Place, pulled
 from .flow_pen import Pen, Sight, Tool, show
 from .services.flow_cuts import add_cuts, cut_through
+from .services.flow_lines import mirrors_on
 from .services.knife import Stroke, View
 
-# In pixels: how far apart the places of the stroke are, and how close to a place the stroke passes
-# over the cut it leaves there.
+# In pixels: how far apart the places of the stroke are, and how close to the mesh they are on it.
 _STEP, _PASSES = 3.0, 10.0
 # A knife is put down farther beside the mesh than a pen.
 _ROUNDS = 4
@@ -45,21 +45,20 @@ class Knife(Tool):
         closed = self._closing()
         if not closed:
             self._follow(mouse)
-        spots = [self._spot(context, place, _PASSES) for place in self._stroke]
-        spots = [spot for spot in spots if spot is not None]
-        if not spots or self._travelled < SHORTEST * self._scale:
+        spots = (self._spot(context, place, _PASSES) for place in self._stroke)
+        first = next((spot for spot in spots if spot is not None), None)
+        if first is None or self._travelled < SHORTEST * self._scale:
             return False
-        to_scene = self._shown.matrix_world.copy()
-        seen = numpy.array([to_scene @ spot.place for spot in spots])
         region, eye = context.region, context.region_data
         cuts = cut_through(
             self._mesh_of_source(context),
-            to_scene,
+            self._shown.matrix_world.copy(),
             View(numpy.array(eye.perspective_matrix), (region.width, region.height)),
-            Stroke(self._stroke, closed, seen, max(spot.reach for spot in spots)),
+            Stroke(self._stroke, closed),
+            mirrors_on(self._source),
         )
         # Only now: it changes the original, which frees the mesh that is read.
-        start = numpy.array(spots[0].place)
+        start = numpy.array(first.place)
         return add_cuts(self._source, cuts, start, around=closed, mirrored=self._mirrored)
 
     def _mesh_of_source(self, context: bpy.types.Context) -> bpy.types.Object:

@@ -32,14 +32,31 @@ def engine_cuts(sheet: bpy.types.Object) -> list[Cut]:
     return cuts_in_engine(sheet, Matrix(), mirrors_on(sheet))
 
 
-@pytest.mark.parametrize(("start", "side"), [(RIGHT, 1), (LEFT, -1)])
-def test_add_cuts_over_the_mirror_keeps_the_side_it_was_started_on(sheet, start, side):
+@pytest.mark.parametrize(("start", "height"), [(RIGHT, 0.3), (LEFT, 0.1)])
+def test_add_cuts_over_the_mirror_repeats_the_side_it_was_started_on(sheet, start, height):
     add_cuts(sheet, [[OVER]], start)
 
     (kept,) = read_lines(sheet)
     assert kept.cut
-    assert (kept.points[:, 0] * side >= -1e-6).all()
+    ends = numpy.array([(0, 0.2, 0), (0.8, height, 0)])
+    assert kept.points[[0, -1]] == pytest.approx(ends, abs=1e-6)
     assert [plane.axis for plane in kept.mirrors] == [0]
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_add_cuts_beside_the_mirror_are_kept_where_the_mesh_is(sheet, below):
+    # The other side is made from this one, and only looks like it.
+    sheet.wf_create_retopology.mirror_below[0] = below
+    ring = Line(BESIDE.points * (-1, 0.1, 1) + [(0, 0, at / 20) for at in range(21)], closed=True)
+
+    add_cuts(sheet, [[BESIDE]], RIGHT)
+    add_cuts(sheet, [[ring]], LEFT)
+
+    line, kept = read_lines(sheet)
+    assert (line.points[:, 0] * (-1 if below else 1) > 0).all()
+    assert (kept.points[:, 0] * (-1 if below else 1) > 0).all()
+    # A reflection turns the other way, so that its inside stays on the same hand.
+    assert kept.points[:, 2] == pytest.approx(ring.points[:: 1 if below else -1, 2])
 
 
 def test_add_cuts_over_the_mirror_repeats_even_with_the_button_off(sheet):

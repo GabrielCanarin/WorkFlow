@@ -15,8 +15,13 @@ from wf_create.selection import selected_source, shown_mesh
 from wf_create.services.flow_cuts import add_cuts
 from wf_create.services.flow_lines import add_line
 from wf_create.services.heat_paint import read_paint, write_paint
-from wf_create.services.polylines import Line
-from wf_create.services.retopology import measure_sides, own_results, read_surface
+from wf_create.services.polylines import Line, point_tree, reflected
+from wf_create.services.retopology import (
+    measure_sides,
+    mirror_planes,
+    own_results,
+    read_surface,
+)
 
 pytestmark = pytest.mark.blender
 
@@ -375,6 +380,35 @@ def test_generate_retopology_passes_the_cuts_apart_from_the_lines(scene, script,
     assert given["cuts"].lines.ends.tolist() == [3]
     assert given["cuts"].kinds.tolist() == [[False, False, False]]
     assert given["drawing"] is None
+
+
+def test_generate_retopology_of_a_cut_mesh_has_both_sides_of_every_mirror(
+    scene, script, monkeypatch
+):
+    # The quads of parts are made alike on the sides of the first one alone.
+    script(WORKS)
+    flag = add_mesh("Flag", SLANTED)
+    settings = flag.wf_create_retopology
+    measure_sides(flag, read_surface(flag, bpy.context.evaluated_depsgraph_get()))
+    settings.mirror = (True, True, False)
+    write_paint(flag.data, numpy.ones((4, 2)))
+    cut = Line(numpy.array([[1.0, -1, 0], [1.0, 0.5, 0], [1.0, 2, 0]]))
+    add_cuts(flag, [[cut]], cut.points[0])
+    select(flag)
+    given = []
+    monkeypatch.setattr(
+        state, "start_retopology", lambda *what, **how: given.append((what, how)) or state.Run()
+    )
+
+    bpy.ops.wf_create.generate_retopology()
+
+    (((points, triangles, _, planes), how),) = given
+    assert [plane.axis for plane in planes] == [0]
+    to_local = read_surface(flag, bpy.context.evaluated_depsgraph_get()).to_local
+    image = reflected(points, mirror_planes(flag, to_local)[1])
+    assert point_tree(points).nearest(image)[1].max() < 1e-6
+    assert len(numpy.unique(triangles)) == len(points)
+    assert len(how["strokes"].places) == len(how["strokes"].paint) == 4
 
 
 def finished_in_two(source: bpy.types.Object) -> list[bpy.types.Object]:

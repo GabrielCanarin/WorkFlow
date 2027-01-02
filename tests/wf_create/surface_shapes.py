@@ -4,7 +4,7 @@ import math
 import numpy
 from quad_doubles import torus
 
-from wf_create.services.surface_topology import Surface
+from wf_create.services.surface_topology import Surface, joined
 
 
 def flat(across: int, along: int) -> tuple[numpy.ndarray, numpy.ndarray]:
@@ -93,6 +93,15 @@ def block_with_hole(hole: int, side: int = 12) -> Surface:
                 quads.append([(*start, 0), (*end, 0), (*end, 1), (*start, 1)])
     points = numpy.array(quads, dtype=float).reshape(-1, 3)
     return welded(points, _split(numpy.arange(len(points)).reshape(-1, 4)))
+
+
+def finer(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Every triangle as four.
+    a, b, c = (points[triangles[:, at]] for at in range(3))
+    ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+    corners = [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]
+    found = numpy.stack([numpy.stack(each, axis=1) for each in corners], axis=1).reshape(-1, 3)
+    return joined(found, numpy.arange(len(found)).reshape(-1, 3))
 
 
 def tunnels(points: numpy.ndarray, triangles: numpy.ndarray) -> int:

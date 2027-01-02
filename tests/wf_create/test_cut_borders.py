@@ -8,6 +8,7 @@ from wf_create.core.mirror import Plane
 from wf_create.reflow.cuts.borders import (
     Part,
     border_along,
+    running_beside,
     with_count,
     with_even_borders,
     without_notches,
@@ -31,6 +32,18 @@ def sizes(mesh: QuadMesh) -> list[int]:
 def is_alike(mesh: QuadMesh) -> bool:
     used = mesh.points[numpy.unique(mesh.quads)]
     return bool(point_tree(used).nearest(reflected(used, MIDDLE))[1].max() < 1e-6)
+
+
+def farthest(points: numpy.ndarray, others: numpy.ndarray) -> float:
+    # Between the ones that belong together, whichever of them is the first.
+    def around(places: numpy.ndarray) -> numpy.ndarray:
+        return places[numpy.argsort(numpy.arctan2(places[:, 0], places[:, 1]))]
+
+    points, others = around(points), around(others)
+    return min(
+        float(numpy.linalg.norm(points - numpy.roll(others, turn, axis=0), axis=1).max())
+        for turn in range(len(others))
+    )
 
 
 def sheet(across: int = 12, along: int = 8) -> QuadMesh:
@@ -81,6 +94,26 @@ def test_with_count_along_an_open_cut_keeps_the_corners():
     assert made.mesh.points[border][[0, -1]] == pytest.approx(line.points[[0, -1]])
 
 
+@pytest.mark.parametrize("mirror", [None, MIDDLE])
+def test_running_beside_keeps_every_vertex_close_to_one_of_the_other_side(mirror):
+    # As many on both sides, but the other one is more crowded at the back of the tube.
+    tube = open_tube()
+    border = border_along(tube, HIGH)
+    angle = numpy.arctan2(*tube.points[border][:, [0, 1]].T)
+    squeezed = angle + 0.9 * numpy.sin(angle)
+    radius = numpy.linalg.norm(tube.points[border][:, :2], axis=1).mean()
+    beside = numpy.stack(
+        (radius * numpy.sin(squeezed), radius * numpy.cos(squeezed), angle * 0 + ROWS), axis=1
+    )
+
+    made = running_beside(Part(tube, 1.0, mirror), HIGH, beside)
+
+    points = made.mesh.points[border_along(made.mesh, HIGH)]
+    assert len(points) == len(beside)
+    assert farthest(points, beside) < 0.7 * farthest(tube.points[border], beside)
+    assert mirror is None or is_alike(made.mesh)
+
+
 def test_with_even_borders_runs_a_row_from_one_odd_border_to_the_other():
     tube = open_tube(columns=15)
 
@@ -89,24 +122,51 @@ def test_with_even_borders_runs_a_row_from_one_odd_border_to_the_other():
     assert sizes(made.mesh) == [16, 16]
 
 
+def test_with_even_borders_makes_no_row_that_goes_there_and_back_on_the_mirror():
+    # Its first column is on the mirror, and across from it is the middle of a quad.
+    tube = open_tube(columns=15)
+    part = Part(QuadMesh(tube.points[:, [1, 0, 2]], tube.quads), 1.0, MIDDLE)
+
+    made = with_even_borders(part, [HIGH])
+
+    assert (Grid.of(made.mesh.quads, len(made.mesh.points)).uses <= 2).all()
+    assert is_alike(made.mesh)
+
+
 def test_with_even_borders_leaves_even_ones():
     part = Part(open_tube(), 1.0)
 
     assert with_even_borders(part, [LOW, HIGH]) is part
 
 
-def test_without_notches_fills_the_corner_the_engine_left_out():
+@pytest.mark.parametrize("way", [1, -1])
+def test_without_notches_fills_the_corner_the_engine_left_out(way):
     whole = sheet(6, 6)
     corner = int(numpy.flatnonzero((whole.points[whole.quads] == (6, 6, 0)).all(axis=2).any(1))[0])
     notched = QuadMesh(whole.points, numpy.delete(whole.quads, corner, axis=0))
     sides = straight((0, 6, 0), (6, 6, 0)), straight((6, 6, 0), (6, 0, 0))
-    around = Line(numpy.concatenate([side.points for side in sides]))
+    around = Line(numpy.concatenate([side.points for side in sides])[::way])
 
     made = without_notches(Part(notched, 1.0), around)
 
     assert len(made.mesh.quads) == len(whole.quads)
+    assert sizes(made.mesh) == sizes(whole)
     places = made.mesh.points[numpy.unique(made.mesh.quads)]
     assert numpy.linalg.norm(places - (6, 6, 0), axis=1).min() < 0.1
+
+
+def test_without_notches_fills_the_one_across_the_mirror_as_well():
+    whole = sheet(8, 6)
+    middle = QuadMesh(whole.points - (4, 0, 0), whole.quads)
+    centres = middle.points[middle.quads].mean(axis=1)
+    notched = (numpy.abs(centres[:, 0]) == 3.5) & (centres[:, 1] == 5.5)
+    part = Part(QuadMesh(middle.points, middle.quads[~notched]), 1.0, MIDDLE)
+    sides = straight((2, 6, 0), (4, 6, 0)), straight((4, 6, 0), (4, 0, 0))
+
+    made = without_notches(part, Line(numpy.concatenate([side.points for side in sides])))
+
+    assert len(made.mesh.quads) == len(whole.quads)
+    assert is_alike(made.mesh)
 
 
 def test_without_notches_leaves_a_border_that_weaves_around_the_cut():

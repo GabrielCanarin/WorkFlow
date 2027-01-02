@@ -37,6 +37,14 @@ def test_kept_side_twice_keeps_the_side_of_the_mirror_that_is_made():
     assert columns(mesh) == [-2.3, -0.7, 0, 0.7, 2.3]
 
 
+def test_kept_side_twice_joins_no_narrow_column_beside_the_mirror():
+    mesh = kept_side_twice(sheet([-2, -1, 0, 5e-4, 2]), MIRROR)
+
+    assert columns(mesh) == [-2, -5e-4, 0, 5e-4, 2]
+    assert len(mesh.quads) == 12
+    assert counted_edges(mesh.quads)[1].max() == 2
+
+
 def test_kept_side_twice_leaves_a_mesh_whose_quads_go_over_the_mirror():
     mesh = sheet([-2, -0.5, 0.4, 2])
 

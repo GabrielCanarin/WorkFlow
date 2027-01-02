@@ -3,6 +3,7 @@
 import numpy
 
 from ...core.mirror import Plane
+from ...services.surface_grid import Grid
 from ...services.surface_mirror import Seam, joined
 from ..quad_mesh import QuadMesh, median_edge
 from ..rows.made_mesh import without_loose
@@ -20,13 +21,15 @@ def kept_side_twice(mesh: QuadMesh, mirror: Plane) -> QuadMesh:
     # The other side becomes the image of the one that is kept, which the steps before may have
     # worked each in its own way. Without a row on the mirror there is nothing to join them at.
     above = mirror.side * (mesh.points[:, mirror.axis] - mirror.place)
-    on = numpy.abs(above) < _ON * median_edge(mesh)
-    side = numpy.where(on, 0, numpy.sign(above))[mesh.quads]
+    near = numpy.abs(above) < _ON * median_edge(mesh)
+    side = numpy.where(near, 0, numpy.sign(above))[mesh.quads]
     if (side.min(axis=1) * side.max(axis=1) < 0).any():
         return mesh
+    kept = mesh.quads[above[mesh.quads].sum(axis=1) > 0]
+    # At the bottom of a narrow groove the next column lies on the mirror too, and is not joined.
+    on = near & Grid.of(kept, len(mesh.points)).border
     points = mesh.points.copy()
     points[on, mirror.axis] = mirror.place
-    kept = mesh.quads[side.max(axis=1) > 0]
     return without_loose(QuadMesh(*joined(points, kept, Seam([mirror], on[:, None]))))
 
 

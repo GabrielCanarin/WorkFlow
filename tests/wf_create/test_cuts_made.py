@@ -7,7 +7,7 @@ import pytest
 from quad_doubles import ENGINE_FILES, needs_engine
 from reflow_shapes import straight
 from reflow_tubes import COLUMNS, RADIUS, open_tube, ring_at
-from surface_shapes import cylinder
+from surface_shapes import cylinder, finer
 
 from wf_create.core.mirror import Plane
 from wf_create.reflow.cuts import made
@@ -142,6 +142,17 @@ def test_quads_in_parts_closes_the_small_holes_of_the_mesh_before_the_cut(
     assert [len(border_loops(part.triangles)) for part in engine] == [2, 2]
 
 
+def test_quads_in_parts_cuts_a_mesh_in_shreds_where_it_is_mended(engine, tmp_path, monkeypatch):
+    task, notes = asked((ring(3.4), False)), Notes(lambda _: None)
+    monkeypatch.setattr(made, "mended", lambda points, triangles, *_: finer(points, triangles))
+
+    quads_in_parts(task, tmp_path, notes)
+
+    assert len(engine) == 2
+    assert sum(len(part.triangles) for part in engine) > 3 * len(task.triangles)
+    assert "mended" in notes.text
+
+
 def test_quads_in_parts_of_a_cut_beside_the_mesh_are_nothing(engine, tmp_path):
     notes = Notes(lambda _: None)
 
@@ -175,6 +186,27 @@ def test_quads_in_parts_asks_the_engine_for_a_strip_that_was_not_filled(
     assert len(engine) == 3
     assert len(numpy.bincount(part)) == 3
     assert (edge_uses(mesh.quads)[1] <= 2).all()
+
+
+def test_quads_in_parts_lays_a_thin_bar_without_the_engine(engine, tmp_path):
+    # Eight of these quads go around the tube, and the bar is six of them long.
+    task = asked((ring(-6), False), (ring(6), False), count=COUNT // 4)
+
+    mesh, part = parts_of(task, tmp_path)
+
+    assert len(engine) == 2
+    assert 8 * 6 <= numpy.bincount(part).max() < 8 * 6 * 1.25
+    assert (edge_uses(mesh.quads)[1] <= 2).all()
+
+
+def test_quads_in_parts_leaves_a_bar_with_lines_on_it_to_the_engine(engine, tmp_path):
+    line = straight((-3, 0, RADIUS), (3, 0, RADIUS))
+    drawn = Drawing.of([(line.points, False)])
+    cuts = (ring(-6), False), (ring(6), False)
+
+    parts_of(asked(*cuts, count=COUNT // 4, drawing=drawn), tmp_path)
+
+    assert len(engine) == 3
 
 
 def test_quads_in_parts_gives_each_part_the_lines_drawn_on_it(engine, tmp_path):

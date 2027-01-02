@@ -3,8 +3,9 @@ import pytest
 from surface_shapes import cube, ring
 
 from wf_create.core.mirror import Plane
-from wf_create.services.surface_mirror import Seam, cut, joined
-from wf_create.services.surface_topology import Surface
+from wf_create.services.polylines import point_tree, reflected
+from wf_create.services.surface_mirror import Seam, cut, joined, with_other_sides
+from wf_create.services.surface_topology import Surface, counted_edges
 
 pytestmark = pytest.mark.blender
 
@@ -135,3 +136,19 @@ def test_seam_reaching_more_vertices_holds_only_the_ones_it_had():
     points = seam.reaching(4).hold(numpy.full((4, 3), 0.1))
 
     assert points[:, 0].tolist() == [0.0, 0.1, 0.1, 0.1]
+
+
+@pytest.mark.parametrize("planes", [(Plane(0, 0.0),), (Plane(0, 0.0, -1), Plane(2, 0.0))])
+def test_with_other_sides_makes_a_closed_shape_alike_across_every_plane(planes):
+    box = cube(6)
+    # One side has a dent the kept one has not.
+    points = box.points.copy()
+    points[(points[:, 0] * planes[0].side < -0.9) & (numpy.abs(points[:, 1]) < 0.5), 0] *= 0.5
+
+    points, triangles = with_other_sides(points, box.triangles, planes)
+
+    assert (counted_edges(triangles)[1] == 2).all()
+    for plane in planes:
+        away = point_tree(points).nearest(reflected(points, plane))[1]
+        assert away.max() < 1e-9
+    assert numpy.ptp(points, axis=0) == pytest.approx((2, 2, 2))

@@ -39,7 +39,8 @@ class Chart:
             return None
         rim = numpy.array(loops[0])
         inside = numpy.setdiff1d(numpy.arange(len(points)), rim)
-        pull = _pull(points, triangles)
+        pull = pull_of(points, triangles)
+        pull = numpy.where(pull != 0, numpy.maximum(pull, _LEAST), 0)
         system = numpy.diag(pull.sum(axis=1)) - pull
         share = numpy.linalg.solve(system[numpy.ix_(inside, inside)], pull[numpy.ix_(inside, rim)])
         return cls(points, triangles, rim, inside, share)
@@ -84,7 +85,7 @@ def _cross(one: numpy.ndarray, other: numpy.ndarray) -> numpy.ndarray:
     return one[..., 0] * other[..., 1] - one[..., 1] * other[..., 0]
 
 
-def _pull(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
+def pull_of(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
     # How much the two vertices of every side pull at each other: the cotangents across from it.
     pull = numpy.zeros((len(points), len(points)))
     for turn in range(3):
@@ -94,4 +95,4 @@ def _pull(points: numpy.ndarray, triangles: numpy.ndarray) -> numpy.ndarray:
         cotangent = (one * other).sum(axis=1) / twice
         numpy.add.at(pull, (start, end), cotangent)
         numpy.add.at(pull, (end, start), cotangent)
-    return numpy.where(pull != 0, numpy.maximum(pull, _LEAST), 0)
+    return pull

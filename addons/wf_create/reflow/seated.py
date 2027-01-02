@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy
 
 from ..runtime.path_run import PathTask
-from .alike import with_other_sides
+from ..services.surface_mirror import with_other_sides
 from .by_hand import ByHand
 from .seat import Seat
 from .sound import sound
