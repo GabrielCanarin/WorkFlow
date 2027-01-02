@@ -20,6 +20,8 @@ from ..services.polylines import Line
 from ..services.solid import Mesh
 from ..services.step_files import loaded
 from .by_hand import ByHand
+from .cuts.unfolded import unfolded
+from .cuts.unlike import borders_alike
 from .faults import faults
 from .guides.drawn import Drawn, all_lines
 from .guides.hand_lines import led_by_hand, near_shape
@@ -136,14 +138,20 @@ class Maker:
         self._notes.begin(Stage.LINES)
         corners = self._shape.corners(file, clean.dense_quads)
         twin = self._shape.twin(file, clean, count, plane)
-        if self._by_hand and plane is None:
+        if plane is None and (self._by_hand or self._task.cut_out):
             found = twin
-            twin = self._beside.submit(lambda: self._as_asked(found.result(), file, count))
+            twin = self._beside.submit(lambda: self._told(found.result(), file, count))
         made = None if apart else plane
         given = mesh, clean.file, corners, twin, clean.rich, count, count, made, apart
         job = Job(*given, self._by_hand)
         self._engine.begin(job, count)
         return job
+
+    def _told(self, twin: Path, clean: Path, count: int) -> Path:
+        task = self._task
+        if task.cut_out and not borders_alike((task.points, task.triangles), twin, count):
+            _never_alike(twin)
+        return self._as_asked(twin, clean, count) if self._by_hand else twin
 
     def _as_asked(self, twin: Path, clean: Path, count: int) -> Path:
         if share := self._by_hand.told_apart(twin, clean, count):
@@ -257,6 +265,8 @@ class Maker:
         self._notes.begin(Stage.QUADS)
         forms = self._beside.submit(soft_forms, surface, round(job.count * more))
         laid = self._engine.laid(job, round(job.asked * more), guides)
+        if self._task.cut_out and job.plane is not None:
+            laid = unfolded(laid, job.plane)
         self._notes.begin(Stage.ROWS)
         shape = replace(Shape.of(surface, guides.lines, laid), circles=circles)
         if job.by_hand.strokes is not None:

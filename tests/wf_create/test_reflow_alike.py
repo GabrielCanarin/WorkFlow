@@ -1,29 +1,12 @@
 import numpy
 import pytest
 from quad_sheets import quad_sheet
-from surface_shapes import cube
 
 from wf_create.core.mirror import Plane
-from wf_create.reflow.alike import exactly_alike, with_other_sides
-from wf_create.reflow.quad_mesh import QuadMesh, edge_uses
+from wf_create.reflow.alike import exactly_alike
+from wf_create.reflow.quad_mesh import QuadMesh
 from wf_create.services.polylines import point_tree, reflected
 from wf_create.services.surface_fit import folded_vertices
-
-
-@pytest.mark.parametrize("planes", [(Plane(0, 0.0),), (Plane(0, 0.0, -1), Plane(2, 0.0))])
-def test_with_other_sides_makes_a_closed_shape_alike_across_every_plane(planes):
-    box = cube(6)
-    # One side has a dent the kept one has not.
-    points = box.points.copy()
-    points[(points[:, 0] * planes[0].side < -0.9) & (numpy.abs(points[:, 1]) < 0.5), 0] *= 0.5
-
-    points, triangles = with_other_sides(points, box.triangles, planes)
-
-    assert (edge_uses(triangles)[1] == 2).all()
-    for plane in planes:
-        away = point_tree(points).nearest(reflected(points, plane))[1]
-        assert away.max() < 1e-9
-    assert numpy.ptp(points, axis=0) == pytest.approx((2, 2, 2))
 
 
 def sheet() -> QuadMesh:
@@ -42,6 +25,35 @@ def test_exactly_alike_makes_nearly_alike_sides_one_the_image_of_the_other():
     assert (after.points[kept] == shaken.points[kept]).all()
     assert point_tree(after.points).nearest(reflected(after.points, plane))[1].max() == 0
     assert (after.quads == mesh.quads).all()
+
+
+def test_exactly_alike_leaves_the_points_that_are_held():
+    mesh = sheet()
+    held = mesh.points[:, 1] == -3
+    moved = QuadMesh(mesh.points + numpy.array((0.1, 0, 0)), mesh.quads)
+
+    after = exactly_alike(moved, Plane(0, 0.0), held)
+
+    assert (after.points[held] == moved.points[held]).all()
+    assert (after.points[~held] != moved.points[~held]).any()
+
+
+def test_exactly_alike_takes_no_point_to_the_place_of_a_held_one():
+    # Both of them are held, and by the quads another one is the image of the second.
+    mesh, plane = sheet(), Plane(0, 0.0)
+    points = mesh.points.copy()
+    held, beside, across = (
+        int(numpy.flatnonzero((points == place).all(axis=1))[0])
+        for place in ((-4, 0, 0), (-3, 0, 0), (3, 0, 0))
+    )
+    points[across] = reflected(points[held], plane)
+    # Folded before already, so that it is not taken back for that.
+    points[beside] = (-4.3, 0.2, 0)
+    marks = numpy.isin(numpy.arange(len(points)), (held, across))
+
+    after = exactly_alike(QuadMesh(points, mesh.quads), plane, marks)
+
+    assert (after.points[beside] == points[beside]).all()
 
 
 def test_exactly_alike_leaves_a_point_whose_quad_is_not_there_on_the_other_side():

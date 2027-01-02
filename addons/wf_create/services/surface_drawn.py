@@ -7,6 +7,7 @@ import numpy
 from ..core.mirror import Plane
 from .polylines import (
     Line,
+    above_mirror,
     point_tree,
     reflected,
     resampled,
@@ -124,7 +125,9 @@ def on_the_side(lines: Sequence[Line], planes: Sequence[Plane]) -> tuple[list[Li
     # Closed lines, once each: those all on the side that is made, and those that cross a mirror,
     # made alike on both sides of it.
     inside = once([part for line in lines if (part := _alike(line, planes))])
-    whole = [all((_above(line, plane) > 0).all() for plane in planes) for line in inside]
+    whole = [
+        all((above_mirror(line.points, plane) > 0).all() for plane in planes) for line in inside
+    ]
     crossing = [line for line, apart in zip(inside, whole, strict=True) if not apart]
     return [line for line, apart in zip(inside, whole, strict=True) if apart], crossing
 
@@ -151,14 +154,14 @@ def one_side(lines: Sequence[Line], plane: Plane) -> list[Line]:
     for line in lines:
         if not line.closed:
             found += kept_part(line, plane)
-        elif _above(line, plane).max() > 0:
+        elif above_mirror(line.points, plane).max() > 0:
             found.append(line)
     return found
 
 
 def repeated(line: Line, plane: Plane) -> list[Line]:
     # The line and its reflection, as one line where they meet.
-    above = _above(line, plane)
+    above = above_mirror(line.points, plane)
     other = reflected(line.points[::-1], plane)
     if line.closed:
         crossing = above.min() < 0 < above.max()
@@ -179,12 +182,12 @@ def repeated(line: Line, plane: Plane) -> list[Line]:
 
 
 def _ends_on(line: Line, plane: Plane) -> tuple[bool, bool]:
-    first, last = numpy.abs(_above(line, plane)[[0, -1]]) < _ON_MIRROR * line.length
+    first, last = numpy.abs(above_mirror(line.points, plane)[[0, -1]]) < _ON_MIRROR * line.length
     return bool(first), bool(last)
 
 
 def _runs_along(line: Line, plane: Plane) -> bool:
-    hugs = numpy.abs(_above(line, plane)).max() < _ALONG * line.length
+    hugs = numpy.abs(above_mirror(line.points, plane)).max() < _ALONG * line.length
     return bool(hugs) and all(_ends_on(line, plane))
 
 
@@ -197,9 +200,9 @@ def _mirrored_too(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
 
 def _alike(line: Line, planes: Sequence[Plane]) -> Line | None:
     for plane in planes:
-        if _above(line, plane).mean() < 0:
+        if above_mirror(line.points, plane).mean() < 0:
             line = Line(reflected(line.points, plane), True)
-        if (_above(line, plane) < 0).any():
+        if (above_mirror(line.points, plane) < 0).any():
             half = max(kept_part(line, plane), key=lambda part: part.length, default=None)
             if half is None:
                 return None
@@ -221,10 +224,6 @@ def once(lines: Sequence[Line]) -> list[Line]:
             kept.append((middle, size))
             found.append(line)
     return found
-
-
-def _above(line: Line, plane: Plane) -> numpy.ndarray:
-    return plane.side * (line.points[:, plane.axis] - plane.place)
 
 
 def drawn_on_part(lines: Sequence[Line], planes: Sequence[Plane]) -> list[Line]:
@@ -331,7 +330,7 @@ def stretches(line: Line, chosen: numpy.ndarray) -> list[Line]:
 
 
 def kept_part(line: Line, plane: Plane) -> list[Line]:
-    above = _above(line, plane)
+    above = above_mirror(line.points, plane)
     if (above >= 0).all():
         return [line]
     # The places where it crosses go in between, exactly on the plane.

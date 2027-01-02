@@ -12,8 +12,9 @@ from wf_create.runtime.heat import Strokes
 from wf_create.runtime.path_run import PathQuads, Stage
 from wf_create.runtime.programs import ProgramCancelled, ProgramError
 from wf_create.runtime.reflow import can_reflow, retopologize_best
-from wf_create.runtime.retopology import Drawing, Quads, Retopology
+from wf_create.runtime.retopology import Cuts, Drawing, Quads, Retopology
 
+CUTS = Cuts.of([(numpy.zeros((2, 3)), False, (False, False, False))])
 MADE = PathQuads(numpy.eye(4, 3), numpy.array([[0, 1, 2, 3]]), "all of it")
 
 
@@ -113,6 +114,24 @@ def test_retopologize_best_when_the_path_fails_uses_the_engine_alone(tmp_path, m
     assert (job.work.parent / "reflow-last.txt").read_text().strip("'") == "a step broke"
 
 
+def test_retopologize_best_of_cuts_that_fail_says_so_instead_of_a_whole_mesh(tmp_path, monkeypatch):
+    def broken(*_):
+        raise ProgramError("a step broke")
+
+    monkeypatch.setattr(reflow, "run_path", broken)
+    monkeypatch.setattr(reflow, "retopologize", lambda *_: pytest.fail("made whole"))
+
+    with pytest.raises(ProgramError, match="Move the cuts a little"):
+        retopologize_best(task(tmp_path, cuts=CUTS), silent, never)
+
+
+def test_retopologize_best_gives_the_part_of_every_quad(tmp_path, monkeypatch):
+    in_parts = replace(MADE, parts=numpy.zeros(1, dtype=int))
+    monkeypatch.setattr(reflow, "run_path", lambda *_: in_parts)
+
+    assert retopologize_best(task(tmp_path, cuts=CUTS), silent, never).parts is in_parts.parts
+
+
 def test_retopologize_best_cancelled_deletes_the_files(tmp_path, monkeypatch):
     def cancelled(*_):
         raise ProgramCancelled("Cancelled.")
@@ -140,8 +159,9 @@ def test_can_reflow_not_a_mesh_with_more_mirrors(tmp_path):
         {"strokes": Strokes(numpy.zeros((4, 3)), numpy.zeros((4, 2)))},
         {"drawing": Drawing.of([(numpy.zeros((2, 3)), False)])},
         {"smooth": 0.5},
+        {"cuts": CUTS},
     ],
-    ids=["paint", "lines", "smooth"],
+    ids=["paint", "lines", "smooth", "cuts"],
 )
 def test_retopologize_best_tells_the_path_what_the_user_drew_and_changed(tmp_path, asked, drawn):
     retopologize_best(task(tmp_path, **drawn), silent, never)

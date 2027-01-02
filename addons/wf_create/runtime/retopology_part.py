@@ -66,6 +66,8 @@ class PartRun:
     folder: str = ""
     # How many quads to make for each one that stays, each number in a layout of its own.
     spare: tuple[float, ...] = _SPARE_QUADS
+    # Whether it is over a part of a mesh that was cut, whose small openings stay.
+    cut_out: bool = False
 
     def inside(self, folder: str) -> "PartRun":
         (self.work / folder).mkdir(parents=True, exist_ok=True)
@@ -83,7 +85,8 @@ class PartRun:
 
     def rebuilt(self, dense: int, quads: int) -> TriangleMesh:
         # From the clean mesh, with as many triangles as the quads need.
-        self.step("prepare", dense, self.file("clean.npz"), self.file("prepared.npz"))
+        files = self.file("clean.npz"), self.file("prepared.npz")
+        self.step("prepare", dense, *files, *(("cut_out",) if self.cut_out else ()))
         prepared = _triangle_mesh(self.path("prepared.npz"))
         # The worker has nothing else to do while the engine rebuilds the surface.
         with ThreadPoolExecutor(1) as beside:

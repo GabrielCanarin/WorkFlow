@@ -68,6 +68,18 @@ def cleaned(
     return skin, halves(quads)
 
 
+def mended(
+    points: numpy.ndarray, triangles: numpy.ndarray, quad: float, scene: bpy.types.Scene
+) -> tuple[numpy.ndarray, numpy.ndarray] | None:
+    # A closed mesh that came in shreds as one surface. None for every other one.
+    pairs, uses = counted_edges(triangles)
+    if not is_shredded(len(points), triangles, pairs):
+        return None
+    if _open_length(points, triangles, pairs, uses) > _OPEN * quad:
+        return None
+    return cleaned(points, triangles, quad, scene)
+
+
 def _open_length(
     points: numpy.ndarray, triangles: numpy.ndarray, pairs: numpy.ndarray, uses: numpy.ndarray
 ) -> float:

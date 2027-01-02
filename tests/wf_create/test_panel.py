@@ -175,17 +175,21 @@ def square(name: str) -> bpy.types.Mesh:
 
 
 @pytest.mark.blender
+@pytest.mark.usefixtures("clean_scene", "registered")
 @pytest.mark.parametrize(
     ("mirror", "line", "expected"),
     [(True, None, True), (False, None, False), (False, False, False), (False, True, True)],
 )
-def test_the_mirror_button_of_the_pen_is_in_reach_while_a_line_has_two_sides(
-    clean_scene, registered, mirror, line, expected
+@pytest.mark.parametrize("cuts", [True, False])
+def test_the_mirror_button_of_a_tool_is_in_reach_while_one_of_its_lines_has_two_sides(
+    cuts, mirror, line, expected
 ):
     bpy.ops.mesh.primitive_cube_add()
     settings = bpy.context.object.wf_create_retopology
     settings.mirror = (mirror, False, False)
     if line is not None:
-        settings.lines.add().mirror = (line, False, False)
+        drawn = settings.lines.add()
+        drawn.mirror, drawn.cut = (line, False, False), cuts
 
-    assert lines_have_two_sides(settings) is expected
+    assert lines_have_two_sides(settings, cuts=cuts) is expected
+    assert lines_have_two_sides(settings, cuts=not cuts) is mirror

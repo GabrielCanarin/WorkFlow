@@ -5,6 +5,7 @@ from mathutils import Vector
 
 from wf_create import flow_on_screen
 from wf_create.flow_on_screen import lines_on_screen
+from wf_create.services.flow_cuts import add_cuts
 from wf_create.services.flow_lines import Reach, add_line, clear_lines, mirrors_on, read_lines
 from wf_create.services.polylines import Line
 from wf_create.services.shown_lines import (
@@ -134,6 +135,50 @@ def test_remove_lines_on_one_side_leaves_the_other(sheet, side, left):
     remove_lines(sheet, shown(sheet), {side})
 
     assert starts(shown(sheet)) == [left]
+
+
+def through_two_walls(sheet, *others: Line) -> None:
+    front = across((0.2, 0.4, 0), (0.8, 0.4, 0))
+    behind = across((0.2, 0.45, 0), (0.8, 0.45, 0))
+    add_cuts(sheet, [[front, behind], *([line] for line in others)], front.points[0])
+
+
+def test_erasing_a_cut_erases_it_behind_as_well(sheet):
+    mirror(sheet, True, False, False)
+    through_two_walls(sheet, across((0.2, -0.4, 0), (0.8, -0.4, 0)))
+    lines = shown(sheet)
+
+    remove_lines(
+        sheet, lines, lines_near(lines, Vector((-0.5, 0.45, 0)), Reach(0.02, numpy.eye(3)))
+    )
+
+    assert starts(read_lines(sheet)) == [(0.2, -0.4, 0)]
+
+
+def test_erasing_a_cut_on_one_side_leaves_it_through_both_walls_on_the_other(sheet):
+    mirror(sheet, True, False, False)
+    through_two_walls(sheet)
+    lines = shown(sheet)
+    near = lines_near(lines, Vector((-0.5, 0.4, 0)), Reach(0.02, numpy.eye(3)), mirrored=False)
+
+    remove_lines(sheet, lines, near)
+
+    assert starts(read_lines(sheet)) == [(0.2, 0.4, 0), (0.2, 0.45, 0)]
+    assert [line.behind for line in read_lines(sheet)] == [False, True]
+
+
+def test_the_reflection_of_an_outline_has_its_inside_on_the_same_hand(sheet):
+    mirror(sheet, True, False, False)
+    angle = numpy.linspace(0, 2 * numpy.pi, 33)
+    ring = numpy.stack((0.5 + 0.2 * numpy.cos(angle), 0.2 * numpy.sin(angle), 0 * angle), axis=1)
+    add_cuts(sheet, [[Line(ring, closed=True)]], ring[0], around=True)
+    lines = shown(sheet)
+
+    remove_lines(sheet, lines, {0})
+
+    (left,) = read_lines(sheet)
+    x, y = (left.points - left.points[:-1].mean(axis=0))[:, :2].T
+    assert (x[:-1] * y[1:] - x[1:] * y[:-1]).sum() > 0
 
 
 def test_close_is_measured_as_seen_in_the_scene(sheet):

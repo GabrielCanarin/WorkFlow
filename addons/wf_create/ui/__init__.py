@@ -1,6 +1,6 @@
 import bpy
 
-from . import add_menu, brush_cursor, flow_bar, flow_view, heat_view, mirror_view
+from . import add_menu, brush_cursor, flow_bar, flow_view, heat_view, mirror_view, parts_view
 from .panel import WF_CREATE_PT_engine
 from .retopology_panel import WF_CREATE_PT_retopology
 
@@ -14,7 +14,8 @@ def register() -> None:
     flow_bar.register()
     heat_view.register()
     mirror_view.register()
-    # Over the tint of the mirror.
+    # The lines over the tints.
+    parts_view.register()
     flow_view.register()
     brush_cursor.register()
 
@@ -22,6 +23,7 @@ def register() -> None:
 def unregister() -> None:
     brush_cursor.unregister()
     flow_view.unregister()
+    parts_view.unregister()
     mirror_view.unregister()
     heat_view.unregister()
     flow_bar.unregister()

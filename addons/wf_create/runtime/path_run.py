@@ -12,9 +12,9 @@ import numpy
 
 from ..core.mirror import Plane
 from .files import Cancelled, write_text_atomic
-from .heat import Strokes
+from .heat import Heat, Strokes
 from .programs import ProgramError, run_program
-from .retopology import Drawing
+from .retopology import Cuts, Drawing
 
 _WORKER = Path(__file__).resolve().parents[1] / "reflow_worker.py"
 _MESH, _ASKED, _STAGE, _NOTES, _QUADS = (
@@ -58,10 +58,15 @@ class PathTask:
     smooth: float = 0.0
     strokes: Strokes | None = None
     drawing: Drawing | None = None
+    cuts: Cuts | None = None
+    # Whether it was cut out of a larger mesh, and the map of all of that one, so that the quads are
+    # as large on both sides of a cut.
+    cut_out: bool = False
+    heat: Heat | None = None
 
     def save(self, folder: Path) -> None:
         given = {"points": self.points, "triangles": self.triangles}
-        for asked in (self.strokes, self.drawing):
+        for asked in (self.strokes, self.drawing, self.cuts, self.heat):
             given |= {} if asked is None else asked.named()
         numpy.savez(folder / _MESH, **given)
         told = {
@@ -74,6 +79,7 @@ class PathTask:
             "middle": self.middle,
             "exact": self.exact,
             "smooth": self.smooth,
+            "cut_out": self.cut_out,
         }
         (folder / _ASKED).write_text(json.dumps(told), encoding="utf-8")
 
@@ -84,8 +90,13 @@ class PathTask:
         told["engine_files"] = Path(told["engine_files"])
         told["planes"] = tuple(Plane(*plane) for plane in told["planes"])
         with numpy.load(folder / _MESH) as mesh:
-            drawn = {"strokes": Strokes.of(mesh), "drawing": Drawing.read(mesh)}
-            return cls(mesh["points"], mesh["triangles"], **told, **drawn)
+            given = {
+                "strokes": Strokes.of(mesh),
+                "drawing": Drawing.read(mesh),
+                "cuts": Cuts.read(mesh),
+                "heat": Heat.read(mesh),
+            }
+            return cls(mesh["points"], mesh["triangles"], **told, **given)
 
 
 @dataclass(frozen=True)
@@ -96,17 +107,21 @@ class PathQuads:
     notes: str
     # What was painted on the mesh, on each point of the quads.
     paint: numpy.ndarray | None = None
+    # The part each quad is of, where there are several.
+    parts: numpy.ndarray | None = None
 
     def save(self, folder: Path) -> None:
         (folder / _NOTES).write_text(self.notes, encoding="utf-8")
-        painted = {} if self.paint is None else {"paint": self.paint}
-        numpy.savez(folder / _QUADS, points=self.points, faces=self.faces, **painted)
+        given = {"paint": self.paint, "parts": self.parts}
+        given = {name: values for name, values in given.items() if values is not None}
+        numpy.savez(folder / _QUADS, points=self.points, faces=self.faces, **given)
 
     @classmethod
     def load(cls, folder: Path) -> Self:
         with numpy.load(folder / _QUADS) as made:
             notes = (folder / _NOTES).read_text(encoding="utf-8")
-            return cls(made["points"], made["faces"], notes, made.get("paint"))
+            given = {name: made.get(name) for name in ("paint", "parts")}
+            return cls(made["points"], made["faces"], notes, **given)
 
 
 def tell_stage(folder: Path, stage: Stage) -> None:

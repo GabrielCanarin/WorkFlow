@@ -27,14 +27,19 @@ _AIM = 1.02
 # Narrow strips cannot be laid with fewer quads. With so many times those asked for, the count
 # matters more than the rows.
 _FAR_TOO_MANY = 1.2
+# With fewer times those asked for than this, they are laid once more.
+_TOO_FEW = 0.93
 
 # Lays the plain quads into a file, with a share of those that were asked for.
 Lay = Callable[[float, str], None]
 
 
 class CornerRun:
-    def __init__(self, run: PartRun, beside: Beside, asked: int | None) -> None:
-        self._run, self._beside, self._asked = run, beside, asked
+    def __init__(
+        self, run: PartRun, beside: Beside, asked: int | None, *, close: bool = False
+    ) -> None:
+        # `close` is for a mesh that is not to end with far fewer quads than asked for.
+        self._run, self._beside, self._asked, self._close = run, beside, asked, close
         # The corners of each side of a twin, by its folder.
         self._turned: dict[str, Future[None]] = {}
 
@@ -83,8 +88,13 @@ class CornerRun:
         ready = False
 
         def fewer() -> str:
-            lay(share * self._asked / count, _FEWER)
-            self._firm(self._run, _FEWER, FIRM_FEWER)
+            part = share * self._asked / count
+            lay(part, _FEWER)
+            came = self._firm(self._run, _FEWER, FIRM_FEWER)
+            if self._close and came < _TOO_FEW * self._asked:
+                # The thinner rows found less room than in the first ones.
+                lay((part + share) / 2, _FEWER)
+                self._firm(self._run, _FEWER, FIRM_FEWER, _MORE * self._asked)
             return FIRM_FEWER
 
         # There is nothing else to do until those are ready, and most of the time they lose.

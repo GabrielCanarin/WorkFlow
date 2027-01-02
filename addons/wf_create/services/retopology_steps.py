@@ -30,7 +30,7 @@ from .surface_heat import HeatMap, facing_of, heat_map, on_places, quad_sizes
 from .surface_layers import layers_of
 from .surface_mirror import Seam, cut
 from .surface_needs import needed_by, quads_beside, quads_needed
-from .surface_prep import prepare_surface, reduced
+from .surface_prep import prepare_part, prepare_surface, reduced
 from .surface_relief import without_relief
 from .surface_rims import rims_of
 from .surface_topology import Surface, Walls, quad_vertex_normals, triangle_tree
@@ -67,13 +67,14 @@ def look_for_layers(dense_quads: int, target_quads: str, surface: str, output: s
     numpy.savez(output, **told)
 
 
-def prepare(dense_quads: int, surface: str, output: str) -> None:
+def prepare(dense_quads: int, surface: str, output: str, cut_out: str = "") -> None:
     given = loaded(surface)
     whole, planes = (given["points"], given["triangles"]), planes_of(given)
     quad = side_of(whole, dense_quads)
     part = cut(*whole, [plane.with_spare(_SPARE * quad) for plane in planes])
     limit = round(input_triangles(dense_quads) * len(part[1]) / len(whole[1]))
-    points, triangles = prepare_surface(*part, quad, bpy.data.scenes[0], limit=limit)
+    ready = prepare_part if cut_out else prepare_surface
+    points, triangles = ready(*part, quad, bpy.data.scenes[0], limit=limit)
     points, triangles = cut(points, triangles, planes)
     numpy.savez(output, points=points, triangles=triangles)
 

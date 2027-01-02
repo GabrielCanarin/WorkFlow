@@ -61,6 +61,8 @@ class Quads:
     prepared: Prepared | None
     # What was painted on the original, on each point of the quads.
     paint: numpy.ndarray | None = None
+    # The part each quad is of, where the user cut the mesh into several.
+    parts: numpy.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,35 @@ class Drawing:
         }
 
 
+type CutKind = tuple[bool, bool, bool]
+
+
+@dataclass(frozen=True)
+class Cuts:
+    # Where the user cuts the mesh into parts.
+    lines: Drawing
+    # By cut, whether the mirrors that are on leave their other side as it is, whether it goes
+    # around a place that stays whole, and whether it is through a wall behind the cut before it.
+    kinds: numpy.ndarray
+
+    @classmethod
+    def of(cls, cuts: Sequence[tuple[numpy.ndarray, bool, CutKind]]) -> Self | None:
+        lines = Drawing.of([(points, closed) for points, closed, _ in cuts])
+        return lines and cls(lines, numpy.array([kind for *_, kind in cuts], dtype=bool))
+
+    @classmethod
+    def read(cls, saved: Mapping[str, numpy.ndarray]) -> Self | None:
+        if "cut_kinds" not in saved:
+            return None
+        given = {f"line_{name}": saved[f"cut_{name}"] for name in ("points", "ends", "closed")}
+        return cls(Drawing.read(given), saved["cut_kinds"])
+
+    def named(self) -> dict[str, numpy.ndarray]:
+        lines = self.lines.named().items()
+        named = {name.replace("line", "cut"): values for name, values in lines}
+        return named | {"cut_kinds": self.kinds}
+
+
 @dataclass(frozen=True)
 class Retopology:
     points: numpy.ndarray
@@ -116,8 +147,12 @@ class Retopology:
     prepared: Prepared | None = None
     strokes: Strokes | None = None
     drawing: Drawing | None = None
+    cuts: Cuts | None = None
     # From 0 to 1: how many of the bumps to take out of the quads.
     smooth: float = 0.0
+    # Whether it is a part of a mesh that was cut. Its small openings stay, and it is made once more
+    # when it comes with far fewer quads than asked for.
+    cut_out: bool = False
     # What somebody else finds out about the shape while the retopology goes on.
     shape: ShapeFiles | None = None
     # Blenders that wait in the work folder already, as many as `workers_wanted`. Whoever opened
@@ -136,7 +171,7 @@ def retopologize(task: Retopology, report: Report, cancelled: Cancelled) -> Quad
             worker, second, other, *_ = workers
             engine = QuadEngine(task.engine_files)
             idle = Idle([worker, *workers[2:]])
-            run = PartRun(worker, engine, task.work, progress.cancelled, idle)
+            run = PartRun(worker, engine, task.work, progress.cancelled, idle, cut_out=task.cut_out)
             if task.heat is not None:
                 run = replace(run, spare=SPARE_FOR_SIZES)
             # Asked beside the step shown on the bar.
@@ -166,7 +201,7 @@ class _Run:
         self._whole = run
         self._beside = beside
         self._other = other
-        self._corners = CornerRun(run, beside, task.target_quads)
+        self._corners = CornerRun(run, beside, task.target_quads, close=task.cut_out)
         # Of the whole mesh, and of the part beside the mirrors.
         self._dense = dense_quads(task.target_quads)
         self._part = part_quads(self._dense, task.planes)

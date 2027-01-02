@@ -23,3 +23,4 @@ Every decision that changes the structure, a tool or the marks on generated mesh
 | `0017-nearly-symmetric-meshes.md` | A mesh with two nearly alike sides is made from one of them, and only what differs gets quads of its own | Accepted |
 | `0018-strong-corners-hold-the-rows.md` | Strong corners get close rows on both sides | Accepted |
 | `0019-rows-laid-along-the-lines-of-the-shape.md` | The quads of the engine get new rows along the lines of the shape, in a layer of its own | Accepted |
+| `0020-cuts-divide-the-mesh-into-parts.md` | Cuts drawn over the mesh divide it into parts that fit without a gap | Accepted |

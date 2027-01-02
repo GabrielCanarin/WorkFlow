@@ -31,6 +31,7 @@ from .model_folders import WF_CREATE_OT_add_model_folder, WF_CREATE_OT_remove_mo
 from .open_canvas import WF_CREATE_OT_open_canvas, unregister_timer
 from .paint_heat import WF_CREATE_OT_paint_heat
 from .paste_image import WF_CREATE_OT_paste_image
+from .pick_flow_tool import WF_CREATE_OT_pick_flow_tool
 from .pick_heat_brush import WF_CREATE_OT_pick_heat_brush
 from .remove_engine import WF_CREATE_OT_remove_engine
 from .select_mesh import WF_CREATE_OT_select_mesh
@@ -62,6 +63,7 @@ classes = (
     WF_CREATE_OT_flip_mirror,
     WF_CREATE_OT_paint_heat,
     WF_CREATE_OT_erase_heat_paint,
+    WF_CREATE_OT_pick_flow_tool,
     WF_CREATE_OT_pick_heat_brush,
     WF_CREATE_OT_aim_heat_brush,
     WF_CREATE_OT_drop_brush,

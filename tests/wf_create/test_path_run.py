@@ -9,7 +9,7 @@ from test_engine import pid_gone
 
 from wf_create.core.mirror import Plane
 from wf_create.runtime import path_run
-from wf_create.runtime.heat import Strokes
+from wf_create.runtime.heat import Heat, Strokes
 from wf_create.runtime.path_run import (
     PathQuads,
     PathTask,
@@ -19,7 +19,7 @@ from wf_create.runtime.path_run import (
     told_stage,
 )
 from wf_create.runtime.programs import ProgramCancelled, ProgramError
-from wf_create.runtime.retopology import Drawing
+from wf_create.runtime.retopology import Cuts, Drawing
 
 # Gives back the first two triangles of what it is asked as one quad.
 ANSWERS = """
@@ -65,8 +65,9 @@ def unheard(_stage: Stage) -> None:
         {},
         {"count": None, "planes": (Plane(1, 0.25, -1), Plane(2, 0.5))},
         {"detail": 0.75, "relief": 0.5, "middle": 0.125, "exact": False},
+        {"cut_out": True},
     ],
-    ids=["plain", "mirrors", "part"],
+    ids=["plain", "mirrors", "part", "cut out"],
 )
 def test_path_task_saved_and_loaded_is_the_same(folder, more):
     asked = task(**more)
@@ -94,6 +95,25 @@ def test_path_task_saved_and_loaded_keeps_what_the_user_asked_for(folder):
         assert all((vars(kept)[name] == value).all() for name, value in vars(given).items())
 
 
+def test_path_task_saved_and_loaded_keeps_the_cuts_and_the_map(folder):
+    cuts = Cuts.of(
+        [
+            (numpy.eye(3), True, (False, True, False)),
+            (numpy.ones((2, 3)), False, (True, False, True)),
+        ]
+    )
+    heat = Heat(numpy.ones((4, 3)), numpy.array([[0, 1, 2]]), numpy.full((4, 1), 0.5))
+
+    task(cuts=cuts, heat=heat).save(folder)
+    found = PathTask.load(folder)
+
+    assert found.cuts.kinds.tolist() == [[False, True, False], [True, False, True]]
+    assert found.cuts.lines.closed.tolist() == [True, False]
+    assert found.cuts.lines.points == pytest.approx(cuts.lines.points)
+    assert found.drawing is None
+    assert all((vars(found.heat)[name] == value).all() for name, value in vars(heat).items())
+
+
 def test_path_task_with_paint_on_its_own_points_says_so(folder):
     task(strokes=Strokes(numpy.ones((4, 3)), numpy.ones((4, 2)))).save(folder)
 
@@ -111,6 +131,14 @@ def test_path_quads_saved_and_loaded_are_the_same(folder, paint):
     assert found.notes == "fine"
     assert (found.paint is None) == (paint is None)
     assert paint is None or (found.paint == paint).all()
+
+
+def test_path_quads_saved_and_loaded_keep_their_parts(folder):
+    made = PathQuads(numpy.ones((4, 3)), numpy.array([[0, 1, 2, 3]] * 2), "", None, numpy.arange(2))
+
+    made.save(folder)
+
+    assert PathQuads.load(folder).parts.tolist() == [0, 1]
 
 
 def test_told_stage_gives_what_was_told_last(folder):
@@ -144,7 +172,9 @@ def test_run_path_gives_the_quads_of_the_worker(folder, worker):
 
 def test_run_path_tells_every_stage_once(folder, worker):
     stages = "import time\nfrom pathlib import Path\nfor stage in ('lines', 'lines', 'rows'):\n"
-    stages += "    Path('stage.txt').write_text(stage)\n    time.sleep(0.2)\n"
+    # In one go, as the real one does it: what is half written is no stage.
+    stages += "    Path('new.txt').write_text(stage)\n"
+    stages += "    Path('new.txt').replace('stage.txt')\n    time.sleep(0.2)\n"
     worker(stages + ANSWERS)
     seen = []
 

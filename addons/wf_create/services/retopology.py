@@ -25,6 +25,13 @@ class SourceSurface:
     paint: numpy.ndarray | None = None
 
 
+@dataclass(frozen=True)
+class _Made:
+    points: numpy.ndarray
+    quads: numpy.ndarray
+    paint: numpy.ndarray | None
+
+
 def read_surface(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> SourceSurface:
     if not obj.matrix_world.determinant():
         raise ValueError(f"{obj.name} has a scale of zero.")
@@ -130,34 +137,65 @@ def place_quads(  # noqa: PLR0913 - the new mesh and where it goes
     *,
     paint: numpy.ndarray | None = None,
 ) -> bpy.types.Object:
-    _discard_result(source)
-    name = f"{source.name} Retopology"
+    _discard_results(source)
+    made = _Made(points, quads, paint)
+    obj = _placed(source, f"{source.name} Retopology", made, to_local, scene)
+    source.wf_create_retopology.result = obj
+    return obj
+
+
+def place_parts(  # noqa: PLR0913 - the new meshes and where they go
+    source: bpy.types.Object,
+    points: numpy.ndarray,
+    quads: numpy.ndarray,
+    to_local: Matrix,
+    scene: bpy.types.Scene,
+    *,
+    part: numpy.ndarray,
+    paint: numpy.ndarray | None = None,
+) -> list[bpy.types.Object]:
+    # part: by quad the number of the mesh it goes to.
+    _discard_results(source)
+    settings, made = source.wf_create_retopology, []
+    for number in range(int(part.max()) + 1):
+        used, own = numpy.unique(quads[part == number], return_inverse=True)
+        each = _Made(points[used], own.reshape(-1, 4), None if paint is None else paint[used])
+        obj = _placed(source, f"{source.name} Part {number + 1}", each, to_local, scene)
+        settings.parts.add().mesh = obj
+        made.append(obj)
+    settings.result = made[0]
+    return made
+
+
+def _placed(
+    source: bpy.types.Object, name: str, made: _Made, to_local: Matrix, scene: bpy.types.Scene
+) -> bpy.types.Object:
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(points, [], quads, shade_flat=False)
+    mesh.from_pydata(made.points, [], made.quads, shade_flat=False)
     mesh.transform(to_local)
     mesh.update()
-    if paint is not None:
-        write_paint(mesh, paint)
+    if made.paint is not None:
+        write_paint(mesh, made.paint)
     obj = bpy.data.objects.new(name, mesh)
     obj.matrix_world = source.matrix_world
     obj[contract.STAGE_KEY] = contract.RETOPOLOGY_STAGE
     obj.wf_create_retopology.source = source
-    source.wf_create_retopology.result = obj
     ensure_collection(scene, contract.RETOPOLOGY_COLLECTION_NAME).objects.link(obj)
     return obj
 
 
-def own_result(source: bpy.types.Object) -> bpy.types.Object | None:
-    # A copy of the original carries the same result, which is not its own.
-    result = source.wf_create_retopology.result
-    return result if result and result.wf_create_retopology.source == source else None
+def own_results(source: bpy.types.Object) -> list[bpy.types.Object]:
+    # One for each part of a mesh that was cut. A copy of the original carries the same results,
+    # which are not its own.
+    settings = source.wf_create_retopology
+    made = [part.mesh for part in settings.parts] or [settings.result]
+    return [each for each in made if each and each.wf_create_retopology.source == source]
 
 
-def _discard_result(source: bpy.types.Object) -> None:
-    result = own_result(source)
-    if result is None:
-        return
-    mesh = result.data
-    bpy.data.objects.remove(result)
-    if not mesh.users:
-        bpy.data.meshes.remove(mesh)
+def _discard_results(source: bpy.types.Object) -> None:
+    for result in own_results(source):
+        mesh = result.data
+        bpy.data.objects.remove(result)
+        if not mesh.users:
+            bpy.data.meshes.remove(mesh)
+    source.wf_create_retopology.parts.clear()

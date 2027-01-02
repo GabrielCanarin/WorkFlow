@@ -16,9 +16,10 @@ from ..services.step_files import paint_on
 from ..services.surface_needs import needed_by
 from ..services.surface_smooth import smoothed_quads
 from ..services.surface_topology import quad_vertex_normals
-from .alike import exactly_alike, with_other_sides
+from .alike import exactly_alike
 from .by_hand import ByHand
 from .crumbs import crumbs_of
+from .cuts.made import quads_in_parts
 from .faults import faults
 from .groups import quads_of_groups
 from .maker import Made, Maker, no_tubes
@@ -26,8 +27,7 @@ from .notes import Notes
 from .panes import Panes, may_be_panes
 from .pieces import Pieces
 from .quad_mesh import QuadMesh, put_together
-from .seat import Seat
-from .sound import sound
+from .seated import seated
 from .verdict import Verdict
 
 # Whether a shape is one of loose pieces is asked for so many quads when nobody said how many.
@@ -46,26 +46,19 @@ def run(folder: Path) -> None:
     # As `runtime/path_run.py` asks for it.
     notes = Notes(partial(tell_stage, folder))
     task = PathTask.load(folder)
-    made = finished_quads(task, folder, notes)
+    found = None if task.cuts is None else quads_in_parts(task, folder, notes)
+    made, parts = found or (finished_quads(task, folder, notes), None)
     notes.add(f"{len(made.quads)} quads")
     paint = None
     with notes.without("the paint on the quads"):
         paint = _painted(task, made)
-    PathQuads(made.points, made.quads, notes.text, paint).save(folder)
+    PathQuads(made.points, made.quads, notes.text, paint, parts).save(folder)
 
 
 def finished_quads(task: PathTask, folder: Path, notes: Notes) -> QuadMesh:
     notes.begin(Stage.CLEAN)
-    points, triangles = sound(task.points.astype(numpy.float64), task.triangles)
-    # A part of a larger mesh has its seat already, and both sides.
-    seat = Seat() if task.middle is not None else Seat.of(points, task.planes)
-    points, planes = seat.placed(points), tuple(map(seat.plane, task.planes))
-    if planes:
-        points, triangles = with_other_sides(points, triangles, planes)
-    if task.middle is None:
-        by_hand = ByHand.of(task).seated(seat, planes)
-        task = replace(task, strokes=by_hand.strokes, drawing=by_hand.drawing)
-    task = replace(task, points=points, triangles=triangles, planes=planes)
+    task, seat = seated(task)
+    planes = task.planes
     made = _made(task, folder, notes)
     # There are quads by now: nothing after them may cost them.
     with notes.without("taking loose flakes out"):

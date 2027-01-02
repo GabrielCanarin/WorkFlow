@@ -19,6 +19,20 @@ class Heat:
     triangles: numpy.ndarray
     levels: numpy.ndarray
 
+    @classmethod
+    def read(cls, saved: Mapping[str, numpy.ndarray]) -> Self | None:
+        if "heat_levels" not in saved:
+            return None
+        return cls(saved["heat_points"], saved["heat_triangles"], saved["heat_levels"])
+
+    def named(self) -> dict[str, numpy.ndarray]:
+        # As `read` reads it, beside the mesh itself.
+        return {
+            "heat_points": self.points,
+            "heat_triangles": self.triangles,
+            "heat_levels": self.levels,
+        }
+
 
 @dataclass(frozen=True)
 class Strokes:

@@ -7,11 +7,11 @@ from dataclasses import dataclass
 import bpy
 
 from .. import completion, state
-from ..canvas.cards import WF_CreateNodeTexture, card_mesh, low_poly
+from ..canvas.cards import WF_CreateNodeTexture, card_mesh, low_polys
 from ..canvas.tree import find_card
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.texture_copy import CopiedMaps
-from ..services.texture import apply_copy, mesh_fingerprint, write_pair
+from ..services.texture import apply_copy, fingerprint_of, write_pair
 
 
 @dataclass(frozen=True)
@@ -19,19 +19,19 @@ class _Pending:
     token: str
     tree: str
     node: str
-    # Generating the low poly again replaces it; the session id stays with the object.
-    low: int
+    # Generating the low poly again replaces it; the session ids stay with the objects.
+    lows: tuple[int, ...]
     fingerprint: str
     run: state.Run[CopiedMaps]
 
 
 def start_copy(card: WF_CreateNodeTexture, token: str) -> None:
-    high, low = card_mesh(card), low_poly(card)
+    high, lows = card_mesh(card), low_polys(card)
     folder = state.export_folder(token)
     folder.mkdir(parents=True, exist_ok=True)
     try:
         blend = folder / "meshes.blend"
-        write_pair(high, low, blend)
+        write_pair(high, lows, blend)
         run = state.start_texture_copy(blend, int(card.size), token)
     except (RuntimeError, OSError):
         shutil.rmtree(folder, ignore_errors=True)
@@ -41,8 +41,8 @@ def start_copy(card: WF_CreateNodeTexture, token: str) -> None:
         token,
         card.id_data.name,
         card.name,
-        low.session_uid,
-        mesh_fingerprint(low.data),
+        tuple(low.session_uid for low in lows),
+        fingerprint_of(lows),
         run,
     )
     completion.watch(functools.partial(_finish, pending))
@@ -66,14 +66,14 @@ def _outcome(data: bpy.types.BlendData, pending: _Pending, finished: JobState) -
         return ""
     if finished.outcome is not Outcome.DONE:
         return finished.error or "Copying to the low poly failed without saying why."
-    low = next((obj for obj in data.objects if obj.session_uid == pending.low), None)
-    if low is None:
+    found = {obj.session_uid: obj for obj in data.objects if obj.session_uid in pending.lows}
+    if len(found) < len(pending.lows):
         return "The low poly is gone; generate again."
-    copied = pending.run.result
+    lows, copied = [found[uid] for uid in pending.lows], pending.run.result
     try:
-        apply_copy(low, copied.maps, copied.places, pending.fingerprint, data.filepath)
+        apply_copy(lows, copied.maps, copied.places, pending.fingerprint, data.filepath)
     except (RuntimeError, OSError) as error:
         return str(error)
     if bpy.ops.ed.undo_push.poll():
-        bpy.ops.ed.undo_push(message=f"Texture {low.name}")
+        bpy.ops.ed.undo_push(message=f"Texture {lows[0].name}")
     return ""

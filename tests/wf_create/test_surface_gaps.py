@@ -114,3 +114,31 @@ def test_border_loops_run_the_way_of_the_faces_that_go_there():
 
     assert border_loops(quad) in ([[0, 3, 2, 1]], [[3, 2, 1, 0]], [[2, 1, 0, 3]], [[1, 0, 3, 2]])
     assert sorted(map(len, border_loops(without(sheet, 1, 2).triangles))) == [4, 4]
+
+
+def test_filled_leaves_the_border_open_where_its_corners_came_out_rounded():
+    # A narrow sheet whose quads end far before its four corners.
+    points, quads = squares(20)
+    wide = points * (2, 0.4, 1)
+    middles = wide[quads].mean(axis=1)
+    corner = (numpy.abs(middles[:, 0] - 20) > 14) & (numpy.abs(middles[:, 1] - 4) > 3)
+    rounded = quads[~corner]
+    corners, triangles = flat(20, 20)
+    surface = Surface.of(corners * (2, 0.4, 1), triangles)
+
+    _, faces = filled(wide, rounded, surface)
+
+    assert len(faces) == len(rounded)
+
+
+def test_filled_closes_a_gap_right_beside_the_border():
+    # Most of the vertices around it are closer to the border than a quad is wide.
+    points, quads = squares(20)
+    middle = points[quads].mean(axis=1)[:, :2]
+    beside = (middle[:, 1] > 1) & (middle[:, 1] < 3) & (numpy.abs(middle[:, 0] - 10) < 2)
+    corners, triangles = flat(80, 80)
+    surface = Surface.of(corners * (0.25, 0.075, 1), triangles)
+
+    _, faces = filled(points * (1, 0.3, 1), quads[~beside], surface)
+
+    assert len(border_loops(faces)) == 1

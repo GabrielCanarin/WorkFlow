@@ -1,19 +1,13 @@
-# The two sides of a shape that the user mirrors: the shape itself is made alike before anything is
-# laid on it, and the finished quads are made alike to the last digit.
-from collections.abc import Sequence
-
+# The two sides of finished quads that the user mirrors, made alike to the last digit.
 import numpy
 
 from ..core.mirror import Plane
 from ..services.polylines import point_tree, reflected
 from ..services.surface_fit import folded_vertices
-from ..services.surface_mirror import Seam, cut, joined
 from .mates import mates
 from .quad_mesh import QuadMesh, median_edge
 from .shape import Shape
 
-# On a shape one unit large: this close to a plane a point is on it.
-_ON_PLANE = 1e-9
 # As a share of the shortest edge: two points this close to being each other's image are.
 _IMAGE = 0.5
 # What folds goes back to its own place, with so many rings of quads, and is looked at again.
@@ -21,18 +15,13 @@ _ROUNDS, _RINGS = 4, 2
 _NO_TRIANGLES = numpy.zeros((0, 3), dtype=numpy.int64)
 
 
-def with_other_sides(
-    points: numpy.ndarray, triangles: numpy.ndarray, planes: Sequence[Plane]
-) -> tuple[numpy.ndarray, numpy.ndarray]:
-    # The kept side and its image over every plane in turn.
-    points, triangles = cut(points, triangles, planes)
-    away = [numpy.abs(points[:, plane.axis] - plane.place) for plane in planes]
-    return joined(points, triangles, Seam(planes, numpy.stack(away, axis=1) < _ON_PLANE))
-
-
-def exactly_alike(mesh: QuadMesh, plane: Plane) -> QuadMesh:
-    # The kept side as it is and the other one its image. A point without an image stays.
+def exactly_alike(mesh: QuadMesh, plane: Plane, held: numpy.ndarray | None = None) -> QuadMesh:
+    # The kept side as it is and the other one its image. A point without an image stays, and so do
+    # those that are held.
     number, image = numpy.arange(len(mesh.points)), _images(mesh, plane)
+    if held is not None:
+        # And none goes where a held one is.
+        image = numpy.where(held | held[image], -1, image)
     behind = plane.side * (mesh.points[:, plane.axis] - plane.place) < 0
     points = mesh.points.copy()
     made = (image >= 0) & behind & (image != number)

@@ -11,7 +11,7 @@ from ..core.mirror import Plane, nearly_alike
 from ..runtime.heat import Strokes
 from ..runtime.path_run import PathTask
 from ..runtime.retopology import Drawing
-from ..services.polylines import Line, point_tree, reflected, resampled, samples
+from ..services.polylines import Line, above_mirror, point_tree, reflected, resampled, samples
 from ..services.step_files import Saved, lines_of, loaded, paint_on
 from ..services.surface_drawn import on_both_sides, one_side, stretches
 from ..services.surface_heat import facing_of
@@ -150,7 +150,7 @@ def _on_both_sides(strokes: Strokes, planes: Sequence[Plane]) -> Strokes:
     facing, paint, places = strokes.facing, strokes.paint, strokes.places
     kept = numpy.isfinite(places).all(axis=1)
     for plane in planes:
-        kept &= plane.side * (places[:, plane.axis] - plane.place) >= 0
+        kept &= above_mirror(places, plane) >= 0
     facing, paint, places = facing[kept], paint[kept], places[kept]
     for plane in planes:
         ways = facing.copy()

@@ -8,10 +8,13 @@ from mathutils import Matrix, Vector
 
 from wf_create.core import contract
 from wf_create.core.mirror import Plane
+from wf_create.services.heat_paint import read_paint
 from wf_create.services.retopology import (
     measure_sides,
     mirror_planes,
     needs_measuring,
+    own_results,
+    place_parts,
     place_quads,
     read_surface,
 )
@@ -148,6 +151,55 @@ def test_place_quads_for_a_copy_of_the_original_leaves_the_other_result():
     assert first.name == "Flag Retopology"
     assert second.name == "Other Retopology"
     assert source.wf_create_retopology.result == first
+
+
+def place_two(source: bpy.types.Object, **more) -> list[bpy.types.Object]:
+    points = numpy.array([(x, y, 0) for x in (0, 1, 2) for y in (0, 1)], dtype=float)
+    quads = numpy.array([(0, 2, 3, 1), (2, 4, 5, 3)])
+    given = Matrix(), bpy.context.scene
+    return place_parts(source, points, quads, *given, part=numpy.array([1, 0]), **more)
+
+
+def test_place_parts_makes_a_mesh_of_each_with_only_its_own_vertices():
+    source = add_mesh("Flag", Matrix.Translation((0, 0, 3)))
+
+    made = place_two(source)
+
+    assert [obj.name for obj in made] == ["Flag Part 1", "Flag Part 2"]
+    assert [len(obj.data.vertices) for obj in made] == [4, 4]
+    assert [min(point.x for point in world_points(obj)) for obj in made] == [1, 0]
+    assert all(point.z == 3 for obj in made for point in world_points(obj))
+    for obj in made:
+        assert obj[contract.STAGE_KEY] == contract.RETOPOLOGY_STAGE
+        assert obj.wf_create_retopology.source == source
+    assert own_results(source) == made
+
+
+def test_place_parts_gives_each_part_its_own_paint():
+    paint = numpy.arange(12.0).reshape(6, 2) / 12
+
+    first, second = place_two(add_mesh("Flag"), paint=paint)
+
+    assert read_paint(first.data) == pytest.approx(paint[2:])
+    assert read_paint(second.data) == pytest.approx(paint[:4])
+
+
+def test_place_quads_after_parts_takes_all_of_them_away():
+    source = add_mesh("Flag")
+    place_two(source)
+
+    place_quads(source, SQUARE, QUAD, Matrix(), bpy.context.scene)
+
+    assert {obj.name for obj in bpy.data.objects} == {"Flag", "Flag Retopology"}
+    assert len(bpy.data.meshes) == 2
+
+
+def test_own_results_leave_out_a_part_the_user_deleted():
+    source = add_mesh("Flag")
+    first, second = place_two(source)
+    bpy.data.objects.remove(second)
+
+    assert own_results(source) == [first]
 
 
 def add_box(size: tuple, matrix: Matrix | None = None) -> bpy.types.Object:

@@ -1,5 +1,7 @@
-# The lines drawn over the model for the edges to follow, their reflections fainter, and the pen
-# with the line it is making.
+# The lines drawn over the model for the edges to follow and the cuts that divide it, their
+# reflections fainter, and the pen or the knife with the line it is making.
+from collections.abc import Collection, Sequence
+
 import bpy
 import gpu
 import numpy
@@ -7,17 +9,19 @@ from mathutils import Vector
 
 from .. import flow_on_screen, flow_pen
 from ..core.heat import Brush
+from ..core.pen import FlowTool
 from ..flow_on_screen import lines_on_screen
-from ..on_screen import lines_are_wanted, pen_in_hand
+from ..on_screen import flow_tool_in_hand, lines_are_wanted
 from ..selection import selected_source, shown_mesh
+from ..services.shown_lines import ShownLine
 from .brush_cursor import draw_badge
 from .strokes import Guides, circle, fill, nearer, stroke
 
-_LINE, _NEW = (0.30, 1.0, 0.62), (1.0, 1.0, 1.0)
+_LINE, _CUT, _NEW = (0.30, 1.0, 0.62), (1.0, 0.76, 0.20), (1.0, 1.0, 1.0)
 _ERASED, _DARK = (1.0, 0.30, 0.26), (0.0, 0.0, 0.0)
 _REFLECTED = 0.5
 # In pixels.
-_PEN, _DOT = 3.5, 6.0
+_PEN, _DOT, _WIDTH = 3.5, 6.0, 2.5
 _handles: list[object] = []
 _guides = Guides()
 
@@ -32,8 +36,7 @@ def draw_lines() -> None:
         return
     shown = shown_mesh(context)
     lines = lines_on_screen(source, shown.evaluated_get(context.evaluated_depsgraph_get()))
-    drawn = len(source.wf_create_retopology.lines)
-    sight = flow_pen.sight() if pen_in_hand(context) else None
+    sight = None if flow_tool_in_hand(context) is FlowTool.NONE else flow_pen.sight()
     gpu.state.blend_set("ALPHA")
     gpu.state.depth_test_set("LESS_EQUAL")
     # The dark edge would hide parts of the line it belongs to.
@@ -42,28 +45,38 @@ def draw_lines() -> None:
     with gpu.matrix.push_pop():
         gpu.matrix.load_matrix(nearer(scale) @ gpu.matrix.get_model_view_matrix())
         gpu.matrix.multiply_matrix(shown.matrix_world)
-        chosen = frozenset() if sight is None else sight.chosen
-        numbered = list(enumerate(lines))
-        # The reflections come last in the list and first on the screen, under the drawn ones.
-        for part, strength in ((numbered[drawn:], _REFLECTED), (numbered[:drawn], 1.0)):
-            kept = [line.points for index, line in part if index not in chosen]
-            _guides.draw(kept, _LINE, strength, scale)
-        aimed = [line.points for index, line in numbered if index in chosen]
-        _guides.draw(aimed, _ERASED, 1.0, scale)
+        _draw_kept(lines, frozenset() if sight is None else sight.chosen, scale)
         if sight is not None:
-            color = _LINE if sight.closing else _NEW
-            _guides.draw(sight.reflected, color, _REFLECTED, scale)
-            _guides.draw(sight.drawn, color, 1.0, scale)
-            if sight.landing is not None:
-                _dot(sight.landing, scale)
+            _draw_new(sight, scale)
     gpu.state.depth_mask_set(True)
     gpu.state.depth_test_set("NONE")
     gpu.state.blend_set("NONE")
 
 
+def _draw_kept(lines: Sequence[ShownLine], chosen: Collection[int], scale: float) -> None:
+    # chosen: the ones that are about to be erased.
+    left = [line for index, line in enumerate(lines) if index not in chosen]
+    # The reflections are under the drawn ones. A cut that goes over the mirror looks as whole as it
+    # is.
+    faint = [line for line in left if line.copy and not line.joined]
+    strong = [line for line in left if not line.copy or line.joined]
+    for kept, strength in ((faint, _REFLECTED), (strong, 1.0)):
+        for cut, color in ((False, _LINE), (True, _CUT)):
+            _guides.draw([line.points for line in kept if line.cut is cut], color, strength, scale)
+    _guides.draw([lines[index].points for index in sorted(chosen)], _ERASED, 1.0, scale)
+
+
+def _draw_new(sight: flow_pen.Sight, scale: float) -> None:
+    color = _LINE if sight.closing else _NEW
+    _guides.draw(sight.reflected, color, _REFLECTED, scale)
+    _guides.draw(sight.drawn, color, 1.0, scale)
+    if sight.landing is not None:
+        _dot(sight.landing, scale)
+
+
 def draw_pen(mouse: tuple[int, int]) -> None:
     context = bpy.context
-    if not pen_in_hand(context):
+    if flow_tool_in_hand(context) is FlowTool.NONE:
         flow_pen.put_away()
         return
     sight = flow_pen.sight()
@@ -79,6 +92,10 @@ def draw_pen(mouse: tuple[int, int]) -> None:
             here + there - other
             for here, there, other in zip(mouse, sight.pen, sight.mouse, strict=True)
         )
+        if len(sight.stroke) > 1:
+            to_window = [mouse[axis] - sight.mouse[axis] for axis in range(2)]
+            path = [(x + to_window[0], y + to_window[1]) for x, y in sight.stroke]
+            stroke(path, _WIDTH * scale, (*(_CUT if sight.closing else _NEW), 1.0))
         stroke([pen, mouse], scale, (*_NEW, 0.5))
         stroke(circle(pen, _PEN * scale), 1.5 * scale, (*_NEW, 1.0))
     else:

@@ -36,6 +36,7 @@ from wf_create.runtime.retopology import (
     Retopology,
     retopologize,
 )
+from wf_create.services.surface_gaps import border_loops
 from wf_create.services.surface_topology import neighbour_mean
 
 # With this many quads the bend of the ring is not a crease of its own.
@@ -267,6 +268,20 @@ def test_retopologize_closes_a_tear_of_the_mesh(tmp_path):
     assert (uses == 2).all()
     _, uses = numpy.unique(edges(result.prepared.triangles), axis=0, return_counts=True)
     assert (uses == 2).all()
+
+
+@needs_engine
+@pytest.mark.parametrize(("cut_out", "openings"), [(False, 0), (True, 4)])
+def test_retopologize_keeps_the_small_openings_of_a_part_alone(tmp_path, cut_out, openings):
+    # 7 quads around, above and below the ring and on both sides.
+    job = task(tmp_path)
+    middle = numpy.abs(job.points[job.triangles].mean(axis=1))
+    hole = numpy.argsort(numpy.linalg.norm(middle - (1, 0, 0.4), axis=1))[:96]
+    torn = replace(job, triangles=numpy.delete(job.triangles, hole, axis=0), cut_out=cut_out)
+
+    result = retopologize(torn, silent, never)
+
+    assert len(border_loops(numpy.array(result.faces))) == openings
 
 
 @needs_engine

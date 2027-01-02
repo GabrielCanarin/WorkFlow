@@ -13,6 +13,10 @@ from .surface_topology import cross, half_edges, surface_edges, vertex_sum
 _ROUNDS = 12
 # Around a rod the same cut would break it in two: only a thread this thin is a mistake.
 _THREAD_SHARE = 0.3
+# As a share of the longest one, how close an opening runs to the places of one that stays.
+_SAME_OPENING = 0.0125
+# As a share of the size of a line, how close to it a vertex is that lies on it.
+_ON_LINE = 1e-4
 _NEVER = 1e9
 
 
@@ -39,8 +43,6 @@ def close_tears(
     # between searches.
     if _disagrees(triangles):
         return points, triangles
-    small = [loop for loop in _border_loops(triangles) if _around(points, loop) < longest]
-    points, triangles = _capped(points, triangles, small)
     changed = None
     for _ in range(_ROUNDS):
         loops, found = _tear_loops(points, triangles, longest, spacing, changed)
@@ -49,6 +51,39 @@ def close_tears(
         changed = points[found]
         points, triangles = _cut(points, triangles, loops)
     return points, triangles
+
+
+def close_openings(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    longest: float,
+    kept: numpy.ndarray | None = None,
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # `longest` is how far it is around the largest one. Those that run along the places in `kept`
+    # stay.
+    if _disagrees(triangles):
+        return points, triangles
+    small = [loop for loop in _border_loops(triangles) if _around(points, loop) < longest]
+    if kept is not None and len(kept):
+        places, same = point_tree(kept), _SAME_OPENING * longest
+        small = [loop for loop in small if places.nearest(points[loop])[1].mean() > same]
+    return _capped(points, triangles, small)
+
+
+def closed_along(
+    points: numpy.ndarray, triangles: numpy.ndarray, line: numpy.ndarray
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # With a lid on the opening whose vertices are the places of the line. Where else the surface is
+    # wrong does not matter here.
+    ends, count = half_edges(triangles), len(points)
+    border = ends[~numpy.isin(ends @ (count, 1), ends @ (1, count))]
+    away = point_tree(line).nearest(points[border.ravel()])[1].reshape(-1, 2).max(axis=1)
+    rim = border[away < _ON_LINE * numpy.ptp(line, axis=0).max()]
+    lid = numpy.column_stack((rim[:, ::-1], numpy.full(len(rim), count)))
+    return (
+        numpy.concatenate((points, points[rim[:, :1]].mean(axis=0))),
+        numpy.concatenate((triangles, lid.astype(triangles.dtype))),
+    )
 
 
 def _around(points: numpy.ndarray, loop: list[int]) -> float:
@@ -66,15 +101,31 @@ def _border_loops(triangles: numpy.ndarray) -> list[list[int]]:
     ends = half_edges(triangles)
     count = int(triangles.max(initial=-1)) + 1
     met = numpy.isin(ends[:, 1] * count + ends[:, 0], ends[:, 0] * count + ends[:, 1])
-    following = {end: start for start, end in ends[~met].tolist()}
+    following: dict[int, list[int]] = {}
+    for start, end in ends[~met].tolist():
+        following.setdefault(end, []).append(start)
     loops = []
     while following:
-        start, here = following.popitem()
-        loop = [start]
-        while here != start:
-            loop.append(here)
-            here = following.pop(here)
-        loops.append(loop)
+        loops += _loops_from(next(reversed(following)), following)
+    return loops
+
+
+def _loops_from(start: int, following: dict[int, list[int]]) -> list[list[int]]:
+    # Takes the ways out as it goes. Where openings touch, it comes by more than once, and each time
+    # one of them is all around.
+    loops, way, at = [], [start], {start: 0}
+    while way:
+        ahead = following[way[-1]].pop()
+        if not following[way[-1]]:
+            del following[way[-1]]
+        if ahead not in at:
+            at[ahead] = len(way)
+            way.append(ahead)
+            continue
+        loops.append(way[at[ahead] :])
+        # What is before it goes on from there.
+        way = way[: at[ahead] + 1] if at[ahead] else []
+        at = {place: number for number, place in enumerate(way)}
     return loops
 
 

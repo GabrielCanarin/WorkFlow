@@ -42,11 +42,13 @@ def quads_of_groups(
         lines = [(part.points, part.closed) for piece, part in drawn if piece in own]
         given["drawing"] = Drawing.of(lines)
         tasks.append(replace(task, points=points, triangles=triangles, **given))
-    made = _all_run(tasks, folder, notes)
+    made = all_run(tasks, folder, notes)
     return put_together([QuadMesh(each.points, each.faces) for each in made])
 
 
-def _all_run(tasks: Sequence[PathTask], folder: Path, notes: Notes) -> list[PathQuads]:
+def all_run(
+    tasks: Sequence[PathTask], folder: Path, notes: Notes, at_once: int | None = None
+) -> list[PathQuads]:
     # When one breaks the others are stopped.
     stopped, stages = threading.Event(), [Stage.CLEAN] * len(tasks)
 
@@ -63,7 +65,7 @@ def _all_run(tasks: Sequence[PathTask], folder: Path, notes: Notes) -> list[Path
             stopped.set()
             raise
 
-    with ThreadPoolExecutor(len(tasks)) as pool:
+    with ThreadPoolExecutor(at_once or len(tasks)) as pool:
         running = [pool.submit(run, number) for number in range(len(tasks))]
         try:
             _wait(running, stages, notes)

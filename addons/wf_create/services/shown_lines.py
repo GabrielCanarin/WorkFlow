@@ -2,13 +2,14 @@
 # on the mesh there. The sides of a mesh are seldom exact reflections, and a line that was only
 # reflected would sink into the other one.
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import bpy
 import numpy
 from mathutils import Vector
 
 from ..core.mirror import Plane
+from .cut_sides import walls_of
 from .flow_lines import Drawn, Reach, mirrors_on, read_lines, store_lines
 from .polylines import Line, reflected
 
@@ -16,29 +17,42 @@ from .polylines import Line, reflected
 # to more than the sides of one that is mirrored differ. Then how far from there it may be: farther
 # away the other side has nothing there.
 _OUTSIDE, _FAR = (0, 0.0025, 0.005, 0.01, 0.02), 0.04
+# As a share of its length: a line that ends this close to a mirror ends on it.
+_TOUCHES = 1e-4
 
 
 @dataclass(frozen=True)
 class ShownLine(Line):
-    # A reflection has the number of its line.
+    # A reflection has the number of its line, and so has a cut through the wall behind another.
     number: int = 0
+    # Which of the reflections it is, or 0.
+    copy: int = 0
+    cut: bool = False
+    around: bool = False
+    behind: bool = False
+    # Whether it is only whole together with its reflections, as a cut that goes over a mirror.
+    joined: bool = False
 
 
 def shown_lines(source: bpy.types.Object, seen: bpy.types.Object) -> list[ShownLine]:
     # As they were drawn, and then the reflections. `seen` is the mesh on screen.
-    lines = read_lines(source)
-    found = [ShownLine(line.points, line.closed, number) for number, line in enumerate(lines)]
-    for number, line in enumerate(lines):
-        copies = _reflections(line.points, line.mirrors, seen)
-        found += [ShownLine(copy, line.closed, number) for copy in copies]
-    return found
+    found, copies = [], []
+    for number, walls in enumerate(walls_of(read_lines(source))):
+        for line in walls:
+            kind = line.cut, line.around, line.behind, _is_joined(line)
+            found.append(ShownLine(line.points, line.closed, number, 0, *kind))
+            copies += [
+                replace(found[-1], points=points, copy=copy)
+                for copy, points in enumerate(_reflections(line, line.mirrors, seen), 1)
+            ]
+    return found + copies
 
 
 def reflections(
     source: bpy.types.Object, points: numpy.ndarray, seen: bpy.types.Object
 ) -> list[numpy.ndarray]:
     # What the mirrors that are on repeat of a line that is still being drawn.
-    return _reflections(points, mirrors_on(source), seen)
+    return _reflections(Line(points), mirrors_on(source), seen)
 
 
 def remove_lines(
@@ -47,14 +61,18 @@ def remove_lines(
     # chosen: of the lines shown. What is left of one goes on alone, on its own side.
     taken = {lines[index].number for index in chosen}
     left = []
-    for number, line in enumerate(read_lines(source)):
+    for number, walls in enumerate(walls_of(read_lines(source))):
         if number not in taken:
-            left.append(line)
+            left += walls
             continue
+        alone = [
+            line
+            for index, line in enumerate(lines)
+            if line.number == number and index not in chosen
+        ]
         left += [
-            Drawn(copy.points, copy.closed)
-            for index, copy in enumerate(lines)
-            if copy.number == number and index not in chosen
+            Drawn(line.points, line.closed, cut=line.cut, around=line.around, behind=line.behind)
+            for line in sorted(alone, key=lambda line: line.copy)
         ]
     store_lines(source, left)
 
@@ -67,9 +85,13 @@ def lines_near(
     found = _nearest([_foot(line.points, here, reach) for line in lines], here, reach)
     if found is None:
         return set()
-    if not mirrored:
-        return {found}
-    return {index for index, line in enumerate(lines) if line.number == lines[found].number}
+    number, copy = lines[found].number, lines[found].copy
+    everywhere = mirrored or lines[found].joined
+    return {
+        index
+        for index, line in enumerate(lines)
+        if line.number == number and (everywhere or line.copy == copy)
+    }
 
 
 def landing(
@@ -91,18 +113,31 @@ def landing(
     return None
 
 
+def _is_joined(line: Drawn) -> bool:
+    if not line.cut or line.closed:
+        return False
+    ends, room = line.points[[0, -1]], _TOUCHES * line.length
+    return any(
+        bool((numpy.abs(ends[:, plane.axis] - plane.place) < room).any()) for plane in line.mirrors
+    )
+
+
 def _reflections(
-    points: numpy.ndarray, mirrors: Sequence[Plane], seen: bpy.types.Object
+    line: Line, mirrors: Sequence[Plane], seen: bpy.types.Object
 ) -> list[numpy.ndarray]:
     # With each copy, how its surface is turned from the one under the line.
-    copies = [(points, numpy.ones(3))]
+    copies = [(line.points, numpy.ones(3))]
     for plane in mirrors:
         turn = numpy.where(numpy.arange(3) == plane.axis, -1, 1)
         copies += [(reflected(copy, plane), turned * turn) for copy, turned in copies]
-    if len(copies) == 1 or not seen.data.polygons:
-        return [copy for copy, _ in copies[1:]]
-    facing = [seen.closest_point_on_mesh(place)[2][:] for place in points.tolist()]
-    return [_laid(copy, numpy.array(facing) * turned, seen) for copy, turned in copies[1:]]
+    del copies[0]
+    if copies and seen.data.polygons:
+        facing = [seen.closest_point_on_mesh(place)[2][:] for place in line.points.tolist()]
+        copies = [
+            (_laid(copy, numpy.array(facing) * turned, seen), turned) for copy, turned in copies
+        ]
+    # The reflection of a ring turns the other way, so that its inside stays on the same hand.
+    return [copy[::-1] if line.closed and turned.prod() < 0 else copy for copy, turned in copies]
 
 
 def _laid(points: numpy.ndarray, facing: numpy.ndarray, seen: bpy.types.Object) -> numpy.ndarray:

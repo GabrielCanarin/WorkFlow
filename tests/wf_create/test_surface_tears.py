@@ -2,7 +2,7 @@ import numpy
 import pytest
 from surface_shapes import block_with_hole, flat, ring, tunnels
 
-from wf_create.services.surface_tears import _cut, close_tears
+from wf_create.services.surface_tears import _cut, close_openings, close_tears
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -40,10 +40,26 @@ def test_close_tears_does_not_break_a_thin_handle():
     assert len(triangles) == len(handle.triangles)
 
 
-def test_close_tears_caps_a_missing_triangle():
+def test_close_openings_caps_a_missing_triangle():
     whole = ring(24, 12)
 
-    points, triangles = close_tears(whole.points, whole.triangles[1:], 1.0, 0.1)
+    points, triangles = close_openings(whole.points, whole.triangles[1:], 1.0)
+
+    assert len(triangles) == len(whole.triangles)
+    assert not len(Surface.of(points, triangles).edges.border)
+
+
+def test_close_openings_that_touch_at_a_point_are_each_closed():
+    # A mesh is full of these where two tears meet.
+    whole = ring(24, 12)
+    corner = whole.triangles[0, 0]
+    around = numpy.flatnonzero((whole.triangles == corner).any(axis=1))
+    first = whole.triangles[around[0]]
+    apart = [at for at in around if numpy.isin(whole.triangles[at], first).sum() == 1]
+
+    points, triangles = close_openings(
+        whole.points, numpy.delete(whole.triangles, [around[0], apart[0]], axis=0), 1.0
+    )
 
     assert len(triangles) == len(whole.triangles)
     assert not len(Surface.of(points, triangles).edges.border)

@@ -23,7 +23,7 @@ from ..core.sides import VIEW_ORDER, View
 from ..core.text import wrap_lines
 from ..core.texture_graph import TEXTURE_SIZES, MapKind
 from ..properties import WF_CREATE_PG_low_poly
-from ..services.retopology import own_result
+from ..services.retopology import own_results
 from ..services.texture import painted
 from .sockets import WF_CreateSocketImage, WF_CreateSocketMesh, WF_CreateSocketParts
 
@@ -660,7 +660,7 @@ class WF_CreateNodeRetopology(RunningCard, bpy.types.Node):
         self.add_sockets()
 
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
-        if low_poly(self) is not None:
+        if low_polys(self):
             _draw_select(layout, self)
         row = layout.row(align=True)
         if self.low_poly.auto_quads:
@@ -792,19 +792,19 @@ def card_mesh(card: bpy.types.Node) -> bpy.types.Object | None:
     return obj
 
 
-def low_poly(card: bpy.types.Node) -> bpy.types.Object | None:
-    # The quads made from that mesh, for a Retopology card and the one wired after it.
+def low_polys(card: bpy.types.Node) -> list[bpy.types.Object]:
+    # The quads made from that mesh, for a Retopology card and the one wired after it: one mesh, or
+    # as many as the user cut it into.
     if not (isinstance(card, WF_CreateNodeRetopology) or upstream(card, WF_CreateNodeRetopology)):
-        return None
+        return []
     high = card_mesh(card)
-    low = own_result(high) if high is not None else None
-    return low if low is not None and low.users_scene else None
+    return [low for low in own_results(high) if low.users_scene] if high is not None else []
 
 
 def only_copies(card: WF_CreateNodeTexture) -> bool:
     # The high poly is painted already and its quads are new: the engine has nothing to paint.
-    low = low_poly(card)
-    return low is not None and not painted(low) and painted(card_mesh(card))
+    lows = low_polys(card)
+    return bool(lows) and not all(map(painted, lows)) and painted(card_mesh(card))
 
 
 def retopology_blocked(card: WF_CreateNodeRetopology) -> str | None:
@@ -822,10 +822,10 @@ def texture_blocked(card: WF_CreateNodeTexture, obj: bpy.types.Object | None) ->
         return "Tick at least one map to make."
     if obj is None:
         return "Generate a mesh on the wired 3D card first."
-    low = low_poly(card)
-    if low is None and upstream(card, WF_CreateNodeRetopology) is not None:
+    lows = low_polys(card)
+    if not lows and upstream(card, WF_CreateNodeRetopology) is not None:
         return "Generate the low poly on the wired Retopology card first."
-    if obj.mode != "OBJECT" or (low is not None and low.mode != "OBJECT"):
+    if any(each.mode != "OBJECT" for each in (obj, *lows)):
         return "Leave Edit Mode to paint the mesh."
     return None if obj.data.uv_layers else _unwrap_blocked(obj)
 

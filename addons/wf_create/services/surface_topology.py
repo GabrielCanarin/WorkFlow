@@ -15,6 +15,8 @@ from . import native
 SAME_SIDE = 0.2
 # Of a blur: how many rounds at most, and an edge that is no shorter to it.
 _MOST_ROUNDS, _NO_LENGTH = 1000.0, 1e-30
+# As a share of the size of a mesh: vertices this close are one.
+_ONE_PLACE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -264,12 +266,23 @@ def connected_labels(count: int, first: numpy.ndarray, second: numpy.ndarray) ->
             label = shorter
 
 
+def connected(count: int, pairs: Sequence[tuple[int, int]]) -> numpy.ndarray:
+    first, second = numpy.array(pairs, dtype=numpy.int64).reshape(-1, 2).T
+    return connected_labels(count, first, second)
+
+
 def told_apart(cells: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
     # Of rows of three whole numbers the first of each kind, and which kind every row is.
     if native.LIBRARY:
         return native.told_apart(cells)
     _, first, same = numpy.unique(cells, axis=0, return_index=True, return_inverse=True)
     return first, same.reshape(-1)
+
+
+def joined(points: numpy.ndarray, triangles: numpy.ndarray) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # The same surface where vertices in one place are one.
+    first, same = in_one_place(points, _ONE_PLACE)
+    return points[first], same[triangles]
 
 
 def in_one_place(points: numpy.ndarray, share: float) -> tuple[numpy.ndarray, numpy.ndarray]:

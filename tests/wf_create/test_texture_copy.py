@@ -9,12 +9,13 @@ from wf_create.canvas import cards
 from wf_create.canvas.tree import ensure_canvas
 from wf_create.core.texture_graph import MapKind
 from wf_create.runtime.jobs import Outcome
-from wf_create.services.retopology import place_quads
+from wf_create.services.retopology import place_parts, place_quads
 from wf_create.services.texture import build_material, earlier_maps, painted, store_maps
 
 pytestmark = pytest.mark.blender
 
 STEPS = 16
+EDGES = numpy.min, numpy.max
 
 
 @pytest.fixture
@@ -101,6 +102,41 @@ def test_a_painted_high_poly_is_copied_without_the_engine(flow):
     turned = numpy.abs(bend[..., :2] - 0.5).max(axis=2)
     assert turned.max() > 0.03
     assert numpy.median(turned) < 0.03
+
+
+def place_halves(high: bpy.types.Object) -> list[bpy.types.Object]:
+    # As when the user cut the sheet in two.
+    points = numpy.array([(x, y, 0) for x in (0, 0.5, 1) for y in (0, 1)], dtype=float)
+    faces = numpy.array([(0, 2, 3, 1), (2, 4, 5, 3)])
+    given = high.matrix_world.inverted(), bpy.context.scene
+    return place_parts(high, points, faces, *given, part=numpy.array([0, 1]))
+
+
+def places_of(low: bpy.types.Object) -> numpy.ndarray:
+    places = numpy.empty(len(low.data.loops) * 2, dtype=numpy.float32)
+    low.data.uv_layers.active.uv.foreach_get("vector", places)
+    return places.reshape(-1, 2)
+
+
+def test_the_parts_of_a_low_poly_share_one_set_of_maps(flow):
+    texture, high, _low = flow
+    parts = place_halves(high)
+    meshes = len(bpy.data.meshes)
+
+    generate(texture)
+    finish_job()
+
+    assert state.job.snapshot().outcome is Outcome.DONE, state.job.snapshot().error
+    assert texture.error == ""
+    first, second = ([*low.data.materials] for low in parts)
+    assert len(first) == 1
+    assert first == second
+    assert not cards.only_copies(texture)
+    assert len(bpy.data.meshes) == meshes
+    # Each of them has a place of its own on the maps.
+    lows, highs = (numpy.array([edge(places_of(low), axis=0) for low in parts]) for edge in EDGES)
+    assert ((highs - lows) > 0.1).all()
+    assert (lows[0] >= highs[1]).any() or (lows[1] >= highs[0]).any()
 
 
 def test_the_high_poly_and_the_scene_keep_what_they_had(flow):

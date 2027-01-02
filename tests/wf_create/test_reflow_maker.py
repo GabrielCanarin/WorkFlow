@@ -109,7 +109,7 @@ def made(tmp_path, monkeypatch):
         monkeypatch.setattr(maker, "without_tubes", lambda *_: bare)
         monkeypatch.setattr(maker, "few_lines", lambda *_: FEW)
         monkeypatch.setattr(maker, "all_lines", lambda *_, **__: Drawn([], [], []))
-        mesh = BLOCK.points, halves(BLOCK.quads)
+        mesh = BLOCK.points, drawn.pop("triangles", halves(BLOCK.quads))
         task = PathTask(*mesh, COUNT, (sys.executable,), Path("engine"), detail=0.5, **drawn)
         with Maker(task, tmp_path, Notes(lambda _: None)) as opened:
             return opened.made()
@@ -178,6 +178,17 @@ def test_maker_leads_the_rows_along_the_line_of_the_user_and_knows_its_side(made
     assert guides.lines[0].points[:, 0] == pytest.approx(numpy.ones(len(guides.lines[0].points)))
     # Most of so small a block is beside the line, so its sides are not alike any more.
     assert not loaded(str(tmp_path / "twin.npz"))["alike"]
+
+
+@pytest.mark.parametrize("cut_out", [False, True])
+def test_maker_works_a_part_cut_out_on_one_side_as_one_that_is_not_alike(made, tmp_path, cut_out):
+    # The block is open on one of its sides, as if something there had been cut off.
+    closed = halves(BLOCK.quads)
+    there = (BLOCK.points[closed][:, :, 0] == 2).all(axis=1)
+
+    made(0, triangles=closed[~there], cut_out=cut_out)
+
+    assert loaded(str(tmp_path / "twin.npz"))["alike"] == (not cut_out)
 
 
 def test_maker_keeps_a_small_circle_of_the_user_for_the_end(made):

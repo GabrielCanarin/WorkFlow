@@ -7,7 +7,7 @@ from functools import cached_property
 import numpy
 
 from . import native
-from .polylines import Line, Spots, point_tree, resampled, smoothed, tangents
+from .polylines import Line, Spots, point_tree, resampled, smoothed, tangents, walked
 from .surface_paths import Roads, cheapest_path
 from .surface_topology import (
     Surface,
@@ -223,33 +223,7 @@ def _crests(
     clear = lengths * (strength[links].mean(axis=1) > reading.clear_bend)
     clear = numpy.bincount(piece, clear, len(first))[piece]
     kept = links[(total >= reading.shortest_piece * quad) & (clear >= _CLEAR_SHARE * total)]
-    return [smoothed(line, _PIECE_BLUR) for line in _walked(places, kept)]
-
-
-def _walked(places: numpy.ndarray, links: numpy.ndarray) -> list[Line]:
-    around: dict[int, list[int]] = {}
-    for one, other in links.tolist():
-        around.setdefault(one, []).append(other)
-        around.setdefault(other, []).append(one)
-    used: set[tuple[int, int]] = set()
-    lines = []
-    # Ends and forks first, so that only rings are left to start in the middle.
-    for start in sorted(around, key=lambda place: len(around[place]) == 2):
-        for following in around[start]:
-            if (min(start, following), max(start, following)) in used:
-                continue
-            chain, before, here = [start], start, following
-            while True:
-                used.add((min(before, here), max(before, here)))
-                chain.append(here)
-                if len(around[here]) != 2 or here == start:
-                    break
-                one, other = around[here]
-                before, here = here, other if one == before else one
-                if (min(before, here), max(before, here)) in used:
-                    break
-            lines.append(Line(places[chain], chain[0] == chain[-1]))
-    return lines
+    return [smoothed(line, _PIECE_BLUR) for line in walked(places, kept)]
 
 
 def _joined(

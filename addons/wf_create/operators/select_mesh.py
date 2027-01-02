@@ -1,22 +1,23 @@
 import bpy
 from bpy.props import StringProperty
 
-from ..canvas.cards import WF_CreateNodeMesh, card_mesh, low_poly
+from ..canvas.cards import WF_CreateNodeMesh, card_mesh, low_polys
 from ..canvas.tree import find_card
-from ..services.retopology import own_result
+from ..services.retopology import own_results
 
 
 def _card_meshes(
     card: bpy.types.Node | None,
-) -> tuple[bpy.types.Object | None, bpy.types.Object | None]:
-    # The mesh of the card, and the one in the same place that would cover it.
+) -> tuple[list[bpy.types.Object], list[bpy.types.Object]]:
+    # The meshes of the card, and the ones in the same place that would cover them.
     if card is None:
-        return None, None
-    if isinstance(card, WF_CreateNodeMesh):
-        high = card.last_mesh
-        return high, own_result(high) if high is not None else None
-    high, low = card_mesh(card), low_poly(card)
-    return (high, None) if low is None else (low, high)
+        return [], []
+    of_shape = isinstance(card, WF_CreateNodeMesh)
+    high = card.last_mesh if of_shape else card_mesh(card)
+    if high is None:
+        return [], []
+    lows = own_results(high) if of_shape else low_polys(card)
+    return ([high], lows) if of_shape or not lows else (lows, [high])
 
 
 def _frame(context: bpy.types.Context) -> None:
@@ -41,16 +42,19 @@ class WF_CREATE_OT_select_mesh(bpy.types.Operator):
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         card = find_card(context.blend_data, self.tree_name, self.node_name, bpy.types.Node)
-        obj, covering = _card_meshes(card)
         in_layer = context.view_layer.objects
-        if obj is None or obj.name not in in_layer:
+        wanted, covering = (
+            [obj for obj in meshes if obj.name in in_layer] for meshes in _card_meshes(card)
+        )
+        if not wanted:
             self.report({"ERROR"}, "Generate a mesh on the 3D card first.")
             return {"CANCELLED"}
-        obj.hide_set(False)
-        if covering is not None and covering.name in in_layer:
-            covering.hide_set(True)
-        for other in in_layer:
-            other.select_set(other == obj)
-        in_layer.active = obj
+        for obj in covering:
+            obj.hide_set(True)
+        for obj in wanted:
+            obj.hide_set(False)
+        for obj in in_layer:
+            obj.select_set(obj in wanted)
+        in_layer.active = wanted[0]
         _frame(context)
         return {"FINISHED"}

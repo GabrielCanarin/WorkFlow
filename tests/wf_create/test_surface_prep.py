@@ -1,10 +1,11 @@
 import bpy
 import numpy
 import pytest
-from surface_shapes import block_with_hole, tunnels
+from surface_shapes import block_with_hole, ring, tunnels
 from test_surface_fit import dome, grid
 
-from wf_create.services.surface_prep import prepare_surface
+from wf_create.services.surface_gaps import border_loops
+from wf_create.services.surface_prep import prepare_part, prepare_surface
 
 pytestmark = pytest.mark.blender
 
@@ -63,6 +64,32 @@ def test_prepare_surface_closes_only_the_tears_a_quad_would_miss(clean_scene, qu
     )
 
     assert tunnels(points, triangles) == left
+
+
+@pytest.mark.parametrize(("prepare", "missing"), [(prepare_surface, 0), (prepare_part, 1)])
+def test_prepare_surface_closes_the_small_openings_and_prepare_part_does_not(
+    clean_scene, prepare, missing
+):
+    whole = ring(24, 12)
+
+    _, triangles = prepare(whole.points, whole.triangles[1:], 0.15, clean_scene, limit=33_000)
+
+    assert len(triangles) == len(whole.triangles) - missing
+
+
+def test_prepare_part_closes_the_openings_that_the_repair_makes(clean_scene):
+    # A third triangle on an edge far from the opening: all those on the edge go.
+    whole = ring(24, 12)
+    edge = whole.triangles[300, :2]
+    points = numpy.concatenate((whole.points, whole.points[edge[:1]] * 1.1))
+    triangles = numpy.concatenate((whole.triangles[1:], [(*edge, len(points) - 1)]))
+
+    points, triangles = prepare_part(points, triangles, 0.15, clean_scene, limit=33_000)
+
+    (own,) = border_loops(triangles)
+    assert sorted(points[own].tolist()) == sorted(
+        whole.points[whole.triangles[0]].astype(points.dtype).tolist()
+    )
 
 
 def test_prepare_surface_with_a_point_that_has_no_place_says_so(clean_scene):

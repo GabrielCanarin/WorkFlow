@@ -108,6 +108,8 @@ class Laying:
                 () if job.plane is None else (job.plane,),
                 detail=task.detail if job.rich else min(1.0, _FEW_QUADS * task.detail),
                 relief=task.relief,
+                cut_out=task.cut_out,
+                heat=task.heat,
                 # The guides have the lines already.
                 strokes=job.by_hand.strokes,
                 shape=ShapeFiles(job.clean, job.corners, twin, guides),

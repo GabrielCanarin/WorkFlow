@@ -1,6 +1,7 @@
 # A pen that lags behind the mouse on a string, so a shaky hand still draws a calm line. Places are
 # in pixels.
 import math
+from enum import Enum
 
 Place = tuple[float, float]
 
@@ -8,6 +9,12 @@ STRING = 18.0
 # A stroke that comes back this close to its start closes, once it went this far away from it.
 _CLOSES, _LONG_ENOUGH = 24.0, 120.0
 SHORTEST = 14.0
+
+
+class FlowTool(Enum):
+    NONE = "None"
+    DRAW = "Draw"
+    CUT = "Cut"
 
 
 def pulled(pen: Place, mouse: Place, string: float) -> Place:

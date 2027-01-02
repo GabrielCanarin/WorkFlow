@@ -73,6 +73,11 @@ def reflected(points: numpy.ndarray, plane: Plane) -> numpy.ndarray:
     return points
 
 
+def above_mirror(points: numpy.ndarray, plane: Plane) -> numpy.ndarray:
+    # How far each one is from a mirror, below zero on the side that is not made.
+    return plane.side * (points[..., plane.axis] - plane.place)
+
+
 def length_of(points: numpy.ndarray) -> float:
     return numpy.linalg.norm(numpy.diff(points, axis=0), axis=1).sum()
 
@@ -127,3 +132,40 @@ def samples(lines: Sequence[Line], spacing: float) -> tuple[numpy.ndarray, numpy
         numpy.concatenate([line.points for line in even]),
         numpy.concatenate([tangents(line) for line in even]),
     )
+
+
+def farthest_apart(one: Line, other: Line) -> float:
+    # How far the two are from each other where they are the farthest.
+    there = point_tree(one.points).nearest(other.points)[1].max()
+    return float(max(there, point_tree(other.points).nearest(one.points)[1].max()))
+
+
+def walked(places: numpy.ndarray, links: numpy.ndarray) -> list[Line]:
+    return [Line(places[chain], chain[0] == chain[-1]) for chain in chains(links)]
+
+
+def chains(links: numpy.ndarray) -> list[list[int]]:
+    # The places that the links lead through, one after the other, up to where they end or fork.
+    around: dict[int, list[int]] = {}
+    for one, other in links.tolist():
+        around.setdefault(one, []).append(other)
+        around.setdefault(other, []).append(one)
+    used: set[tuple[int, int]] = set()
+    found = []
+    # Ends and forks first, so that only rings are left to start in the middle.
+    for start in sorted(around, key=lambda place: len(around[place]) == 2):
+        for following in around[start]:
+            if (min(start, following), max(start, following)) in used:
+                continue
+            chain, before, here = [start], start, following
+            while True:
+                used.add((min(before, here), max(before, here)))
+                chain.append(here)
+                if len(around[here]) != 2 or here == start:
+                    break
+                one, other = around[here]
+                before, here = here, other if one == before else one
+                if (min(before, here), max(before, here)) in used:
+                    break
+            found.append(chain)
+    return found
