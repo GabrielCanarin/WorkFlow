@@ -42,7 +42,7 @@ If the parts cannot be made, the user is told so. The older way, which knows not
 
 ## What was measured
 
-On a body of 430,000 triangles with 4,000 quads asked for, and 5,000 in the last row:
+On a body of a million triangles with 4,000 quads asked for, and 5,000 in the last row:
 
 | Cuts | Quads | Vertices on the cuts without a partner | Folded quads |
 |---|---|---|---|
