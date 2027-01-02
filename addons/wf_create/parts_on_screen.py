@@ -9,15 +9,12 @@ from mathutils import Matrix
 from . import heat_reader, redraw, state
 from .runtime.jobs import Outcome
 from .selection import selected_source
-from .services.flow_cuts import cuts_in_engine
-from .services.flow_lines import mirrors_on
+from .services.flow_cuts import cuts_in_engine, mirrors_of_quads
 from .services.mesh_data import triangle_corners, vertex_positions
 from .services.sections import Divided
-from .services.surface_topology import in_one_place
+from .services.surface_topology import joined
 
 _POLL_SECONDS = 0.1
-# As a share of the size of a mesh: vertices this close are one.
-_SAME_PLACE = 1e-6
 # So many quads tell which parts are too small to be any, when the user lets the shape decide.
 _ABOUT = 2_500
 
@@ -35,9 +32,9 @@ class Parts:
 
 class _Kept:
     parts: Parts | None = None
-    # What is being divided now, and what came of it.
+    # What is being divided now, and where its parts go.
     asked: Key | None = None
-    made: Parts | None = None
+    run: state.Run[Parts] | None = None
 
 
 _kept = _Kept()
@@ -55,7 +52,7 @@ def parts_on_screen(source: bpy.types.Object, evaluated: bpy.types.Object) -> Pa
 
 def check() -> float | None:
     job = state.parts_job
-    if job is None:
+    if job is None or bpy.context.mode != "OBJECT":
         return None
     if _kept.asked is not None:
         if job.snapshot().running:
@@ -70,12 +67,12 @@ def check() -> float | None:
 
 
 def _finish(outcome: Outcome) -> None:
-    _kept.parts = _kept.made
+    _kept.parts = _kept.run.result
     if outcome is not Outcome.DONE:
         # Nothing to tint, and not tried again until something changes.
         nothing = numpy.zeros((0, 3))
         _kept.parts = Parts(_kept.asked, nothing, nothing, numpy.zeros(0))
-    _kept.asked = _kept.made = None
+    _kept.asked = _kept.run = None
     redraw.redraw_views()
 
 
@@ -84,7 +81,7 @@ def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> None:
     key, settings = _key_of(source, evaluated), source.wf_create_retopology
     if _kept.parts is not None and _kept.parts.key == key:
         return
-    on = mirrors_on(source)[:1]
+    on = mirrors_of_quads(source)
     cuts = cuts_in_engine(source, Matrix(), on)
     if not cuts:
         return
@@ -92,17 +89,18 @@ def _start(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> None:
     triangles = triangle_corners(evaluated.data)
     count = _ABOUT if settings.auto_quads else settings.quads
 
+    run: state.Run[Parts] = state.Run()
+
     def work(*_reporting: object) -> None:
-        first, same = in_one_place(points, _SAME_PLACE)
-        divided = Divided.of(points[first], same[triangles], cuts, *(on or (None,)), count)
+        divided = Divided.of(*joined(points, triangles), cuts, *(on or (None,)), count)
         if divided is None:
-            _kept.made = Parts(key, points, triangles, numpy.zeros(len(triangles), dtype=int))
+            run.result = Parts(key, points, triangles, numpy.zeros(len(triangles), dtype=int))
         else:
             shades = divided.shades()[divided.own]
-            _kept.made = Parts(key, divided.points, divided.triangles, shades)
+            run.result = Parts(key, divided.points, divided.triangles, shades)
 
     if state.parts_job.start(work):
-        _kept.asked = key
+        _kept.asked, _kept.run = key, run
 
 
 def _key_of(source: bpy.types.Object, evaluated: bpy.types.Object) -> Key:
@@ -113,14 +111,11 @@ def _key_of(source: bpy.types.Object, evaluated: bpy.types.Object) -> Key:
         if line.cut
     )
     asked = 0 if settings.auto_quads else settings.quads
-    return (
-        heat_reader.mesh_key(source, evaluated.data),
-        asked,
-        (marks, tuple(settings.mirror), tuple(settings.mirror_below)),
-    )
+    mesh = heat_reader.mesh_key(source, evaluated.data)
+    return mesh, asked, (marks, mirrors_of_quads(source))
 
 
 def unregister() -> None:
     if bpy.app.timers.is_registered(check):
         bpy.app.timers.unregister(check)
-    _kept.parts = _kept.asked = _kept.made = None
+    _kept.parts = _kept.asked = _kept.run = None

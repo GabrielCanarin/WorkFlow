@@ -10,14 +10,14 @@ from ...services.polylines import Line, point_tree, reflected, resampled
 from ...services.surface_grid import Grid
 from ...services.surface_topology import unit
 from ..quad_mesh import QuadMesh
-from .borders import Part
+from .borders import ONE_PLACE, Part
 
 # As a cosine: a border that turns less than this at a vertex has no corner there.
 _FLAT = -0.7
 # How many edges a vertex has where only one quad touches the border, and where two do.
 _ALONE, _REGULAR = 2, 3
-# In quads: how closely the cuts are looked at, and ends of cuts this close to a vertex are on it.
-_STEP, _ONE_PLACE = 0.05, 1e-3
+# In quads: how closely the cuts are looked at.
+_STEP = 0.05
 # So many of them are folded at most.
 _MOST = 40
 
@@ -55,7 +55,7 @@ def _with_one_less(part: Part, cuts: numpy.ndarray, ends: numpy.ndarray) -> Quad
     at_end = numpy.zeros(len(mesh.points), dtype=bool)
     if len(ends):
         nearest, away = point_tree(mesh.points).nearest(ends)
-        at_end[nearest[away < _ONE_PLACE * part.quad]] = True
+        at_end[nearest[away < ONE_PLACE * part.quad]] = True
     for quad, one in flat.items():
         both = [one]
         if part.mirror is not None:
@@ -63,11 +63,12 @@ def _with_one_less(part: Part, cuts: numpy.ndarray, ends: numpy.ndarray) -> Quad
             if twin not in flat:
                 continue
             both += [flat[twin]] if twin != quad else []
-        vertices = mesh.quads[[each.quad for each in both]].ravel()
-        if len(numpy.unique(vertices)) < len(vertices) or at_end[list(one.beside)].all():
+        others, vertices = both[-1].beside, mesh.quads[[each.quad for each in both]]
+        shared = [] if len(both) == 1 else numpy.intersect1d(*vertices).tolist()
+        if at_end[list(one.beside)].all() or not set(shared) <= {*one.beside} & {*others}:
             continue
         for each in both:
-            mesh = _folded(mesh, grid, each, at_end)
+            mesh = _folded(mesh, grid, each, at_end, inwards=bool(shared))
         gone = mesh.quads[:, 0] == mesh.quads[:, 1]
         return without_split_quads(QuadMesh(mesh.points, mesh.quads[~gone]))
     return None
@@ -98,12 +99,15 @@ def _twin_of(quad: int, part: Part) -> int:
     return int(away.argmin())
 
 
-def _folded(mesh: QuadMesh, grid: Grid, flat: _Flat, at_end: numpy.ndarray) -> QuadMesh:
-    # The quads keep their numbers: one that is gone has all its vertices in one place.
+def _folded(
+    mesh: QuadMesh, grid: Grid, flat: _Flat, at_end: numpy.ndarray, *, inwards: bool
+) -> QuadMesh:
+    # The quads keep their numbers: one that is gone has all its vertices in one place. inwards:
+    # the two beside the corner stay, as where its image has one of them as well.
     points, quads = mesh.points.copy(), mesh.quads.copy()
     before, after = flat.beside
     quads[flat.quad] = flat.corner
-    if grid.valence[[before, after]].min() > _REGULAR:
+    if inwards or grid.valence[[before, after]].min() > _REGULAR:
         points[flat.inner] = points[flat.corner]
         return QuadMesh(points, quads)
     kept, other = (after, before) if at_end[after] else (before, after)

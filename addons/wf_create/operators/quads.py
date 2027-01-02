@@ -11,8 +11,8 @@ from ..core.quads import dense_quads
 from ..runtime.heat import Strokes
 from ..runtime.jobs import JobState, Outcome
 from ..runtime.retopology import Cuts, Drawing, Quads
-from ..services.flow_cuts import cuts_in_engine
-from ..services.flow_lines import lines_in_engine, mirrors_on
+from ..services.flow_cuts import cuts_in_engine, mirrors_of_quads
+from ..services.flow_lines import lines_in_engine
 from ..services.hard_edges import mark_hard_edges
 from ..services.retopology import (
     follow_choices,
@@ -53,10 +53,8 @@ def start_quads(
         follow_choices(source, choices)
     settings = source.wf_create_retopology
     mesh = heat_reader.mesh_key(source, source.evaluated_get(depsgraph).data)
-    planes, on = mirror_planes(source, surface.to_local), mirrors_on(source)
-    if any(line.cut for line in settings.lines):
-        # Parts are made with one mirror at most.
-        planes, on = planes[:1], on[:1]
+    on = mirrors_of_quads(source)
+    planes = mirror_planes(source, surface.to_local)[: len(on)]
     target = None if settings.auto_quads else settings.quads
     purpose = dense_quads(target), planes
     run = state.start_retopology(
@@ -74,7 +72,7 @@ def start_quads(
         ),
         cuts=Cuts.of(
             [
-                (cut.line.points, cut.line.closed, cut.alone, cut.around)
+                (cut.line.points, cut.line.closed, (cut.alone, cut.around, cut.behind))
                 for cut in cuts_in_engine(source, surface.to_local, on)
             ]
         ),

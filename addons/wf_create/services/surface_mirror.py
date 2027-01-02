@@ -7,6 +7,7 @@ from typing import Self
 import numpy
 
 from ..core.mirror import AXES, Plane
+from .polylines import above_mirror
 
 # Vertices this close to a plane are on it, on a mesh one unit large: a cut beside them would only
 # leave slivers.
@@ -30,7 +31,7 @@ def cut(
 def _cut(
     points: numpy.ndarray, triangles: numpy.ndarray, plane: Plane
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    above = _above(points, plane)
+    above = above_mirror(points, plane)
     above[numpy.abs(above) < _ON_PLANE] = 0
     points = points.copy()
     points[above == 0, plane.axis] = plane.place
@@ -60,10 +61,6 @@ def _cut(
     return numpy.concatenate((points, added))[used], renamed.reshape(-1, 3)
 
 
-def _above(points: numpy.ndarray, plane: Plane) -> numpy.ndarray:
-    return plane.side * (points[:, plane.axis] - plane.place)
-
-
 @dataclass(frozen=True)
 class Seam:
     # The vertices of the part that belong to the plane, one column for each plane.
@@ -78,7 +75,7 @@ class Seam:
         reach = _SEAM_REACH * float(numpy.median(length))
         border = pairs[uses == 1]
         on = numpy.zeros((len(points), len(planes)), dtype=bool)
-        away = [numpy.abs(_above(points, plane))[border].max(axis=1) for plane in planes]
+        away = [numpy.abs(above_mirror(points, plane))[border].max(axis=1) for plane in planes]
         for column, distance in enumerate(away):
             # Where two planes meet, a short edge is close to both and lies on one.
             closest = distance <= numpy.min(away, axis=0)
@@ -93,7 +90,7 @@ class Seam:
     def hold(self, points: numpy.ndarray) -> numpy.ndarray:
         held = points.copy()
         for column, plane in enumerate(self.planes):
-            beyond = self.on[:, column] | (_above(points, plane) < 0)
+            beyond = self.on[:, column] | (above_mirror(points, plane) < 0)
             held[beyond, plane.axis] = plane.place
         return held
 
@@ -104,7 +101,7 @@ def one_side(
     # What `joined` started from, or the whole mesh and no planes when faces go across them.
     kept = numpy.ones(len(faces), dtype=bool)
     for plane in planes:
-        above = _above(points, plane)[faces]
+        above = above_mirror(points, plane)[faces]
         inside = (above > -_SAME_PLACE).all(axis=1)
         if not (inside | (above < _SAME_PLACE).all(axis=1)).all():
             return (points, faces), ()

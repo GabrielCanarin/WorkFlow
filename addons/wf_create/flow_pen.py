@@ -244,7 +244,9 @@ class Pen(Tool):
         if spot is None:
             return None
         mirrors = mirrors_on(self._source) if self._mirrored else ()
-        return landing(self._lines(context), mirrors, spot.place, self._reach_of(spot))
+        # A line goes over a cut: each part follows its own stretch.
+        lines = [line for line in self._lines(context) if not line.cut]
+        return landing(lines, mirrors, spot.place, self._reach_of(spot))
 
     def _closing(self) -> bool:
         # Not over a gap, which would leave the ring open.

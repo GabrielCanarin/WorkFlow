@@ -14,7 +14,7 @@ from wf_create.runtime.programs import ProgramCancelled, ProgramError
 from wf_create.runtime.reflow import can_reflow, retopologize_best
 from wf_create.runtime.retopology import Cuts, Drawing, Quads, Retopology
 
-CUTS = Cuts.of([(numpy.zeros((2, 3)), False, False, False)])
+CUTS = Cuts.of([(numpy.zeros((2, 3)), False, (False, False, False))])
 MADE = PathQuads(numpy.eye(4, 3), numpy.array([[0, 1, 2, 3]]), "all of it")
 
 

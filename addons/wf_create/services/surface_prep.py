@@ -6,8 +6,8 @@ import numpy
 from . import solid
 from .mesh_data import fill_triangles, triangle_corners, vertex_positions
 from .surface_repair import repaired
-from .surface_tears import close_tears
-from .surface_topology import in_one_place
+from .surface_tears import close_openings, close_tears
+from .surface_topology import in_one_place, surface_edges
 
 # A copy with so many triangles is enough to compare the sides of a mesh and to count its bends.
 PLAIN_COPY = 24_000
@@ -28,6 +28,35 @@ def prepare_surface(
     # At most `limit` triangles. `quad` is the side of the quads to come.
     points, triangles = reduced(points, triangles, limit, scene)
     points, triangles = repaired(points, triangles, _TEAR * quad)
+    return _without_tears(*without_openings(points, triangles, quad), quad)
+
+
+def prepare_part(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    quad: float,
+    scene: bpy.types.Scene,
+    *,
+    limit: int,
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Of a mesh that was cut, where a small opening may be the end of a finger and stays. Those that
+    # are made here are closed.
+    own = points[numpy.unique(surface_edges(triangles).border)]
+    points, triangles = reduced(points, triangles, limit, scene)
+    points, triangles = repaired(points, triangles, _TEAR * quad)
+    return _without_tears(*close_openings(points, triangles, _TEAR * quad, own), quad)
+
+
+def without_openings(
+    points: numpy.ndarray, triangles: numpy.ndarray, quad: float
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Without the ones too small for a ring of quads.
+    return close_openings(points, triangles, _TEAR * quad)
+
+
+def _without_tears(
+    points: numpy.ndarray, triangles: numpy.ndarray, quad: float
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     return close_tears(points, triangles, _TEAR * quad, _TEAR_SEARCH * quad)
 
 

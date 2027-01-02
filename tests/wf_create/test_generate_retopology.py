@@ -363,7 +363,7 @@ def test_generate_retopology_passes_the_cuts_apart_from_the_lines(scene, script,
     script(WORKS)
     flag = add_whole_mesh("Flag")
     cut = Line(numpy.array([[1.0, -1, 0], [1.0, 0.5, 0], [1.0, 2, 0]]))
-    add_cuts(flag, [cut], cut.points[0])
+    add_cuts(flag, [[cut]], cut.points[0])
     select(flag)
     given = {}
     monkeypatch.setattr(
@@ -373,7 +373,7 @@ def test_generate_retopology_passes_the_cuts_apart_from_the_lines(scene, script,
     bpy.ops.wf_create.generate_retopology()
 
     assert given["cuts"].lines.ends.tolist() == [3]
-    assert given["cuts"].alone.tolist() == [False]
+    assert given["cuts"].kinds.tolist() == [[False, False, False]]
     assert given["drawing"] is None
 
 

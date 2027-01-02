@@ -7,11 +7,12 @@ from typing import Self
 import numpy
 
 from ..core.mirror import Plane
-from .polylines import Line, point_tree, reflected, walked
+from .cut_sides import Cut, MadeCut, on_both_sides, with_image
+from .polylines import Line, above_mirror, point_tree, reflected, walked
 from .surface_cut import Opened, cut_along
-from .surface_drawn import kept_part, repeated
 from .surface_topology import (
     Walls,
+    connected,
     connected_labels,
     face_normals,
     half_edges,
@@ -21,30 +22,10 @@ from .surface_topology import (
 # A section with fewer quads than this is no part: one of the cuts around it is left out.
 _FEWEST = 6
 # As a share of the size of the mesh: a section that goes this far over the mirror is on both sides
-# of it, and a cut that goes no farther from it runs along it.
+# of it.
 _OVER = 0.005
-# Two cuts drawn by hand are each other's image when they are as close as this share of their
-# length, which may differ so much.
-_SAME_PLACE, _SAME_LENGTH = 1 / 6, 0.3
 # So many points of a mesh are enough to tell what is close to what.
 _SOME = 50_000
-
-
-@dataclass(frozen=True)
-class Cut:
-    line: Line
-    # Whether its image across the mirror is no cut.
-    alone: bool = False
-    # Whether it was drawn around a place, which stays whole: the cuts before it stop there.
-    around: bool = False
-
-
-@dataclass(frozen=True)
-class _Made:
-    line: Line
-    # An image the user does not want is made too, and put together again in the end.
-    wanted: bool
-    around: bool
 
 
 @dataclass(frozen=True)
@@ -79,6 +60,8 @@ class Divided:
     seams: list[CutSeam]
     # The two sections beside every cut that the user does not want.
     together: list[tuple[int, int]]
+    # Two sections of one part that are only apart because it is hollow.
+    walls: list[tuple[int, int]]
 
     @classmethod
     def of(
@@ -90,28 +73,35 @@ class Divided:
         count: int,
     ) -> Self | None:
         # count: how many quads all of it gets. None where no cut goes through.
-        made = _on_both_sides(_flat(cuts, mirror, points), mirror)
+        made = on_both_sides(cuts, mirror, points)
         while made:
             around = [number for number, cut in enumerate(made) if cut.around]
             opened = cut_along(points, triangles, [cut.line for cut in made], around)
-            if not len(opened.seams):
+            divided = _without_idle(opened)
+            if divided is None:
                 return None
-            own = _sections_of(opened)
-            needless = _needless(opened, own, count)
+            opened, own = divided
+            walls = _walls(opened, own, made)
+            needless = _needless(opened, connected(own.max() + 1, walls)[own], count)
             if needless is None:
-                return cls._with(opened, own, made, mirror)
-            made = [cut for number, cut in enumerate(made) if number != needless]
+                return cls._with(opened, own, made, walls, mirror)
+            made = [cut for cut in made if cut.group != made[needless].group]
         return None
 
     @classmethod
     def whole(cls, points: numpy.ndarray, triangles: numpy.ndarray, mirror: Plane | None) -> Self:
         # Nothing of it is cut off.
         sections = _placed([_only(points, triangles)], mirror)
-        return cls(points, triangles, numpy.zeros(len(triangles), dtype=int), sections, [], [])
+        return cls(points, triangles, numpy.zeros(len(triangles), dtype=int), sections, [], [], [])
 
     @classmethod
     def _with(
-        cls, opened: Opened, own: numpy.ndarray, cuts: Sequence[_Made], mirror: Plane | None
+        cls,
+        opened: Opened,
+        own: numpy.ndarray,
+        cuts: Sequence[MadeCut],
+        walls: list[tuple[int, int]],
+        mirror: Plane | None,
     ) -> Self:
         points, triangles = opened.points, opened.triangles
         sections = [_only(points, triangles[own == each]) for each in range(own.max() + 1)]
@@ -124,74 +114,49 @@ class Divided:
             made = tuple(part for part in seam.parts if sections[part].image_of is None)
             if made and (mirror is None or _side(seam.line.points, mirror) >= 0):
                 seams.append(CutSeam(_alike(seam.line, mirror, room), made))
-        return cls(points, triangles, own, sections, seams, together)
+        return cls(points, triangles, own, sections, seams, together, walls)
+
+    def parts(self) -> numpy.ndarray:
+        # By section, which ones are in one part have the same number.
+        return connected(len(self.sections), [*self.together, *self.walls])
+
+    def halves_in(self, other: Self, mirror: Plane) -> list[bool]:
+        # By section, whether its two sides are apart in the other one, which is the same mesh with
+        # the cuts along the mirror as well.
+        middles = self.points[self.triangles].mean(axis=1)
+        walls = triangle_tree(other.points, other.triangles)
+        own, above = other.own[walls.nearest(middles)[2]], above_mirror(middles, mirror) > 0
+        found = []
+        for number, section in enumerate(self.sections):
+            sides = [own[(self.own == number) & side] for side in (above, ~above)]
+            over = section.mirror is not None and all(map(len, sides))
+            found.append(
+                over and bool(numpy.diff([numpy.bincount(side).argmax() for side in sides]))
+            )
+        return found
 
     def shades(self) -> numpy.ndarray:
         # By section the number of the part it is in, where a part and its image have the same one.
         # The largest part is the first.
-        count = len(self.sections)
-        first, second = numpy.array(self.together, dtype=numpy.int64).reshape(-1, 2).T
-        part = connected_labels(count, first, second)
-        alone = numpy.bincount(part, minlength=count)[part] == 1
+        count, part = len(self.sections), self.parts()
+        mended = {part[one] for one, _ in self.together}
         # A part cut off along the mirror is right beside its image.
         beside = {seam.parts[0] for seam in self.seams if len(seam.parts) == 1}
         for number, section in enumerate(self.sections):
             if section.image_of in beside:
                 continue
-            if section.image_of is not None and alone[number]:
+            if section.image_of is not None and part[number] not in mended:
                 part[number] = part[section.image_of]
         areas = numpy.bincount(self.own, face_normals(self.points, self.triangles)[1], count)
-        sizes = numpy.bincount(part, areas, count)
-        rank = numpy.empty(count, dtype=numpy.int64)
-        rank[numpy.argsort(-sizes, kind="stable")] = numpy.arange(count)
-        return rank[part]
+        return largest_first(part, areas)
 
 
-def along_mirror(cut: Cut, mirror: Plane | None, points: numpy.ndarray) -> bool:
-    # points: those of the mesh.
-    if mirror is None:
-        return False
-    away = numpy.abs(cut.line.points[:, mirror.axis] - mirror.place).max()
-    return bool(away < _OVER * numpy.ptp(points, axis=0).max())
-
-
-def _flat(cuts: Sequence[Cut], mirror: Plane | None, points: numpy.ndarray) -> list[Cut]:
-    # One along the mirror goes exactly along it.
-    found = []
-    for cut in cuts:
-        places = cut.line.points.copy()
-        if along_mirror(cut, mirror, points):
-            places[:, mirror.axis] = mirror.place
-        found.append(replace(cut, line=replace(cut.line, points=places)))
-    return found
-
-
-def _on_both_sides(cuts: Sequence[Cut], mirror: Plane | None) -> list[_Made]:
-    # Both sides of the mirror are made alike, so both of them are cut.
-    if mirror is None:
-        return [_Made(cut.line, wanted=True, around=cut.around) for cut in cuts]
-    found: list[_Made] = []
-    for cut in cuts:
-        line, *image = _with_image(cut.line, mirror)
-        unwanted = (at for at, other in enumerate(found) if not other.wanted)
-        twin = next((at for at in unwanted if _same(line, found[at].line)), None)
-        if twin is not None:
-            # The user drew the other side as well.
-            found[twin] = replace(found[twin], wanted=True)
-            continue
-        found.append(_Made(line, True, cut.around))
-        found += [_Made(other, not cut.alone, cut.around) for other in image]
-    return found
-
-
-def _with_image(line: Line, mirror: Plane) -> list[Line]:
-    # One line where it goes over the mirror.
-    above = mirror.side * (line.points[:, mirror.axis] - mirror.place)
-    if not above.any():
-        return [line]
-    if not line.closed and above.min() < 0 < above.max():
-        line = max(kept_part(line, mirror), key=lambda part: part.length)
-    return repeated(line, mirror)
+def largest_first(part: numpy.ndarray, sizes: numpy.ndarray) -> numpy.ndarray:
+    # The same parts with other numbers. sizes: of what each number of a part is given for.
+    total = numpy.bincount(part, sizes)
+    rank = numpy.empty(len(total), dtype=numpy.int64)
+    rank[numpy.argsort(-total, kind="stable")] = numpy.arange(len(total))
+    return rank[part]
 
 
 def _alike(line: Line, mirror: Plane | None, room: float) -> Line:
@@ -200,13 +165,50 @@ def _alike(line: Line, mirror: Plane | None, room: float) -> Line:
         return line
     above = line.points[:, mirror.axis] - mirror.place
     over = above.min() < -room and above.max() > room
-    return _with_image(line, mirror)[0] if over else line
+    return with_image(line, mirror)[0] if over else line
 
 
-def _same(line: Line, other: Line) -> bool:
-    away = numpy.linalg.norm(line.points.mean(axis=0) - other.points.mean(axis=0))
-    alike = abs(line.length - other.length) < _SAME_LENGTH * other.length
-    return bool(alike and away < _SAME_PLACE * other.length)
+def _walls(opened: Opened, own: numpy.ndarray, cuts: Sequence[MadeCut]) -> list[tuple[int, int]]:
+    # What is on the same side of the cuts through both walls of something.
+    found, ways = [], _ways(opened, own)
+    first = {(cut.group, cut.image): at for at, cut in reversed(list(enumerate(cuts)))}
+    for at, cut in enumerate(cuts):
+        leading = ways.get(first[cut.group, cut.image], {})
+        if not cut.behind or not leading:
+            continue
+        for section, way in ways.get(at, {}).items():
+            other = max(leading, key=lambda each: float(leading[each] @ way))
+            if other != section:
+                found.append((section, other))
+    return found
+
+
+def _ways(opened: Opened, own: numpy.ndarray) -> dict[int, dict[int, numpy.ndarray]]:
+    # By cut the sections beside it, each with the way from the cut to it.
+    beside = _triangles_beside(opened).ravel()
+    middles = numpy.repeat(opened.points[opened.seams].mean(axis=1), 2, axis=0)
+    ways = opened.points[opened.triangles[beside]].mean(axis=1) - middles
+    kinds, kind = numpy.unique(
+        numpy.stack((numpy.repeat(opened.lines, 2), own[beside]), axis=1),
+        axis=0,
+        return_inverse=True,
+    )
+    found: dict[int, dict[int, numpy.ndarray]] = {}
+    for number, (cut, section) in enumerate(kinds.tolist()):
+        found.setdefault(cut, {})[section] = ways[kind.reshape(-1) == number].sum(axis=0)
+    return found
+
+
+def _without_idle(opened: Opened) -> tuple[Opened, numpy.ndarray] | None:
+    # Without the cuts that divide nothing, like one alone through a handle, and with the section of
+    # every triangle.
+    while len(opened.seams):
+        own = _sections_of(opened)
+        idle = numpy.equal(*_beside(opened, own).T)
+        if not idle.any():
+            return opened, own
+        opened = opened.without(idle)
+    return None
 
 
 def _sections_of(opened: Opened) -> numpy.ndarray:
@@ -233,7 +235,7 @@ def _sections_of(opened: Opened) -> numpy.ndarray:
 def _needless(opened: Opened, own: numpy.ndarray, count: int) -> int | None:
     # A cut around a section that is too small, the shortest one there.
     areas = numpy.bincount(own, face_normals(opened.points, opened.triangles)[1])
-    small = numpy.flatnonzero(areas * count < _FEWEST * areas.sum())
+    small = numpy.flatnonzero((areas > 0) & (areas * count < _FEWEST * areas.sum()))
     if not len(small):
         return None
     sides = _beside(opened, own)
@@ -247,6 +249,10 @@ def _needless(opened: Opened, own: numpy.ndarray, count: int) -> int | None:
 
 def _beside(opened: Opened, own: numpy.ndarray) -> numpy.ndarray:
     # The section on each side of every edge of the cuts, the lower number first.
+    return numpy.sort(own[_triangles_beside(opened)], axis=1)
+
+
+def _triangles_beside(opened: Opened) -> numpy.ndarray:
     count = len(opened.points)
     sides = numpy.sort(opened.same[half_edges(opened.triangles)], axis=1)
     names = sides[:, 0] * count + sides[:, 1]
@@ -254,9 +260,8 @@ def _beside(opened: Opened, own: numpy.ndarray) -> numpy.ndarray:
     wanted = seams[:, 0] * count + seams[:, 1]
     there = numpy.flatnonzero(numpy.isin(names, wanted))
     there = there[numpy.argsort(names[there], kind="stable")]
-    of_side = own[there // 3]
     first = numpy.searchsorted(names[there], wanted)
-    return numpy.sort(numpy.stack((of_side[first], of_side[first + 1]), axis=1), axis=1)
+    return numpy.stack((there[first], there[first + 1]), axis=1) // 3
 
 
 def _seams(opened: Opened, own: numpy.ndarray) -> list[tuple[int, CutSeam]]:
@@ -282,7 +287,7 @@ def _placed(sections: Sequence[Section], mirror: Plane | None) -> list[Section]:
     if mirror is None:
         return list(sections)
     size = max(float(numpy.ptp(section.points, axis=0).max()) for section in sections)
-    above = [mirror.side * (each.points[:, mirror.axis] - mirror.place) for each in sections]
+    above = [above_mirror(each.points, mirror) for each in sections]
     found, kept = [], {}
     for number, (section, away) in enumerate(zip(sections, above, strict=True)):
         if away.min() < -_OVER * size and away.max() > _OVER * size:
@@ -292,7 +297,7 @@ def _placed(sections: Sequence[Section], mirror: Plane | None) -> list[Section]:
         if away.mean() > 0:
             kept[number] = section.points.mean(axis=0)
     for number in range(len(found)):
-        if found[number].mirror is None and number not in kept:
+        if kept and found[number].mirror is None and number not in kept:
             here = reflected(sections[number].points, mirror).mean(axis=0)
             twin = min(kept, key=lambda other: numpy.linalg.norm(kept[other] - here))
             found[number] = replace(found[number], image_of=twin)
@@ -301,5 +306,5 @@ def _placed(sections: Sequence[Section], mirror: Plane | None) -> list[Section]:
 
 def _side(points: numpy.ndarray, mirror: Plane) -> float:
     # Above zero on the side that is made, and zero for what is on both.
-    above = mirror.side * (points[:, mirror.axis] - mirror.place)
+    above = above_mirror(points, mirror)
     return 0.0 if above.min() < 0 < above.max() or not above.any() else float(above.mean())

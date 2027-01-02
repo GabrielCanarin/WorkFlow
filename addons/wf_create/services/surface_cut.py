@@ -36,6 +36,12 @@ class Opened:
     seams: numpy.ndarray
     lines: numpy.ndarray
 
+    def without(self, some: numpy.ndarray) -> Self:
+        # Whole again at some of the edges of the cuts.
+        before = int((self.same == numpy.arange(len(self.same))).sum())
+        scored = _Scored(self.points[:before], self.same[self.triangles], self.seams, self.lines)
+        return _opened(scored.only(~some))
+
 
 @dataclass(frozen=True)
 class _Scored:
@@ -49,6 +55,9 @@ class _Scored:
     def plain(cls, points: numpy.ndarray, triangles: numpy.ndarray) -> Self:
         nothing = numpy.zeros(0, dtype=numpy.int64)
         return cls(points, triangles, nothing.reshape(0, 2), nothing)
+
+    def only(self, kept: numpy.ndarray) -> Self:
+        return replace(self, seams=self.seams[kept], lines=self.lines[kept])
 
 
 @dataclass(frozen=True)
@@ -67,14 +76,21 @@ def cut_along(
     around: Collection[int] = (),
 ) -> Opened:
     # A line that does not go all the way round, or from edge to edge, leaves no cut. around: the
-    # numbers of the lines drawn around a place, where the lines before them stop.
+    # numbers of the lines drawn around a place, where the lines before them stop. Those have that
+    # place on their left.
     scored = _Scored.plain(points, triangles.astype(numpy.int64))
-    walls = triangle_tree(points, triangles)
+    walls, outlines = triangle_tree(points, triangles), []
     for number, drawn in enumerate(lines):
         line = Line(walls.nearest(drawn.points)[0], drawn.closed)
         scored = _with_line(_fine_along(scored, line), line, number)
-        if number in around:
-            scored = _whole_inside(scored, number)
+        if number not in around:
+            continue
+        # Over the ring of a handle two of them cut something out together, and one alone nothing.
+        outlines.append(number)
+        inside = _inside(scored, outlines, line)
+        if inside is not None:
+            scored = scored.only(numpy.isin(scored.lines, outlines) | ~inside)
+            outlines = []
     return _opened(scored)
 
 
@@ -124,26 +140,24 @@ def _with_line(scored: _Scored, line: Line, number: int) -> _Scored:
     )
 
 
-def _whole_inside(scored: _Scored, number: int) -> _Scored:
-    # Without the cuts inside this one, which is around the smaller side of it.
-    own = scored.lines == number
-    if own.all() or not own.any():
-        return scored
+def _inside(scored: _Scored, outlines: Sequence[int], line: Line) -> numpy.ndarray | None:
+    # Which edges of the cuts are in the place to the left of the last outline, whose line it is.
+    # None where the outlines cut nothing out.
     surface, count = Surface.of(scored.points, scored.triangles), len(scored.points)
     edges, seams = surface.edges, _names(scored.seams, count)
     names = _names(edges.pairs, count)
-    on_outline = numpy.isin(names, seams[own])
-    side = connected_labels(
-        len(scored.triangles), edges.left[~on_outline], edges.right[~on_outline]
-    )
-    at = int(numpy.flatnonzero(on_outline)[0])
-    within = min(
-        (side == side[edges.left[at]], side == side[edges.right[at]]),
-        key=lambda chosen: float(surface.areas[chosen].sum()),
-    )
-    inside = names[within[edges.left] & within[edges.right] & ~on_outline]
-    kept = own | ~numpy.isin(seams, inside)
-    return replace(scored, seams=scored.seams[kept], lines=scored.lines[kept])
+    barred = numpy.isin(names, seams[numpy.isin(scored.lines, outlines)])
+    side = connected_labels(len(scored.triangles), edges.left[~barred], edges.right[~barred])
+    last = numpy.flatnonzero(numpy.isin(names, seams[scored.lines == outlines[-1]]))
+    left, right = edges.left[last], edges.right[last]
+    if (side[left] == side[right]).all():
+        return None
+    middles = scored.points[edges.pairs[last]].mean(axis=1)
+    ahead = tangents(line)[point_tree(line.points).nearest(middles)[0]]
+    beside = scored.points[scored.triangles[left]].mean(axis=1) - middles
+    on_left = (cross(surface.normals[left], ahead) * beside).sum(axis=1) > 0
+    within = side == numpy.bincount(side[numpy.where(on_left, left, right)]).argmax()
+    return numpy.isin(seams, names[within[edges.left] & within[edges.right] & ~barred])
 
 
 def _trace(points: numpy.ndarray, triangles: numpy.ndarray, line: Line) -> _Trace:

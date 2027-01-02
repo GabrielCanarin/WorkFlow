@@ -7,7 +7,13 @@ import numpy
 from ...services.polylines import point_tree
 from ...services.surface_fit import folded_vertices
 from ...services.surface_grid import Grid
-from ...services.surface_topology import Walls, grown, quad_vertex_normals, vertex_sum
+from ...services.surface_topology import (
+    Walls,
+    grown,
+    neighbour_mean,
+    quad_vertex_normals,
+    vertex_sum,
+)
 from ..quad_mesh import QuadMesh
 from ..rings.squared import firm_vertices, rows_from, squared
 from .borders import Part
@@ -89,15 +95,13 @@ def _proportions(mesh: QuadMesh) -> numpy.ndarray:
 
 def _opened(mesh: QuadMesh, grid: Grid, cloth: _Cloth) -> QuadMesh:
     # What is still folded opens by going to the middle of its neighbours.
-    count, (first, second) = len(mesh.points), grid.pairs.T
     for turn in range(_OPEN_ROUNDS):
         folded = folded_vertices(mesh.points, mesh.quads)
         if not folded.any():
             break
         moving = numpy.flatnonzero(grown(folded, grid.pairs, 1 + turn // 10) & ~grid.border)
         points = mesh.points.copy()
-        around = vertex_sum(count, first, points[second])
-        around += vertex_sum(count, second, points[first])
-        points[moving] = (points[moving] + around[moving] / grid.valence[moving, None]) / 2
+        beside = neighbour_mean(points, grid.pairs)
+        points[moving] = (points[moving] + beside[moving]) / 2
         mesh = cloth.laid(QuadMesh(points, mesh.quads), moving)
     return mesh

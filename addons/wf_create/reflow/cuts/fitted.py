@@ -38,10 +38,9 @@ class _Fitting:
 
     def fit(self) -> None:
         for row in self._rows():
-            self._count(row)
-            along = None
+            count, along = self._count(row), None
             for at in row:
-                along = self._meet(at, along)
+                along = self._meet(at, along, count)
 
     def _rows(self) -> list[list[int]]:
         # The cuts on both sides of a band have as many vertices, one across from the other.
@@ -63,7 +62,8 @@ class _Fitting:
             rows.append(row)
         return rows
 
-    def _count(self, row: Sequence[int]) -> None:
+    def _count(self, row: Sequence[int]) -> int | None:
+        # None where only small pieces have those cuts.
         sides = [
             (number, self._seams[at].line)
             for at in row
@@ -71,44 +71,30 @@ class _Fitting:
             if isinstance(self.parts[number], Part)
         ]
         if not sides:
-            return
+            return None
         # The one with the least room goes first, and the others take what it came to.
         sides.sort(key=lambda side: len(self.parts[side[0]].mesh.quads))
         count = _agreed([(self.parts[number], line) for number, line in sides])
         for number, line in [*sides, *sides[:-1]]:
             self.parts[number] = with_count(self.parts[number], line, count)
             count = len(border_along(self.parts[number].mesh, line))
+        return count
 
-    def _meet(self, at: int, across: numpy.ndarray | None) -> numpy.ndarray:
-        # across: the places on the other side of a band.
+    def _meet(self, at: int, across: numpy.ndarray | None, count: int | None) -> numpy.ndarray:
+        # across: the places on the other side of a band. count: how many vertices go on this cut.
         seam = self._seams[at]
         quad = min(self.parts[number].quad for number in seam.parts)
-        rail, borders, along = Rail.of(seam.line, quad), self._borders(seam), []
-        if across is not None:
-            if rail.runs_back(rail.nearest(across)):
-                rail = Rail.of(replace(seam.line, points=seam.line.points[::-1]), quad)
-            along.append(rail.nearest(across))
-        for number, border in borders:
-            way = rail.nearest(self.parts[number].mesh.points[border])
-            if rail.runs_back(way):
-                border.reverse()
-                way = way[::-1]
-            along.append(way)
+        rail, borders = Rail.of(seam.line, quad), self._borders(seam)
+        if across is not None and rail.runs_back(rail.nearest(across)):
+            rail = Rail.of(replace(seam.line, points=seam.line.points[::-1]), quad)
+        along = [] if across is None else [rail.nearest(across)]
+        along += [self._run_along(rail, number, border) for number, border in borders]
         if not along:
             # Only small pieces have it.
-            steps = max(2 * round(rail.length / quad / 2), 2)
-            places = self._places[at] = rail.evenly(steps)
-            return places
-        if len({len(way) for way in along}) == 1:
-            shifts, even = rail.shared(along)
-            places = rail.at(even)
-            if any(_crossed(self.parts[number], seam.line) for number in seam.parts):
-                places = _alike(places, self.parts[seam.parts[0]].mirror)
+            places, wanted = rail.evenly(count or max(2 * round(rail.length / quad / 2), 2)), []
+        elif len(set(map(len, along))) == 1:
+            places = self._shared(seam, rail, along, borders)
             wanted = [places] * len(borders)
-            for (_, border), shift in zip(
-                borders, shifts[len(along) - len(borders) :], strict=True
-            ):
-                border[:] = border[shift:] + border[:shift]
         else:
             # Nothing better is left than both of them on the cut.
             wanted = [rail.at(way) for way in along[-len(borders) :]]
@@ -120,6 +106,30 @@ class _Fitting:
         self._places[at] = places
         return places
 
+    def _run_along(self, rail: Rail, number: int, border: list[int]) -> numpy.ndarray:
+        # How far along the cut each vertex of the border is, which is turned to run the same way.
+        way = rail.nearest(self.parts[number].mesh.points[border])
+        if not rail.runs_back(way):
+            return way
+        border.reverse()
+        return way[::-1]
+
+    def _shared(
+        self,
+        seam: CutSeam,
+        rail: Rail,
+        along: Sequence[numpy.ndarray],
+        borders: Sequence[tuple[int, list[int]]],
+    ) -> numpy.ndarray:
+        # The places for all of them, and every border starts at the first one.
+        shifts, even = rail.shared(along)
+        for (_, border), shift in zip(borders, shifts[len(along) - len(borders) :], strict=True):
+            border[:] = border[shift:] + border[:shift]
+        places = rail.at(even)
+        if any(_crossed(self.parts[number], seam.line) for number in seam.parts):
+            return _alike(places, self.parts[seam.parts[0]].mirror)
+        return places
+
     def _borders(self, seam: CutSeam) -> list[tuple[int, list[int]]]:
         found = []
         for side, number in enumerate(seam.parts):
@@ -129,10 +139,11 @@ class _Fitting:
                 found.append((number, border_along(part.mesh, seam.line, other=other)))
         return found
 
-    def made(self, number: int, walls: Walls) -> QuadMesh:
+    def made(self, number: int, walls: Walls) -> QuadMesh | None:
         part = self.parts[number]
         if isinstance(part, Band):
-            return laid(part, *(self._places[at] for at in self._of(number)))
+            first, second = (self._places[at] for at in self._of(number))
+            return laid(part, first, second) if len(first) == len(second) else None
         if isinstance(part, Patch):
             cuts = self._of(number)
             lines = [self._seams[at].line for at in cuts]
@@ -146,8 +157,8 @@ class _Fitting:
 
 def fitted(
     parts: Sequence[Part | Band | Patch], walls: Sequence[Walls], seams: Sequence[CutSeam]
-) -> list[QuadMesh]:
-    # walls: the surface of each part.
+) -> list[QuadMesh | None]:
+    # walls: the surface of each part. None for a band or a patch that could not be filled.
     fitting = _Fitting(parts, seams)
     fitting.fit()
     return [fitting.made(number, own) for number, own in enumerate(walls)]

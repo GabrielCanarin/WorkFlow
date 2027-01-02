@@ -109,6 +109,21 @@ def test_without_notches_fills_the_corner_the_engine_left_out():
     assert numpy.linalg.norm(places - (6, 6, 0), axis=1).min() < 0.1
 
 
+def test_without_notches_leaves_a_border_that_weaves_around_the_cut():
+    # One with an extra edge there, as where a corner is missing, but not as far from the cut.
+    whole, cut = sheet(6, 6), straight((0, 6, 0), (6, 6, 0))
+    beside = [
+        int(numpy.linalg.norm(whole.points - place, axis=1).argmin())
+        for place in ((2, 6, 0), (3, 6, 0), (4, 6, 0))
+    ]
+    points = numpy.concatenate((whole.points, [(2, 6.4, 0), (3, 6.4, 0)]))
+    added = [(beside[0], beside[1], len(points) - 1, len(points) - 2)]
+    points[beside[1], 1] = 5.4
+    woven = Part(QuadMesh(points, numpy.concatenate((whole.quads, added))), 1.0)
+
+    assert without_notches(woven, cut) is woven
+
+
 def test_with_corners_puts_a_vertex_on_every_end_of_a_cut():
     # The cuts end a little beside the vertices, and an odd number of quads from each other.
     tube = open_tube()

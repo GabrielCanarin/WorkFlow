@@ -1,5 +1,6 @@
 # A mesh that the user cut into parts: every part gets quads of its own, side by side with the
 # others, and then they are made to fit.
+import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -10,32 +11,38 @@ import numpy
 from ...core.mirror import Plane
 from ...core.quads import dense_quads
 from ...runtime.heat import Heat, Strokes
-from ...runtime.path_run import PathQuads, PathTask, Stage
+from ...runtime.path_run import PathTask, Stage
 from ...runtime.retopology import Cuts, Drawing
+from ...services.cut_sides import Cut, along_mirror
 from ...services.polylines import Line, reflected, resampled
-from ...services.sections import Cut, Divided, Section, along_mirror
+from ...services.sections import Divided, Section, largest_first
 from ...services.step_files import lines_of, paint_on
 from ...services.surface_drawn import stretches
 from ...services.surface_heat import facing_of, heat_map, on_places, quad_sizes
 from ...services.surface_needs import needed_by
-from ...services.surface_topology import Surface, connected_labels, in_one_place
+from ...services.surface_prep import without_openings
+from ...services.surface_topology import Surface, in_one_place
 from ..alike import exactly_alike
 from ..groups import all_run, groups_at_once
 from ..measure import quad_side
 from ..notes import Notes
 from ..quad_mesh import QuadMesh, edge_uses, median_edge, put_together
+from ..rows.made_mesh import without_loose
 from ..seat import Seat
 from ..seated import seated
+from ..sound import SAME_PLACE
 from .bands import Band, band_between
 from .borders import Part
 from .fitted import fitted
-from .halves import below_mirror, parted
+from .halves import below_mirror, kept_side_twice, parted
+from .knots import without_knots
 from .patches import Patch, patch_in
+from .rims import without_short_edges
 
 # In quads: how closely a drawn line is looked at, and how far paint reaches beside a section.
 _STEP, _BESIDE = 0.25, 2.0
-# As a share of the size of a mesh: points this close are one.
-_SAME_PLACE = 1e-6
+# In quads: edges this short are taken out of the rim of a section.
+_SHORT = 0.05
 
 
 @dataclass(frozen=True)
@@ -56,7 +63,7 @@ def quads_in_parts(
         task.points, task.triangles, dense_quads(None), bpy.data.scenes[0]
     )
     mirror = min(task.planes, key=lambda plane: plane.axis, default=None)
-    mesh, cuts = (task.points, task.triangles), _seated_cuts(cuts, seat)
+    mesh, cuts = _without_openings(task), _seated_cuts(cuts, seat)
     # Sections that are not alike on both sides have no row of vertices on the mirror.
     alike = not any(cut.alone for cut in cuts)
     halved = [alike and along_mirror(cut, mirror, task.points) for cut in cuts]
@@ -69,15 +76,25 @@ def quads_in_parts(
     plan = _planned(task, divided, count)
     notes.add(f"cut into {len(divided.sections)} sections of {plan.counts.tolist()} quads")
     made = _made(task, divided, plan, folder, notes)
-    mesh, part = _put_together(made, divided, mirror, halved=any(halved))
+    over = [any(halved) and section.mirror is not None for section in divided.sections]
+    if any(over) and any(cut.around for cut in cuts):
+        # An outline keeps what is inside it whole, also where a cut along the mirror was before.
+        over = divided.halves_in(Divided.of(*mesh, cuts, mirror, count) or divided, mirror)
+    mesh, part = _put_together(made, divided, mirror, over)
     return QuadMesh(seat.back(mesh.points), mesh.quads), part
+
+
+def _without_openings(task: PathTask) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Once it is cut, nothing tells a small hole of the mesh from an opening that a cut made.
+    mesh = task.points, task.triangles
+    return without_openings(*mesh, quad_side(*mesh, dense_quads(task.count)))
 
 
 def _seated_cuts(cuts: Cuts, seat: Seat) -> list[Cut]:
     lines = lines_of(cuts.lines.named(), "line")
     return [
-        Cut(Line(seat.placed(line.points), line.closed), bool(alone), bool(around))
-        for line, alone, around in zip(lines, cuts.alone, cuts.around, strict=True)
+        Cut(Line(seat.placed(line.points), line.closed), *kind)
+        for line, kind in zip(lines, cuts.kinds.tolist(), strict=True)
     ]
 
 
@@ -104,34 +121,52 @@ def _made(
 ) -> dict[int, QuadMesh]:
     # The quads of every section that is not the image of another one, by its number.
     numbers = [at for at, each in enumerate(divided.sections) if each.image_of is None]
-    parts: dict[int, Part | Band | Patch] = {}
-    for number in numbers:
-        small = _as_small(number, divided, plan)
-        if small is not None:
-            parts[number] = small
-    left = [number for number in numbers if number not in parts]
-    # The longest one first, so that none is left alone at the end.
-    left.sort(key=lambda number: -plan.counts[number])
     drawn = _by_section(task.drawing, divided, plan)
-    tasks = [_task_of(number, task, divided, plan, drawn) for number in left]
-    for number, quads in zip(left, _run(tasks, folder, notes), strict=True):
-        mesh = QuadMesh(numpy.asarray(quads.points, dtype=numpy.float64), quads.faces)
-        parts[number] = Part(mesh, median_edge(mesh), divided.sections[number].mirror)
-    notes.begin(Stage.CHECK)
+    small = {number: _as_small(number, divided, plan) for number in numbers}
+    parts = {number: part for number, part in small.items() if part is not None}
+    rounds = itertools.count()
+    while True:
+        left = [number for number in numbers if number not in parts]
+        tasks = {number: _task_of(number, task, divided, plan, drawn) for number in left}
+        for number, laid in _run(tasks, folder / f"round{next(rounds)}", notes).items():
+            mesh, mirror = without_knots(laid), divided.sections[number].mirror
+            mesh = mesh if mirror is None else kept_side_twice(mesh, mirror)
+            parts[number] = Part(mesh, median_edge(mesh), mirror)
+        made = _fitted(parts, divided)
+        unfilled = [number for number, mesh in made.items() if mesh is None]
+        if not unfilled:
+            return {
+                number: _as_alike(mesh, divided.sections[number].mirror)
+                for number, mesh in made.items()
+            }
+        notes.add(f"{len(unfilled)} small sections get rows of their own")
+        for number in unfilled:
+            del parts[number]
+
+
+def _fitted(parts: dict[int, Part | Band | Patch], divided: Divided) -> dict[int, QuadMesh | None]:
+    numbers = sorted(parts)
     order = {number: at for at, number in enumerate(numbers)}
     seams = [
         replace(seam, parts=tuple(order[part] for part in seam.parts)) for seam in divided.seams
     ]
     walls = [divided.sections[number].walls for number in numbers]
     meshes = fitted([parts[number] for number in numbers], walls, seams)
+    return dict(zip(numbers, meshes, strict=True))
+
+
+def _run(tasks: dict[int, PathTask], folder: Path, notes: Notes) -> dict[int, QuadMesh]:
+    if not tasks:
+        return {}
+    # The longest one first, so that none is left alone at the end.
+    order = sorted(tasks, key=lambda number: -tasks[number].count)
+    folder.mkdir()
+    found = all_run([tasks[number] for number in order], folder, notes, groups_at_once())
+    notes.begin(Stage.CHECK)
     return {
-        number: _as_alike(mesh, divided.sections[number].mirror)
-        for number, mesh in zip(numbers, meshes, strict=True)
+        number: QuadMesh(numpy.asarray(quads.points, dtype=numpy.float64), quads.faces)
+        for number, quads in zip(order, found, strict=True)
     }
-
-
-def _run(tasks: Sequence[PathTask], folder: Path, notes: Notes) -> list[PathQuads]:
-    return all_run(tasks, folder, notes, groups_at_once()) if tasks else []
 
 
 def _as_small(number: int, divided: Divided, plan: _Plan) -> Band | Patch | None:
@@ -152,10 +187,12 @@ def _task_of(
 ) -> PathTask:
     section = divided.sections[number]
     lines = [(line.points, line.closed) for own, line in drawn if own == number]
+    quad = quad_side(section.points, section.triangles, plan.counts[number])
+    points, triangles = without_short_edges(section.points, section.triangles, _SHORT * quad)
     return replace(
         task,
-        points=section.points,
-        triangles=section.triangles,
+        points=points,
+        triangles=triangles,
         count=int(plan.counts[number]),
         planes=() if section.mirror is None else (section.mirror,),
         exact=task.exact and task.count is not None,
@@ -194,21 +231,19 @@ def _by_section(drawing: Drawing | None, divided: Divided, plan: _Plan) -> list[
 
 
 def _as_alike(mesh: QuadMesh, mirror: Plane | None) -> QuadMesh:
-    used, quads = numpy.unique(mesh.quads, return_inverse=True)
-    mesh = QuadMesh(mesh.points[used], quads.reshape(-1, 4))
+    mesh = without_loose(mesh)
     return mesh if mirror is None else exactly_alike(mesh, mirror)
 
 
 def _put_together(
-    made: dict[int, QuadMesh], divided: Divided, mirror: Plane | None, *, halved: bool
+    made: dict[int, QuadMesh], divided: Divided, mirror: Plane | None, over: Sequence[bool]
 ) -> tuple[QuadMesh, numpy.ndarray]:
+    # over: by section, whether it is parted along the mirror.
     meshes = [
         made[number] if section.image_of is None else _image(made[section.image_of], mirror)
         for number, section in enumerate(divided.sections)
     ]
-    first, second = numpy.array(divided.together, dtype=numpy.int64).reshape(-1, 2).T
-    own = connected_labels(len(meshes), first, second)
-    over = [halved and section.mirror is not None for section in divided.sections]
+    own = divided.parts()
     meshes = [
         parted(mesh, mirror) if both else mesh for mesh, both in zip(meshes, over, strict=True)
     ]
@@ -216,16 +251,10 @@ def _put_together(
     mesh = put_together(meshes)
     for one, _ in divided.together:
         mesh = _welded(mesh, part, own[one])
-    if halved:
+    if any(over):
         over = numpy.repeat(over, [len(each.quads) for each in meshes])
         part = numpy.where(over & below_mirror(mesh, mirror), part + len(meshes), part)
-    used, quads = numpy.unique(mesh.quads, return_inverse=True)
-    mesh = QuadMesh(mesh.points[used], quads.reshape(-1, 4))
-    # The largest part first.
-    numbers, part, sizes = numpy.unique(part, return_inverse=True, return_counts=True)
-    rank = numpy.empty(len(numbers), dtype=numpy.int64)
-    rank[numpy.argsort(-sizes, kind="stable")] = numpy.arange(len(numbers))
-    return mesh, rank[part.reshape(-1)]
+    return without_loose(mesh), largest_first(part, numpy.ones(len(part)))
 
 
 def _image(mesh: QuadMesh, mirror: Plane) -> QuadMesh:
@@ -236,7 +265,7 @@ def _welded(mesh: QuadMesh, part: numpy.ndarray, number: int) -> QuadMesh:
     # Both sides of a cut inside one part have their vertices in the same places.
     edges, uses = edge_uses(mesh.quads[part == number])
     border = numpy.unique(edges[uses == 1])
-    first, same = in_one_place(mesh.points[border], _SAME_PLACE)
+    first, same = in_one_place(mesh.points[border], SAME_PLACE)
     names = numpy.arange(len(mesh.points))
     names[border] = border[first[same]]
     return QuadMesh(mesh.points, names[mesh.quads])

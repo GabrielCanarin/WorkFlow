@@ -146,3 +146,77 @@ def test_a_line_that_ends_in_the_middle_leaves_no_cut():
 
     assert len(opened.seams) == 0
     assert len(opened.points) == len(opened.same)
+
+
+def outline(wide: float, high: float, angles: int = 4) -> Line:
+    # On the upper face of a block, the way round that has its inside on the left.
+    angle = numpy.linspace(0, 2 * numpy.pi, angles + 1) + numpy.pi / 4
+    points = numpy.stack((wide * numpy.cos(angle), high * numpy.sin(angle), 1 + 0 * angle), axis=1)
+    points[-1] = points[0]
+    return Line(points * (2**0.5, 2**0.5, 1), True)
+
+
+def straight_on_top(at: float) -> Line:
+    # All the way round a block.
+    places = [(at, 1, 1), (at, 1, -1), (at, -1, -1), (at, -1, 1), (at, 1, 1)]
+    return Line(numpy.array(places, dtype=float), True)
+
+
+def test_a_cut_stops_at_an_outline_drawn_after_it():
+    block = shapes.cube()
+
+    opened = cut_along(
+        block.points, block.triangles, [straight_on_top(0.1), outline(0.5, 0.5)], around=[1]
+    )
+
+    whole = min(parts(opened), key=lambda part: area(opened.points, part))
+    assert len(parts(opened)) == 3
+    assert area(opened.points, whole) == pytest.approx(1, rel=0.02)
+
+
+def test_an_outline_around_the_larger_side_keeps_the_cuts_outside_it():
+    block = shapes.cube()
+    under = Line(around(-0.9, radius=3).points, True)
+    above = Line(around(-0.5, radius=3).points, True)
+
+    opened = cut_along(block.points, block.triangles, [under, above], around=[1])
+
+    assert len(parts(opened)) == 3
+
+
+def rings_of_a_torus() -> tuple[Surface, Line, Line]:
+    # Both ways round are such that the smaller piece between them is on the left.
+    torus = shapes.ring()
+    middle = numpy.linalg.norm(torus.points[:, :2], axis=1)
+    large, small = (middle.max() + middle.min()) / 2, (middle.max() - middle.min()) / 2
+    rings = []
+    for turn in (0.3, -0.3):
+        points = around(0, radius=small).points[:, [0, 2, 1]] + (large, 0, 0)
+        points = points if turn > 0 else points[::-1]
+        turned = numpy.array([[1, -turn, 0], [turn, 1, 0], [0, 0, (1 + turn**2) ** 0.5]])
+        rings.append(Line(points @ turned.T / (1 + turn**2) ** 0.5, True))
+    return torus, *rings
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_an_outline_over_a_ring_takes_both_sides_to_cut_something_out(count):
+    torus, *rings = rings_of_a_torus()
+    through = Line(rings[0].points @ numpy.diag((1, 0.1, 1)), True)
+
+    opened = cut_along(
+        torus.points, torus.triangles, [through, *rings[:count]], around=range(1, count + 1)
+    )
+
+    # One side of it cuts nothing out, so the cut before it stays.
+    assert set(opened.lines.tolist()) == ({0, 1} if count == 1 else {1, 2})
+
+
+def test_without_some_of_its_seams_a_surface_is_whole_there():
+    post = shapes.cylinder()
+    opened = cut_along(post.points, post.triangles, [around(1.3), around(2.6)])
+
+    left = opened.without(opened.lines == 0)
+
+    assert len(parts(left)) == 2
+    assert set(left.lines.tolist()) == {1}
+    assert (left.points[left.same] == left.points).all()

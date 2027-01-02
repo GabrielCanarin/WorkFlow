@@ -1,13 +1,15 @@
 # Where a stroke on the screen cuts a mesh: the rings its outline leaves around what it goes right
-# through, and of those only the ones the stroke was seen to pass over.
+# through, and of those the ones the stroke was seen to pass over with the walls behind them.
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy
 
 from ..core.knife import cut_off
 from ..core.pen import Place
-from .polylines import Line, point_tree, walked
+from .knife_walls import Crossing, Uncut, through_the_walls
+from .polylines import chains, point_tree
 from .surface_split import Sides, split
 
 # In pixels: triangles with longer sides than this under the stroke are cut smaller first, because
@@ -47,14 +49,17 @@ class Stroke:
 
 def cuts_of(
     points: numpy.ndarray, triangles: numpy.ndarray, view: View, stroke: Stroke
-) -> list[Line]:
+) -> list[list[Crossing]]:
+    # For each wall that the stroke passes over the cut through it, and then those behind it.
     outline = numpy.array(cut_off(stroke.places, closed=stroke.closed))
     points, triangles = _fine_under(points, triangles, view, stroke)
-    return [
-        line
-        for line in _crossings(points, triangles, view, outline)
+    crossings, uncut = _crossings(points, triangles, view, outline)
+    passed = [
+        number
+        for number, line in enumerate(crossings)
         if (point_tree(line.points).nearest(stroke.seen)[1] <= stroke.reach).sum() >= _SEEN
     ]
+    return through_the_walls(crossings, passed, _lengths_of(outline).sum(), uncut)
 
 
 def _fine_under(
@@ -87,14 +92,16 @@ def _reached(corners: numpy.ndarray, drawn: numpy.ndarray) -> numpy.ndarray:
 
 def _crossings(
     points: numpy.ndarray, triangles: numpy.ndarray, view: View, outline: numpy.ndarray
-) -> list[Line]:
+) -> tuple[list[Crossing], Uncut]:
     places, depth = view.places(points)
     within = _inside(places, outline)
     mixed = within[triangles]
-    crossed = triangles[(mixed.any(axis=1) & ~mixed.all(axis=1))]
-    crossed = crossed[numpy.isfinite(depth[crossed]).all(axis=1)]
-    if not len(crossed):
-        return []
+    crosses = mixed.any(axis=1) & ~mixed.all(axis=1)
+    crosses &= numpy.isfinite(depth[triangles]).all(axis=1)
+    uncut = Uncut(triangles, crosses, within)
+    if not crosses.any():
+        return [], uncut
+    crossed = triangles[crosses]
     sides = Sides.named(crossed, len(points))
     first, second = sides.ends.T
     through = within[first] != within[second]
@@ -105,7 +112,48 @@ def _crossings(
     found[through] = points[first[through]] + share[:, None] * (
         points[second[through]] - points[first[through]]
     )
-    return walked(found, sides.of[through[sides.of]].reshape(-1, 2))
+    links = _links(sides.of, within[crossed])
+    ways = set(map(tuple, links.tolist()))
+    lines = []
+    for chain in chains(links):
+        line = found[chain if _is_along(chain, ways) else chain[::-1]]
+        seen, between = _seen(line, view, outline), tuple(sides.ends[chain[0]].tolist())
+        lines.append(Crossing(line, chain[0] == chain[-1], seen=seen, between=between))
+    return lines, uncut
+
+
+def _links(sides: numpy.ndarray, within: numpy.ndarray) -> numpy.ndarray:
+    # From one side of each triangle that the outline crosses to the other, with what is inside the
+    # outline on the left.
+    alone = within.sum(axis=1) == 1
+    corner = numpy.where(alone, within.argmax(axis=1), within.argmin(axis=1))
+    rows = numpy.arange(len(sides))
+    after, before = sides[rows, corner], sides[rows, corner - 1]
+    return numpy.where(
+        alone[:, None], numpy.stack((after, before), axis=1), numpy.stack((before, after), axis=1)
+    )
+
+
+def _is_along(chain: list[int], ways: set[tuple[int, int]]) -> bool:
+    return 2 * sum(step in ways for step in pairwise(chain)) >= len(chain) - 1
+
+
+def _seen(line: numpy.ndarray, view: View, outline: numpy.ndarray) -> numpy.ndarray:
+    # How far along the outline each place is, and how deep.
+    places, shrunk = view.places(line)
+    ways = numpy.roll(outline, -1, axis=0) - outline
+    lengths = _lengths_of(outline)
+    apart = places[:, None] - outline
+    share = numpy.clip((apart * ways).sum(axis=2) / numpy.maximum(lengths, 1e-9) ** 2, 0, 1)
+    side = numpy.linalg.norm(apart - share[..., None] * ways, axis=2).argmin(axis=1)
+    rows = numpy.arange(len(places))
+    along = (numpy.cumsum(lengths) - lengths)[side] + share[rows, side] * lengths[side]
+    deep = (line @ view.to_screen[2, :3] + view.to_screen[2, 3]) / shrunk
+    return numpy.stack((along, deep), axis=1)
+
+
+def _lengths_of(outline: numpy.ndarray) -> numpy.ndarray:
+    return numpy.linalg.norm(numpy.roll(outline, -1, axis=0) - outline, axis=1)
 
 
 def _inside(places: numpy.ndarray, outline: numpy.ndarray) -> numpy.ndarray:

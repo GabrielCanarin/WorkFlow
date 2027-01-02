@@ -43,6 +43,13 @@ def test_the_middle_shows_over_the_strokes_only_while_they_are_repeated(view, ta
     assert seam_is_wanted(window())
 
 
+def test_the_middle_shows_with_no_tool_of_the_flow_in_hand(view):
+    view.retopology_tab, view.flow_tool = "FLOW", "NONE"
+    view.pen_mirror = view.knife_mirror = False
+
+    assert seam_is_wanted(window())
+
+
 @pytest.mark.parametrize(("tab", "overlays"), [("Item", True), ("WorkFlow", False)])
 def test_the_mirror_leaves_with_its_panel_and_with_the_overlays(view, tab, overlays):
     assert not seam_is_wanted(window(tab, overlays))

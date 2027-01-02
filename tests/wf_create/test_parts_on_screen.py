@@ -21,7 +21,7 @@ def sheet(monkeypatch) -> bpy.types.Object:
 
 def cut(sheet: bpy.types.Object, along: float) -> None:
     line = Line(numpy.linspace((along, -1, 0), (along, 1, 0), 21))
-    add_cuts(sheet, [line], line.points[0])
+    add_cuts(sheet, [[line]], line.points[0])
 
 
 def shown(sheet: bpy.types.Object) -> Parts | None:
@@ -66,6 +66,26 @@ def test_parts_on_screen_of_both_sides_of_a_mirror_have_one_shade(sheet):
     middles = parts.points[parts.triangles].mean(axis=1)[:, 0]
     assert (parts.shades[numpy.abs(middles) > 0.65] == 1).all()
     assert (parts.shades[numpy.abs(middles) < 0.6] == 0).all()
+
+
+def test_parts_on_screen_wait_while_the_mesh_is_edited(sheet):
+    cut(sheet, 0.33)
+    bpy.ops.object.mode_set(mode="EDIT")
+
+    assert check() is None
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert shown(sheet) is not None
+
+
+def test_parts_on_screen_stay_when_a_mirror_the_parts_do_not_take_is_turned_on(sheet):
+    sheet.wf_create_retopology.mirror = (True, False, False)
+    cut(sheet, 0.63)
+    parts = shown(sheet)
+
+    sheet.wf_create_retopology.mirror = (True, True, False)
+
+    assert shown(sheet) is parts
 
 
 def test_parts_on_screen_are_gone_with_the_cuts(sheet):

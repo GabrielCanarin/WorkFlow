@@ -104,7 +104,7 @@ class WF_CREATE_PG_settings(bpy.types.PropertyGroup):
     )
     show_lines: BoolProperty(
         name="Show Lines",
-        description="Show the lines drawn over the model",
+        description="Show the lines drawn over the model and its cuts",
         default=True,
         update=_redraw,
     )
@@ -186,6 +186,11 @@ class WF_CREATE_PG_line(bpy.types.PropertyGroup):
         name="Around",
         description="Whether it was drawn around a place, which stays whole: the cuts made before "
         "stop there",
+    )
+    behind: BoolProperty(
+        name="Behind",
+        description="Whether it goes through another wall of the same thing as the cut before it, "
+        "like the inside of a cup",
     )
     mirror: BoolVectorProperty(
         name="Mirror",

@@ -3,7 +3,7 @@
 import bpy
 
 from ..core.pen import FlowTool
-from ..flow_knife import tool_in_hand
+from ..flow_knife import picked_tool
 from ..flow_pen import put_away
 from ..on_screen import flow_tool_in_hand
 
@@ -21,7 +21,7 @@ class WF_CREATE_OT_aim_flow_pen(bpy.types.Operator):
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         try:
             mouse = event.mouse_region_x, event.mouse_region_y
-            tool_in_hand(context).aim(context, mouse, event.shift)
+            picked_tool(context).aim(context, mouse, event.shift)
         except ValueError:
             put_away()
         context.area.tag_redraw()

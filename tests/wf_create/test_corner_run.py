@@ -41,7 +41,7 @@ def done() -> Future:
     return future
 
 
-def held(tmp_path, *, asked=None, better=True, **ways) -> tuple[str, Recorder]:
+def held(tmp_path, *, asked=None, better=True, close=False, **ways) -> tuple[str, Recorder]:
     # `ways`: what lays the plain quads, what makes those that follow the corners, and when.
     recorder = Recorder(tmp_path, better)
     run = PartRun(recorder, None, tmp_path, lambda: False, Idle([recorder]))
@@ -53,7 +53,7 @@ def held(tmp_path, *, asked=None, better=True, **ways) -> tuple[str, Recorder]:
         save_quads(tmp_path / FOLLOWED, 1_000)
 
     with Beside(run, recorder) as beside:
-        corners = CornerRun(run, beside, asked)
+        corners = CornerRun(run, beside, asked, close=close)
         corners.read()
         best = corners.held(
             ways.get("lay", lay),
@@ -90,6 +90,17 @@ def test_held_makes_room_for_the_thinner_rows_in_the_number_asked_for(tmp_path):
     _, recorder = held(tmp_path, asked=1_000, better=False)
 
     assert count(tmp_path / recorder.best) == pytest.approx(1_000, rel=0.01)
+
+
+@pytest.mark.parametrize(("close", "quads"), [(False, 800), (True, 1_031)])
+def test_held_lays_more_again_where_far_fewer_came_and_the_number_counts(tmp_path, close, quads):
+    # Under nine tenths of what was asked for there is less room for the thinner rows.
+    def lay(share, output) -> None:
+        save_quads(tmp_path / output, round(share * (1_000 if share > 0.9 else 800)))
+
+    recorder = held(tmp_path, asked=1_000, better=False, lay=lay, close=close)[1]
+
+    assert count(tmp_path / recorder.best) == pytest.approx(quads, rel=0.01)
 
 
 def test_held_adds_the_thinner_rows_to_what_the_shape_needs(tmp_path):

@@ -2,7 +2,7 @@ import numpy
 import pytest
 from surface_shapes import block_with_hole, flat, ring, tunnels
 
-from wf_create.services.surface_tears import _cut, close_tears
+from wf_create.services.surface_tears import _cut, close_openings, close_tears
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -40,10 +40,10 @@ def test_close_tears_does_not_break_a_thin_handle():
     assert len(triangles) == len(handle.triangles)
 
 
-def test_close_tears_caps_a_missing_triangle():
+def test_close_openings_caps_a_missing_triangle():
     whole = ring(24, 12)
 
-    points, triangles = close_tears(whole.points, whole.triangles[1:], 1.0, 0.1)
+    points, triangles = close_openings(whole.points, whole.triangles[1:], 1.0)
 
     assert len(triangles) == len(whole.triangles)
     assert not len(Surface.of(points, triangles).edges.border)

@@ -3,8 +3,9 @@ import pytest
 import surface_shapes as shapes
 
 from wf_create.core.mirror import Plane
+from wf_create.services.cut_sides import Cut, along_mirror
 from wf_create.services.polylines import Line, reflected
-from wf_create.services.sections import Cut, Divided, along_mirror
+from wf_create.services.sections import Divided
 from wf_create.services.surface_topology import Surface
 
 pytestmark = pytest.mark.blender
@@ -21,9 +22,9 @@ def post() -> tuple[numpy.ndarray, numpy.ndarray]:
     return upright.points[:, [2, 0, 1]] - (LONG / 2, 0, 0), upright.triangles
 
 
-def ring(along: float, lean: float = 0.0) -> Line:
+def ring(along: float, lean: float = 0.0, radius: float = 1.0) -> Line:
     angle = numpy.linspace(0, 2 * numpy.pi, 80)
-    across, up = numpy.cos(angle), numpy.sin(angle)
+    across, up = radius * numpy.cos(angle), radius * numpy.sin(angle)
     points = numpy.stack((along + lean * up, across, up), axis=1)
     points[-1] = points[0]
     return Line(points, True)
@@ -101,6 +102,24 @@ def test_shades_of_the_halves_of_a_cut_along_the_mirror_are_two(post):
     assert found.seams[0].line.points[:, 0] == pytest.approx(0, abs=0.003)
 
 
+@pytest.mark.parametrize("outline_first", [True, False])
+def test_what_an_outline_keeps_whole_is_not_parted_by_an_earlier_cut_along_the_mirror(
+    post, outline_first
+):
+    angle = numpy.linspace(2 * numpy.pi, 0, 60)
+    up = 0.4 * numpy.sin(angle)
+    places = numpy.stack((0.4 * numpy.cos(angle), numpy.sqrt(1 - up**2), up), axis=1)
+    outline, along = Cut(Line(places, True), around=True), Cut(ring(0.0))
+    found = divided(post, outline, mirror=MIDDLE, count=4000)
+
+    cuts = (outline, along) if outline_first else (along, outline)
+    halves = found.halves_in(divided(post, *cuts, mirror=MIDDLE, count=4000), MIDDLE)
+
+    inside = min(range(2), key=lambda at: numpy.ptp(found.sections[at].points[:, 0]))
+    assert halves[inside] is outline_first
+    assert halves[1 - inside]
+
+
 @pytest.mark.parametrize(("place", "expected"), [(0.004, True), (0.1, False)])
 def test_along_mirror_is_a_cut_as_good_as_on_it(post, place, expected):
     assert along_mirror(Cut(ring(place)), MIDDLE, post[0]) is expected
@@ -151,3 +170,108 @@ def test_whole_is_one_section_with_no_seam(post):
     assert section.mirror == MIDDLE
     assert not found.seams
     assert not found.together
+
+
+def torus_cut(*turns: float) -> tuple[Surface, list[Line]]:
+    torus = shapes.ring()
+    middle = numpy.linalg.norm(torus.points[:, :2], axis=1)
+    large, small = (middle.max() + middle.min()) / 2, (middle.max() - middle.min()) / 2
+    lines = []
+    for turn in turns:
+        points = ring(0, radius=small).points[:, [1, 0, 2]] + (large, 0, 0)
+        cosine, sine = numpy.cos(turn), numpy.sin(turn)
+        lines.append(Line(points @ [[cosine, sine, 0], [-sine, cosine, 0], [0, 0, 1]], True))
+    return torus, lines
+
+
+def test_a_cut_that_divides_nothing_is_left_out():
+    torus, (one, other) = torus_cut(0, 1)
+
+    assert Divided.of(torus.points, torus.triangles, [Cut(one)], None, COUNT) is None
+    both = Divided.of(torus.points, torus.triangles, [Cut(one), Cut(other)], None, COUNT)
+    assert len(both.sections) == 2
+
+
+def test_a_cut_that_divides_nothing_leaves_the_others_as_they_are(post):
+    torus, (idle,) = torus_cut(0)
+    points, triangles = post
+    size = len(points)
+    both = (
+        numpy.concatenate((points, numpy.add(torus.points, (0, 0, 20)))),
+        numpy.concatenate((triangles, torus.triangles + size)),
+    )
+    idle = Line(numpy.add(idle.points, (0, 0, 20)), True)
+
+    found = Divided.of(*both, [Cut(idle), Cut(ring(0.43))], None, COUNT)
+
+    (seam,) = found.seams
+    assert seam.line.points[:, 0] == pytest.approx(0.43, abs=1e-3)
+    assert len(found.sections) == 2
+
+
+def test_the_same_cut_drawn_alone_and_then_with_the_mirror_is_on_both_sides(post):
+    found = divided(post, Cut(ring(1.03), alone=True), Cut(ring(1.032)), mirror=MIDDLE)
+
+    assert len(found.sections) == 3
+    assert not found.together
+
+
+def test_a_belt_of_one_cut_alone_and_one_on_both_sides_keeps_both(post):
+    found = divided(post, Cut(ring(1.0), alone=True), Cut(ring(1.4)), mirror=MIDDLE)
+
+    assert len(found.sections) == 5
+    assert len(found.together) == 1
+
+
+def test_a_cut_that_leaves_less_than_a_part_goes_with_its_image(post):
+    cuts = Cut(ring(1.03)), Cut(ring(1.04)), Cut(ring(-1.5), alone=True)
+
+    found = divided(post, *cuts, mirror=MIDDLE)
+
+    assert len(found.sections) == 5
+    assert len(found.seams) == 2
+
+
+@pytest.fixture(scope="module")
+def cup() -> tuple[numpy.ndarray, numpy.ndarray]:
+    # Along x: closed at -2, open at 2, with a wall 0.3 thick.
+    around, heights = 48, 40
+    angle = numpy.arange(around) / around * 2 * numpy.pi
+    outer = [(1.0, at) for at in numpy.linspace(-2, 2, heights)]
+    inner = [(0.7, at) for at in numpy.linspace(2, -1.7, heights)]
+    rows = [(0.02, -2.0), (0.5, -2.0), *outer, *inner, (0.35, -1.7), (0.02, -1.7)]
+    radius, along = numpy.array(rows).T[:, :, None]
+    points = numpy.stack(
+        numpy.broadcast_arrays(along, radius * numpy.cos(angle), radius * numpy.sin(angle)), axis=2
+    ).reshape(-1, 3)
+    here = numpy.arange((len(rows) - 1) * around)
+    after = here - here % around + (here + 1) % around
+    quads = numpy.stack((here, after, after + around, here + around), axis=1)
+    return points, numpy.concatenate((quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]))
+
+
+def test_the_walls_of_something_hollow_are_one_part(cup):
+    cuts = [Cut(ring(0.4)), Cut(ring(0.4, radius=0.7), behind=True)]
+
+    found = Divided.of(*cup, cuts, None, COUNT)
+
+    assert len(found.sections) == 3
+    shades = found.shades()
+    ends = [each.points[:, 0].max() > 1 for each in found.sections]
+    assert sorted(zip(ends, shades.tolist(), strict=True)) == [(False, 0), (False, 0), (True, 1)]
+    (pair,) = found.walls
+    assert not any(ends[section] for section in pair)
+
+
+def test_the_walls_of_both_sides_of_a_mirror_have_one_shade(cup):
+    points, triangles = cup
+    size = len(points)
+    two = (
+        numpy.concatenate((numpy.add(points, (4, 0, 0)), points * (-1, 1, 1) - (4, 0, 0))),
+        numpy.concatenate((triangles, triangles[:, ::-1] + size)),
+    )
+    cuts = [Cut(ring(4.4)), Cut(ring(4.4, radius=0.7), behind=True)]
+
+    found = Divided.of(*two, cuts, MIDDLE, COUNT)
+
+    assert sorted(numpy.bincount(found.shades()).tolist()) == [2, 4]

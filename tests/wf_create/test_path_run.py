@@ -96,14 +96,18 @@ def test_path_task_saved_and_loaded_keeps_what_the_user_asked_for(folder):
 
 
 def test_path_task_saved_and_loaded_keeps_the_cuts_and_the_map(folder):
-    cuts = Cuts.of([(numpy.eye(3), True, False, True), (numpy.ones((2, 3)), False, True, False)])
+    cuts = Cuts.of(
+        [
+            (numpy.eye(3), True, (False, True, False)),
+            (numpy.ones((2, 3)), False, (True, False, True)),
+        ]
+    )
     heat = Heat(numpy.ones((4, 3)), numpy.array([[0, 1, 2]]), numpy.full((4, 1), 0.5))
 
     task(cuts=cuts, heat=heat).save(folder)
     found = PathTask.load(folder)
 
-    assert found.cuts.alone.tolist() == [False, True]
-    assert found.cuts.around.tolist() == [True, False]
+    assert found.cuts.kinds.tolist() == [[False, True, False], [True, False, True]]
     assert found.cuts.lines.closed.tolist() == [True, False]
     assert found.cuts.lines.points == pytest.approx(cuts.lines.points)
     assert found.drawing is None

@@ -11,6 +11,7 @@ from wf_create.services.flow_lines import (
     calmed,
     clear_lines,
     lines_in_engine,
+    mirrors_on,
     read_lines,
 )
 from wf_create.services.polylines import Line
@@ -140,10 +141,13 @@ def test_lines_in_engine_bring_the_reflections_of_a_mirror_that_is_off(sheet):
     add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
 
     # The quads are reflected, and the lines with them.
-    assert starts(lines_in_engine(sheet, Matrix())) == [(0.2, 0.4, 0)]
+    assert starts(lines_in_engine(sheet, Matrix(), mirrors_on(sheet))) == [(0.2, 0.4, 0)]
 
     mirror(sheet, False, False, False)
-    assert starts(lines_in_engine(sheet, Matrix())) == [(0.2, 0.4, 0), (-0.2, 0.4, 0)]
+    assert starts(lines_in_engine(sheet, Matrix(), mirrors_on(sheet))) == [
+        (0.2, 0.4, 0),
+        (-0.2, 0.4, 0),
+    ]
 
 
 def test_lines_in_engine_leave_out_what_was_drawn_only_on_the_side_that_is_not_kept(sheet):
@@ -151,11 +155,11 @@ def test_lines_in_engine_leave_out_what_was_drawn_only_on_the_side_that_is_not_k
     add_line(sheet, across((-0.6, 0.4, 0), (-0.2, 0.4, 0)), REACH, mirrored=False)
     add_line(sheet, across((-0.4, 0.1, 0), (0.4, 0.1, 0)), REACH, mirrored=False)
 
-    (kept,) = lines_in_engine(sheet, Matrix())
+    (kept,) = lines_in_engine(sheet, Matrix(), mirrors_on(sheet))
     assert (kept.points[:, 0].min(), kept.points[:, 0].max()) == pytest.approx((0, 0.4))
 
     sheet.wf_create_retopology.mirror_below = (True, False, False)
-    first, second = lines_in_engine(sheet, Matrix())
+    first, second = lines_in_engine(sheet, Matrix(), mirrors_on(sheet))
     assert first.points[0] == pytest.approx((-0.6, 0.4, 0))
     assert (second.points[:, 0].min(), second.points[:, 0].max()) == pytest.approx((-0.4, 0))
 
@@ -163,7 +167,7 @@ def test_lines_in_engine_leave_out_what_was_drawn_only_on_the_side_that_is_not_k
 def test_lines_in_engine_are_in_the_space_of_the_surface(sheet):
     add_line(sheet, across((0.2, 0.4, 0), (0.8, 0.4, 0)), REACH)
 
-    (line,) = lines_in_engine(sheet, Matrix.Diagonal((2, 2, 2, 1)))
+    (line,) = lines_in_engine(sheet, Matrix.Diagonal((2, 2, 2, 1)), mirrors_on(sheet))
 
     assert line.points[0] == pytest.approx((0.1, 0.2, 0))
 
@@ -187,7 +191,7 @@ def test_lines_in_engine_join_the_mirrors_that_are_on_with_those_that_are_off(sh
     mirror(sheet, False, True, False)
 
     # Reflected across X, which is off now, and cut at Y, where only the negative side is kept.
-    first, second = lines_in_engine(sheet, Matrix())
+    first, second = lines_in_engine(sheet, Matrix(), mirrors_on(sheet))
     assert first.points[[0, -1]] == pytest.approx(numpy.array([[0.2, -0.4, 0], [0.5, 0, 0]]))
     assert second.points == pytest.approx(first.points * (-1, 1, 1))
 
@@ -219,7 +223,7 @@ def test_a_mirrored_line_goes_along_when_a_rotation_is_applied(ball):
     assert tuple(ball.wf_create_retopology.mirror) == (False, True, False)
     (line,) = read_lines(ball)
     assert [plane.axis for plane in line.mirrors] == [1]
-    assert len(lines_in_engine(ball, Matrix())) == 1
+    assert len(lines_in_engine(ball, Matrix(), mirrors_on(ball))) == 1
 
 
 def test_a_line_turned_to_a_slant_goes_on_alone(ball):

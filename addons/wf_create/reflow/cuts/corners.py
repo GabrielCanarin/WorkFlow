@@ -5,13 +5,11 @@ from dataclasses import replace
 
 import numpy
 
-from ...services.polylines import Line, point_tree, reflected
+from ...services.polylines import Line, above_mirror, point_tree, reflected
 from ...services.surface_gaps import border_loops
 from ..quad_mesh import QuadMesh
-from .borders import Part
+from .borders import ONE_PLACE, Part
 
-# As a share of a quad: ends of cuts this close are one corner.
-_ONE_PLACE = 1e-3
 # In vertices: how far along the border from the nearest one a corner may go.
 _NEAR = 3
 
@@ -30,11 +28,12 @@ def with_corners(part: Part, lines: Sequence[Line]) -> Part:
         chosen = _vertices_for(mesh.points[loops[number]], own)
         if chosen is None:
             continue
-        vertices = numpy.array(loops[number])[chosen]
+        at, goals = _moved(mesh.points[loops[number]], own, chosen)
+        vertices = numpy.array(loops[number])[at]
         if part.mirror is not None:
             twins = places.nearest(reflected(mesh.points[vertices], part.mirror))[0]
-            points[twins] = reflected(own, part.mirror)
-        points[vertices] = own
+            points[twins] = reflected(goals, part.mirror)
+        points[vertices] = goals
     return replace(part, mesh=QuadMesh(points, mesh.quads))
 
 
@@ -43,10 +42,10 @@ def _corners(part: Part, lines: Sequence[Line]) -> numpy.ndarray:
     ends = [line.points[[0, -1]] for line in lines if not line.closed]
     found = numpy.concatenate(ends) if ends else numpy.zeros((0, 3))
     if part.mirror is not None:
-        found = found[part.mirror.side * (found[:, part.mirror.axis] - part.mirror.place) > 0]
+        found = found[above_mirror(found, part.mirror) > 0]
     kept: list[numpy.ndarray] = []
     for place in found:
-        if all(numpy.linalg.norm(place - other) > _ONE_PLACE * part.quad for other in kept):
+        if all(numpy.linalg.norm(place - other) > ONE_PLACE * part.quad for other in kept):
             kept.append(place)
     return numpy.array(kept).reshape(-1, 3)
 
@@ -73,6 +72,24 @@ def _vertices_for(loop: numpy.ndarray, corners: numpy.ndarray) -> numpy.ndarray 
         if price < best and _in_order(chosen):
             best, found = price, numpy.array(chosen)[numpy.argsort(order)]
     return found
+
+
+def _moved(
+    loop: numpy.ndarray, corners: numpy.ndarray, chosen: numpy.ndarray
+) -> tuple[list[int], numpy.ndarray]:
+    # Which vertices of the border go where. One that was closer to a corner than the chosen one is
+    # left behind it, halfway to the next, and not in the same place.
+    goals: dict[int, numpy.ndarray] = {}
+    nearest = numpy.linalg.norm(loop[:, None] - corners, axis=2).argmin(axis=0)
+    for corner, near, at in zip(corners, nearest.tolist(), chosen.tolist(), strict=True):
+        steps = (at - near + len(loop) // 2) % len(loop) - len(loop) // 2
+        way = int(numpy.sign(steps))
+        beyond = loop[(near - way) % len(loop)]
+        for step in range(1, abs(steps) + 1):
+            share = step / (abs(steps) + 1)
+            goals[(at - step * way) % len(loop)] = corner + share * (beyond - corner)
+    goals |= dict(zip(chosen.tolist(), corners, strict=True))
+    return list(goals), numpy.array(list(goals.values()))
 
 
 def _in_order(chosen: Sequence[int]) -> bool:

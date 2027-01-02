@@ -15,7 +15,7 @@ from test_flow_pen import (  # noqa: F401 - fixtures
 from test_paint_heat import looking_at
 
 from wf_create.core.pen import FlowTool
-from wf_create.flow_knife import Knife, tool_in_hand
+from wf_create.flow_knife import Knife, picked_tool
 from wf_create.flow_pen import Pen, sight
 from wf_create.on_screen import flow_tool_in_hand
 from wf_create.operators.draw_flow_line import WF_CREATE_OT_draw_flow_line
@@ -101,6 +101,23 @@ def test_erase_flow_lines_leaves_what_the_other_tool_made(sheet, cutting, cuts):
     assert [line.cut for line in read_lines(sheet)] == [not cuts]
 
 
+def test_erase_flow_lines_without_a_cut_takes_nothing(sheet, cutting):  # noqa: F811
+    draw(cutting, (300, 400), (600, 400))
+
+    assert bpy.ops.wf_create.erase_flow_lines(cuts=True) == {"CANCELLED"}
+
+    assert len(read_lines(sheet)) == 1
+
+
+def test_a_line_that_ends_beside_a_cut_does_not_reach_for_it(sheet, cutting):  # noqa: F811
+    cut(cutting, (200, 500), (800, 500))
+
+    draw(cutting, (500, 300), (500, 490))
+
+    line = next(line for line in read_lines(sheet) if not line.cut)
+    assert line.points[:, 1].max() == pytest.approx(-0.02, abs=0.005)
+
+
 def test_a_click_cuts_nothing(sheet, cutting):  # noqa: F811
     assert not cut(cutting, (500, 500), (502, 500))
 
@@ -117,12 +134,12 @@ def test_the_knife_shows_its_stroke(cutting):
     assert not sight().closing
 
 
-def test_tool_in_hand_is_the_one_picked(cutting, view):  # noqa: F811
-    assert isinstance(tool_in_hand(cutting), Knife)
+def test_picked_tool_is_the_one_of_the_panel(cutting, view):  # noqa: F811
+    assert isinstance(picked_tool(cutting), Knife)
 
     view.flow_tool = "DRAW"
 
-    assert isinstance(tool_in_hand(cutting), Pen)
+    assert isinstance(picked_tool(cutting), Pen)
 
 
 def test_dragging_with_the_knife_leaves_a_cut(sheet, clicking, view):  # noqa: F811

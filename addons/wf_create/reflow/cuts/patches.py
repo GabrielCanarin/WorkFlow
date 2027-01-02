@@ -7,22 +7,24 @@ from dataclasses import dataclass, replace
 import numpy
 
 from ...core.mirror import Plane
-from ...services.polylines import Line, point_tree, reflected
+from ...services.polylines import Line, farthest_apart, reflected
 from ...services.surface_topology import (
     Walls,
     corner_shape,
     face_normals,
-    quad_across,
+    halves,
     triangle_tree,
     unit,
 )
 from ..quad_mesh import QuadMesh
 from ..rings.squared import squared, squares_of
+from .bands import HIGH, facing_outwards
+from .borders import ONE_PLACE
 from .chart import Chart
 from .rail import Rail
 
-# In quads: a larger piece has rows of its own, and so has a strip higher than this.
-_LARGEST, _HIGH = 150, 5.0
+# In quads: a larger piece has rows of its own.
+_LARGEST = 150
 # A grid has at least so many quads along each side.
 _FEWEST = 2
 # In right angles: where the border turns more than this the piece has a corner.
@@ -35,8 +37,8 @@ _TRIES, _FEW_ROUNDS, _ROUNDS = 16, 24, 120
 # How much the worst quad counts beside all of them, and quads that are folded, and the worst piece
 # that is good enough.
 _WORST, _FOLDED, _GOOD = 0.2, 1.0, 0.3
-# As a share of a quad: ends of cuts this close are one corner.
-_ONE_PLACE = 1e-3
+# In quads: how far the piece may be from its grid.
+_BESIDE = 1.0
 _RIGHT, _LEAST = math.pi / 2, 1e-20
 
 
@@ -77,7 +79,14 @@ def patch_in(
         one, other = patch.along
         counts[one] = counts[other] = 2 * round((counts[one] + counts[other]) / 4)
     sides = [Rail.of(line, quad).evenly(count) for line, count in zip(lines, counts, strict=True)]
-    return patch if _best(patch, around(patch, sides, lines))[1] < _GOOD else None
+    mesh, price = _best(patch, around(patch, sides, lines))
+    return patch if price < _GOOD and _reaches(mesh, points[triangles].mean(axis=1), quad) else None
+
+
+def _reaches(mesh: QuadMesh, places: numpy.ndarray, quad: float) -> bool:
+    # Whether no place of the piece sticks out of the grid, as the fingers of a hand do.
+    grid = triangle_tree(mesh.points, halves(mesh.quads))
+    return bool(grid.nearest(places)[3].max() < _BESIDE * quad)
 
 
 def around(
@@ -86,7 +95,7 @@ def around(
     # The places along each cut in one row around the piece.
     if lines[0].closed:
         return sides[0] if len(lines) == 1 else None
-    left, room = list(sides), _ONE_PLACE * patch.quad
+    left, room = list(sides), ONE_PLACE * patch.quad
     if patch.mirror is not None:
         left += [
             reflected(side, patch.mirror)
@@ -114,17 +123,22 @@ def _along(patch: Patch, lines: Sequence[Line]) -> tuple[int, int] | None:
     for one in range(len(lines)):
         for other in range(one + 1, len(lines)):
             first, second = lines[one], lines[other]
-            away = max(
-                float(point_tree(here.points).nearest(there.points)[1].max())
-                for here, there in ((first, second), (second, first))
-            )
-            if away < min(_HIGH * patch.quad, first.length, second.length):
+            if _shares_an_end(first, second, patch.quad):
+                continue
+            if farthest_apart(first, second) < min(HIGH * patch.quad, first.length, second.length):
                 found = one, other
     return found
 
 
-def filled(patch: Patch, border: numpy.ndarray) -> QuadMesh:
-    return _relaxed(patch, _best(patch, border)[0], len(border), _ROUNDS)
+def _shares_an_end(one: Line, other: Line, quad: float) -> bool:
+    ends = one.points[[0, -1], None] - other.points[None, [0, -1]]
+    return bool(numpy.linalg.norm(ends, axis=2).min() < ONE_PLACE * quad)
+
+
+def filled(patch: Patch, border: numpy.ndarray | None) -> QuadMesh | None:
+    # None where the parts around it left it a border that no good grid fits.
+    mesh, price = _best(patch, border)
+    return _relaxed(patch, mesh, len(border), _ROUNDS) if price < _FOLDED else None
 
 
 def _best(patch: Patch, border: numpy.ndarray | None) -> tuple[QuadMesh | None, float]:
@@ -235,9 +249,7 @@ def _laid(patch: Patch, border: numpy.ndarray, grid: _Grid) -> QuadMesh:
     # The quad in a corner that is folded has two vertices in one place.
     ends = numpy.sort(quads, axis=1)
     quads = quads[(ends[:, 1:] != ends[:, :-1]).all(axis=1)]
-    facing = patch.walls.nearest(points[quads].mean(axis=1))[1]
-    outwards = (quad_across(points[quads]) * facing).sum() > 0
-    return QuadMesh(points, quads if outwards else quads[:, ::-1])
+    return facing_outwards(QuadMesh(points, quads), patch.walls)
 
 
 def _outline(grid: _Grid, count: int) -> list[numpy.ndarray]:

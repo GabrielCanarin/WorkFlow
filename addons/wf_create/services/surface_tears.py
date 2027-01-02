@@ -13,6 +13,8 @@ from .surface_topology import cross, half_edges, surface_edges, vertex_sum
 _ROUNDS = 12
 # Around a rod the same cut would break it in two: only a thread this thin is a mistake.
 _THREAD_SHARE = 0.3
+# As a share of the longest one, how close an opening runs to the places of one that stays.
+_SAME_OPENING = 0.0125
 _NEVER = 1e9
 
 
@@ -39,8 +41,6 @@ def close_tears(
     # between searches.
     if _disagrees(triangles):
         return points, triangles
-    small = [loop for loop in _border_loops(triangles) if _around(points, loop) < longest]
-    points, triangles = _capped(points, triangles, small)
     changed = None
     for _ in range(_ROUNDS):
         loops, found = _tear_loops(points, triangles, longest, spacing, changed)
@@ -49,6 +49,23 @@ def close_tears(
         changed = points[found]
         points, triangles = _cut(points, triangles, loops)
     return points, triangles
+
+
+def close_openings(
+    points: numpy.ndarray,
+    triangles: numpy.ndarray,
+    longest: float,
+    kept: numpy.ndarray | None = None,
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    # `longest` is how far it is around the largest one. Those that run along the places in `kept`
+    # stay.
+    if _disagrees(triangles):
+        return points, triangles
+    small = [loop for loop in _border_loops(triangles) if _around(points, loop) < longest]
+    if kept is not None and len(kept):
+        places, same = point_tree(kept), _SAME_OPENING * longest
+        small = [loop for loop in small if places.nearest(points[loop])[1].mean() > same]
+    return _capped(points, triangles, small)
 
 
 def _around(points: numpy.ndarray, loop: list[int]) -> float:

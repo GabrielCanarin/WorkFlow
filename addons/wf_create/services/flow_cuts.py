@@ -3,80 +3,115 @@
 # one side of it, and the other side is its reflection.
 from collections.abc import Sequence
 from dataclasses import replace
+from itertools import zip_longest
 
 import bpy
 import numpy
 from mathutils import Matrix
 
 from ..core.mirror import Plane
+from .cut_sides import Cut, walls_of
 from .flow_lines import Drawn, mirrors_on, read_lines, store_lines
 from .knife import Stroke, View, cuts_of
 from .mesh_data import triangle_corners, vertex_positions
 from .polylines import Line
-from .sections import Cut
 from .surface_drawn import kept_part, repeated
-from .surface_topology import in_one_place
+from .surface_topology import joined
 
-# As a share of the size of a mesh: vertices this close are one.
-_SAME_PLACE = 1e-6
-# As a share of the length of a cut: one that stays this close to a mirror runs along it, and what
-# is shorter than this on one side of it is nothing.
-_ALONG, _SCRAP = 0.03, 0.02
+# As a share of the length of a cut: one that stays this close to a mirror, and much closer all in
+# all, runs along it. What is shorter than this on one side of it is nothing.
+_ALONG, _MEAN, _SCRAP = 0.03, 0.005, 0.02
 
 
 def cut_through(
     evaluated: bpy.types.Object, to_scene: Matrix, view: View, stroke: Stroke
-) -> list[Line]:
-    # view and stroke are in the scene, the cuts in the space of the mesh.
+) -> list[list[Line]]:
+    # view and stroke are in the scene, the cuts in the space of the mesh. The ones through all the
+    # walls of one thing are together.
     mesh = evaluated.to_mesh()
     try:
         points, triangles = vertex_positions(mesh).astype(numpy.float64), triangle_corners(mesh)
     finally:
         evaluated.to_mesh_clear()
-    first, same = in_one_place(points, _SAME_PLACE)
-    placed, back = _placed(points[first], to_scene), to_scene.inverted()
+    points, triangles = joined(points, triangles)
+    placed, back = _placed(points, to_scene), to_scene.inverted()
     return [
-        Line(_placed(line.points, back), line.closed)
-        for line in cuts_of(placed, same[triangles], view, stroke)
+        [Line(_placed(line.points, back), line.closed) for line in walls]
+        for walls in cuts_of(placed, triangles, view, stroke)
     ]
 
 
 def add_cuts(
     source: bpy.types.Object,
-    cuts: Sequence[Line],
+    cuts: Sequence[Sequence[Line]],
     start: numpy.ndarray,
     *,
     around: bool = False,
     mirrored: bool = True,
-) -> None:
-    # start: where the stroke began, which tells the side that is repeated.
-    on = mirrors_on(source)
-    found = [Drawn(cut.points, cut.closed, cut=True, around=around) for cut in cuts]
-    for plane in on:
-        side = replace(plane, side=1 if start[plane.axis] >= plane.place else -1)
-        found = [part for cut in found for part in _beside(cut, side, mirrored)]
+) -> bool:
+    # cuts: the ones through all the walls of one thing together. start: where the stroke began,
+    # which tells the side of a mirror that is repeated. Whether there is any cut.
+    on, found = mirrors_on(source), []
+    for walls in cuts:
+        # Most of what is cut out is on the side that is kept.
+        kept = walls[0].points.mean(axis=0) if around else start
+        sides = [replace(plane, side=1 if kept[plane.axis] >= plane.place else -1) for plane in on]
+        parts = [
+            Drawn(cut.points, cut.closed, cut=True, around=around, behind=at > 0)
+            for at, cut in enumerate(walls)
+        ]
+        found += _led([part for cut in parts for part in _on_one_side(cut, sides, mirrored)])
     store_lines(source, [*read_lines(source), *found])
+    return bool(found)
+
+
+def mirrors_of_quads(source: bpy.types.Object) -> tuple[Plane, ...]:
+    # Of the mirrors that are on, the ones the quads are made with: parts take one at most.
+    on = mirrors_on(source)
+    return on[:1] if any(line.cut for line in source.wf_create_retopology.lines) else on
 
 
 def cuts_in_engine(source: bpy.types.Object, to_local: Matrix, on: Sequence[Plane]) -> list[Cut]:
     to_engine, found = to_local.inverted(), []
-    for cut in read_lines(source):
-        if not cut.cut:
-            continue
-        parts = [cut]
-        for plane in on:
-            # The mirror may be on since after it was drawn.
-            parts = [side for part in parts for side in _beside(part, plane, mirrored=False)]
-        for part in parts:
-            lines: list[Line] = [part]
-            for plane in part.mirrors:
-                if plane not in on:
-                    lines = [copy for line in lines for copy in repeated(line, plane)]
+    for walls in walls_of([line for line in read_lines(source) if line.cut]):
+        # The mirror may be on since after it was drawn.
+        parts = [part for cut in walls for part in _on_one_side(cut, on, mirrored=False)]
+        for copy in _copies(_led(parts), on):
             # What runs along a mirror has no other side.
-            alone = any(plane not in part.mirrors and not _is_along(part, plane) for plane in on)
-            placed = [Line(_placed(line.points, to_engine), line.closed) for line in lines]
-            found += [Cut(line, alone, cut.around) for line in placed]
+            alone = any(plane not in copy.mirrors and not _is_along(copy, plane) for plane in on)
+            line = Line(_placed(copy.points, to_engine), copy.closed)
+            found.append(Cut(line, alone, copy.around, copy.behind))
     return found
+
+
+def _copies(walls: list[Drawn], on: Sequence[Plane]) -> list[Drawn]:
+    # The cuts through all the walls of one thing, and then on the other side of every mirror that
+    # was turned off since.
+    sides = [walls]
+    for plane in dict.fromkeys(plane for cut in walls for plane in cut.mirrors):
+        if plane not in on:
+            sides = [_led(side) for walls in sides for side in _repeated(walls, plane)]
+    return [cut for side in sides for cut in side]
+
+
+def _repeated(walls: Sequence[Drawn], plane: Plane) -> list[list[Drawn]]:
+    copies = [
+        [replace(cut, points=copy.points, closed=copy.closed) for copy in repeated(cut, plane)]
+        for cut in walls
+    ]
+    return [[cut for cut in side if cut is not None] for side in zip_longest(*copies)]
+
+
+def _led(walls: list[Drawn]) -> list[Drawn]:
+    # The first one is behind no other, whatever was before it.
+    return [replace(cut, behind=cut.behind and at > 0) for at, cut in enumerate(walls)]
+
+
+def _on_one_side(cut: Drawn, planes: Sequence[Plane], mirrored: bool) -> list[Drawn]:
+    parts = [cut]
+    for plane in planes:
+        parts = [side for part in parts for side in _beside(part, plane, mirrored)]
+    return parts
 
 
 def _beside(cut: Drawn, plane: Plane, mirrored: bool) -> list[Drawn]:
@@ -97,8 +132,13 @@ def _beside(cut: Drawn, plane: Plane, mirrored: bool) -> list[Drawn]:
     ]
 
 
-def _is_along(cut: Line, plane: Plane) -> bool:
-    return bool(numpy.abs(cut.points[:, plane.axis] - plane.place).max() < _ALONG * cut.length)
+def _is_along(cut: Drawn, plane: Plane) -> bool:
+    if cut.around:
+        return False
+    away = cut.points[:, plane.axis] - plane.place
+    return bool(
+        numpy.abs(away).max() < _ALONG * cut.length and abs(away.mean()) < _MEAN * cut.length
+    )
 
 
 def _placed(points: numpy.ndarray, matrix: Matrix) -> numpy.ndarray:

@@ -10,6 +10,7 @@ from reflow_tubes import COLUMNS, ROWS, moved, open_tube, ring_at
 from wf_create.core.mirror import Plane
 from wf_create.reflow.cuts.bands import Band, band_between
 from wf_create.reflow.cuts.borders import Part, border_along
+from wf_create.reflow.cuts.corners import with_corners
 from wf_create.reflow.cuts.fitted import fitted
 from wf_create.reflow.cuts.flat_corners import without_flat_corners, without_split_quads
 from wf_create.reflow.cuts.halves import below_mirror, parted
@@ -20,6 +21,7 @@ from wf_create.services.sections import CutSeam
 from wf_create.services.surface_fit import folded_vertices
 from wf_create.services.surface_gaps import border_loops
 from wf_create.services.surface_grid import Grid
+from wf_create.services.surface_mirror import Seam, joined
 from wf_create.services.surface_topology import halves, triangle_tree
 
 pytestmark = pytest.mark.blender
@@ -111,6 +113,43 @@ def test_fitted_band_goes_from_one_part_to_the_other():
     assert len(made[1].quads) % 2 == 0
 
 
+def test_fitted_lid_on_a_band_takes_the_number_of_the_part_below_it():
+    # A box with a flat lid, cut off around the lid and a little below it.
+    lower, between = open_tube(COLUMNS - 6), moved(open_tube(rows=2), (0, 0, ROWS))
+    lines = [ring_at(ROWS + 2), ring_at(ROWS)]
+    band = band_between(between.points, halves(between.quads), lines, 1.0, None)
+    rim = lines[0].points
+    around = numpy.arange(len(rim))
+    disk = numpy.stack((around, numpy.roll(around, -1), numpy.full(len(rim), len(rim))), axis=1)
+    points = numpy.vstack((rim, rim.mean(axis=0)))
+    lid = patch_in(points, disk, lines[:1], 1.0, None)
+
+    made = fitted(
+        [lid, band, Part(lower, 1.0)],
+        [triangle_tree(points, disk), walls(between), walls(lower)],
+        [CutSeam(lines[0], (0, 1)), CutSeam(lines[1], (1, 2))],
+    )
+
+    assert isinstance(lid, Patch)
+    for at, line in enumerate(lines):
+        assert_meet(places_on(made[at], line), places_on(made[at + 1], line))
+
+
+def test_fitted_band_between_parts_that_do_not_agree_is_not_filled(monkeypatch):
+    monkeypatch.setattr("wf_create.reflow.cuts.fitted.with_count", lambda part, *_: part)
+    upper, lower = open_tube(), moved(open_tube(COLUMNS + 2), (0, 0, -ROWS - 2))
+    between, lines = moved(open_tube(rows=2), (0, 0, -2)), [ring_at(0), ring_at(-2)]
+    band = band_between(between.points, halves(between.quads), lines, 1.0, None)
+
+    made = fitted(
+        [Part(upper, 1.0), band, Part(lower, 1.0)],
+        [walls(upper), walls(between), walls(lower)],
+        [CutSeam(lines[0], (0, 1)), CutSeam(lines[1], (1, 2))],
+    )
+
+    assert made[1] is None
+
+
 def test_fitted_patch_takes_the_vertices_of_the_part_around_it():
     # A sheet with a square window, and what was cut out of it.
     sheet = QuadMesh(*quad_sheet(12, 12))
@@ -127,6 +166,37 @@ def test_fitted_patch_takes_the_vertices_of_the_part_around_it():
     assert isinstance(patch, Patch)
     assert len(made[1].quads) == 16
     assert_meet(places_on(made[0], line), places_on(made[1], line))
+
+
+def test_corners_leave_no_two_vertices_in_one_place():
+    # Cuts from edge to edge that end one vertex after another: every second one may be a corner.
+    sheet = QuadMesh(*quad_sheet(6, 6))
+    lines = [straight((0, 0, 0), (3, 0, 0)), straight((3, 0, 0), (6, 0, 0))]
+
+    found = with_corners(Part(sheet, 1.0), lines).mesh
+
+    (loop,) = border_loops(found.quads)
+    border = found.points[loop]
+    steps = numpy.linalg.norm(border - numpy.roll(border, 1, axis=0), axis=1)
+    assert steps.min() > 0.3
+    assert [len(border_along(found, line)) % 2 for line in lines] == [1, 1]
+
+
+def test_fitted_patch_with_too_few_vertices_around_it_is_not_filled():
+    # One quad of the sheet is the window, and a grid takes more than four vertices.
+    sheet = QuadMesh(*quad_sheet(3, 3))
+    frame = QuadMesh(sheet.points * 4, numpy.delete(sheet.quads, 4, axis=0))
+    pane = QuadMesh(*quad_sheet(4, 4))
+    pane = QuadMesh(numpy.add(pane.points, (4, 4, 0)), pane.quads)
+    corners = [(4, 4, 0), (8, 4, 0), (8, 8, 0), (4, 8, 0), (4, 4, 0)]
+    line = Line(numpy.concatenate([straight(*ends).points for ends in pairwise(corners)]), True)
+    patch = patch_in(pane.points, halves(pane.quads), [line], 1.0, None)
+
+    made = fitted([Part(frame, 4.0), patch], [walls(frame), walls(pane)], [CutSeam(line, (0, 1))])
+
+    assert isinstance(patch, Patch)
+    assert len(made[0].quads) == 8
+    assert made[1] is None
 
 
 def test_fitted_part_on_both_sides_of_a_cut_meets_itself():
@@ -180,6 +250,23 @@ def test_without_flat_corners_leaves_the_corners_of_the_part():
     made = without_flat_corners(Part(sheet, 1.0), sides)
 
     assert made.mesh is sheet
+
+
+def test_without_flat_corners_folds_two_that_meet_on_the_mirror():
+    # Both have the vertex in the middle of the cut, which has four quads.
+    places = [(0, 0), (1, 0), (2, 0), (3, 0), (1, -1), (0, -2), (1, -2), (2, -2), (3, -2)]
+    half = numpy.array([(0, 4, 2, 1), (5, 6, 4, 0), (4, 6, 7, 2), (7, 8, 3, 2)])
+    points = numpy.column_stack((places, numpy.zeros(len(places))))
+    mirror = Plane(0, 0.0)
+    on = points[:, [0]] == 0
+    mesh = QuadMesh(*joined(points, half, Seam([mirror], on)))
+
+    made = without_flat_corners(Part(mesh, 1.0, mirror), [straight((-3, 0, 0), (3, 0, 0))]).mesh
+
+    grid = Grid.of(made.quads, len(made.points))
+    top = grid.valence[(made.points[:, 1] == 0) & (grid.valence > 0)]
+    assert len(made.quads) == 6
+    assert sorted(top.tolist()) == [2, 2, 3, 3, 3, 3, 3]
 
 
 def split(mesh: QuadMesh, quad: int) -> QuadMesh:

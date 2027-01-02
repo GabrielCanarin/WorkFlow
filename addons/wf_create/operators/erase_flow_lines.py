@@ -34,7 +34,10 @@ class WF_CREATE_OT_erase_flow_lines(bpy.types.Operator):
         return bool(source.wf_create_retopology.lines) and can_be_painted(source)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        clear_lines(selected_source(context), cuts=self.cuts)
+        source = selected_source(context)
+        if not any(line.cut is self.cuts for line in source.wf_create_retopology.lines):
+            return {"CANCELLED"}
+        clear_lines(source, cuts=self.cuts)
         # The click is on the sidebar, which would leave the view as it was.
         flow_pen.put_away()
         redraw.redraw_views()

@@ -97,6 +97,16 @@ def test_a_large_piece_has_rows_of_its_own():
     assert patch_in(*sheet(14, 12), rim(14, 12), 1.0, None) is None
 
 
+@pytest.mark.parametrize(("height", "is_patch"), [(1.5, True), (8.0, False)])
+def test_a_piece_that_sticks_out_past_the_grid_is_no_patch(height, is_patch):
+    # A hand on the wrist it was cut off at.
+    points, triangles = disc()
+    out = numpy.linalg.norm(points[:, :2], axis=1)
+    points[:, 2] = height * (1 - out / 3.0)
+
+    assert (patch_in(points, triangles, [ring_at(0, 3.0)], 1.0, None) is not None) is is_patch
+
+
 def test_a_piece_with_a_hole_is_no_patch():
     tube = open_tube()
 
@@ -143,6 +153,16 @@ def test_band_between_two_rings_is_as_many_rows_as_fit():
     assert len(mesh.quads) == 48
     assert squareness(mesh).min() > 0.95
     assert numpy.linalg.norm(mesh.points[:, :2], axis=1) == pytest.approx(RADIUS, abs=0.1)
+
+
+def test_band_between_rings_with_something_that_sticks_out_is_nothing():
+    tube = open_tube(rows=3)
+    points = tube.points.copy()
+    tip = int(numpy.linalg.norm(points - (RADIUS, 0, 1), axis=1).argmin())
+    points[tip, 0] += 8
+
+    lines = [ring_at(0), ring_at(3)]
+    assert band_between(points, halves(tube.quads), lines, 1.0, None) is None
 
 
 def test_band_between_rings_far_apart_is_nothing():

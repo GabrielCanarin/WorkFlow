@@ -40,6 +40,8 @@ class Drawn(Line):
     cut: bool = False
     # Of a cut, whether it was drawn around a place, which stays whole.
     around: bool = False
+    # Of a cut, whether it goes through another wall of the same thing as the one before it.
+    behind: bool = False
 
 
 def read_lines(source: bpy.types.Object) -> list[Drawn]:
@@ -54,17 +56,15 @@ def read_lines(source: bpy.types.Object) -> list[Drawn]:
             _mirrors_of(line, source, moved),
             line.cut,
             line.around,
+            line.behind,
         )
         for line in settings.lines
     ]
 
 
-def lines_in_engine(
-    source: bpy.types.Object, to_local: Matrix, on: Sequence[Plane] | None = None
-) -> list[Line]:
+def lines_in_engine(source: bpy.types.Object, to_local: Matrix, on: Sequence[Plane]) -> list[Line]:
     # The quads of a mirror that is on are made on the side it keeps and reflected. What was drawn
     # with it is reflected there; what was drawn on one side alone counts only where quads are made.
-    on = mirrors_on(source) if on is None else on
     to_engine = numpy.array(to_local.inverted())
     found: list[Line] = []
     for line in read_lines(source):
@@ -165,7 +165,8 @@ def store_lines(source: bpy.types.Object, lines: Sequence[Drawn]) -> None:
     settings.lines.clear()
     for line in lines:
         saved = settings.lines.add()
-        saved.closed, saved.cut, saved.around = line.closed, line.cut, line.around
+        saved.closed, saved.cut = line.closed, line.cut
+        saved.around, saved.behind = line.around, line.behind
         # Also where there is none: a line without this follows the mirrors of the mesh.
         saved.mirror = (False, False, False)
         for plane in line.mirrors:

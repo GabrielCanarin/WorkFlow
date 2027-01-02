@@ -6,13 +6,13 @@ from dataclasses import dataclass
 import numpy
 
 from ...core.mirror import Plane
-from ...services.polylines import Line, point_tree
+from ...services.polylines import Line, farthest_apart, point_tree
 from ...services.surface_gaps import border_loops
 from ...services.surface_topology import Walls, counted_edges, quad_across, triangle_tree
 from ..quad_mesh import QuadMesh
 
 # In quads: a strip higher than this has rows of its own.
-_HIGH = 5.0
+HIGH = 5.0
 
 
 @dataclass(frozen=True)
@@ -34,12 +34,15 @@ def band_between(
     # lines: the cuts around the strip.
     if len(lines) != 2 or not all(line.closed for line in lines):
         return None
+    away = farthest_apart(*lines)
+    if away > HIGH * quad or not _is_ring(triangles):
+        return None
     first, second = (line.points for line in lines)
-    away = max(
-        float(point_tree(one).nearest(other)[1].max())
-        for one, other in ((first, second), (second, first))
-    )
-    if away > _HIGH * quad or not _is_ring(triangles):
+    beside = point_tree(numpy.concatenate((first, second))).nearest(points[triangles].mean(axis=1))[
+        1
+    ]
+    if beside.max() > away / 2 + quad:
+        # Something sticks out of it.
         return None
     height = float(point_tree(first).nearest(second)[1].mean())
     return Band(triangle_tree(points, triangles), max(1, round(height / quad)), quad, mirror)
@@ -61,6 +64,12 @@ def laid(band: Band, first: numpy.ndarray, second: numpy.ndarray) -> QuadMesh:
     here = numpy.arange(rows * count)
     after = here - here % count + (here + 1) % count
     quads = numpy.stack((here, after, after + count, here + count), axis=1)
-    facing = band.walls.nearest(points[quads].mean(axis=1))[1]
-    outwards = (quad_across(points[quads]) * facing).sum() > 0
-    return QuadMesh(points, quads if outwards else quads[:, ::-1])
+    return facing_outwards(QuadMesh(points, quads), band.walls)
+
+
+def facing_outwards(mesh: QuadMesh, walls: Walls) -> QuadMesh:
+    # Quads that all run one way round, turned to face as the surface does.
+    corners = mesh.points[mesh.quads]
+    facing = walls.nearest(corners.mean(axis=1))[1]
+    outwards = (quad_across(corners) * facing).sum() > 0
+    return mesh if outwards else QuadMesh(mesh.points, mesh.quads[:, ::-1])

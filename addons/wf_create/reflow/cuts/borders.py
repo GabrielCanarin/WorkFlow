@@ -19,10 +19,13 @@ _DEPTHS = (3, 2, 1)
 # share of the border, and an irregular vertex within so many quads.
 _BESIDE_ANOTHER, _ANOTHER_ROOM = 0.6, 0.25
 _BESIDE_IRREGULAR, _IRREGULAR_ROOM = 0.4, 2.5
+# As a share of a quad: ends of cuts this close are one corner.
+ONE_PLACE = 1e-3
 # In quads: what is this close to the mirror has no other side, and what lies exactly on it.
 _NEAR_MIRROR, _ON_MIRROR = 0.3, 1e-3
-# In quads: a border vertex this far from the cut is the end of a corner the engine left out.
-_LEFT_OUT = 0.5
+# In quads: a border vertex this far from the cut, between two closer than that, is where the
+# engine left out a corner.
+_LEFT_OUT, _CLOSE = 0.75, 0.5
 # How many edges a vertex of an even border has.
 _REGULAR = 3
 
@@ -78,9 +81,10 @@ def without_notches(part: Part, line: Line) -> Part:
     # Where a border turns the engine may leave out the quad at the corner.
     mesh, border = part.mesh, border_along(part.mesh, line)
     places, here = point_tree(line.points), mesh.points[border]
-    near = places.nearest(here)[1] < _LEFT_OUT * part.quad
+    away = places.nearest(here)[1] / part.quad
+    near = away < _CLOSE
     grid = Grid.of(mesh.quads, len(mesh.points))
-    inwards = ~near & numpy.roll(near, 1) & numpy.roll(near, -1)
+    inwards = (away > _LEFT_OUT) & numpy.roll(near, 1) & numpy.roll(near, -1)
     inwards &= grid.valence[border] > _REGULAR
     found = numpy.flatnonzero(inwards).tolist()
     if not found:

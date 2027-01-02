@@ -1,4 +1,5 @@
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy
@@ -10,6 +11,8 @@ from surface_shapes import cylinder
 
 from wf_create.core.mirror import Plane
 from wf_create.reflow.cuts import made
+from wf_create.reflow.cuts.bands import Band
+from wf_create.reflow.cuts.fitted import fitted
 from wf_create.reflow.cuts.made import quads_in_parts
 from wf_create.reflow.notes import Notes
 from wf_create.reflow.path import run
@@ -38,7 +41,7 @@ def ring(along: float) -> Line:
 
 def asked(*cuts: tuple[Line, bool], planes: tuple[Plane, ...] = (), **more) -> PathTask:
     tube = open_tube()
-    lines = [(line.points, line.closed, alone, False) for line, alone in cuts]
+    lines = [(line.points, line.closed, (alone, False, False)) for line, alone in cuts]
     given = {"count": COUNT, "blender": (sys.executable,), "engine_files": Path("engine")}
     given |= {"planes": planes, "cuts": Cuts.of(lines)}
     return PathTask(lying(tube.points), halves(tube.quads), **given | more)
@@ -128,6 +131,17 @@ def test_quads_in_parts_of_a_cut_along_the_mirror_are_two_halves_alike(engine, t
         assert middle[:, 0] == pytest.approx(0, abs=1e-6)
 
 
+def test_quads_in_parts_closes_the_small_holes_of_the_mesh_before_the_cut(
+    engine, tmp_path, few_dense_quads
+):
+    task = asked((ring(3.4), False))
+    torn = replace(task, triangles=numpy.delete(task.triangles, len(task.triangles) // 4, axis=0))
+
+    parts_of(torn, tmp_path)
+
+    assert [len(border_loops(part.triangles)) for part in engine] == [2, 2]
+
+
 def test_quads_in_parts_of_a_cut_beside_the_mesh_are_nothing(engine, tmp_path):
     notes = Notes(lambda _: None)
 
@@ -142,6 +156,24 @@ def test_quads_in_parts_lays_a_narrow_strip_without_the_engine(engine, tmp_path)
     assert len(engine) == 2
     strip = numpy.bincount(part).argmin()
     assert [len(loop) for loop in borders(mesh, part, strip)] == [COLUMNS, COLUMNS]
+    assert (edge_uses(mesh.quads)[1] <= 2).all()
+
+
+def test_quads_in_parts_asks_the_engine_for_a_strip_that_was_not_filled(
+    engine, tmp_path, monkeypatch
+):
+    def not_filled(parts, walls, seams) -> list[QuadMesh | None]:
+        return [
+            None if isinstance(part, Band) else mesh
+            for part, mesh in zip(parts, fitted(parts, walls, seams), strict=True)
+        ]
+
+    monkeypatch.setattr(made, "fitted", not_filled)
+
+    mesh, part = parts_of(asked((ring(3), False), (ring(5), False)), tmp_path)
+
+    assert len(engine) == 3
+    assert len(numpy.bincount(part)) == 3
     assert (edge_uses(mesh.quads)[1] <= 2).all()
 
 
@@ -173,7 +205,7 @@ def test_run_of_a_cut_post_gives_quads_by_part(tmp_path, monkeypatch, few_dense_
     monkeypatch.setattr(made, "all_run", one_by_one)
     post = cylinder()
     cut = ring_at(2.03, 1.0)
-    cuts = Cuts.of([(cut.points, True, False, False)])
+    cuts = Cuts.of([(cut.points, True, (False, False, False))])
     PathTask(post.points, post.triangles, 400, (sys.executable,), ENGINE_FILES, cuts=cuts).save(
         tmp_path
     )

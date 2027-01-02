@@ -16,7 +16,7 @@ _STEP, _PASSES = 3.0, 10.0
 _ROUNDS = 4
 
 
-def tool_in_hand(context: bpy.types.Context) -> Tool:
+def picked_tool(context: bpy.types.Context) -> Tool:
     cuts = context.window_manager.wf_create.flow_tool == FlowTool.CUT.name
     return Knife(context) if cuts else Pen(context)
 
@@ -60,8 +60,7 @@ class Knife(Tool):
         )
         # Only now: it changes the original, which frees the mesh that is read.
         start = numpy.array(spots[0].place)
-        add_cuts(self._source, cuts, start, around=closed, mirrored=self._mirrored)
-        return bool(cuts)
+        return add_cuts(self._source, cuts, start, around=closed, mirrored=self._mirrored)
 
     def _mesh_of_source(self, context: bpy.types.Context) -> bpy.types.Object:
         return self._source.evaluated_get(context.evaluated_depsgraph_get())
